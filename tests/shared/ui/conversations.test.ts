@@ -7,6 +7,7 @@ import {
 } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
 import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../../src/shared/protocol/protocol.ts';
+import { generator } from '../../support/receipt-fixtures.ts';
 
 type Restore = (saved, legacyHistory?) => ReturnType<typeof restoreConversations>;
 type NewConversation = Parameters<typeof newConversation>[0];
@@ -44,12 +45,15 @@ test('a reply that was still arriving when the page closed comes back marked as 
   assert.deepEqual(store.conversations[0].messages[1], { ...turn('assistant', 'half a rep'), truncated: true });
 });
 
+// Longer than the cut a title is made at (48 characters and an ellipsis, in conversations.ts), and shorter than the message here.
+const TITLE_AT_MOST = 60;
+
 test('a title is the given name, else the start of the first message', () => {
   const conversation = newConversation({ model_id: 'm' });
   assert.equal(conversationTitle(conversation), 'New conversation');
   conversation.messages.push(turn('error', 'No model'), turn('user', `  first line ${'long '.repeat(30)}\nsecond line`));
   const title = conversationTitle(conversation);
-  assert.ok(title.startsWith('first line long') && title.length < 60 && !title.includes('second'), title);
+  assert.ok(title.startsWith('first line long') && title.length < TITLE_AT_MOST && !title.includes('second'), title);
   assert.equal(conversationTitle({ ...conversation, title: 'Named' }), 'Named');
 });
 
@@ -71,12 +75,6 @@ test('the fullest conversation the store keeps is still one request the node acc
   assert.doesNotThrow(() => inferenceRequest({ kind: 'chat', messages: requestMessages(conversation), max_tokens: 1 }), 'the node refuses a list of messages this long');
 });
 
-// A fixed seed keeps a failure reproducible.
-function generator(seed) {
-  let state = seed;
-  return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
-}
-
 test('a trimmed store is within every limit, keeps the open conversation and drops the oldest first', () => {
   const random = generator(11);
   for (let run = 0; run < 12; run++) {
@@ -89,9 +87,9 @@ test('a trimmed store is within every limit, keeps the open conversation and dro
     const store = { current: current.id, conversations: [...conversations] };
     trimConversations(store);
 
-    assert.ok(store.conversations.length <= MAX_CONVERSATIONS);
-    assert.ok(JSON.stringify(store).length <= MAX_STORED_LENGTH);
-    assert.ok(store.conversations.includes(current));
+    assert.ok(store.conversations.length <= MAX_CONVERSATIONS, `run ${run}`);
+    assert.ok(JSON.stringify(store).length <= MAX_STORED_LENGTH, `run ${run}`);
+    assert.ok(store.conversations.includes(current), `run ${run}`);
     // What is left is the newest conversations, in their order, plus the open one.
     const others = store.conversations.filter(c => c !== current);
     assert.deepEqual(others, conversations.filter(c => c !== current).slice(0, others.length));
@@ -99,11 +97,13 @@ test('a trimmed store is within every limit, keeps the open conversation and dro
 });
 
 test('one conversation too large to store loses its earliest messages and keeps its latest', () => {
-  const conversation = { ...newConversation({ model_id: 'm' }), messages: Array.from({ length: 10 }, (_, i) => turn('user', `${i} ${'x'.repeat(MAX_STORED_LENGTH / 8)}`)) };
+  // Ten messages of an eighth of what the store holds each: at least six of them still fit.
+  const [written, fitAtLeast] = [10, 6];
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: Array.from({ length: written }, (_, i) => turn('user', `${i} ${'x'.repeat(MAX_STORED_LENGTH / 8)}`)) };
   const store = { current: conversation.id, conversations: [conversation] };
   trimConversations(store);
   assert.ok(JSON.stringify(store).length <= MAX_STORED_LENGTH);
-  assert.ok(conversation.messages.length >= 6 && conversation.messages.length < 10, String(conversation.messages.length));
+  assert.ok(conversation.messages.length >= fitAtLeast && conversation.messages.length < written, String(conversation.messages.length));
   assert.ok(conversation.messages.at(-1).content.startsWith('9 '));
 });
 

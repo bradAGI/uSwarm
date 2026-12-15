@@ -456,7 +456,7 @@ test('a wallet binding holds only for the peer and the wallet that both signed i
   assert.equal(await verifyWalletBinding(await bindingFor(alice, cold.address, signedElsewhere), alice.publicKey), true);
   assert.equal(await verifyWalletBinding(await bindingFor(mallory, cold.address, signedElsewhere), mallory.publicKey), false);
   for (const junk of [null, {}, { ...binding, wallet_signature: `0x${'ab'.repeat(65)}` }, { ...binding, peer_signature: 7 }]) {
-    assert.equal(await verifyWalletBinding(junk, alice.publicKey), false);
+    assert.equal(await verifyWalletBinding(junk, alice.publicKey), false, JSON.stringify(junk));
   }
 });
 
@@ -475,7 +475,8 @@ test('the denylist reads the owner\'s file and matches EVM addresses in any case
 });
 
 test('the bundled sanctions snapshot loads as a denylist of EVM addresses', async () => {
-  const lines = (await readFile(BUNDLED_SNAPSHOT, 'utf8')).split('\n').filter(line => line && !line.startsWith('#'));
+  // Lines as the loader reads them: a checkout with CRLF endings must load the same addresses.
+  const lines = (await readFile(BUNDLED_SNAPSHOT, 'utf8')).split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   assert.ok(lines.length > 0);
   assert.ok(lines.every(line => /^0x[0-9a-f]{40}$/.test(line)));
   assert.equal((await Denylist.load([BUNDLED_SNAPSHOT])).size, lines.length);

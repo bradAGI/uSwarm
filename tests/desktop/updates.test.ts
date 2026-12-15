@@ -293,7 +293,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
 
   // Dismissing the banner keeps the toolbar CTA and status-bar pill visible.
   await page.locator('#update-banner-later').click();
-  assert.equal(await page.locator('#update-banner').isVisible(), false);
+  await page.locator('#update-banner').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#toolbar-update').isVisible(), true);
   assert.equal(await page.locator('#update-status').isVisible(), true);
 

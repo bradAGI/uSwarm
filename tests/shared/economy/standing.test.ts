@@ -327,7 +327,7 @@ test('the leaderboard ranks by service that reaches the viewer, so a ring ranks 
       for (const [index, row] of rows.entries()) {
         if (ring.includes(row.peer_id)) assert.equal(row.backed, 0);
         else if (row.backed > 0) assert.ok(index < firstRing, `seed ${seed}`);
-        assert.ok(row.served >= row.backed || row.peer_id === viewer);
+        assert.ok(row.served >= row.backed || row.peer_id === viewer, `seed ${seed}, ${row.peer_id}`);
       }
       assert.equal(rows.find(row => row.peer_id === ring[0]).served, FAKE_CREDITS * (ring.length - 1), 'claims are shown, not ranked');
       assert.equal(rows.find(row => row.peer_id === viewer).backed, total(graph.servedBy(viewer).values()));

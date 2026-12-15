@@ -185,7 +185,7 @@ test('two members find each other only through their group and trade credit as a
   await stateWhen(owner, state => state.refused_peers > 0);
   await stateWhen(dialing, state => !peerRow(state, idOf(owner)));
   assert.deepEqual([...offeredToDialing], []);
-  for (const outsider of [stranger, dialing]) assert.ok(!ownerSaw.has(idOf(outsider)));
+  for (const outsider of [stranger, dialing]) assert.ok(!ownerSaw.has(idOf(outsider)), outsider === stranger ? 'the owner met the stranger' : 'the owner met the node dialing it');
   for (const member of [owner, friend]) assert.ok(!strangerSaw.has(idOf(member)), 'the stranger never met a member');
 });
 

@@ -168,7 +168,7 @@ test('reservations keep a peer within its line however its requests interleave, 
       // A request costs anything up to what was held for it, and the peer sometimes pays some back.
       saved = ledger.record('peer', { served: Math.floor(random() * (credits + 1)), used: Math.floor(random() * 8) });
     }
-    assert.ok(held() <= line());
+    assert.ok(held() <= line(), `step ${step}: ${held()} held against a line of ${line()}`);
   }
   assert.ok(inFlight.length > 0 && ledger.account('peer').served > 0, 'the run reserved and booked something');
 
@@ -353,7 +353,9 @@ test('an owner\'s statement of where a model\'s weights came from is a Hugging F
     const entry = { model_id: 'm', name: 'm', price: { input: 1, output: 4 }, converted_from: repo };
     assert.equal(parseMessage(JSON.stringify({ type: 'catalog', models: [entry] })).models[0].converted_from, repo, repo);
   }
-  assert.ok(taken > 100, String(taken));
+  // Most random strings are refused; enough must be taken that the round trip was really tried.
+  const ENOUGH_TAKEN = 100;
+  assert.ok(taken > ENOUGH_TAKEN, `only ${taken} of the random repositories were taken`);
 });
 
 test('an owner\'s statement of how a model is quantized is one of a fixed list of labels, by the model\'s name', async () => {
@@ -489,7 +491,10 @@ test('a body refused before it was read is answered with word that the connectio
   socket.write('x'.repeat(MAX_BODY_BYTES + 1));
   let answer = '';
   socket.setEncoding('utf8');
-  while (!answer.includes('\r\n\r\n')) [answer] = [answer + (await once(socket, 'data'))[0]];
+  for await (const chunk of socket) {
+    answer += chunk;
+    if (answer.includes('\r\n\r\n')) break;
+  }
   socket.destroy();
   const head = answer.split('\r\n\r\n')[0].toLowerCase().split('\r\n');
   assert.match(head[0], / 413 /);
@@ -549,7 +554,7 @@ test('POST /api/models/delete removes models strictly inside models_dir and refu
   const delFile = await request(node, 'POST', '/api/models/delete', { path: ggufPath });
   assert.equal(delFile.status, 200);
   assert.equal(delFile.body.deleted, 'sample-delete-test.gguf');
-  await assert.rejects(() => stat(ggufPath));
+  await assert.rejects(() => stat(ggufPath), { code: 'ENOENT' });
 
   // 2) Delete a snapshot folder inside models_dir
   const snapDir = join(modelsDir, 'sample-snapshot');
@@ -558,7 +563,7 @@ test('POST /api/models/delete removes models strictly inside models_dir and refu
   const delDir = await request(node, 'POST', '/api/models/delete', { path: join(snapDir, 'config.json') });
   assert.equal(delDir.status, 200);
   assert.equal(delDir.body.deleted, 'sample-snapshot');
-  await assert.rejects(() => stat(snapDir));
+  await assert.rejects(() => stat(snapDir), { code: 'ENOENT' });
 
   // 3) Refuse deleting a file outside models_dir (direct path or via symlink inside models_dir)
   const outsideDir = await mkdtemp(join(tmpdir(), 'sidecar-outside-'));

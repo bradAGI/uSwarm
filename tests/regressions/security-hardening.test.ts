@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { verifyReleaseManifestSignature } from '../../src/desktop/updates/mac-updater.ts';
+import { ExternalLinkService } from '../../src/server/facade/services/external-link-service.ts';
 import { createHttpServer } from '../../src/server/http/http-server.ts';
 import {
   bucketPromptWithDecoys,
@@ -83,7 +84,7 @@ test('PirateFace blocks downloads and DHT scrapes when privacy_relay_only is act
       createDht: () => { dhtCreated++; return { on() {}, destroy(cb) { cb?.(); } }; },
     });
     pf.queueDhtScrape(['0123456789abcdef0123456789abcdef01234567']);
-    await new Promise(r => setTimeout(r, 30));
+    assert.deepEqual(pf.dhtCountsSnapshot().pending, [], 'no DHT scrape is queued in privacy_relay_only mode');
     assert.equal(dhtCreated, 0, 'DHT must never be initialized in privacy_relay_only mode');
     await assert.rejects(
       () => pf.download({ infohash: '0123456789abcdef0123456789abcdef01234567' }),
@@ -185,7 +186,7 @@ test('Ed25519 release manifest signature verification accepts authentic feed and
   assert.equal(verifyReleaseManifestSignature(manifest, sigBase64, 'not-a-pem'), false);
 });
 
-test('HTTP server serves strict CSP without unsafe-inline scripts and serves /boot.js and /app.js', async () => {
+test('HTTP server serves strict CSP without unsafe-inline scripts and serves /boot.ts and /app.ts', async () => {
   const fakeSidecar = { on() {}, off() {}, state: () => ({}) };
   const server = createHttpServer(fakeSidecar);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
@@ -211,39 +212,46 @@ test('HTTP server serves strict CSP without unsafe-inline scripts and serves /bo
   }
 });
 
-test('POST/DELETE /api/external-link validates magnet: and uswarm: URIs cleanly', async () => {
-  let stored = null;
+test('POST /api/external-link holds a magnet: or uswarm://model/ link, refuses any other with 400, and DELETE clears it by id', async () => {
+  let held = null;
+  const links = new ExternalLinkService({ settings: {}, torrentIndex: null, state: () => ({ pending_link: links.pending }), changed: () => { held = links.pending; } });
   const fakeSidecar = {
     on() {},
     off() {},
-    state: () => ({ pending_link: stored }),
-    receiveExternalLink(url) {
-      if (!url.startsWith('magnet:') && !url.startsWith('uswarm://')) throw new Error('Unsupported link');
-      stored = { id: 'link-1', kind: url.startsWith('magnet:') ? 'magnet' : 'model', uri: url };
-      return stored;
-    },
-    clearExternalLink(id) {
-      if (!id || stored?.id === id) stored = null;
-      return { pending_link: stored };
-    },
+    state: () => ({ pending_link: links.pending }),
+    receiveExternalLink: url => links.receive(url),
+    clearExternalLink: id => links.clear(id),
   };
   const server = createHttpServer(fakeSidecar);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
     const { port } = server.address() as AddressInfo;
-    const res = await fetch(`http://127.0.0.1:${port}/api/external-link`, {
+    const post = url => fetch(`http://127.0.0.1:${port}/api/external-link`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url: 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Qwen3-8B-GGUF' }),
+      body: JSON.stringify({ url }),
     });
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.kind, 'magnet');
-    assert.equal(stored.id, 'link-1');
 
-    const del = await fetch(`http://127.0.0.1:${port}/api/external-link?id=link-1`, { method: 'DELETE' });
+    for (const refused of ['https://example.com/model.gguf', 'uswarm://model/Qwen/Qwen3-8B/extra', 'magnet:?dn=no-hash', 42]) {
+      assert.equal((await post(refused)).status, 400, `${refused} is refused`);
+    }
+    assert.equal(held, null, 'a refused link is never held');
+
+    const model = await (await post('uswarm://model/Qwen/Qwen3-8B')).json();
+    assert.deepEqual([model.kind, model.repo], ['model', 'Qwen/Qwen3-8B']);
+
+    const res = await post('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Qwen3-8B-GGUF');
+    assert.equal(res.status, 200);
+    const magnet = await res.json();
+    assert.deepEqual([magnet.kind, magnet.infohash, magnet.name], ['magnet', '0123456789abcdef0123456789abcdef01234567', 'Qwen3-8B-GGUF']);
+    assert.equal(held.id, magnet.id);
+
+    // Clearing another link's id leaves the held one; its own id clears it.
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/external-link?id=${model.id}-other`, { method: 'DELETE' })).status, 200);
+    assert.equal(links.pending.id, magnet.id);
+    const del = await fetch(`http://127.0.0.1:${port}/api/external-link?id=${magnet.id}`, { method: 'DELETE' });
     assert.equal(del.status, 200);
-    assert.equal(stored, null);
+    assert.deepEqual(await del.json(), { pending_link: null });
   } finally {
     await new Promise(r => server.close(r));
   }

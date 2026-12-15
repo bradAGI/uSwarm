@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -23,6 +23,19 @@ import {
 const HASH_A = 'a'.repeat(40);
 const HASH_B = 'b'.repeat(40);
 const COMMIT_A = '1'.repeat(40);
+// Long enough for a fake client's work to finish many times over; a test that waits longer has hung.
+const TIMEOUT_MS = 30_000;
+
+// Resolves once `accept()` holds, checking again each time the index says it changed.
+async function changedUntil(index, accept) {
+  while (!accept()) await once(index, 'changed');
+}
+
+// Resolves once the index has no DHT scrape left queued or running. Its 'changed' for counts comes
+// on a timer that keeps no process alive, so this looks again after each turn of the event loop.
+async function scrapesDone(index) {
+  while (index.dhtCountsSnapshot().pending.length > 0) await new Promise(resolve => setImmediate(resolve));
+}
 
 test('parseMagnetLine accepts trusted pirateface.co magnets and rejects untrusted web seeds', () => {
   const valid = `magnet:?xt=urn:btih:${HASH_A}&ws=${encodeURIComponent(`https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}`)}&tr=udp%3A%2F%2Fevil.example%3A9999`;
@@ -182,7 +195,7 @@ test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe f
   assert.equal(dl.verified, 'huggingface');
 });
 
-test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips root folder for multi-file torrents via localhost 302 redirector', async t => {
+test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips root folder for multi-file torrents via localhost 302 redirector', { timeout: TIMEOUT_MS }, async t => {
   const single = hfWebSeedUrl({
     hubUrl: 'https://huggingface.co',
     repo: 'Qwen/Qwen3-32B',
@@ -211,7 +224,8 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   const shardsDir = join(dir, 'pirateface-index', 'shards');
   await mkdir(shardsDir, { recursive: true });
   await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_B}&ws=https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}\n`);
-  let capturedWs = null;
+  let addWebSeed;
+  const webSeedAdded = new Promise<string>(resolve => { addWebSeed = resolve; });
   const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
@@ -227,7 +241,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
           { name: 'config.json', path: 'Qwen3-32B/config.json', length: 10, downloaded: 0, done: false, deselect() {} },
           { name: 'model.safetensors', path: 'Qwen3-32B/model.safetensors', length: 10, downloaded: 0, done: false, deselect() {} },
         ];
-        torrent.addWebSeed = url => { capturedWs = url; };
+        torrent.addWebSeed = url => addWebSeed(url);
         setImmediate(() => torrent.emit('metadata'));
         return torrent;
       },
@@ -238,8 +252,8 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   t.after(() => pf.close());
   await pf.init();
   await pf.download({ repo: 'Qwen/Qwen3-32B' });
-  await new Promise(r => setTimeout(r, 30));
-  assert.ok(capturedWs && capturedWs.startsWith('http://127.0.0.1:'), `expected localhost proxy web-seed, got ${capturedWs}`);
+  const capturedWs = await webSeedAdded;
+  assert.ok(capturedWs.startsWith('http://127.0.0.1:'), `expected localhost proxy web-seed, got ${capturedWs}`);
 
   // Simulate exact WebTorrent multi-file GET request: `<wsUrl><requestedFile.path>`
   const res = await fetch(`${capturedWs}Qwen3-32B/config.json`, { redirect: 'manual' });
@@ -247,7 +261,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   assert.equal(res.headers.get('location'), `https://huggingface.co/Qwen/Qwen3-32B/resolve/${COMMIT_A}/config.json`);
 });
 
-test('TorrentIndex.syncSeeding auto-seeds matching local models verify-only and stops immediately when maySeed turns false', async t => {
+test('TorrentIndex.syncSeeding auto-seeds matching local models verify-only and stops immediately when maySeed turns false', { timeout: TIMEOUT_MS }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-seed-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
@@ -282,7 +296,7 @@ test('TorrentIndex.syncSeeding auto-seeds matching local models verify-only and 
   await pf.init();
 
   await pf.syncSeeding([{ repo: 'Qwen/Qwen3-32B', path: localDir, shareable: true }]);
-  await new Promise(r => setTimeout(r, 40));
+  await changedUntil(pf, () => deselectedCount > 0);
   assert.equal(pf.indexStatus().seeding_count, 1);
   assert.equal(deselectedCount, 1, 'auto-seeding deselects files so it never downloads missing pieces');
 
@@ -321,7 +335,7 @@ test('shardsForLayerRange skips Qwen4 model.visual shards and puts mtp + embed_t
   assert.ok(!stage1.shards.includes('shard-vision.safetensors'), 'vision shard skipped on last stage');
 });
 
-test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leechers 100% P2P via BEP-33 DHT', async t => {
+test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leechers 100% P2P via BEP-33 DHT', { timeout: TIMEOUT_MS }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-dht-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -370,7 +384,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
   t.after(() => pf.close());
 
   pf.queueDhtScrape([HASH_A, HASH_B, HASH_A], { concurrency: 2, timeoutMs: 2_000 });
-  await new Promise(r => setTimeout(r, 80));
+  await scrapesDone(pf);
 
   assert.equal(rpcCalls, 2, 'deduplicates repeated infohashes in one batch');
   assert.equal(pf.getDhtCount(HASH_A)?.seeders, 11);
@@ -386,7 +400,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
   // Repeat queue hits cache with 0 DHT RPCs
   rpcCalls = 0;
   pf.queueDhtScrape([HASH_A, HASH_B]);
-  await new Promise(r => setTimeout(r, 30));
+  assert.deepEqual(pf.dhtCountsSnapshot().pending, [], 'nothing is queued for hashes already counted');
   assert.equal(rpcCalls, 0);
 
   // Single-item queue with replace: false must NEVER wipe remaining items queued by a search batch
@@ -396,7 +410,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
   rpcCalls = 0;
   pf.queueDhtScrape([HASH_C, HASH_D, HASH_E], { replace: true, concurrency: 1, timeoutMs: 2_000 });
   pf.queueDhtScrape([HASH_C], { replace: false, concurrency: 1, timeoutMs: 2_000 });
-  await new Promise(r => setTimeout(r, 80));
+  await scrapesDone(pf);
   assert.equal(rpcCalls, 3, 'all 3 batch hashes still complete after single-row inspection');
 
   // Verify DHT counts persist to disk and power global sort across all indexed magnets on restart
@@ -447,7 +461,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
   });
   t.after(() => pf3.close());
   pf3.queueDhtScrape([HASH_A, HASH_B], { replace: true });
-  await new Promise(r => setTimeout(r, 80));
+  await scrapesDone(pf3);
   assert.equal(udpBatches, 1, 'batch scraped via BEP-15 UDP');
   assert.equal(dhtFallbacks, 1, 'only missed hash fell back to BEP-33 DHT');
   assert.equal(pf3.getDhtCount(HASH_A)?.seeders, 42);
@@ -455,7 +469,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
   assert.equal(pf3.getDhtCount(HASH_B)?.seeders, 4);
 });
 
-test('per-model torrent seeding toggle starts and stops individual seeds cleanly', async t => {
+test('per-model torrent seeding toggle starts and stops individual seeds cleanly', { timeout: TIMEOUT_MS }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-toggle-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
@@ -471,7 +485,6 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
   await mkdir(path1, { recursive: true });
   await mkdir(path2, { recursive: true });
 
-  const { EventEmitter } = await import('node:events');
   const activeTorrents = new Map();
   const fakeClient = {
     async get(hash) { return activeTorrents.get(hash) ?? null; },
@@ -505,7 +518,7 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
     { name: 'ModelTwo', repo: 'Org/ModelTwo', path: path2, shareable: true, unseeded: false },
   ];
   await pf.syncSeeding(models);
-  await new Promise(r => setTimeout(r, 30));
+  await changedUntil(pf, () => pf.indexStatus().seeding_count === models.length);
   assert.equal(pf.seedStatusFor('Org/ModelOne', path1)?.active, true, 'ModelOne seeding initially');
   assert.equal(pf.seedStatusFor('Org/ModelTwo', path2)?.active, true, 'ModelTwo seeding initially');
 
@@ -515,7 +528,6 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
     { ...models[0], unseeded: true },
     models[1],
   ]);
-  await new Promise(r => setTimeout(r, 30));
   assert.equal(pf.seedStatusFor('Org/ModelOne', path1), null, 'ModelOne stopped seeding');
   assert.equal(pf.seedStatusFor('Org/ModelTwo', path2)?.active, true, 'ModelTwo still seeding');
   assert.equal(await pf.seedLocalModel({ repo: 'Org/ModelOne', path: path1 }), false, 'direct seedLocalModel respects unseeded');
@@ -523,7 +535,7 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
   // Re-enable ModelOne -> resumes seeding cleanly!
   unseeded.delete('Org/ModelOne');
   await pf.syncSeeding(models);
-  await new Promise(r => setTimeout(r, 30));
+  await changedUntil(pf, () => pf.indexStatus().seeding_count === models.length);
   assert.equal(pf.seedStatusFor('Org/ModelOne', path1)?.active, true, 'ModelOne resumed seeding');
   assert.equal(pf.seedStatusFor('Org/ModelTwo', path2)?.active, true, 'ModelTwo still seeding');
 });
@@ -538,7 +550,6 @@ test('per-torrent upload and download speed limits attach and update live via Th
   const path1 = join(dir, 'models', 'CapModel');
   await mkdir(path1, { recursive: true });
 
-  const { EventEmitter } = await import('node:events');
   let addedTorrent = null;
   let fakePeer = null;
   let repiped = 0;

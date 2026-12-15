@@ -83,7 +83,7 @@ test('what needs attention is a model shared with no known license, one its owne
   for (const model of models) {
     const flagged = model.share_requested && (!model.shareable || servesNothing(model) || model.license.sharing === 'unknown');
     assert.equal(attention.models.has(model.model_id), flagged, JSON.stringify(model));
-    if (flagged) assert.ok(attention.models.get(model.model_id).length > 0);
+    if (flagged) assert.ok(attention.models.get(model.model_id).length > 0, JSON.stringify(model));
   }
   assert.deepEqual(attention.engines, [{ url: 'http://b/v1', error: 'connect ECONNREFUSED' }]);
   assert.equal(attention.count, attention.models.size + 1);

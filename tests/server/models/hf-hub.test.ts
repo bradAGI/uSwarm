@@ -17,13 +17,12 @@ import { LICENSE_TERMS, termsOf } from '../../../src/server/models/license-terms
 import { licenseOf } from '../../../src/server/models/licenses.ts';
 import { ModelFacts } from '../../../src/server/models/model-facts.ts';
 import { InvalidSettingsError, SettingsStore } from '../../../src/server/config/settings-store.ts';
-import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, startKeyedEngine, stateWhen } from '../../support/helpers.ts';
+import { ALONE, ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, startKeyedEngine, stateWhen } from '../../support/helpers.ts';
 import { HUB_ANSWERS, startHubReplay, targetOf } from '../../support/hub-replay.ts';
 
 const TIMEOUT_MS = 300_000;
 const SHORT_TIMEOUT_MS = 300;
 const SECOND_MS = 1000;
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const QWEN_LICENSE = 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE';
 // What each saved answer declares, and the terms that follow: the name of a license this node has read, or 'unknown'.
 const DECLARED = {

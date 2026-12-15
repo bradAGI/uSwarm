@@ -171,9 +171,10 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
     if (await skip.isVisible()) await skip.click();
   }
 
-  // Bug 3: Copy Peer ID in status bar and wait past COPIED_NOTICE_MS (1800ms) — zero ReferenceError!
+  // Bug 3: Copy Peer ID in status bar and wait until the copied notice is over and the label drawn again — zero ReferenceError!
   await page.locator('#self-id').click();
-  await page.waitForTimeout(2100);
+  await page.waitForFunction(() => document.getElementById('self-id').dataset.copying === '1');
+  await page.waitForFunction(() => !document.getElementById('self-id').dataset.copying);
   assert.deepEqual(pageErrors, [], `unexpected pageerrors after peer ID copy: ${pageErrors.join('; ')}`);
 
   // Bug 5 (Pass 1 + Pass 2): Negative Max tokens clamps immediately when closing Options and never blocks Send.
@@ -232,7 +233,8 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.waitForFunction(() => document.getElementById('swarms-connect-bar')?.hidden === true);
   // Trigger a state refresh and ensure renderCluster does NOT reopen the dismissed bar.
   await request(node, 'PUT', '/api/settings', { nickname: 'QA-Node' });
-  await page.waitForTimeout(300);
+  // The status bar is drawn in the same pass as the view, so the new name there means the view was drawn again.
+  await page.waitForFunction(() => document.getElementById('self-id').textContent.includes('QA-Node'));
   assert.equal(await page.locator('#swarms-connect-bar').isVisible(), false, 'pairing bar must stay closed after Done');
 
   // Bug 9: Leaderboard honors the filter box (#list-search).

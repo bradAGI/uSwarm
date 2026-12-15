@@ -128,7 +128,7 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
     // A legacy completion, whole and streamed.
     const completion = await client.completions.create({ model: engine.model, prompt: 'The capital of France is', max_tokens: 8, temperature: 0, stop: ['\n'] });
     assert.equal(completion.object, 'text_completion');
-    assert.ok(completion.choices[0].text.length > 0);
+    assert.ok(completion.choices[0].text.length > 0, where);
     if (where === 'peer') await agreed(nodes, completion.sidecar.cost);
     let streamedText = '';
     for await (const chunk of await client.completions.create({ model: engine.model, prompt: 'The capital of France is', max_tokens: 8, temperature: 0, stop: ['\n'], stream: true, stream_options: { include_usage: true } })) {
@@ -164,15 +164,15 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     assert.deepEqual([called.type, called.role, called.stop_reason], ['message', 'assistant', 'tool_use'], where);
     const use = called.content.find(block => block.type === 'tool_use');
     assert.deepEqual([use.name, typeof use.input.city], ['get_weather', 'string']);
-    assert.ok(called.usage.input_tokens > 0 && called.usage.output_tokens > 0);
+    assert.ok(called.usage.input_tokens > 0 && called.usage.output_tokens > 0, `${where}: ${JSON.stringify(called.usage)}`);
     if (where === 'peer') await agreed(nodes, called.sidecar.cost);
 
     const answered = await client.messages.create({
       model: engine.model, max_tokens: 48, temperature: 0, tools: [tool], tool_choice: { type: 'none' },
       messages: [question, { role: 'assistant', content: called.content }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: WEATHER_REPORT }] }],
     });
-    assert.ok(['end_turn', 'max_tokens'].includes(answered.stop_reason));
-    assert.ok(answered.content.some(block => block.type === 'text' && block.text.length > 0));
+    assert.ok(['end_turn', 'max_tokens'].includes(answered.stop_reason), `${where}: ${answered.stop_reason}`);
+    assert.ok(answered.content.some(block => block.type === 'text' && block.text.length > 0), where);
     if (where === 'peer') await agreed(nodes, answered.sidecar.cost);
 
     // The stream is exactly Anthropic's sequence: the message opens, each block opens, grows and
@@ -242,10 +242,10 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
     const encoded = await embedded({});
     const plain = await embedded({ encoding_format: 'float' });
     assert.deepEqual(encoded.data.map(item => item.index), [0, 1]);
-    assert.ok(plain.data.every(({ embedding }) => embedding.length > 0));
+    assert.ok(plain.data.every(({ embedding }) => embedding.length > 0), where);
     sameVectors(encoded.data.map(item => item.embedding), plain.data.map(item => item.embedding), `${where}, base64 against floats`);
     vectors[where] = plain.data.map(item => item.embedding);
-    assert.ok(plain.usage.prompt_tokens > 0);
+    assert.ok(plain.usage.prompt_tokens > 0, where);
   }
   sameVectors(vectors.peer, vectors.local, 'a peer passes on what its engine gave');
 });
@@ -422,7 +422,7 @@ async function thinksApart(t, engine) {
     const stream = anthropic(node).messages.stream(asked);
     const kinds = [];
     for await (const event of stream) if (event.type === 'content_block_delta') kinds.push(event.delta.type);
-    assert.ok(kinds.includes('thinking_delta') && kinds.includes('text_delta') && kinds.indexOf('thinking_delta') < kinds.indexOf('text_delta'));
+    assert.ok(kinds.includes('thinking_delta') && kinds.includes('text_delta') && kinds.indexOf('thinking_delta') < kinds.indexOf('text_delta'), `${where}: ${kinds.join(' ')}`);
     const final = await stream.finalMessage();
     assert.deepEqual(final.content.map(block => block.type), ['thinking', 'text']);
     if (where === 'peer') await agreedOnNext(nodes);

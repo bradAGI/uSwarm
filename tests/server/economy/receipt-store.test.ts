@@ -332,11 +332,14 @@ test('the file stays bounded while receipts come and go', async () => {
   const limits = { ownPerCounterparty: 4, foreign: 5 };
   const path = await newPath();
   const store = await openStore(limits, path);
-  const receipts = await series(peers[0], peers[1], 2100);
+  // More receipts than the 2 × 1024 lines the file may reach before it is compacted (MIN_LINES_BEFORE_COMPACTION
+  // in receipt-store.ts), so it is compacted at least once and ends with under half that many lines.
+  const added = 2100;
+  const receipts = await series(peers[0], peers[1], added);
   await addAll(store, receipts);
   assert.equal(store.size, limits.foreign);
   const lines = await linesOf(path);
-  assert.ok(lines.length < 2100 / 2, `${lines.length} lines for ${store.size} receipts`);
+  assert.ok(lines.length < added / 2, `${lines.length} lines for ${store.size} receipts`);
   const reopened = await openStore(limits, path);
   assert.deepEqual(await idsOf(receipts.slice(-limits.foreign)), (await idsOf(receipts)).filter(id => reopened.has(id)));
 });

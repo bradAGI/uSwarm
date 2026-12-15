@@ -202,7 +202,7 @@ test('an address a peer passes on is neither remembered nor passed on until the 
   // A newcomer hears from B of the peers B has verified, and of nobody else.
   const newcomer = await join(t, { nostrRelays: [relay.url] });
   await linked(newcomer, a, b, honest);
-  for (const member of [b, newcomer]) assert.ok(!member.met.has(c.identity.peerId));
+  for (const member of [b, newcomer]) assert.ok(!member.met.has(c.identity.peerId), member === b ? 'B heard of C' : 'the newcomer heard of C');
 
   await Promise.all([b.leave(), newcomer.leave()]);
   assert.deepEqual((await b.remembered()).map(peer => peer.peer_id).sort(), peerIds([a, honest, newcomer]));

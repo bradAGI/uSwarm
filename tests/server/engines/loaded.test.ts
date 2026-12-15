@@ -15,14 +15,13 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { Engine, loadedModels } from '../../../src/server/engines/engine-registry.ts';
-import { CHAT, ENGINES, MODEL, MODEL_ID, chatRequest, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from '../../support/helpers.ts';
+import { ALONE, CHAT, ENGINES, MODEL, MODEL_ID, chatRequest, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
 const OLLAMA_IMAGE = 'ollama/ollama';
 // The smallest chat model in Ollama's library, about 90 MB.
 const OLLAMA_MODEL = 'smollm:135m';
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
 
 const loadedHere = state => state.engines[0].models[0].loaded;

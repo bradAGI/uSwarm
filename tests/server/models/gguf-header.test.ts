@@ -144,13 +144,12 @@ test('a model is taken as dense unless its own architecture states how many expe
     assert.equal(header.active_bytes, header.file_bytes, JSON.stringify(metadata));
   }
   // A layer whose count is missing or impossible is read whole; the others are not.
-  const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': [EXPERTS + 1] });
+  const { path } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': [EXPERTS + 1] });
   const partly = await readGguf(path);
   assert.equal(partly.active_bytes, partly.file_bytes);
   const stated = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': [0, 1] });
   const header = await readGguf(stated.path);
   assert.equal(header.active_bytes, header.file_bytes - stated.expertBytes(1) * 7 / 8);
-  assert.ok(expertBytes() > 0);
 });
 
 test('a split mixture-of-experts model has the same active size from whichever shard is named', async () => {

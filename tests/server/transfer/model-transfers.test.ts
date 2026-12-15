@@ -65,9 +65,11 @@ test('ModelTransfers detects a poisoned piece, bans the bad peer, and completes 
   const sha = createHash('sha256').update(payload).digest('hex');
   const pieceSha = sha;
 
+  // `piecesAsked` counts the pieces the peer was asked for.
   function mockPeer(remotePeerId, { corruptPiece = false } = {}) {
-    return {
+    const peer = {
       remotePeerId,
+      piecesAsked: 0,
       link: {
         async openStream() {
           const sent = [];
@@ -84,6 +86,7 @@ test('ModelTransfers detects a poisoned piece, bans the bad peer, and completes 
                 if (req.op === 'manifest') {
                   body = Buffer.from(JSON.stringify({ sha256: sha, size: payload.length, piece_size: 2 * 1024 * 1024, pieces: [pieceSha] }));
                 } else {
+                  peer.piecesAsked++;
                   body = corruptPiece ? Buffer.alloc(payload.length, 0x42) : payload;
                 }
                 const head = Buffer.alloc(5);
@@ -104,6 +107,7 @@ test('ModelTransfers detects a poisoned piece, bans the bad peer, and completes 
         },
       },
     };
+    return peer;
   }
 
   const bad = mockPeer('badpeer1111111111111111111111111', { corruptPiece: true });
@@ -134,6 +138,8 @@ test('ModelTransfers detects a poisoned piece, bans the bad peer, and completes 
   assert.ok(entry.path.startsWith(dir));
   const saved = await readFile(entry.path);
   assert.ok(saved.equals(payload));
+  // The least loaded peer is asked first, so the bad one sent its piece first; once caught it was asked no more.
+  assert.deepEqual([bad.piecesAsked, good.piecesAsked], [1, 1]);
 });
 
 test('a peer downloads a verified GGUF model directly over iroh QUIC and respects share_model_files', { timeout: TIMEOUT_MS }, async t => {
@@ -185,7 +191,7 @@ test('a peer downloads a verified GGUF model directly over iroh QUIC and respect
   const refused = await postJson(downloader.url, '/api/models/download', { model_id: MODEL_ID });
   assert.equal(refused.status, 409);
 
-  // Even a raw QUIC manifest request sent directly to the seeder is refused when `share_model_files` is false.
+  // Sharing the files again makes the model downloadable again.
   await seeder.sidecar.updateSettings({ share_model_files: true });
   await stateWhen(
     downloader,

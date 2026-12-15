@@ -5,10 +5,9 @@ import assert from 'node:assert/strict';
 import { MAX_WANTED_MODELS } from '../../../src/shared/protocol/protocol.ts';
 import { modelIdOf } from '../../../src/server/engines/engine-registry.ts';
 import { WANTED_MIN_GAP_MS, WANTED_TTL_MS, WantedList } from '../../../src/server/network/wanted-list.ts';
-import { CHAT, joinAsPeer, request, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
+import { ALONE, CHAT, joinAsPeer, request, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 300_000;
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const SELF = 's'.repeat(32);
 const peer = i => `${i}`.padStart(32, 'p');
 const named = name => ({ model_id: modelIdOf(null, name), name });

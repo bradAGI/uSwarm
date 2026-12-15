@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { copyFile, readdir, readFile, stat, truncate, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { watch } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
@@ -253,7 +254,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, newcomer_credit, idle_seeding: false });
   const crowd = await burst(consumer);
   assert.deepEqual(statuses(crowd), [200, 502]);
-  for (const refused of crowd.filter(r => r.status === 502)) assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL));
+  for (const refused of crowd.filter(r => r.status === 502)) assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL), refused.body.error.message);
   const { used } = consumer.sidecar.state().totals;
   assert.ok(used > usedBefore && used <= newcomer_credit, `${used} credits used against a limit of ${newcomer_credit}`);
 
@@ -356,7 +357,7 @@ test('a peer request that fails the content check is refused before any engine r
   for (const content of [blocked, `${marker}: sex with a child`]) {
     const refused = await ask(content);
     assert.equal(refused.status, 422, JSON.stringify(refused.body));
-    assert.ok(!refused.body.error.message.includes(marker));
+    assert.ok(!refused.body.error.message.includes(marker), `the refusal of "${content}" repeats the term: ${refused.body.error.message}`);
   }
   assert.equal(await promptTokensRead(engine), readBefore, 'no engine read a refused request');
   assert.deepEqual(strict.sidecar.state().moderation, { error: null, refusals: { csam: 1, blocked_term: 1, moderation_model: 0, moderation_failed: 0 } });
@@ -402,7 +403,7 @@ test('a peer request that fails the content check is refused before any engine r
 
   // Neither side kept anything of the conversations that were refused.
   for (const directory of [strictDir, consumerDir]) {
-    for (const file of await filesIn(directory)) assert.ok(!file.includes(marker));
+    for (const file of await filesIn(directory)) assert.ok(!file.includes(marker), `a file in ${directory} kept the refused term`);
   }
 });
 
@@ -965,7 +966,7 @@ test('standing earned once is honored by each provider only up to its cap at a t
   assert.equal(turnedAway.length, 2);
   for (const reply of turnedAway) assert.ok(reply.body.error.message.includes(CREDIT_REFUSAL), reply.body.error.message);
   const spent = providers.map(provider => served.find(reply => reply.body.sidecar.peer === idOf(provider)).body.sidecar.cost);
-  for (const credits of spent) assert.ok(credits > 0 && credits <= worstCase);
+  for (const credits of spent) assert.ok(credits > 0 && credits <= worstCase, `${credits} spent, against a worst case of ${worstCase}`);
 
   // Each provider then learns what the spender took from the other, and counts the spender's service as that much less.
   for (const [i, provider] of providers.entries()) {
@@ -1042,7 +1043,7 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
   await honest.close();
   const stored = await receiptsIn(honestDir);
   assert.deepEqual(stored, [fortune, sound]);
-  for (const receipt of stored) assert.ok(await verifyReceipt(receipt, Date.now()));
+  for (const receipt of stored) assert.ok(await verifyReceipt(receipt, Date.now()), JSON.stringify(receipt));
 });
 
 test('a peer that keeps taking replies without signing their receipts is served a stated number of times and then refused', { timeout: TIMEOUT_MS }, async t => {
@@ -1235,6 +1236,26 @@ test('the state says how each peer is reached: nodes that can reach each other t
 const NO_DISCOVERY = ['--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', ''];
 const foundBy = (state, other) => state.peers.find(peer => peer.peer_id === other.peerId)?.found_by;
 const meets = (node, ...others) => pushedStateWhen(node, state => others.every(other => foundBy(state, other)));
+// Resolves once the node on `dir` has written every one of `others` into its peers.json. A node writes a peer down
+// as soon as it has met it, and finishes that writing when it is asked to stop; but on Windows `stop()` can only
+// end the process outright, so a test that reads the file after a stop waits for it first.
+async function remembers(dir, ...others) {
+  let wake = () => {};
+  const watcher = watch(dir, () => wake());
+  const written = async () => {
+    const peers: any[] = Object.values(await readJson(join(dir, 'peers.json')).catch(() => ({})));
+    return others.every(other => peers.some(peer => peer.peer_id === other.peerId));
+  };
+  try {
+    for (;;) {
+      const changed = new Promise<void>(resolve => { wake = resolve; });
+      if (await written()) return;
+      await changed;
+    }
+  } finally {
+    watcher.close();
+  }
+}
 
 test('nodes find each other through the DHT, and from memory after both restart with every way of finding peers turned off', { timeout: TIMEOUT_MS }, async t => {
   const dht = await startDht(t);
@@ -1246,6 +1267,7 @@ test('nodes find each other through the DHT, and from memory after both restart 
   const metBy = (await Promise.all([meets(first[0], first[1]), meets(first[1], first[0])])).map((state, i) => foundBy(state, first[1 - i]));
   t.diagnostic(`two new node processes met through the DHT ${Math.round(performance.now() - started)} ms after they were started`);
   assert.ok(metBy.includes('dht'), `found by ${metBy}`);
+  await Promise.all([remembers(dirs[0], first[1]), remembers(dirs[1], first[0])]);
   await Promise.all(first.map(node => node.stop()));
   assert.deepEqual(Object.values(await readJson(join(dirs[0], 'peers.json'))).map((peer: any) => peer.peer_id), [first[1].peerId]);
 
@@ -1268,6 +1290,7 @@ test('peers pass each other on: two nodes that each know only a third end up con
   for (const dir of [dirs.a, dirs.c]) {
     const stranger = await startNodeProcess(t, dir, onRelay);
     await Promise.all([meets(stranger, hub), meets(hub, stranger)]);
+    await remembers(dir, hub);
     await stranger.stop();
     assert.deepEqual(Object.values(await readJson(join(dir, 'peers.json'))).map((peer: any) => peer.peer_id), [hub.peerId]);
   }
@@ -1280,6 +1303,7 @@ test('peers pass each other on: two nodes that each know only a third end up con
   assert.deepEqual([foundBy(stateA, c), foundBy(stateC, a)].sort(), ['exchange', 'inbound']);
 
   // What a peer passed on is remembered once it has been verified, like any other peer.
+  await remembers(dirs.a, b, c);
   await a.stop();
   assert.deepEqual(Object.values(await readJson(join(dirs.a, 'peers.json'))).map((peer: any) => peer.peer_id).sort(), [b.peerId, c.peerId].sort());
 });
@@ -1670,9 +1694,9 @@ test('BitTorrent idle seeding serves public peers past their credit limit while 
   assert.equal(provider.sidecar.state().settings.idle_seeding, true);
 
   // 1) While idle, multiple sequential requests succeed past the credit cap and still record receipts honestly.
-  const first = await askPeers(consumer, MODEL_ID, 12);
+  const first = await askPeers(consumer, MODEL_ID);
   assert.equal(first.status, 200, JSON.stringify(first.body));
-  const second = await askPeers(consumer, MODEL_ID, 12);
+  const second = await askPeers(consumer, MODEL_ID);
   assert.equal(second.status, 200, JSON.stringify(second.body));
   await stateWhen(provider, state => state.totals.served >= first.body.sidecar.cost + second.body.sidecar.cost);
   assert.ok(consumer.sidecar.state().totals.used >= first.body.sidecar.cost + second.body.sidecar.cost);
@@ -1685,7 +1709,7 @@ test('BitTorrent idle seeding serves public peers past their credit limit while 
 
   // 3) Turning idle_seeding off restores strict credit-limit enforcement even when idle.
   await request(provider, 'PUT', '/api/settings', { idle_seeding: false });
-  const strict = await askPeers(consumer, MODEL_ID, 12);
+  const strict = await askPeers(consumer, MODEL_ID);
   assert.equal(strict.status, 502);
   assert.ok(strict.body.error.message.includes(CREDIT_REFUSAL));
 });

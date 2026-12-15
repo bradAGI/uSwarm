@@ -74,7 +74,7 @@ test('two nodes that connect end up holding the same receipts, and what one lear
   await Promise.all([a.holds(total + 3), b.holds(total + 3)]);
   assert.deepEqual(ids(a.receipts), ids(b.receipts));
   for (const messages of sent.values()) {
-    for (const message of messages.filter(m => m.type === 'receipt_batch')) assert.ok(message.receipts.length <= MAX_RECEIPTS_PER_MESSAGE);
+    for (const message of messages.filter(m => m.type === 'receipt_batch')) assert.ok(message.receipts.length <= MAX_RECEIPTS_PER_MESSAGE, `${message.receipts.length} receipts in one batch`);
   }
 
   // C knows only B. It is brought everything on connecting, and then what A learns afterwards, through B.

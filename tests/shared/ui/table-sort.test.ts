@@ -24,7 +24,7 @@ test('sortedBy keeps null/undefined values last in both ascending and descending
   assert.deepEqual(asc, ['org/gamma', 'org/alpha', 'org/beta', 'swarm/only']);
 });
 
-test('sortedBy is stable on ties and sorts Discover Source with Swarm P2P first', () => {
+test('Discover Source sorts Swarm P2P copies first, most peers first, then Hugging Face repositories, gated ones last', () => {
   const rows = [
     { repo: 'hf/a', swarm_downloadable: false, gated: false, swarm_peers: 0 },
     { repo: 'hf/gated', swarm_downloadable: false, gated: true, swarm_peers: 0 },
@@ -61,7 +61,7 @@ test('nextSort uses descending-first for numeric metrics and toggles ascending/d
   assert.deepEqual(view, { sort: 'name', descending: true });
 });
 
-test('Files, Wanted, and Leaderboard column definitions sort accurately', () => {
+test('Files sort by size, Wanted by how many want it, the Leaderboard by peer name, and numbers in names in numeric order', () => {
   const files = [
     { name: 'b.gguf', size: 100 },
     { name: 'a.gguf', size: 500 },

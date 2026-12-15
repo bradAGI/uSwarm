@@ -76,7 +76,7 @@ test('whatever peers claim, the verdict does not depend on the order they came i
     assert.deepEqual(betterSupportedCopy(own, shuffled(others).map(copy => ({ ...copy, supporters: shuffled(copy.supporters) }))), verdict);
     if (verdict) {
       const chosen = others.find(copy => copy.model_id === verdict.model_id);
-      assert.ok(chosen.fingerprint && chosen.label === own.label && verdict.peers === chosen.supporters.length && verdict.peers >= MIN_SUPPORT);
+      assert.ok(chosen.fingerprint && chosen.label === own.label && verdict.peers === chosen.supporters.length && verdict.peers >= MIN_SUPPORT, `run ${run}`);
     }
     if (verdict?.basis !== 'standing' && !own.supporters.some(peer => peer.standing > 0)) continue;
     // A ring of identities with no standing, serving a copy of its own or joining any other, changes nothing.

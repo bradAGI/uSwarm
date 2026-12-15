@@ -162,10 +162,11 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     // A third node is brought both receipts. Nowhere does the bought credit count as service or as standing.
     const third = await startNode(t, m.swarm);
     const boards = await Promise.all([seller.node, customer.node, third].map(node => stateWhen(node, state => state.receipts_held === 2 && state.peers.length === 2)));
-    for (const board of boards) {
+    for (const [i, board] of boards.entries()) {
       const [providerRow, buyerRow] = [ranked(board, idOf(seller.node)), ranked(board, idOf(customer.node))];
-      assert.deepEqual([providerRow.served, providerRow.consumed], [total, 0]);
-      assert.deepEqual([buyerRow.backed, buyerRow.served, buyerRow.consumed], [0, 0, total]);
+      const whose = `on the ${['seller', 'customer', 'third node'][i]}'s board`;
+      assert.deepEqual([providerRow.served, providerRow.consumed], [total, 0], whose);
+      assert.deepEqual([buyerRow.backed, buyerRow.served, buyerRow.consumed], [0, 0, total], whose);
     }
     const stranger = peerRow(boards[2], idOf(customer.node));
     assert.deepEqual([stranger.standing, stranger.prepaid], [0, 0]);

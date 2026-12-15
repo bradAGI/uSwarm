@@ -55,10 +55,9 @@ test('each quantization is in at most one of OpenRouter\'s levels, and a level a
 
 test('whatever the node can say of a quantization crosses the wire unchanged, and anything malformed is no claim at all', () => {
   const known = everyKnown();
-  assert.ok(known.every(Boolean));
   for (const quantization of known) {
     assert.deepEqual(normalizeQuantization(quantization), quantization, JSON.stringify(quantization));
-    assert.ok(quantization.label.length <= MAX_QUANT_LABEL_LENGTH && Number.isInteger(quantization.bits) && (quantization.scheme === null || QUANT_SCHEMES.includes(quantization.scheme)));
+    assert.ok(quantization.label.length <= MAX_QUANT_LABEL_LENGTH && Number.isInteger(quantization.bits) && (quantization.scheme === null || QUANT_SCHEMES.includes(quantization.scheme)), JSON.stringify(quantization));
   }
   // A method a config names without a width is still a claim, in no level.
   for (const quantization of [{ label: 'hqq', bits: null, scheme: null }, { label: 'FP', bits: null, scheme: 'fp' }]) {

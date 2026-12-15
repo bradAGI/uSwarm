@@ -25,13 +25,12 @@ import { ReceiptGossip } from '../../src/server/economy/receipt-gossip.ts';
 import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';
 import { InvalidSettingsError, SettingsStore } from '../../src/server/config/settings-store.ts';
-import { request, scratchDir, startNode } from '../support/helpers.ts';
+import { ALONE, request, scratchDir, startNode } from '../support/helpers.ts';
 // The parser as these tests probe it: any input, and its fields read back whatever its type,
 // so typed loosely on purpose. The node itself works with the typed PeerMessage.
 const parseMessage = (json: string): any => parsePeerMessage(json);
 
 const newIdentity = () => generateKeyPair({ extractable: true }).then(identityFrom);
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 
 test('wire signatures bind transport endpoints (defeating active MITM relay) and enforce strict order', async () => {
   const [alice, bob] = await Promise.all([newIdentity(), newIdentity()]);
@@ -61,7 +60,7 @@ test('non-canonical and compressed P-256 public keys are rejected in importPeerK
   assert.equal(await importPeerKey(unpadded), null, 'unpadded base64 rejected');
   assert.equal(parseFrame(JSON.stringify({ type: 'hello', public_key: unpadded, nonce: newNonce() })), null);
 
-  // Flip an unused padding bit in the 87th base64 char of a 65-byte key.
+  // A 33-byte compressed key (0x02 and the x coordinate of the 65-byte one) is refused too.
   const raw = Buffer.from(id.publicKey, 'base64');
   assert.equal(raw.length, 65);
   const compressed = Buffer.concat([Buffer.from([0x02]), raw.subarray(1, 33)]).toString('base64');
@@ -160,15 +159,18 @@ test('content moderation catches tool_call_id, split text parts, deep/malformed 
 });
 
 test('promptTokenBound accounts for response_format', () => {
+  // A description of 2000 visible characters is 500 tokens at the four characters a token the bound
+  // counts (src/shared/economy/credits.ts); 400 leaves room below that.
+  const [descriptionChars, descriptionTokensAtLeast] = [2000, 400];
   const base = { kind: 'chat', messages: [{ role: 'user', content: 'hi' }], max_tokens: 10 };
   const withFormat = {
     ...base,
     response_format: {
       type: 'json_schema',
-      json_schema: { name: 'out', description: 'x'.repeat(2000), schema: { type: 'object', properties: { a: { type: 'string' } } } },
+      json_schema: { name: 'out', description: 'x'.repeat(descriptionChars), schema: { type: 'object', properties: { a: { type: 'string' } } } },
     },
   };
-  assert.ok(promptTokenBound(withFormat) > promptTokenBound(base) + 400);
+  assert.ok(promptTokenBound(withFormat) > promptTokenBound(base) + descriptionTokensAtLeast);
 });
 
 test('negative trust creditLine never confiscates prepaid USDC or inflates topUp quotes', async () => {
@@ -252,19 +254,23 @@ test('cluster mutual-auth pairing rejects strangers, isolates per-peer attempts,
 });
 
 test('cluster tunnel auth timeout is a hard wall-clock deadline against slow-trickle bytes', async () => {
+  // A byte arrives every TRICKLE_MS, well inside AUTH_TIMEOUT_MS, so a timeout reset by each byte would never
+  // close the socket. The deadline closes it after AUTH_TIMEOUT_MS; three times that leaves room for a slow machine.
+  const [AUTH_TIMEOUT_MS, TRICKLE_MS] = [150, 40];
+  const CLOSED_WITHIN_MS = 3 * AUTH_TIMEOUT_MS;
   const token = randomBytes(32).toString('hex');
-  const tunnel = await listenTunnel({ host: '127.0.0.1', token, targetPort: 9, authTimeoutMs: 150 });
+  const tunnel = await listenTunnel({ host: '127.0.0.1', token, targetPort: 9, authTimeoutMs: AUTH_TIMEOUT_MS });
   try {
     const port = Number(tunnel.address.split(':')[1]);
     const started = performance.now();
     await new Promise<void>(resolve => {
       const sock = connect(port, '127.0.0.1');
-      const trickler = setInterval(() => { if (!sock.destroyed) sock.write(Buffer.from([0x41])); }, 40);
+      const trickler = setInterval(() => { if (!sock.destroyed) sock.write(Buffer.from([0x41])); }, TRICKLE_MS);
       sock.on('close', () => { clearInterval(trickler); resolve(); });
       sock.on('error', () => {});
     });
     const elapsed = performance.now() - started;
-    assert.ok(elapsed < 450, `slow-trickle handshake stayed open ${Math.round(elapsed)}ms`);
+    assert.ok(elapsed < CLOSED_WITHIN_MS, `slow-trickle handshake stayed open ${Math.round(elapsed)}ms`);
   } finally {
     await tunnel.close();
   }

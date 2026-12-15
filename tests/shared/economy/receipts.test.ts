@@ -65,12 +65,12 @@ test('changing any body field changes the id and breaks both signatures', async 
   for (const part of ['input_price', 'output_price']) {
     const repriced = { ...receipt, [part]: 2 * receipt[part] };
     repriced.credits = cost({ prompt: repriced.prompt_tokens, reply: repriced.completion_tokens }, { input: repriced.input_price, output: repriced.output_price });
-    assert.ok(normalizeReceipt(repriced), part);
+    assert.deepEqual(normalizeReceipt(repriced), repriced, part);
     assert.notEqual(await receiptId(repriced), id, part);
     assert.equal(await verifyReceipt(repriced, NOW), null, part);
   }
   const moved = { ...receipt, prompt_tokens: receipt.completion_tokens, completion_tokens: 0, input_price: receipt.output_price };
-  assert.ok(normalizeReceipt(moved));
+  assert.deepEqual(normalizeReceipt(moved), moved);
   assert.notEqual(await receiptId(moved), id);
   assert.equal(await verifyReceipt(moved, NOW), null);
 });
@@ -159,7 +159,8 @@ test('the normalizer rejects every malformed field and never throws on hostile i
   assert.deepEqual(normalizeReceipt({ ...receipt, extra: 'dropped' }), receipt);
   const { provider_signature: _, ...unsigned } = receipt;
   assert.equal(normalizeReceipt(unsigned), null);
-  assert.ok(normalizeOffer(receipt));
+  const { consumer_signature: __, ...offer } = receipt;
+  assert.deepEqual(normalizeOffer(receipt), offer);
 
   const hostileValues = [undefined, null, '', 0, -1, 1.5, NaN, Infinity, 2 ** 53, true, [], {}, ['a'], 'x'.repeat(100_000),
     'a\nb', 'a\u0000b', '\ud800', receipt.provider.toUpperCase(), `${receipt.provider}0`, `${receipt.provider_key}A`, receipt.provider_key.slice(1)];

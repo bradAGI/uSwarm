@@ -115,7 +115,7 @@ test('discoverLocalModels finds HF .safetensors snapshots (including VLM text_co
   assert.equal(found.ggufs[0].label, 'Qwen3-4B-Q4_K_M.gguf');
 });
 
-test('HTTP /api/dialog/pick and /api/local-models work through Sidecar server', async t => {
+test('HTTP /api/dialog/pick returns the path the shell picked, and /api/local-models lists snapshots and GGUF files', async t => {
   const pickedDir = await mkdtemp(join(tmpdir(), 'sidecar-picked-'));
   t.after(() => rm(pickedDir, { recursive: true, force: true }));
 

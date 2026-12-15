@@ -25,10 +25,10 @@ const KV_F64 = 100;
 const PLANE_TILED = 0;
 const PLANE_TABLE = 1;
 
-export interface RadPlane { role: string; dtype: string; block?: number[]; table?: number[]; [key: string]: any }
-export interface RadEncoding { scheme: string; transform?: string; planes: RadPlane[]; [key: string]: any }
-export interface RadEntrySpec { name: string; encoding: number; shape: number[]; layer?: number; expert?: number; slot?: number; quantizer?: string; options?: string; [key: string]: any }
-export interface RadSpec { architecture: string; name?: string; quant?: string; recipe?: string; createdBy?: string; metadata?: Record<string, any>; encodings: RadEncoding[]; entries: RadEntrySpec[] }
+interface RadPlane { role: string; dtype: string; block?: number[]; table?: number[]; [key: string]: any }
+interface RadEncoding { scheme: string; transform?: string; planes: RadPlane[]; [key: string]: any }
+interface RadEntrySpec { name: string; encoding: number; shape: number[]; layer?: number; expert?: number; slot?: number; quantizer?: string; options?: string; [key: string]: any }
+interface RadSpec { architecture: string; name?: string; quant?: string; recipe?: string; createdBy?: string; metadata?: Record<string, any>; encodings: RadEncoding[]; entries: RadEntrySpec[] }
 
 // Header fields by their byte offset (abi_layout_table.h), for tests that damage one.
 export const RAD_HEADER = Object.freeze({
@@ -41,7 +41,7 @@ export const RAD_ENTRY = Object.freeze({ name: 0, quantizer: 8, options: 16, enc
 export const RAD_ENTRY_BYTES = ENTRY_BYTES;
 
 // The core dtypes as rad_types.h numbers them, with the bits of one element.
-export const RAD_DTYPES = Object.freeze({
+const RAD_DTYPES = Object.freeze({
   f32: [1, 32], f16: [2, 16], bf16: [3, 16], fp8_e4m3: [4, 8], fp8_e5m2: [5, 8], i8: [8, 8], u8: [9, 8], i32: [11, 32], i64: [12, 64],
   i4: [16, 4], i2: [17, 2], fp4_e2m1: [18, 4], u4: [19, 4], u2: [20, 2], e8m0: [21, 8], u1: [22, 1], u3: [24, 3], u5: [26, 5], fp6_e2m3: [35, 6],
 });

@@ -349,7 +349,6 @@ test('an engine behind a key is added with its key in the settings, and its mode
   const listed = await pushedStateWhen(node, state => state.engines[0]?.models.length === 1);
   assert.deepEqual([listed.engines[0].has_key, await engine.authorizations()], [true, ['Bearer tunnel-key']]);
   const storedKeys = (await readJson(join(profile, 'settings.json'))).engine_keys;
-  assert.equal(typeof storedKeys[engine.url], 'string');
   assert.ok(storedKeys[engine.url].startsWith('enc:v1:') && !storedKeys[engine.url].includes('tunnel-key'));
   assert.ok(!JSON.stringify(await stateOf(node)).includes('tunnel-key'));
 
@@ -993,12 +992,15 @@ test('the app lives on without its window, admits one instance per profile, foll
 
   // A second launch on the same profile ends at once and brings the first one's window back.
   await closeWindow(app);
-  const visibleOnceAsked = app.evaluate(({ app, BrowserWindow }) => new Promise(resolve => {
-    app.once('second-instance', () => resolve(BrowserWindow.getAllWindows().map(window => window.isVisible())));
-  }));
+  // The listener is in place before the second launch starts, so its knock cannot come first.
+  await app.evaluate(({ app, BrowserWindow }) => {
+    (globalThis as any).visibleOnceAsked = new Promise(resolve => {
+      app.once('second-instance', () => resolve(BrowserWindow.getAllWindows().map(window => window.isVisible())));
+    });
+  });
   const second = spawn(electronBinary as unknown as string, [ROOT, `--user-data-dir=${profile}`], { env: APP_ENV, stdio: 'ignore' });
   assert.deepEqual(await once(second, 'exit'), [0, null]);
-  assert.deepEqual(await visibleOnceAsked, [true]);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).visibleOnceAsked), [true]);
   assert.equal((await stateOf(node)).peer_id, launched.peer_id);
 
   assert.deepEqual(await quitFromMenu(app), { code: 0, signal: null });

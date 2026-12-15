@@ -8,7 +8,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +25,9 @@ import { DEFAULT_SETTINGS } from '../../src/server/config/settings-store.ts';
 import { joinSwarm } from '../../src/server/network/swarm.ts';
 import { perToken } from './receipt-fixtures.ts';
 
-export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+// The repository's root, without a trailing separator: Windows would read a trailing backslash
+// before a closing quote as an escaped quote, and run the next argument into this one.
+export const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
 export async function sha256OfFile(path) {
   const hash = createHash('sha256');
@@ -316,7 +318,7 @@ export function untimed({ model_id, first_token_ms, tokens_per_second, ...answer
 export const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 // Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
 // Spot checks are off: a probe is billed and receipted like any request, and one drawn at random
-// after a chat would add to the figures and receipts these tests count (tests/server/economy/spot-check.test.ts covers them).
+// after a chat would add to the figures and receipts these tests count (tests/server/economy/spot-checks.test.ts covers them).
 export const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, spot_check_every: 0 });
 export const idOf = node => node.sidecar.peerId;
 // Resolves once the peers `node` sees offering a model are exactly `providers`.
@@ -336,7 +338,8 @@ export async function startNode(t, settings?, dataDir?, timeouts?) {
 
 // A node as its owner runs it: a process of its own, started from the command line on `dataDir`
 // with the environment `env`. Resolves to { url, peerId, pid, stop(), kill() }; a stopped node has
-// left its peers and saved what it knows, and a killed one was given no chance to do either.
+// left its peers and saved what it knows, and a killed one was given no chance to do either. Windows
+// has no signal a node can catch, so there `stop()` ends the process as `kill()` does.
 export async function startNodeProcess(t, dataDir, options?, env?) {
   const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'src/server/cli.ts'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
   const { url, peer_id: peerId } = JSON.parse(line);

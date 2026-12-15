@@ -71,4 +71,4 @@ jobs:
           key: test-models-${{ hashFiles('tests/models/models.json') }}
       - run: node tests/models/fetch-models.ts "$RUNNER_TEMP/models" >> "$GITHUB_ENV"
       # The files that hold a test gated on one of those models or on SIDECAR_OLLAMA_DOCKER.
-      - run: xvfb-run -a node --test tests/server/http/api.test.ts tests/server/safety/moderation.test.ts tests/server/economy/spot-check.test.ts tests/desktop/desktop.test.ts tests/server/models/model-facts.test.ts tests/server/engines/loaded.test.ts
+      - run: xvfb-run -a node --test tests/server/http/api.test.ts tests/server/safety/moderation.test.ts tests/server/economy/spot-checks.test.ts tests/desktop/desktop.test.ts tests/server/models/model-facts.test.ts tests/server/engines/loaded.test.ts

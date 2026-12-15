@@ -243,8 +243,8 @@ test('the API snippet is Python that parses whatever the model is called, and as
     for (const kind of ['chat', 'completions', 'embeddings']) {
       for (const sort of [null, 'throughput']) {
         const code = apiSnippet({ baseUrl: 'http://127.0.0.1:47600', model, kind, sort });
-        assert.ok(code.includes(JSON.stringify('http://127.0.0.1:47600/v1')));
-        assert.ok(code.includes(JSON.stringify(model)));
+        assert.ok(code.includes(JSON.stringify('http://127.0.0.1:47600/v1')), `${kind}, sort ${sort}, model ${JSON.stringify(model)}`);
+        assert.ok(code.includes(JSON.stringify(model)), `${kind}, sort ${sort}, model ${JSON.stringify(model)}`);
         assert.equal(code.includes('"sort"'), sort !== null);
         if (python) await parses(code);
         else t.diagnostic('python3 not found: the snippet was not parsed');

@@ -132,7 +132,7 @@ src/
   desktop/           main.ts (composition root), lifecycle/, window/, system/, menus/, updates/
   page/              index.html, app.ts, boot.ts, node-api/, store/, views/, icons/, images/ (README.md)
 tests/               mirrors src/
-  shared/            {protocol,economy,models,ui}/, shared.test.ts
+  shared/            {protocol,economy,models,ui}/
   server/            <domain>/ as in src/server, core.test.ts, node.test.ts (a whole node)
   desktop/           the desktop app through Playwright, its updates
   regressions/       audit-fixes, qa-fixes, security-hardening

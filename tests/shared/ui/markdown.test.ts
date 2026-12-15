@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { markdownBlocks } from '../../../src/shared/ui/markdown.ts';
+import { generator } from '../../support/receipt-fixtures.ts';
 
 const render = text => markdownBlocks(text).join('');
 const link = (href, label) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -150,12 +151,6 @@ test('an unfinished code block or list keeps its shape as more of it arrives', (
     assert.deepEqual([parts.length, parts[0].startsWith('<ul>')], [1, true], listed.slice(0, length));
   }
 });
-
-// A fixed seed keeps a failure reproducible.
-function generator(seed) {
-  let state = seed;
-  return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
-}
 
 test('random text renders safely and never throws', () => {
   const random = generator(7);
