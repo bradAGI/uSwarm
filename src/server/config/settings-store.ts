@@ -247,6 +247,9 @@ export const DEFAULT_SETTINGS = {
   pipeline_max_vram_gb: 0,
   // LRU disk cap in GB for auto-downloaded GPU Pool layer shards (default 50 GB; 0 = unlimited).
   pipeline_max_shard_cache_gb: 50,
+  // Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge 185B-350B MoEs
+  // run on 24-64 GB GPUs without OOMing (zero overhead when a model fits entirely in VRAM).
+  pipeline_ram_offload: true,
   pipeline_backend: 'auto',
   pipeline_python: '',
   pipeline_model_dir: '',
@@ -392,6 +395,7 @@ const RULES = {
   pipeline_swarm: [v => typeof v === 'string' && (/^(auto|public|private)$/.test(v) || /^[0-9a-f]{16,64}$/.test(v)), 'Must be auto, public, private, or a group id'],
   pipeline_max_vram_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 4096, 'Must be 0 (Auto) or a memory cap in GB up to 4096'],
   pipeline_max_shard_cache_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10000, 'Must be 0 (unlimited) or a shard cache cap in GB up to 10000'],
+  pipeline_ram_offload: boolean,
   pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],
   pipeline_python: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0')), 'Must be a Python executable path, or empty for default python3'],
   pipeline_model_dir: [

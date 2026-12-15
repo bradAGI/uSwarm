@@ -1928,6 +1928,351 @@ class _PackedInt4FusedExperts(nn.Module):
         return final_hidden_states
 
 
+def _available_host_ram_bytes() -> int:
+    """Return available system RAM in bytes (safe cross-platform: /proc/meminfo on Linux, sysconf/ctypes fallback)."""
+    try:
+        if os.path.exists("/proc/meminfo"):
+            with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemAvailable:"):
+                        return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    try:
+        pages = os.sysconf("SC_AVPHYS_PAGES")
+        psize = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and psize > 0:
+            return int(pages) * int(psize)
+    except Exception:
+        pass
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        psize = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and psize > 0:
+            return int(pages * psize * 0.6)
+    except Exception:
+        pass
+    return 0
+
+
+_OFFLOAD_PIN_POOL: Dict[str, Tuple[Optional[torch.Tensor], Optional[Any]]] = {}
+
+
+def _get_shared_pin_staging(device: torch.device, nbytes: int) -> Tuple[Optional[torch.Tensor], Optional[Any]]:
+    """Return a shared per-device pinned uint8 staging buffer + CUDA event for race-free async DMA."""
+    if device.type != "cuda" or not torch.cuda.is_available() or nbytes <= 0:
+        return None, None
+    key = str(device)
+    entry = _OFFLOAD_PIN_POOL.get(key)
+    if entry is not None:
+        buf, ev = entry
+        if buf is None or buf.numel() >= nbytes:
+            return buf, ev
+        # Growing buffer: wait for any prior DMA before replacing.
+        if ev is not None:
+            try:
+                ev.synchronize()
+            except Exception:
+                pass
+    try:
+        with torch.cuda.device(device):
+            buf = torch.empty((nbytes,), dtype=torch.uint8, pin_memory=True)
+            ev = torch.cuda.Event()
+        _OFFLOAD_PIN_POOL[key] = (buf, ev)
+        return buf, ev
+    except Exception:
+        _OFFLOAD_PIN_POOL[key] = (None, None)
+        return None, None
+
+
+class _OffloadedFusedExperts(nn.Module):
+    """Hybrid VRAM-LRU + Host-RAM 3D MoE experts (supports BOTH packed INT4 and native Block-FP8).
+
+    Keeps all `E` experts in system DDR5 RAM and caches the `cache_slots` hottest experts in fast GPU
+    VRAM. Active experts already in VRAM run with zero PCIe traffic; cold misses DMA over PCIe via a
+    small reusable pinned staging buffer (~8-16 MB) directly into LRU victim slots and execute through
+    the same fused Triton INT4 / Block-FP8 MoE kernels on GPU.
+    """
+
+    def __init__(
+        self,
+        num_experts: int,
+        hidden_dim: int,
+        intermediate_dim: int,
+        act_fn: Any,
+        mode: str,  # "int4" or "fp8"
+        cache_slots: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        group_size: int = 64,
+        block_size: Tuple[int, int] = (128, 128),
+    ) -> None:
+        super().__init__()
+        self.num_experts = int(num_experts)
+        self.hidden_dim = int(hidden_dim)
+        self.intermediate_dim = int(intermediate_dim)
+        self.act_fn = act_fn
+        self.mode = mode
+        self.group_size = int(group_size)
+        self.block_size = (int(block_size[0]), int(block_size[1]))
+        self.gpu_device = device
+        self.compute_dtype = dtype
+        self.cache_slots = max(1, min(int(cache_slots), self.num_experts))
+        self._triton_ok = _HAS_TRITON and device.type == "cuda"
+        self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
+
+        E, H, I, C = self.num_experts, self.hidden_dim, self.intermediate_dim, self.cache_slots
+        if mode == "int4":
+            self.gate_up_q_cpu = torch.empty((E, 2 * I, H // 2), dtype=torch.uint8, device="cpu")
+            self.gate_up_s_cpu = torch.empty((E, 2 * I, H // self.group_size), dtype=dtype, device="cpu")
+            self.down_q_cpu = torch.empty((E, H, I // 2), dtype=torch.uint8, device="cpu")
+            self.down_s_cpu = torch.empty((E, H, I // self.group_size), dtype=dtype, device="cpu")
+            self.register_buffer("gate_up_q", torch.empty((C, 2 * I, H // 2), dtype=torch.uint8, device=device))
+            self.register_buffer("gate_up_s", torch.empty((C, 2 * I, H // self.group_size), dtype=dtype, device=device))
+            self.register_buffer("down_q", torch.empty((C, H, I // 2), dtype=torch.uint8, device=device))
+            self.register_buffer("down_s", torch.empty((C, H, I // self.group_size), dtype=dtype, device=device))
+        else:
+            by, bx = self.block_size
+            self.gate_up_q_cpu = torch.empty((E, 2 * I, H), dtype=torch.float8_e4m3fn, device="cpu")
+            self.gate_up_s_cpu = torch.empty((E, math.ceil((2 * I) / by), math.ceil(H / bx)), dtype=dtype, device="cpu")
+            self.down_q_cpu = torch.empty((E, H, I), dtype=torch.float8_e4m3fn, device="cpu")
+            self.down_s_cpu = torch.empty((E, math.ceil(H / by), math.ceil(I / bx)), dtype=dtype, device="cpu")
+            self.register_buffer("gate_up_q", torch.empty((C, 2 * I, H), dtype=torch.float8_e4m3fn, device=device))
+            self.register_buffer("gate_up_s", torch.empty((C, math.ceil((2 * I) / by), math.ceil(H / bx)), dtype=dtype, device=device))
+            self.register_buffer("down_q", torch.empty((C, H, I), dtype=torch.float8_e4m3fn, device=device))
+            self.register_buffer("down_s", torch.empty((C, math.ceil(H / by), math.ceil(I / bx)), dtype=dtype, device=device))
+
+        # Precompute 64-byte aligned offsets inside one shared per-device pinned staging buffer so
+        # a 48-80 layer MoE only locks ~2-8 MB of pinned RAM total (safe even under low ulimit -l).
+        def _aligned(n: int) -> int:
+            return (n + 63) & ~63
+
+        self._s_specs = [
+            (self.gate_up_q_cpu.shape[1:], self.gate_up_q_cpu.dtype, self.gate_up_q_cpu[0].numel() * self.gate_up_q_cpu.element_size()),
+            (self.gate_up_s_cpu.shape[1:], self.gate_up_s_cpu.dtype, self.gate_up_s_cpu[0].numel() * self.gate_up_s_cpu.element_size()),
+            (self.down_q_cpu.shape[1:], self.down_q_cpu.dtype, self.down_q_cpu[0].numel() * self.down_q_cpu.element_size()),
+            (self.down_s_cpu.shape[1:], self.down_s_cpu.dtype, self.down_s_cpu[0].numel() * self.down_s_cpu.element_size()),
+        ]
+        off = 0
+        self._s_offsets: List[int] = []
+        for _sh, _dt, nb in self._s_specs:
+            self._s_offsets.append(off)
+            off += _aligned(nb)
+        self._stage_total_bytes = off
+        if device.type == "cuda":
+            _get_shared_pin_staging(device, self._stage_total_bytes)
+
+        self._expert_to_slot: List[int] = [-1] * E
+        self._slot_to_expert: List[int] = [-1] * C
+        self._slot_tick: List[int] = [0] * C
+        self._clock = 0
+        self.hits = 0
+        self.misses = 0
+
+    def gpu_bytes(self) -> int:
+        return (
+            self.gate_up_q.numel() * self.gate_up_q.element_size()
+            + self.gate_up_s.numel() * self.gate_up_s.element_size()
+            + self.down_q.numel() * self.down_q.element_size()
+            + self.down_s.numel() * self.down_s.element_size()
+        )
+
+    def ram_bytes(self) -> int:
+        return (
+            self.gate_up_q_cpu.numel() * self.gate_up_q_cpu.element_size()
+            + self.gate_up_s_cpu.numel() * self.gate_up_s_cpu.element_size()
+            + self.down_q_cpu.numel() * self.down_q_cpu.element_size()
+            + self.down_s_cpu.numel() * self.down_s_cpu.element_size()
+        )
+
+    def _copy_expert_to_slot(self, e_id: int, slot: int) -> None:
+        pin_buf, pin_ev = _get_shared_pin_staging(self.gpu_device, self._stage_total_bytes)
+        if pin_buf is not None and pin_ev is not None:
+            pin_ev.synchronize()
+            srcs = (
+                self.gate_up_q_cpu[e_id],
+                self.gate_up_s_cpu[e_id],
+                self.down_q_cpu[e_id],
+                self.down_s_cpu[e_id],
+            )
+            dsts = (
+                self.gate_up_q[slot],
+                self.gate_up_s[slot],
+                self.down_q[slot],
+                self.down_s[slot],
+            )
+            for idx, (src, dst) in enumerate(zip(srcs, dsts)):
+                shape, dt, nb = self._s_specs[idx]
+                o0 = self._s_offsets[idx]
+                view = pin_buf[o0 : o0 + nb].view(dt).view(shape)
+                view.copy_(src)
+                dst.copy_(view, non_blocking=True)
+            pin_ev.record()
+            return
+        self.gate_up_q[slot].copy_(self.gate_up_q_cpu[e_id], non_blocking=False)
+        self.gate_up_s[slot].copy_(self.gate_up_s_cpu[e_id], non_blocking=False)
+        self.down_q[slot].copy_(self.down_q_cpu[e_id], non_blocking=False)
+        self.down_s[slot].copy_(self.down_s_cpu[e_id], non_blocking=False)
+
+    def warm_initial_slots(self) -> None:
+        """Populate GPU LRU slots 0..cache_slots-1 after shard loading finishes."""
+        for slot in range(self.cache_slots):
+            self._copy_expert_to_slot(slot, slot)
+            self._expert_to_slot[slot] = slot
+            self._slot_to_expert[slot] = slot
+            self._slot_tick[slot] = 1
+        self._clock = 1
+
+    def _ensure_resident(self, uniq_experts: List[int]) -> None:
+        needed = set(uniq_experts)
+        self._clock += 1
+        tick = self._clock
+        e2s = self._expert_to_slot
+        s2e = self._slot_to_expert
+        st = self._slot_tick
+        C = self.cache_slots
+        for e_id in uniq_experts:
+            slot = e2s[e_id]
+            if slot >= 0:
+                st[slot] = tick
+                self.hits += 1
+                continue
+            self.misses += 1
+            # Pick oldest LRU victim slot not needed by this batch.
+            victim = -1
+            victim_tick = 1 << 62
+            for s in range(C):
+                occ = s2e[s]
+                if occ < 0:
+                    victim = s
+                    break
+                if occ not in needed and st[s] < victim_tick:
+                    victim = s
+                    victim_tick = st[s]
+            if victim < 0:
+                victim = 0
+            old_e = s2e[victim]
+            if old_e >= 0:
+                e2s[old_e] = -1
+            self._copy_expert_to_slot(e_id, victim)
+            e2s[e_id] = victim
+            s2e[victim] = e_id
+            st[victim] = tick
+
+    def _run_cached_gpu(
+        self,
+        hidden_states: torch.Tensor,
+        slot_ids: torch.Tensor,
+        top_k_weights: torch.Tensor,
+        T: int,
+        K: int,
+        H: int,
+    ) -> torch.Tensor:
+        dt = hidden_states.dtype
+        if self.mode == "int4":
+            if self._triton_ok:
+                try:
+                    act = None
+                    if self._is_silu and T * K <= 2048:
+                        act = _triton_int4_moe_gate_up_silu(
+                            hidden_states.contiguous(), self.gate_up_q, self.gate_up_s, slot_ids, K, self.group_size
+                        )
+                    if act is None:
+                        x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
+                        gu = _triton_int4_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, slot_ids, self.group_size)
+                        if gu is not None:
+                            g, u = gu.chunk(2, dim=-1)
+                            act = (self.act_fn(g) * u).contiguous()
+                    if act is not None:
+                        dn = _triton_int4_moe_gemv(act, self.down_q, self.down_s, slot_ids, self.group_size)
+                        if dn is not None:
+                            return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                except Exception:
+                    self._triton_ok = False
+            gu_w = _dequant_int4_3d(self.gate_up_q.index_select(0, slot_ids), self.gate_up_s.index_select(0, slot_ids), self.group_size, dt)
+            x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
+            gu = torch.bmm(gu_w, x_rep).squeeze(-1)
+            g, u = gu.chunk(2, dim=-1)
+            act = (self.act_fn(g) * u).unsqueeze(-1)
+            dn_w = _dequant_int4_3d(self.down_q.index_select(0, slot_ids), self.down_s.index_select(0, slot_ids), self.group_size, dt)
+            out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
+            return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+
+        # Native Block-FP8 mode on cached GPU slots
+        if self._triton_ok:
+            try:
+                act = None
+                if self._is_silu and T * K <= 2048:
+                    act = _triton_block_fp8_moe_gate_up_silu(
+                        hidden_states.contiguous(), self.gate_up_q, self.gate_up_s, slot_ids, K, self.block_size
+                    )
+                if act is None:
+                    x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
+                    gu = _triton_block_fp8_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, slot_ids, self.block_size)
+                    if gu is not None:
+                        g, u = gu.chunk(2, dim=-1)
+                        act = (self.act_fn(g) * u).contiguous()
+                if act is not None:
+                    dn = _triton_block_fp8_moe_gemv(act, self.down_q, self.down_s, slot_ids, self.block_size)
+                    if dn is not None:
+                        return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+            except Exception:
+                self._triton_ok = False
+        gu_w = _dequant_block_fp8_3d(self.gate_up_q.index_select(0, slot_ids), self.gate_up_s.index_select(0, slot_ids), self.block_size, dt)
+        x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
+        gu = torch.bmm(gu_w, x_rep).squeeze(-1)
+        g, u = gu.chunk(2, dim=-1)
+        act = (self.act_fn(g) * u).unsqueeze(-1)
+        dn_w = _dequant_block_fp8_3d(self.down_q.index_select(0, slot_ids), self.down_s.index_select(0, slot_ids), self.block_size, dt)
+        out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
+        return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        top_k_index: torch.Tensor,
+        top_k_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        T, H = hidden_states.shape
+        K = top_k_index.shape[1]
+        dt = hidden_states.dtype
+        flat_e_cpu = top_k_index.reshape(-1).tolist()
+        uniq = list(dict.fromkeys(flat_e_cpu))
+
+        if T <= 256 and len(uniq) <= self.cache_slots:
+            with torch.cuda.device(self.gpu_device):
+                self._ensure_resident(uniq)
+                slot_ids = torch.tensor(
+                    [self._expert_to_slot[e] for e in flat_e_cpu],
+                    device=hidden_states.device,
+                    dtype=torch.long,
+                )
+                return self._run_cached_gpu(hidden_states, slot_ids, top_k_weights, T, K, H)
+
+        # Large prefill path (unique active experts > GPU LRU capacity): stream in bounded chunks.
+        final_hidden_states = torch.zeros_like(hidden_states)
+        chunk = max(1, min(32, self.cache_slots))
+        for start in range(0, len(uniq), chunk):
+            sub = uniq[start : start + chunk]
+            with torch.cuda.device(self.gpu_device):
+                self._ensure_resident(sub)
+                slots_t = torch.tensor([self._expert_to_slot[e] for e in sub], device=self.gpu_device, dtype=torch.long)
+                if self.mode == "int4":
+                    gu_sub = _dequant_int4_3d(self.gate_up_q.index_select(0, slots_t), self.gate_up_s.index_select(0, slots_t), self.group_size, dt)
+                    dn_sub = _dequant_int4_3d(self.down_q.index_select(0, slots_t), self.down_s.index_select(0, slots_t), self.group_size, dt)
+                else:
+                    gu_sub = _dequant_block_fp8_3d(self.gate_up_q.index_select(0, slots_t), self.gate_up_s.index_select(0, slots_t), self.block_size, dt)
+                    dn_sub = _dequant_block_fp8_3d(self.down_q.index_select(0, slots_t), self.down_s.index_select(0, slots_t), self.block_size, dt)
+                for j, e_id in enumerate(sub):
+                    tok_idx, k_pos = torch.where(top_k_index == e_id)
+                    cur = hidden_states.index_select(0, tok_idx)
+                    g, u = torch.nn.functional.linear(cur, gu_sub[j]).chunk(2, dim=-1)
+                    h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
+                    h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
+                    final_hidden_states.index_add_(0, tok_idx, h)
+        return final_hidden_states
+
+
 def _load_fused_fp8_experts_batch(
     root: nn.Module,
     specs: List[Tuple[str, str, torch.device, nn.Module]],
@@ -1936,7 +2281,7 @@ def _load_fused_fp8_experts_batch(
     default_block_size: Tuple[int, int] = (128, 128),
     quantize_bits: int = 0,
 ) -> Tuple[int, str, int]:
-    """Stream all 3D fused FP8 MoE experts across shards in ONE open per shard (fast GPU packing for INT4!)."""
+    """Stream all 3D fused FP8 MoE experts across shards in ONE open per shard (with automatic VRAM-LRU + RAM offload!)."""
     by, bx = default_block_size
     modules_by_idx: List[nn.Module] = []
     use_int4 = False
@@ -1946,14 +2291,94 @@ def _load_fused_fp8_experts_batch(
     shard_tasks: Dict[Path, List[Tuple[int, int, str, str, str]]] = {}
     cross_shard_tasks: List[Tuple[int, int, str, str, str]] = []
 
+    ram_offload_enabled = os.environ.get("SIDECAR_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
+    cache_cap_env = os.environ.get("SIDECAR_MOE_VRAM_CACHE_MB", "").strip()
+    forced_cache_mb = int(float(cache_cap_env)) if cache_cap_env else 0
+
+    # Pre-plan per-GPU VRAM expert cache slots so huge MoEs (185B-350B) automatically spill cold
+    # experts into host DDR5 RAM instead of OOMing VRAM, while models that fit stay 100% GPU-resident!
+    dtype_bytes = torch.empty((), dtype=dtype).element_size()
+    dev_needed: Dict[str, int] = {}
+    spec_expert_bytes: List[int] = []
+    spec_is_int4: List[bool] = []
+    for _local_mod_path, _ckpt_mod_path, ldev, child in specs:
+        E = int(child.num_experts)
+        H = int(child.hidden_dim)
+        I = int(child.intermediate_dim)
+        can_int4 = (quantize_bits == 4) and (H % 64 == 0) and (I % 64 == 0)
+        spec_is_int4.append(can_int4)
+        if can_int4:
+            per_e = (
+                (2 * I) * (H // 2)
+                + (2 * I) * (H // 64) * dtype_bytes
+                + H * (I // 2)
+                + H * (I // 64) * dtype_bytes
+            )
+        else:
+            per_e = (
+                (2 * I) * H
+                + math.ceil((2 * I) / by) * math.ceil(H / bx) * dtype_bytes
+                + H * I
+                + math.ceil(H / by) * math.ceil(I / bx) * dtype_bytes
+            )
+        spec_expert_bytes.append(per_e)
+        dkey = str(ldev)
+        dev_needed[dkey] = dev_needed.get(dkey, 0) + per_e * E
+
+    dev_slots: Dict[str, Optional[int]] = {}
+    if ram_offload_enabled:
+        specs_per_dev: Dict[str, int] = {}
+        for _, _, ldev, _ in specs:
+            if ldev.type == "cuda":
+                dkey = str(ldev)
+                specs_per_dev[dkey] = specs_per_dev.get(dkey, 0) + 1
+        for dkey, n_layers_dev in specs_per_dev.items():
+            dev_obj = torch.device(dkey)
+            try:
+                free_vram, total_vram = torch.cuda.mem_get_info(dev_obj)
+            except Exception:
+                dev_slots[dkey] = None
+                continue
+            headroom = max(int(total_vram * 0.14), 3 * 1024 * 1024 * 1024)
+            avail_vram = max(0, free_vram - headroom)
+            if forced_cache_mb > 0:
+                avail_vram = min(avail_vram, forced_cache_mb * 1024 * 1024)
+            needed = dev_needed.get(dkey, 0)
+            if needed > avail_vram and n_layers_dev > 0:
+                # Find average per-expert byte size on this device and divide available VRAM evenly across layers.
+                avg_per_e = max(1, needed // max(1, sum(int(specs[i][3].num_experts) for i in range(len(specs)) if str(specs[i][2]) == dkey)))
+                slots = max(8, int((avail_vram // n_layers_dev) // avg_per_e))
+                dev_slots[dkey] = slots
+            else:
+                dev_slots[dkey] = None
+
+    offloaded_mods: List[_OffloadedFusedExperts] = []
     for spec_idx, (local_mod_path, ckpt_mod_path, ldev, child) in enumerate(specs):
         E = int(child.num_experts)
         H = int(child.hidden_dim)
         I = int(child.intermediate_dim)
         act_fn = child.act_fn
-        can_int4 = (quantize_bits == 4) and (H % 64 == 0) and (I % 64 == 0)
-        if can_int4:
-            qmod: nn.Module = _PackedInt4FusedExperts(E, H, I, act_fn, 64, ldev, dtype)
+        can_int4 = spec_is_int4[spec_idx]
+        target_slots = dev_slots.get(str(ldev)) if ldev.type == "cuda" else None
+        if target_slots is not None and target_slots < E:
+            qmod: nn.Module = _OffloadedFusedExperts(
+                E,
+                H,
+                I,
+                act_fn,
+                mode="int4" if can_int4 else "fp8",
+                cache_slots=target_slots,
+                device=ldev,
+                dtype=dtype,
+                group_size=64,
+                block_size=(by, bx),
+            )
+            total_bytes += qmod.gpu_bytes()
+            offloaded_mods.append(qmod)
+            if can_int4:
+                use_int4 = True
+        elif can_int4:
+            qmod = _PackedInt4FusedExperts(E, H, I, act_fn, 64, ldev, dtype)
             total_bytes += (
                 qmod.gate_up_q.numel() * qmod.gate_up_q.element_size()
                 + qmod.gate_up_s.numel() * qmod.gate_up_s.element_size()
@@ -1986,7 +2411,34 @@ def _load_fused_fp8_experts_batch(
     def _store(spec_idx: int, e: int, proj: str, w_fp8: torch.Tensor, s_inv: torch.Tensor) -> None:
         qmod = modules_by_idx[spec_idx]
         ldev = specs[spec_idx][2]
-        if isinstance(qmod, _PackedInt4FusedExperts):
+        if isinstance(qmod, _OffloadedFusedExperts):
+            I = qmod.intermediate_dim
+            if qmod.mode == "int4":
+                w_g = w_fp8.to(ldev, non_blocking=True)
+                s_g = s_inv.to(ldev, non_blocking=True)
+                w_deq = _dequant_block_fp8_3d(w_g.unsqueeze(0), s_g.unsqueeze(0), (by, bx), dtype).squeeze(0)
+                qp, sc = _pack_int4_2d(w_deq, 64, dtype)
+                if proj == "gate_proj":
+                    qmod.gate_up_q_cpu[e, :I].copy_(qp, non_blocking=False)
+                    qmod.gate_up_s_cpu[e, :I].copy_(sc, non_blocking=False)
+                elif proj == "up_proj":
+                    qmod.gate_up_q_cpu[e, I:].copy_(qp, non_blocking=False)
+                    qmod.gate_up_s_cpu[e, I:].copy_(sc, non_blocking=False)
+                else:
+                    qmod.down_q_cpu[e].copy_(qp, non_blocking=False)
+                    qmod.down_s_cpu[e].copy_(sc, non_blocking=False)
+            else:
+                s_rows = math.ceil(I / by)
+                if proj == "gate_proj":
+                    qmod.gate_up_q_cpu[e, :I].copy_(w_fp8)
+                    qmod.gate_up_s_cpu[e, :s_rows].copy_(s_inv.to(dtype))
+                elif proj == "up_proj":
+                    qmod.gate_up_q_cpu[e, I:].copy_(w_fp8)
+                    qmod.gate_up_s_cpu[e, s_rows:].copy_(s_inv.to(dtype))
+                else:
+                    qmod.down_q_cpu[e].copy_(w_fp8)
+                    qmod.down_s_cpu[e].copy_(s_inv.to(dtype))
+        elif isinstance(qmod, _PackedInt4FusedExperts):
             w_g = w_fp8.to(ldev, non_blocking=True)
             s_g = s_inv.to(ldev, non_blocking=True)
             w_deq = _dequant_block_fp8_3d(w_g.unsqueeze(0), s_g.unsqueeze(0), (by, bx), dtype).squeeze(0)
@@ -2044,6 +2496,9 @@ def _load_fused_fp8_experts_batch(
                     h.__exit__(None, None, None)
                 except Exception:
                     pass
+
+    for om in offloaded_mods:
+        om.warm_initial_slots()
 
     if use_int4:
         return total_bytes, "checkpoint-fp8-to-int4", 4
@@ -2720,6 +3175,8 @@ def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device)
         for attr in _GRAPHABLE_FFN_ATTRS:
             block = getattr(layer, attr, None)
             if block is None or isinstance(block, _CUDAGraphBlockWrapper):
+                continue
+            if any(isinstance(sub, _OffloadedFusedExperts) for sub in block.modules()):
                 continue
             setattr(layer, attr, _CUDAGraphBlockWrapper(block, ldev))
             attached += 1
@@ -3501,12 +3958,38 @@ class TorchStageBackend:
         )
         self._cuda_graphs: Optional[CUDAGraphAccelerator] = CUDAGraphAccelerator(self, pool_cap=16) if use_cg else None
 
+    def _moe_offload_stats(self) -> Optional[dict[str, Any]]:
+        if self.model is None:
+            return None
+        mods = [m for m in self.model.modules() if isinstance(m, _OffloadedFusedExperts)]
+        if not mods:
+            return None
+        hits = sum(m.hits for m in mods)
+        misses = sum(m.misses for m in mods)
+        total_lookups = hits + misses
+        return {
+            "layers": len(mods),
+            "mode": mods[0].mode,
+            "gpu_slots_per_layer": mods[0].cache_slots,
+            "experts_per_layer": mods[0].num_experts,
+            "gpu_mb": round(sum(m.gpu_bytes() for m in mods) / (1024 * 1024), 1),
+            "ram_mb": round(sum(m.ram_bytes() for m in mods) / (1024 * 1024), 1),
+            "hits": hits,
+            "misses": misses,
+            "hit_rate": round(hits / total_lookups, 3) if total_lookups > 0 else 0.0,
+        }
+
     def info(self) -> dict[str, Any]:
+        ram_offload_on = os.environ.get("SIDECAR_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
+        avail_ram_mb = int(_available_host_ram_bytes() // (1024 * 1024)) if ram_offload_on else 0
         return {
             "backend": "torch",
             "device": self.device_label,
             "vram_mb": self.vram_mb,
             "vram_cap_mb": self.vram_cap_mb,
+            "ram_mb": avail_ram_mb,
+            "ram_offload": ram_offload_on,
+            "moe_offload": self._moe_offload_stats(),
             "bandwidth_gbps": self.bandwidth_gbps,
             "measured_gbps": self.measured_gbps,
             "supports_batch": True,

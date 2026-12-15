@@ -46,7 +46,14 @@ export async function describeModelDir(dirPath) {
   const rawPleBytes = pleVocab > 0 && pleDim > 0 ? Math.round(pleVocab * pleDim * (onDiskBits / 8)) : 0;
   const offloadedBytes = totalBytes > 0 && rawPleBytes > 0 ? Math.min(rawPleBytes, Math.floor(totalBytes * 0.6)) : 0;
   const gpuBytes = Math.max(0, totalBytes - offloadedBytes);
-  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, gpuBytes, offloadedBytes, onDiskBits, config, rawConfig };
+  const isMoe = isMoeModel({ config, rawConfig });
+  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, gpuBytes, offloadedBytes, onDiskBits, isMoe, config, rawConfig };
+}
+
+export function isMoeModel(modelInfo): boolean {
+  const cfg = modelInfo?.config && typeof modelInfo.config === 'object' ? modelInfo.config : (modelInfo?.rawConfig || {});
+  const n = Number(cfg.num_experts ?? cfg.n_routed_experts ?? cfg.num_local_experts ?? 0);
+  return Number.isFinite(n) && n >= 8;
 }
 
 export function diskWeightBits(config, rawConfig) {

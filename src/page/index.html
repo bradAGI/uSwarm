@@ -424,6 +424,10 @@
         </div>
         <p class="hint" id="pool-mem-cap-hint"></p>
 
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_ram_offload" data-cluster-setting="pipeline_ram_offload"><span class="choice-main"><strong>Offload cold MoE experts to system RAM</strong><span>Caches active experts in fast GPU VRAM (LRU) and streams cold experts from host RAM over PCIe so huge 185B–350B MoEs run without OOMing. Zero overhead when a model fits in VRAM.</span></span></label>
+        </div>
+
         <label>Privacy &amp; access</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so cloud, public, or paired helper GPUs only process middle layers and never see raw text.</span></span></label>

@@ -101,6 +101,7 @@ export async function spawnStageWorker({
   tpHostfile = null,
   tpIbvDevices = null,
   maxVramMb = 0,
+  ramOffload = true,
   timeoutMs = WORKER_READY_TIMEOUT_MS,
   useTcpIpc = process.platform === 'win32',
 }) {
@@ -136,6 +137,7 @@ export async function spawnStageWorker({
       : {}),
     ...(ipcToken ? { SIDECAR_IPC_TOKEN: ipcToken.toString('hex') } : {}),
     ...(maxVramMb > 0 ? { SIDECAR_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
+    SIDECAR_RAM_OFFLOAD: ramOffload ? '1' : '0',
   });
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
 

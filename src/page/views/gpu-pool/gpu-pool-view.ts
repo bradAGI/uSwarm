@@ -460,9 +460,15 @@ export function renderGpuPool() {
     : engine.error ?? 'Runs a GGUF file across paired machines on a trusted LAN.';
 
   if (pipeline) {
-    for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access']) {
+    for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access', 'pipeline_ram_offload']) {
       if (!savingCluster.has(key) && $(`c-${key}`)) {
-        $<HTMLInputElement>(`c-${key}`).checked = key === 'pipeline_shielded' ? desiredShielded : key === 'pipeline_all_cloud' ? desiredAllCloud : Boolean(settings[key]);
+        $<HTMLInputElement>(`c-${key}`).checked = key === 'pipeline_shielded'
+          ? desiredShielded
+          : key === 'pipeline_all_cloud'
+            ? desiredAllCloud
+            : key === 'pipeline_ram_offload'
+              ? settings.pipeline_ram_offload !== false
+              : Boolean(settings[key]);
       }
     }
     if ($('c-pipeline_shielded')) $<HTMLInputElement>('c-pipeline_shielded').disabled = publicSwarmEnforced && !desiredAllCloud;
@@ -702,6 +708,19 @@ export function renderGpuPool() {
         const wireFact = selRunning && pipeline.wire_dtype
           ? String(pipeline.wire_dtype).toUpperCase()
           : String(settings.pipeline_wire_dtype || 'auto').toUpperCase();
+        const offloadStages = selRunning ? stages.filter(s => s.moe_offload) : [];
+        const offloadFact = offloadStages.length
+          ? (() => {
+              const ramGb = (offloadStages.reduce((sum, s) => sum + (Number(s.moe_offload.ram_mb) || 0), 0) / 1024).toFixed(1);
+              const s0 = offloadStages[0].moe_offload;
+              const hits = offloadStages.reduce((sum, s) => sum + (Number(s.moe_offload.hits) || 0), 0);
+              const misses = offloadStages.reduce((sum, s) => sum + (Number(s.moe_offload.misses) || 0), 0);
+              const hitPart = hits + misses > 0 ? ` · ${Math.round((hits / (hits + misses)) * 100)}% LRU hit` : '';
+              return `<span class="mono">${esc(String(s0.gpu_slots_per_layer))}/${esc(String(s0.experts_per_layer))} GPU LRU · ${esc(ramGb)} GB RAM${esc(hitPart)}</span>`;
+            })()
+          : (settings.pipeline_ram_offload !== false
+              ? '<span class="muted">Auto (on MoE VRAM overflow)</span>'
+              : '<span class="muted">Off</span>');
         const endpointFact = selRunning && pipeline.url
           ? `<span class="mono">${esc(pipeline.url)}</span> <button type="button" class="chat-action" data-copy="${esc(pipeline.url)}">Copy</button>`
           : '<span class="muted">Not started</span>';
@@ -712,6 +731,7 @@ export function renderGpuPool() {
           ['Speed', selRunning && pipeline.metrics?.tokens_per_second ? `<span class="mono"><strong>${esc(String(pipeline.metrics.tokens_per_second))} tok/s</strong></span>` : '<span class="muted">—</span>'],
           ['First token', selRunning && pipeline.metrics?.first_token_ms ? `<span class="mono">${esc(String(Math.round(pipeline.metrics.first_token_ms)))} ms</span>` : '<span class="muted">—</span>'],
           ['VRAM pool', esc(vramFact)],
+          ['RAM offload', offloadFact],
           ['Network', esc(swarmDisplayName(selectedEntry.swarm))],
           ['Privacy', privFact],
           ['Topology', esc(topoFact)],

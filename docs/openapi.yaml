@@ -2912,6 +2912,7 @@ components:
         pipeline_swarm: { type: string, description: 'Which helpers a GPU Pool joins: `auto`, `public`, `private`, or a private group''s id. Default `auto`.' }
         pipeline_max_vram_gb: { type: number, minimum: 0, maximum: 4096, description: 'The GPU memory cap in GB for GPU Pool workers; 0 for 75% of Apple Silicon unified memory, or all of a GPU''s memory. Default 0.' }
         pipeline_max_shard_cache_gb: { type: number, minimum: 0, maximum: 10000, description: 'The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. Default 50.' }
+        pipeline_ram_offload: { type: boolean, description: 'Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge MoE models run on 24–64 GB GPUs with zero overhead when a model fits in VRAM. Default true.' }
         pipeline_backend: { type: string, enum: [auto, mlx, torch], description: 'The GPU Pool worker backend. Default `auto`.' }
         pipeline_python: { type: string, maxLength: 4096, description: 'The Python executable GPU Pool workers run with; empty for the managed runtime or the system''s `python3`.' }
         pipeline_model_dir: { type: string, maxLength: 4096, description: 'The model a GPU Pool runs: an absolute snapshot folder or a Hugging Face repository id (`org/model`); empty for none.' }

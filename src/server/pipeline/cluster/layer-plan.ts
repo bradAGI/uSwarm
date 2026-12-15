@@ -3,25 +3,28 @@
 // how helpers split into parallel replicas, and each peer's share of the payout.
 
 import { orderHelpersByRingTsp, ringCycleRttMs, selectMinHopHelpers } from '../pipeline-tuner.ts';
-import { effectiveModelBytes } from './model-dir.ts';
+import { effectiveModelBytes, isMoeModel } from './model-dir.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
 
 // `headInfo` is the head worker's profile (null in all-cloud mode) and `probed` the helpers'
 // ({ peerId, client, info, rttMs, host, hosts }). `standby` lists probed helpers left out, whose
 // streams the caller closes.
-export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSelect, explicitSplit, stagesPerReplica, useAllCloud, shielded, privacyShield, directRing }) {
+export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSelect, explicitSplit, stagesPerReplica, useAllCloud, shielded, privacyShield, directRing, ramOffload = true }) {
   // Minimum-hop greedy packer + Pairwise-RTT Ring TSP:
   // 1. When auto-selecting, pack the FEWEST high-VRAM/low-RTT peers that fit the model (even 0 remote
   //    hops if Head fits alone!), closing extra streams so we never pay unnecessary WAN hops.
   // 2. Order multi-helper rings via exact shortest Hamiltonian cycle (TSP) to eliminate cross-region zig-zags.
+  const allowRamOffload = Boolean(ramOffload) && isMoeModel(modelInfo);
   let effectiveQuantizeBits = quantizeBits;
   let modelBytes = effectiveModelBytes(modelInfo, effectiveQuantizeBits);
-  // Auto-INT4 when FP8/BF16 weights are tight for remote helper VRAM (cuts VRAM, download size, & bandwidth 2x!).
-  if (!effectiveQuantizeBits && modelInfo.totalBytes > 0 && probed.length > 0) {
+  // Auto-INT4 when FP8/BF16 weights are tight for VRAM (cuts VRAM, download size, & PCIe offload DMA 2x!).
+  if (!effectiveQuantizeBits && modelInfo.totalBytes > 0 && (probed.length > 0 || (allowRamOffload && headInfo))) {
     const int4Bytes = effectiveModelBytes(modelInfo, 4);
-    const remoteVramBytes = probed.reduce((s, r) => s + Math.max(0, Number(r.info?.vram_mb) || 0) * 1024 * 1024, 0);
+    const vramPoolBytes = probed.length > 0
+      ? probed.reduce((s, r) => s + Math.max(0, Number(r.info?.vram_mb) || 0) * 1024 * 1024, 0)
+      : Math.max(0, Number(headInfo?.vram_mb) || 0) * 1024 * 1024;
     const allQuantCapable = [...(headInfo ? [headInfo] : []), ...probed.map(r => r.info)].every(p => p?.backend === 'torch' || p?.backend === 'mlx');
-    if (allQuantCapable && int4Bytes > 0 && int4Bytes < modelBytes * 0.75 && remoteVramBytes > 0 && remoteVramBytes * 0.82 < modelBytes) {
+    if (allQuantCapable && int4Bytes > 0 && int4Bytes < modelBytes * 0.75 && vramPoolBytes > 0 && vramPoolBytes * 0.82 < modelBytes) {
       effectiveQuantizeBits = 4;
       modelBytes = int4Bytes;
     }
@@ -30,13 +33,13 @@ export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSele
   let standby = [];
   if (autoSelect && !explicitSplit && !stagesPerReplica && probed.length > 0 && modelBytes >= 64 * 1024 * 1024) {
     const packHeadInfo = headInfo || { vram_mb: 0, bandwidth_gbps: 0 };
-    let hopPlan = selectMinHopHelpers({ headInfo: packHeadInfo, helperProfiles: probed, modelBytes, maxHelpers: 4 });
+    let hopPlan = selectMinHopHelpers({ headInfo: packHeadInfo, helperProfiles: probed, modelBytes, maxHelpers: 4, allowRamOffload });
     // Auto-INT4 hop reduction: if quantizeBits is auto (0) and INT4 drops the hop count (e.g. 4 stages -> 1-2 stages!),
     // prefer INT4 so we cut both WAN hops AND memory bandwidth in half.
     if (!effectiveQuantizeBits && hopPlan.selected.length >= 2 && modelInfo.totalBytes > 0) {
       const int4Bytes = effectiveModelBytes(modelInfo, 4);
       if (int4Bytes > 0 && int4Bytes < modelBytes * 0.75) {
-        const int4Plan = selectMinHopHelpers({ headInfo: packHeadInfo, helperProfiles: probed, modelBytes: int4Bytes, maxHelpers: 4 });
+        const int4Plan = selectMinHopHelpers({ headInfo: packHeadInfo, helperProfiles: probed, modelBytes: int4Bytes, maxHelpers: 4, allowRamOffload });
         if (int4Plan.selected.length < hopPlan.selected.length) {
           effectiveQuantizeBits = 4;
           modelBytes = int4Bytes;
@@ -61,6 +64,7 @@ export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSele
   const effMinHeadLayers = Math.max(shieldProf.minHeadLayers, earlyPleMax);
   const splitOpts = {
     modelBytes,
+    allowRamOffload,
     ...(useShielded ? {
       minHeadLayers: effMinHeadLayers,
       minTailLayers: shieldProf.minTailLayers,
@@ -110,7 +114,7 @@ export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSele
 // Compute contiguous [start_layer, end_layer) assignments across N stages proportional to each
 // stage's effective compute weight (memory bandwidth), while strictly respecting per-GPU VRAM caps
 // whenever `modelBytes` is known so a fast 24 GB GPU (e.g. RTX 3090) never OOMs next to a 128 GB Mac!
-export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer = 0, { modelBytes = 0 } = {}) {
+export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer = 0, { modelBytes = 0, allowRamOffload = false } = {}) {
   const n = stageProfiles.length;
   if (!Number.isInteger(numLayers) || numLayers < 1) throw new Error('numLayers must be a positive integer');
   if (n < 1) throw new Error('At least one stage is required');
@@ -127,7 +131,7 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
     }
     const remLayers = numLayers - explicitSplitLayer;
     const remBytes = modelBytes > 0 ? Math.round(modelBytes * (remLayers / numLayers)) : 0;
-    const rest = computeLayerSplits(remLayers, stageProfiles.slice(1), 0, { modelBytes: remBytes });
+    const rest = computeLayerSplits(remLayers, stageProfiles.slice(1), 0, { modelBytes: remBytes, allowRamOffload });
     return [
       { start_layer: 0, end_layer: explicitSplitLayer },
       ...rest.map(r => ({ start_layer: r.start_layer + explicitSplitLayer, end_layer: r.end_layer + explicitSplitLayer })),
@@ -160,6 +164,13 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
       caps = strictCaps;
     } else if (baseCaps.reduce((a, b) => a + b, 0) >= numLayers) {
       caps = baseCaps;
+    } else if (allowRamOffload) {
+      const offloadCaps = stageProfiles.map(p => {
+        const vramMb = Number(p.vram_mb) * 0.85;
+        const ramMb = p?.ram_offload !== false && Number(p?.ram_mb) > 0 ? Number(p.ram_mb) * 0.75 : 0;
+        return Math.max(1, Math.floor(((vramMb + ramMb) * 1024 * 1024) / bytesPerLayer));
+      });
+      if (offloadCaps.reduce((a, b) => a + b, 0) >= numLayers) caps = offloadCaps;
     }
   }
 
@@ -215,6 +226,7 @@ export interface ShieldedSplitOptions {
   minTailLayers?: number;
   maxLocalLayers?: number;
   modelBytes?: number;
+  allowRamOffload?: boolean;
 }
 
 export function computeShieldedLayerSplits(numLayers, stageProfiles, opts: ShieldedSplitOptions = {}) {
