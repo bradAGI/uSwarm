@@ -38,7 +38,6 @@ export interface PageState {
   currentView: string;
   modelFilter: string;
   settingsSection: string;
-  creditsTab: string;
   pulling: any;
   starterError: string;
   shareStarter: boolean;
@@ -102,7 +101,6 @@ const state: PageState = {
   currentView: 'chat',
   modelFilter: 'all',
   settingsSection: 'general',
-  creditsTab: 'activity',
   pulling: null,
   starterError: '',
   // Whether the model about to be downloaded is to be offered to peers: private, like any model, unless the owner says so.

@@ -516,7 +516,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   const node = await start({ ...ALONE, engines: [mlx.url, remote, gguf.url, chatless.url], license_lookup: false });
   const off = modelsOf(await stateWhen(node, state => settled(state) && fromMlx.every(repo => modelsOf(state)[repo] && modelsOf(state)[`remote ${repo}`])));
   for (const repo of fromMlx) {
-    assert.deepEqual([off[repo].license.provenance, off[repo].license.license, off[repo].sellable], [notLookedUp('lookup-off'), 'unknown', false], repo);
+    assert.deepEqual([off[repo].license.provenance, off[repo].license.license], [notLookedUp('lookup-off'), 'unknown'], repo);
     assert.deepEqual(off[`remote ${repo}`].license.provenance, notLookedUp('remote-engine'), repo);
   }
   assert.deepEqual(off[chatless.model].license.provenance, notLookedUp('not-hugging-face'));
@@ -527,27 +527,27 @@ test('a node\'s state says, for every model, what was checked for its license an
   await node.sidecar.updateSettings({ license_lookup: true });
   const on = modelsOf(await stateWhen(node, state => fromMlx.every(repo => !pending(modelsOf(state)[repo]))));
   const found = (name, status) => ({ ...NO_CHECK, status, source: 'hugging-face', url: lookedUpUrl(name), checked_at: on[repoOf(name)].license.provenance.checked_at });
-  const summary = model => [model.license.license, model.license.base_check?.verdict ?? null, model.license.sharing, model.license.paid_serving, model.shareable, model.sellable];
+  const summary = model => [model.license.license, model.license.base_check?.verdict ?? null, model.license.sharing, model.license.paid_serving, model.shareable];
 
   assert.deepEqual(on[MLX_MODEL].license.provenance, found('permissive', 'stated'));
-  assert.deepEqual(summary(on[MLX_MODEL]), ['Apache-2.0', null, 'allowed', 'allowed', true, true]);
-  assert.deepEqual(summary(on[repoOf('conversion-with-license')]), ['Apache-2.0', 'agrees', 'allowed', 'allowed', true, true]);
+  assert.deepEqual(summary(on[MLX_MODEL]), ['Apache-2.0', null, 'allowed', 'allowed', true]);
+  assert.deepEqual(summary(on[repoOf('conversion-with-license')]), ['Apache-2.0', 'agrees', 'allowed', 'allowed', true]);
   // Checked, and its page states no license: not the same as never checked, and nothing is allowed by it.
   assert.deepEqual(on[repoOf('no-license-stated')].license.provenance, found('no-license-stated', 'none-stated'));
-  assert.deepEqual([...summary(on[repoOf('no-license-stated')]), on[repoOf('no-license-stated')].license.declared], ['unknown', null, 'unknown', 'unknown', true, false, null]);
+  assert.deepEqual([...summary(on[repoOf('no-license-stated')]), on[repoOf('no-license-stated')].license.declared], ['unknown', null, 'unknown', 'unknown', true, null]);
   // A relabeled conversion: both licenses are shown, each with where it was read, and the stricter applies.
   const forbidding = on[repoOf('relabeled-forbidding')].license;
-  assert.deepEqual(summary(on[repoOf('relabeled-forbidding')]), ['Apache-2.0', 'conflicting', 'forbidden', 'forbidden', false, false]);
+  assert.deepEqual(summary(on[repoOf('relabeled-forbidding')]), ['Apache-2.0', 'conflicting', 'forbidden', 'forbidden', false]);
   assert.deepEqual([forbidding.provenance, forbidding.base_check.bases.map(base => [base.model, base.license, base.provenance.status, base.provenance.url])], [
     found('relabeled-forbidding', 'stated'),
     [['mistralai/Codestral-22B-v0.1', 'Mistral Non-Production License', 'stated', currentCardUrl(hub, 'mistralai/Codestral-22B-v0.1')]],
   ]);
   const withConditions = on[repoOf('relabeled-with-conditions')];
-  assert.deepEqual(summary(withConditions), ['Apache-2.0', 'conflicting', 'allowed', 'allowed', true, true]);
+  assert.deepEqual(summary(withConditions), ['Apache-2.0', 'conflicting', 'allowed', 'allowed', true]);
   for (const condition of LICENSE_TERMS.llama3.conditions) assert.ok(withConditions.license.conditions.includes(condition), condition);
   // A lookup that failed says why, and when it is tried again.
   const failed = on[repoOf('missing-repo')].license.provenance;
-  assert.deepEqual([failed.status, failed.source, failed.url, summary(on[repoOf('missing-repo')])], ['failed', 'hugging-face', lookedUpUrl('missing-repo'), ['unknown', null, 'unknown', 'unknown', true, false]]);
+  assert.deepEqual([failed.status, failed.source, failed.url, summary(on[repoOf('missing-repo')])], ['failed', 'hugging-face', lookedUpUrl('missing-repo'), ['unknown', null, 'unknown', 'unknown', true]]);
   assert.match(failed.failure, /sign-in/);
   assert.equal(Date.parse(failed.retry_at) - Date.parse(failed.checked_at), RETRY_BASE_MS);
   // Each repository and each base was asked about once.

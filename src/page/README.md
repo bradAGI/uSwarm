@@ -80,4 +80,4 @@ the scales, and class names in BEM (`block__element--modifier`).
 
 The layers are there so that a framework can take the page over one layer at a time: `views/`
 first, then `store/`, while `node-api/`, `lib/` and `src/shared/` stay. The plan is in
-[Architecture](../../docs/22-architecture.md#the-plan).
+[Architecture](../../docs/21-architecture.md#the-plan).

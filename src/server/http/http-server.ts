@@ -34,7 +34,6 @@ import { managedEngineRoutes } from './routes/managed-engine-routes.ts';
 import { metricsRoutes } from './routes/metrics-routes.ts';
 import { modelsRoutes } from './routes/models-routes.ts';
 import { openaiRoutes } from './routes/openai-routes.ts';
-import { paymentsRoutes } from './routes/payments-routes.ts';
 import type { Routes } from './routes/route.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { starterRoutes } from './routes/starter-routes.ts';
@@ -55,14 +54,12 @@ function parseUrl(request: IncomingMessage) {
 }
 
 // A request that changes anything must come from this server's own page, or from no page at
-// all. Since a chat can spend the wallet and a setting can redirect what is earned, every
-// request that is not a GET is held to this, on top of two checks that were here before money
-// was: the Host check above, which stops a website that rebinds its name to 127.0.0.1, and
-// the JSON requirement (read-json.ts), which makes a browser ask permission (a preflight) that
-// this server never gives. Those two rest on each browser enforcing them without a gap. This one
-// reads what the browser itself states: it sends Origin with every cross-origin request and
-// with every same-origin request that is not a GET or HEAD, and a page cannot forge it. A
-// page on another port of this machine is another origin and is refused like any website.
+// all. Every request that is not a GET is held to this, on top of the Host check above (which
+// stops DNS rebinding to 127.0.0.1) and the JSON requirement (read-json.ts), which makes a
+// browser ask permission (a preflight) that this server never gives. This check reads what the
+// browser itself states: it sends Origin with every cross-origin request and with every
+// same-origin request that is not a GET or HEAD, and a page cannot forge it. A page on another
+// port of this machine is another origin and is refused like any website.
 // A program that is not a browser sends no Origin; it runs as the owner and needs no page to
 // reach the data directory, so it is let through.
 function assertOwnPage(request: IncomingMessage, pathname: string) {
@@ -138,7 +135,6 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     ...clustersRoutes(facade),
     ...groupsRoutes(facade),
     ...apiKeysRoutes(facade),
-    ...paymentsRoutes(facade),
     ...activityRoutes(facade),
     ...desktopRoutes(facade),
     ...metricsRoutes(metrics),
@@ -182,7 +178,7 @@ function presentedKey({ headers }: IncomingMessage) {
 // is reached through the owner's own proxy or tunnel, and takes no page's word for anything: the
 // key is all that lets a request in. Every request is held to its key's limits before its body is
 // read, and is then answered as the owner's own would be, except that what it says is checked
-// as a stranger's is and it never pays (`NodeFacade.inferForKey`). Its errors are always in
+// as a stranger's is (`NodeFacade.inferForKey`). Its errors are always in
 // OpenAI's or Anthropic's shape, since it serves nothing else.
 export function createKeyServer(facade) {
   const keyedRoutes = { ...openaiRoutes(() => null), ...anthropicRoutes(() => null), ...modelsRoutes(() => null) };

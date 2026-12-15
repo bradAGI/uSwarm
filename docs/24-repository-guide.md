@@ -9,7 +9,7 @@ Electron app that runs a node in-process. The Python GPU workers of the pipeline
 from the table below, or search this page for a word from the [glossary](02-glossary.md). The rules
 for where a new file goes and what it is named are under "Structure and naming" in
 [AGENTS.md](../AGENTS.md); the patterns each source file follows are in the file map of
-[Architecture and patterns](22-architecture.md#file-map). `tests/packaging/repository-guide.test.ts`
+[Architecture and patterns](21-architecture.md#file-map). `tests/packaging/repository-guide.test.ts`
 checks that every tracked file has exactly one row here.
 
 ```text
@@ -32,7 +32,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|---|
 | An API route, request or response | [src/server/http/routes/](../src/server/http/routes/route.ts) (one file per tag), the translators [openai-api.ts](../src/server/http/openai-api.ts) and [anthropic-api.ts](../src/server/http/anthropic-api.ts), the request shape in [inference-request.ts](../src/shared/protocol/inference-request.ts), then [NodeFacade](../src/server/facade/node-facade.ts) | Update [openapi.yaml](openapi.yaml), regenerate [api-client.ts](../src/shared/protocol/api-client.ts) (`npm run api:client`), the route's row in [06-api.md](06-api.md), the CHANGELOG |
 | What the page shows | The screen's folder in [src/page/views/](../src/page/views/shell/sidebar.ts), the [store](../src/page/store/store.ts), [components](../src/page/components/dom.ts), [styles](../src/page/styles/tokens.css); the state it draws is typed in [node-state.ts](../src/shared/protocol/node-state.ts) | "The page" in AGENTS.md: `esc()` every value, no inline styles, colors only in `tokens.css`, a new file in [static-files.ts](../src/server/http/static-files.ts) |
-| The peer protocol | [protocol.ts](../src/shared/protocol/protocol.ts) (messages and frames), [swarm.ts](../src/server/network/swarm.ts) (connections), [peer-network.ts](../src/server/network/peer-network.ts) with [peer-asker.ts](../src/server/network/peer-asker.ts) and [peer-server.ts](../src/server/network/peer-server.ts) | Update [18-protocol.md](18-protocol.md); never rename a string that crosses the wire |
+| The peer protocol | [protocol.ts](../src/shared/protocol/protocol.ts) (messages and frames), [swarm.ts](../src/server/network/swarm.ts) (connections), [peer-network.ts](../src/server/network/peer-network.ts) with [peer-asker.ts](../src/server/network/peer-asker.ts) and [peer-server.ts](../src/server/network/peer-server.ts) | Update [17-protocol.md](17-protocol.md); never rename a string that crosses the wire |
 | Billing, prices or credit | [credits.ts](../src/shared/economy/credits.ts) (billing), [pricing.ts](../src/shared/economy/pricing.ts) (prices and `cost`), [accounting.ts](../src/server/economy/accounting.ts) (booking and receipts), [standing.ts](../src/shared/economy/standing.ts) | Credit is never money; amounts are whole base units; change billing rules only in `credits.ts` |
 | The server installer | [scripts/install.sh](../scripts/install.sh), checked by [installer.test.ts](../tests/packaging/installer.test.ts) and the Docker suite in [tests/docker/install/](../tests/docker/install/install.test.ts) | POSIX sh, clean under shellcheck, never sudo; the data directory is never moved |
 | The desktop app | [src/desktop/main.ts](../src/desktop/main.ts), [shell-bridge.ts](../src/desktop/system/shell-bridge.ts) (what the node may ask of the app), [package.json](../package.json) `build` for the installers | Every exit goes through [shutdown.ts](../src/desktop/lifecycle/shutdown.ts); no top-level await in `main.ts` |
@@ -70,7 +70,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `src/server/app.ts` | `startApp`: builds a node from settings, identity, engines, models, ledger, receipts, peer network, payments and the HTTP server, and hands them to one NodeFacade |
+| `src/server/app.ts` | `startApp`: builds a node from settings, identity, engines, models, ledger, receipts, peer network and the HTTP server, and hands them to one NodeFacade |
 | `src/server/cli.ts` | The `uswarm` executable: passes its arguments to the command line in `cli/` |
 
 ### src/server/core: what every domain shares
@@ -142,7 +142,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/routes/metrics-routes.ts` | `/metrics`, behind the same guards as `/api/*` |
 | `src/server/http/routes/models-routes.ts` | `/v1/models`, answered in OpenAI's or Anthropic's shape |
 | `src/server/http/routes/openai-routes.ts` | OpenAI routes: chat completions, completions and embeddings |
-| `src/server/http/routes/payments-routes.ts` | Payment routes: wallet, records, the disclosure and withdrawals; nothing here pays a peer |
 | `src/server/http/routes/route.ts` | What a route is, the type every routes file exports |
 | `src/server/http/routes/settings-routes.ts` | Settings routes: settings, engines, pausing and resuming serving peers |
 | `src/server/http/routes/starter-routes.ts` | Starter routes: a first model through an Ollama already on the device |
@@ -209,8 +208,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/network/party-of.ts` | The party a session's peer is in a receipt |
 | `src/server/network/peer-asker.ts` | The asking side: which providers to ask in what order, asking in turn, booking and checking the reply |
 | `src/server/network/peer-errors.ts` | The errors a request to peers ends with (unavailable, repriced, declined, excluded, short of credit...) |
-| `src/server/network/peer-network.ts` | `PeerNetwork`: joins the asking and serving sides, offers, payments, receipts and groups over the swarm's links |
-| `src/server/network/peer-payments.ts` | Buying and selling credit over the wire through the cashier (`payment_required`, `payment`...) |
+| `src/server/network/peer-network.ts` | `PeerNetwork`: joins the asking and serving sides, offers, receipts and groups over the swarm's links |
 | `src/server/network/peer-requests.ts` | Our requests in flight to peers: their fragments, the silence allowed, credit offered for sale |
 | `src/server/network/peer-server.ts` | The serving side: admits a peer's request, runs the content check, serves it from an engine, books and receipts it |
 | `src/server/network/peer-session.ts` | A connected peer as the node keeps it: its link, who it is, and a `send` typed to the protocol |
@@ -229,23 +227,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/economy/receipt-gossip.ts` | Passing receipts between connected peers, metered per connection |
 | `src/server/economy/receipt-store.ts` | The receipts this node holds, its own and others', in `receipts.jsonl`, within bounds a stranger cannot flood |
 | `src/server/economy/spot-checks.ts` | Probing providers with short requests and keeping the results in `spot-checks.json` |
-
-### src/server/payments: the optional wallet
-
-| File | What it is |
-|---|---|
-| `src/server/payments/cashier.ts` | `Cashier`: the node's dealings in money behind the two switches, selling and buying credit once the disclosure is accepted |
-| `src/server/payments/chain.ts` | What the chain shows of a payment, read through the owner's RPC server |
-| `src/server/payments/denylist.ts` | The sanctions denylist of addresses no payment goes to or comes from, with refreshes |
-| `src/server/payments/ofac-snapshot.txt` | The bundled snapshot of sanctioned EVM addresses the denylist starts from |
-| `src/server/payments/payment-buyer.ts` | The buyer's side: signs a quote only within the owner's limits and believes a settlement only when the chain shows it |
-| `src/server/payments/payment-disclosure.ts` | The statements an owner accepts before any payment, with their version |
-| `src/server/payments/payment-error.ts` | The one error a payment is refused with, with a stable reason |
-| `src/server/payments/payment-journal.ts` | The journal of every payment made or received, the only record of credit bought |
-| `src/server/payments/payment-networks.ts` | The networks offered for payments and each one's stablecoin, with sources |
-| `src/server/payments/payment-provider.ts` | The provider's side of x402 `exact`: quotes credit, checks a payment, grants credit once a facilitator settled it |
-| `src/server/payments/payment-requirements.ts` | The x402 requirements a provider asks and the resource URL naming the provider and the credits bought |
-| `src/server/payments/wallet.ts` | The node's wallet key, the payments it signs, and its binding to the peer identity |
 
 ### src/server/safety: the content check
 
@@ -356,7 +337,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/protocol/identity.ts` | Peer identity: P-256 keys, the peer id derived from the public key, signing and verifying |
 | `src/shared/protocol/inference-request.ts` | The one inference request shape all routes and the wire share, its limits, and the asker's routing preferences |
 | `src/shared/protocol/node-state.ts` | `NodeState`, the type of the state the node pushes and the page draws |
-| `src/shared/protocol/payment-wire.ts` | Normalizes the x402 objects that travel inside peer messages |
 | `src/shared/protocol/protocol.ts` | The peer protocol (`sidecar_v9`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
 | `src/shared/protocol/sse-events.ts` | Reads an OpenAI-style server-sent-events body one JSON document at a time |
 | `src/shared/protocol/wire-session.ts` | The authenticated session over one link: `hello`, `auth`, then signed and checked frames |
@@ -365,7 +345,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `src/shared/economy/activity.ts` | Activity rows by day, peer and model from receipts and settled payments, and their totals |
+| `src/shared/economy/activity.ts` | Activity rows by day, peer and model from signed receipts, and their totals |
 | `src/shared/economy/credits.ts` | How a request is billed, the same on both sides: billed tokens, the worst case reserved, newcomer allowances |
 | `src/shared/economy/money.ts` | Base units, credits and token amounts: exact conversion, formatting and reading what a person types |
 | `src/shared/economy/pricing.ts` | Prices: the suggested price by active size, the owner's own, demand, and `cost`, the only token-to-credit conversion |
@@ -423,7 +403,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/store/actions/gpu-pool.ts` | Starting and stopping the pipeline |
 | `src/page/store/actions/models.ts` | Finding, downloading, deleting and sharing models, and the starter model |
 | `src/page/store/actions/node.ts` | Receiving the node's state and sending commands that answer with it |
-| `src/page/store/actions/payments.ts` | Wallet and payment actions |
 | `src/page/store/actions/settings.ts` | Settings, engines, updates and links handed over from outside |
 | `src/page/store/conversations.ts` | The chat's conversations as the page holds them, saved through `storage` |
 | `src/page/store/gpu-pool-models.ts` | The GPU Pool list, kept in this browser |
@@ -472,7 +451,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/settings/desktop.ts` | Settings: desktop app options and updates, shown only in the app |
 | `src/page/views/settings/engines.ts` | Settings: the managed engine, chosen engines and their folders |
 | `src/page/views/settings/path-pickers.ts` | Settings: choosing files and folders through the app's dialog |
-| `src/page/views/settings/payments.ts` | Settings: the wallet, payment settings and the disclosure |
 | `src/page/views/settings/setting-readers.ts` | How a setting is shown in a field and read back, including credit |
 | `src/page/views/settings/settings-form.ts` | Settings: sections, the form's fields and saving them |
 | `src/page/views/shell/dialogs.ts` | The window's dialogs, one at a time, and links handed over from outside |
@@ -516,7 +494,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/views/layout.css` | Per-view overrides of the shell and narrow-window rules |
 | `src/page/styles/views/models.css` | The Models view |
 | `src/page/styles/views/peers.css` | The Peers view |
-| `src/page/styles/views/settings.css` | The Settings view and the wallet |
+| `src/page/styles/views/settings.css` | The Settings view |
 | `src/page/styles/views/welcome.css` | The welcome screens |
 
 ## src/desktop: the desktop app
@@ -556,7 +534,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `scripts/generate-api-client.ts` | Writes `src/shared/protocol/api-client.ts` from `docs/openapi.yaml` (`npm run api:client`) |
 | `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an old `sidecar` install, and uninstalls by its manifest |
 | `scripts/make-tray-icons.ts` | Makes the Windows and Linux tray icons from `build/icon.png` (`npm run icons:tray`) |
-| `scripts/test-doctor.ts` | Prints which optional test pieces this machine has (llama.cpp, Python, Hardhat, Chromium, links) and which test files skip without each (`npm run test:doctor`) |
+| `scripts/test-doctor.ts` | Prints which optional test pieces this machine has (llama.cpp, Python, Chromium, links) and which test files skip without each (`npm run test:doctor`) |
 | `skills/uswarm/SKILL.md` | The agent skill: how a coding agent uses a running node's APIs and pools |
 
 ## build: icons and installer resources
@@ -584,21 +562,20 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `docs/08-network.md` | Discovery, private groups and identity |
 | `docs/09-choosing-peers.md` | How a node ranks peers and spot-checks them |
 | `docs/10-economy.md` | Receipts, credit lines, prices, demand, billing, activity, the wanted list |
-| `docs/11-payments.md` | The optional USDC wallet and x402 settlement |
-| `docs/12-safety-and-licenses.md` | The content check, blocked terms, safety models and license checks |
-| `docs/13-server.md` | Running a node on a server with the installer |
-| `docs/14-operators.md` | The guide for people who run a node: boundaries, threat model, known payment gaps |
-| `docs/15-cluster.md` | llama.cpp RPC clusters across the owner's machines |
-| `docs/16-pipeline-cluster.md` | Pipeline clusters split by layers across GPU vendors |
-| `docs/17-settings.md` | Every setting and the files in the data directory |
-| `docs/18-protocol.md` | The signed frames and message types of the peer protocol |
-| `docs/19-reference.md` | Where each fact is written down, environment variables and ports |
-| `docs/20-faq.md` | Short answers to common questions |
-| `docs/21-development.md` | The repository layout, test suites and CI |
-| `docs/22-architecture.md` | The patterns the code follows, the plan, checklists, the site map and the file map |
-| `docs/23-typescript-migration.md` | How the code moved to TypeScript and its folders, and why |
-| `docs/24-typescript-version.md` | Which TypeScript the project uses and why |
-| `docs/25-repository-guide.md` | This page |
+| `docs/11-safety-and-licenses.md` | The content check, blocked terms, safety models and license checks |
+| `docs/12-server.md` | Running a node on a server with the installer |
+| `docs/13-operators.md` | The guide for people who run a node: boundaries, threat model, moderation and licensing |
+| `docs/14-cluster.md` | llama.cpp RPC clusters across the owner's machines |
+| `docs/15-pipeline-cluster.md` | Pipeline clusters split by layers across GPU vendors |
+| `docs/16-settings.md` | Every setting and the files in the data directory |
+| `docs/17-protocol.md` | The signed frames and message types of the peer protocol |
+| `docs/18-reference.md` | Where each fact is written down, environment variables and ports |
+| `docs/19-faq.md` | Short answers to common questions |
+| `docs/20-development.md` | The repository layout, test suites and CI |
+| `docs/21-architecture.md` | The patterns the code follows, the plan, checklists, the site map and the file map |
+| `docs/22-typescript-migration.md` | How the code moved to TypeScript and its folders, and why |
+| `docs/23-typescript-version.md` | Which TypeScript the project uses and why |
+| `docs/24-repository-guide.md` | This page |
 | `docs/assets/uswarm.jpg` | The banner at the top of the README |
 | `docs/openapi.yaml` | The OpenAPI spec of the node's HTTP API, from which the typed client is generated |
 | `docs/screenshots/*.png` | Screenshots of the page used in the README and the docs |
@@ -609,7 +586,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `tests/support/chain.ts` | A real EVM chain in the test process (Hardhat) with a USDC-like token, for payment tests |
 | `tests/support/cluster/bin/llama-server` | Extensionless launcher that puts the `llama-server` stand-in on PATH |
 | `tests/support/cluster/bin/rpc-server` | Extensionless launcher that puts the `rpc-server` stand-in on PATH |
 | `tests/support/cluster/stand-ins/llama-server.ts` | Stands in front of the real `llama-server` on builds without RPC, checking each `--rpc` address echoes |
@@ -654,7 +630,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/protocol/api-client.test.ts` | The typed client's requests and how refusals reach the caller |
 | `tests/shared/protocol/identity.test.ts` | Peer ids bound to keys, and signed frames that verify only in order |
 | `tests/shared/protocol/inference-request.test.ts` | Request normalization, routing fields and deeply nested input |
-| `tests/shared/protocol/payment-wire.test.ts` | x402 objects cross the wire whole, and anything else is refused |
 | `tests/shared/protocol/protocol.test.ts` | Wire pieces reassemble, messages survive parsing, hostile messages are refused |
 | `tests/shared/protocol/sse-events.test.ts` | Server-sent events read the same however the bytes are split |
 | `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits |
@@ -713,9 +688,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/network/sharing-gate.test.ts` | The idle and power rules for serving peers |
 | `tests/server/network/swarm.test.ts` | Connections over real QUIC endpoints, a local relay and a private DHT |
 | `tests/server/network/wanted-list.test.ts` | The wanted list, alone and between real nodes |
-| `tests/server/payments/cashier.test.ts` | The cashier never passes on an RPC URL or its key in a message |
-| `tests/server/payments/paid.test.ts` | Payments between real nodes, settled on a local chain |
-| `tests/server/payments/payments.test.ts` | The x402 payment core on a local chain, with and without a facilitator |
 | `tests/server/pipeline/pipeline.test.ts` | Layer splits, the wire format, and pipelines across paired nodes with the stand-in worker |
 | `tests/server/safety/moderation.test.ts` | The content check, alone and with real engines |
 | `tests/server/system/find-binary.test.ts` | Finding installed programs |
@@ -750,7 +722,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/packaging/openapi-quality.test.ts` | Everything in the OpenAPI spec has a description |
 | `tests/packaging/page-modules.test.ts` | Every module the page imports is in `STATIC_FILES` |
 | `tests/packaging/page-styles.test.ts` | Stylesheets are linked, layered, served, and colors stay in `tokens.css` |
-| `tests/packaging/protocol-docs.test.ts` | `docs/18-protocol.md` lists every frame and message |
+| `tests/packaging/protocol-docs.test.ts` | `docs/17-protocol.md` lists every frame and message |
 | `tests/packaging/repository-guide.test.ts` | This page has exactly one row for every tracked file |
 
 ### tests/docker, engines, models and fixtures
@@ -767,7 +739,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/engines/llama-cpp.json` | The llama.cpp release and per-asset SHA-256 the tests run |
 | `tests/models/fetch-models.ts` | Downloads and checks the real models that gated tests use |
 | `tests/models/models.json` | The gated tests' models, pinned by repository, commit and SHA-256 |
-| `tests/fixtures/UsdcLikeToken.sol` | A test token that behaves like USDC where payments touch it; anyone may mint it |
 | `tests/fixtures/hf-config/*.json` | Real `config.json` files of quantized and full-precision models, for the quantization readers |
 | `tests/fixtures/hf-model-info/*.json` | Saved Hugging Face API answers that `hub-replay.ts` serves to the license lookup tests |
 | `tests/fixtures/radiance-card/README.md` | A model card placed beside a `.rad` container in the radiance tests |
@@ -793,4 +764,4 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 ---
 
-← [TypeScript version and references](24-typescript-version.md) · [Contents](README.md) · [Glossary](02-glossary.md)
+← [TypeScript version and references](23-typescript-version.md) · [Contents](README.md) · [Glossary](02-glossary.md)

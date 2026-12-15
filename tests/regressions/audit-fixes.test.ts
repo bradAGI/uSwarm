@@ -20,7 +20,6 @@ import { readCardFile } from '../../src/server/models/hf-snapshot.ts';
 import { Ledger } from '../../src/server/economy/ledger.ts';
 import { createModerator } from '../../src/server/safety/moderation.ts';
 import { childEnv } from '../../src/server/system/owned-program.ts';
-import { PaymentJournal } from '../../src/server/payments/payment-journal.ts';
 import { ReceiptGossip } from '../../src/server/economy/receipt-gossip.ts';
 import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';
@@ -171,47 +170,6 @@ test('promptTokenBound accounts for response_format', () => {
     },
   };
   assert.ok(promptTokenBound(withFormat) > promptTokenBound(base) + descriptionTokensAtLeast);
-});
-
-test('negative trust creditLine never confiscates prepaid USDC or inflates topUp quotes', async () => {
-  const dir = await scratchDir();
-  const [self, peer] = await Promise.all([newIdentity(), newIdentity()]);
-  const settings = await SettingsStore.open(join(dir, 'settings.json'));
-  const ledger = await Ledger.open(join(dir, 'ledger.json'));
-  const receipts = await ReceiptStore.open(join(dir, 'receipts.jsonl'), self.peerId);
-  let bought = 0;
-  const accounting = new Accounting({ identity: self, ledger, receipts, settings, bought: () => bought });
-
-  // Peer owes 5,000 credits for a NON-sellable model (payable = 0), pushing creditLine negative (-3,000).
-  await ledger.record(peer.peerId, { served: 5000, payable: 0 });
-  bought = 3000; // Peer prepaid 3,000 USDC base units for sellable models.
-  assert.equal(accounting.creditLeft(peer.peerId, true), 3000, 'prepaid USDC must remain available');
-  assert.equal(accounting.topUp(peer.peerId, 100), 0, 'prepaid USDC covers 4x100 without charging for non-sellable debt');
-  bought = 0;
-  assert.equal(accounting.topUp(peer.peerId, 100), 400, 'topUp charges only for sellable request, not non-sellable debt');
-  await accounting.close();
-});
-
-test('PaymentJournal scopes credits by network/asset and repairs torn trailing lines on open', async () => {
-  const dir = await scratchDir();
-  const path = join(dir, 'payments.jsonl');
-  const entry = {
-    timestamp: new Date().toISOString(), direction: 'received', peer_id: 'a'.repeat(32),
-    wallet: '0x1111111111111111111111111111111111111111', amount: '500000',
-    network: 'eip155:84532', asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
-    transaction: `0x${'1'.repeat(64)}`, usd: '0.5', status: 'settled', nonce: `0x${'2'.repeat(64)}`,
-  };
-  // Write a valid entry followed by a torn partial line with no trailing newline.
-  await writeFile(path, `${JSON.stringify(entry)}\n{"timestamp":"torn`);
-  const journal = await PaymentJournal.open(path);
-  assert.equal(journal.creditsWith(entry.peer_id, { network: 'eip155:84532', asset: entry.asset }).received, 500000);
-  assert.equal(journal.creditsWith(entry.peer_id, { network: 'eip155:8453', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' }).received, 0);
-
-  // Appending another entry after recovery must survive a subsequent reopen cleanly.
-  await journal.record({ ...entry, nonce: `0x${'3'.repeat(64)}`, amount: '100000' });
-  await journal.close();
-  const reopened = await PaymentJournal.open(path);
-  assert.equal(reopened.creditsWith(entry.peer_id, { network: 'eip155:84532', asset: entry.asset }).received, 600000);
 });
 
 test('ApiKeys.reserveTokens enforces prompt + reply tokens against tokens_per_day', async () => {

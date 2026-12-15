@@ -11,13 +11,12 @@ const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays', 'priva
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 
 // Changes the owner's settings one change at a time, and applies each to the parts of the node
-// it concerns: the keyed API's address before it is saved, then the cashier, the swarm, the
+// it concerns: the keyed API's address before it is saved, then the swarm, the
 // engines and models, the desktop shell, the cluster and pipeline, what peers are told and what
 // is seeded. `refreshEngines`, `modelsChanged` and `syncBitTorrentSeeds` are the node's own;
 // `changed` tells the page.
 export class SettingsService {
   #settings;
-  #cashier;
   #keyListener;
   #network;
   #registry;
@@ -35,11 +34,10 @@ export class SettingsService {
   #updating = Promise.resolve();
 
   constructor({
-    settings, cashier, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines, modelsChanged,
+    settings, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines, modelsChanged,
     syncBitTorrentSeeds, changed,
   }) {
     this.#settings = settings;
-    this.#cashier = cashier;
     this.#keyListener = keyListener;
     this.#network = network;
     this.#registry = registry;
@@ -64,13 +62,11 @@ export class SettingsService {
 
   async #update(patch) {
     const before = this.#settings.all();
-    const objections = await this.#cashier.objections(this.#settings.preview(patch));
-    if (Object.keys(objections).length) throw new InvalidSettingsError(objections);
+    this.#settings.preview(patch);
     // Only a change that names the address moves the listener, so one that cannot have its address
     // never holds up an unrelated setting; naming the same address again tries it once more.
     if (Object.hasOwn(patch, 'api_listen')) await this.#listenForKeys(patch.api_listen, before.api_listen);
     await this.#settings.update(patch);
-    await this.#cashier.sync();
     const after = this.#settings.all();
     if (NETWORK_SETTINGS.some(key => !isDeepStrictEqual(before[key], after[key]))) {
       await this.#network.stop();

@@ -1,4 +1,4 @@
-// docs/25-repository-guide.md describes every file in the repository. Its tables hold one row per
+// docs/24-repository-guide.md describes every file in the repository. Its tables hold one row per
 // file (`| \`path\` | what it is |`), or one row for a set of files written as a glob (`*` within a
 // path segment, `**` across segments). Every tracked file is covered by exactly one row, every row
 // covers at least one tracked file, and no row leaves its description empty.
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { ROOT } from '../support/helpers.ts';
 
-const GUIDE = 'docs/25-repository-guide.md';
+const GUIDE = 'docs/24-repository-guide.md';
 
 const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n');
 

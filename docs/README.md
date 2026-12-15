@@ -35,38 +35,37 @@ Words used throughout are defined in the [glossary](02-glossary.md).
 | 08 | [Network](08-network.md) | Discovery (DHT, Nostr, peer exchange, iroh relays), private groups and identity |
 | 09 | [Choosing peers](09-choosing-peers.md) | How a node ranks peers by reliability, speed, standing and price, and spot checks |
 | 10 | [Economy](10-economy.md) | Credit, receipts, credit lines, prices and demand, activity, the wanted list |
-| 11 | [Payments](11-payments.md) | Optional USDC payments for credit over x402 on Base |
-| 12 | [Safety and licenses](12-safety-and-licenses.md) | The content check, safety models, license checks, download checks |
+| 11 | [Safety and licenses](11-safety-and-licenses.md) | The content check, safety models, license checks, download checks |
 
 ### Run a node
 
 | # | Page | What it covers |
 |---|---|---|
-| 13 | [Run on a server](13-server.md) | The Linux and macOS installer, its service, reaching a node on a server, Windows |
-| 14 | [Operator's guide](14-operators.md) | What peers and the network can see, credit exposure, licensing, running a public node |
+| 12 | [Run on a server](12-server.md) | The Linux and macOS installer, its service, reaching a node on a server, Windows |
+| 13 | [Operator's guide](13-operators.md) | What peers and the network can see, credit exposure, licensing, running a public node |
 
 ### Scale across machines
 
 | # | Page | What it covers |
 |---|---|---|
-| 15 | [Cluster](15-cluster.md) | One GGUF model across your own machines with llama.cpp's `rpc-server` |
-| 16 | [GPU Pool](16-pipeline-cluster.md) | One large model split by layers across Apple MLX, NVIDIA CUDA and AMD ROCm GPUs |
+| 14 | [Cluster](14-cluster.md) | One GGUF model across your own machines with llama.cpp's `rpc-server` |
+| 15 | [GPU Pool](15-pipeline-cluster.md) | One large model split by layers across Apple MLX, NVIDIA CUDA and AMD ROCm GPUs |
 
 ### Reference
 
 | # | Page | What it covers |
 |---|---|---|
-| 17 | [Settings](17-settings.md) | Every setting, its option and default, and the files in the data directory |
-| 18 | [Peer protocol](18-protocol.md) | The signed frames and the message types nodes exchange |
-| 19 | [Reference](19-reference.md) | Environment variables, ports, and how versions change |
-| 20 | [FAQ](20-faq.md) | Short answers on privacy, credit, engines, sharing and troubleshooting |
+| 16 | [Settings](16-settings.md) | Every setting, its option and default, and the files in the data directory |
+| 17 | [Peer protocol](17-protocol.md) | The signed frames and the message types nodes exchange |
+| 18 | [Reference](18-reference.md) | Environment variables, ports, and how versions change |
+| 19 | [FAQ](19-faq.md) | Short answers on privacy, credit, engines, sharing and troubleshooting |
 
 ### Contribute
 
 | # | Page | What it covers |
 |---|---|---|
-| 21 | [Development](21-development.md) | The repository's layout, the test suites, CI, releases. Agents and contributors also read [`AGENTS.md`](../AGENTS.md) |
-| 22 | [Architecture](22-architecture.md) | The patterns the code follows, the plan that completes them, checklists, and the file map |
-| 23 | [TypeScript migration](23-typescript-migration.md) | How the code moved to TypeScript and to its folders, and why |
-| 24 | [TypeScript version](24-typescript-version.md) | Which TypeScript the project uses, and the references behind the choice |
-| 25 | [Repository guide](25-repository-guide.md) | Every file in the repository, by folder, and where to start for common changes |
+| 20 | [Development](20-development.md) | The repository's layout, the test suites, CI, releases. Agents and contributors also read [`AGENTS.md`](../AGENTS.md) |
+| 21 | [Architecture](21-architecture.md) | The patterns the code follows, the plan that completes them, checklists, and the file map |
+| 22 | [TypeScript migration](22-typescript-migration.md) | How the code moved to TypeScript and to its folders, and why |
+| 23 | [TypeScript version](23-typescript-version.md) | Which TypeScript the project uses, and the references behind the choice |
+| 24 | [Repository guide](24-repository-guide.md) | Every file in the repository, by folder, and where to start for common changes |

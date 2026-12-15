@@ -79,7 +79,7 @@
   <button class="btn btn-primary" id="pipeline-chat-btn" data-views="pool" aria-label="Chat with pooled model" title="Open Chat with this running model" hidden>💬 <span>Chat</span></button>
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
-  <label class="pool-lend-wrap" data-views="pool" title="Keep prompts &amp; replies on this device while cloud or swarm GPUs run middle layers">
+  <label class="pool-lend-wrap" data-views="pool" title="Controls which layers run locally vs. on remote helper GPUs (Standard/Enhanced/Maximum send intermediate activations, not raw text; All Cloud sends full prompts)">
     <span>🔒 Privacy</span>
     <select class="pool-lend-pill" id="pool-privacy-select" data-mode="shield" aria-label="GPU Pool privacy shield">
       <option value="standard">Standard</option>
@@ -435,19 +435,19 @@
 
         <label>Privacy &amp; access</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so cloud, public, or paired helper GPUs only process middle layers and never see raw text.</span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Works on Public Swarm, Groups, or paired cloud GPUs (prompts are processed on remote GPUs).</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Run input &amp; output layers locally (Shielded)</strong><span>Remote helpers only receive intermediate hidden-state activations for middle layers, not raw prompt or reply text. Best-effort heuristic defense, not cryptographic encryption.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Full prompts and replies are sent to and processed by remote GPUs.</span></span></label>
           <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
         </div>
         <p class="hint" id="pool-shielded-note"></p>
 
-        <label for="c-pipeline_privacy_shield">Prompt &amp; output shield</label>
+        <label for="c-pipeline_privacy_shield">Activation shield strength</label>
         <select id="c-pipeline_privacy_shield" data-cluster-setting="pipeline_privacy_shield" aria-label="Prompt and output activation shield">
-          <option value="standard">Standard — Local input &amp; output layers (fastest, bit-exact)</option>
-          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle noise</option>
+          <option value="standard">Standard — Local opening &amp; closing layers (fastest, bit-exact; sends intermediate activations)</option>
+          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle Stage-0 noise</option>
           <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
         </select>
-        <p class="hint">Defends against activation-inversion attacks by running deeper opening/closing layers locally, padding prompt lengths to 32-token buckets (zero accuracy loss), and adding subtle Stage-0 activation noise.</p>
+        <p class="hint">Best-effort heuristic defense against activation-inversion attacks (not cryptographic encryption): runs deeper opening/closing layers locally, pads prompt lengths to 32-token buckets, and adds subtle Stage-0 noise. For sensitive prompts, run the full model locally.</p>
 
         <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
         <div class="inline inline--center">
@@ -586,10 +586,6 @@
       <div class="kpi"><small>Shared</small><strong id="credits-kpi-earned">0</strong></div>
       <div class="kpi"><small>Used</small><strong id="credits-kpi-spent">0</strong></div>
     </div>
-    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Activity sections">
-      <button type="button" role="tab" data-credits-tab="activity" aria-selected="true">Swarm Activity</button>
-      <button type="button" role="tab" data-credits-tab="wallet" id="credits-wallet-tab" hidden>USDC Settlement (optional)</button>
-    </div>
     <div class="panel-box" id="credits-activity-panel">
       <div class="strip">
         <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
@@ -607,60 +603,6 @@
         <table id="activity-table"></table>
         <p class="note" id="activity-note"></p>
       </div>
-    </div>
-    <div class="panel-box" id="credits-wallet-panel" hidden>
-      <form id="wallet-form" class="form scroll" novalidate>
-        <div class="group">
-          <div class="banner" id="payments-banner"></div>
-
-          <h3>Balance &amp; Address</h3>
-          <div id="wallet-panel"></div>
-
-          <h3>USDC Settlement</h3>
-          <label>What your node may do</label>
-          <div class="choices">
-            <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept USDC for credit tabs</strong><span>Sell credit to peers that run out, for models whose license allows paid serving. Uses the default Base facilitator automatically.</span></span></label>
-            <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Auto-top-up when out of credits</strong><span>Automatically buy credits from a peer in USDC when you run out, within your daily cap.</span></span></label>
-          </div>
-          <div id="payment-disclosure-inline" hidden></div>
-          <label for="p-payment_max_per_day">Daily spend cap (USDC)</label>
-          <div class="inline"><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false"><span class="hint" id="p-daily-cap-hint">Per-payment cap auto-scales unless set in Advanced.</span></div>
-
-          <details class="wallet-advanced" id="wallet-advanced">
-            <summary>Advanced settlement settings</summary>
-            <div class="wallet-advanced-body">
-              <h3>Spending &amp; Receiving Limits</h3>
-              <label for="p-payment_max_per_payment">Most in one payment (USDC)</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
-              <label for="p-payment_min_sale">Smallest sale to ask for (USDC)</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
-              <p class="hint">A payment buys one credit for each 0.01 USDC with the peer paid, and is final.</p>
-
-              <h3>Settlement &amp; Network</h3>
-              <label for="p-payment_network">Network &amp; token</label><select id="p-payment_network"></select>
-              <label>Who settles received payments</label>
-              <div class="choices">
-                <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>Facilitator (gas-sponsored)</strong><span>Checks, submits, and pays Base gas for each payment.</span></span></label>
-                <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Submits directly via your RPC server; requires Base ETH for gas.</span></span></label>
-              </div>
-              <label for="p-payment_facilitator">Facilitator URL</label><input type="url" id="p-payment_facilitator" placeholder="https://x402.org/facilitator" spellcheck="false">
-              <label for="p-payment_rpc_url">Custom RPC server</label>
-              <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Reset to default</button></div>
-              <p class="hint" id="p-rpc-note"></p>
-
-              <h3>Sanctions &amp; External Payout</h3>
-              <label for="p-sanctions_list_url">Sanctions list URL</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: bundled snapshot only" spellcheck="false">
-              <p class="hint" id="p-sanctions-note"></p>
-              <label for="p-payment_pay_to">Receive at another address (optional)</label><input type="text" id="p-payment_pay_to" placeholder="Empty: receive into this node's wallet (recommended)" spellcheck="false">
-              <div class="group" id="p-binding" hidden>
-                <label for="p-binding-statement">Text to sign with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
-                <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
-                <p class="hint">Sign once with that wallet; your node never sees its private key.</p>
-              </div>
-              <div class="inline wallet-advanced__actions"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save">Save advanced settings</button></div>
-            </div>
-          </details>
-        </div>
-      </form>
-      <div class="form-actions"><span class="hint" id="payments-instant-note">Switches and daily cap apply immediately.</span><span class="status-msg" id="payments-status" role="status"></span></div>
     </div>
   </section>
 
@@ -777,13 +719,13 @@
         <div class="choices">
           <label class="choice"><input type="checkbox" id="s-privacy_relay_only"><span class="choice-main"><strong>Hide IP address &amp; nickname (relay-only mode)</strong><span>Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.</span></span></label>
         </div>
-        <label for="s-pipeline_privacy_shield">Prompt &amp; output shield</label>
+        <label for="s-pipeline_privacy_shield">Activation shield strength</label>
         <select id="s-pipeline_privacy_shield">
-          <option value="standard">Standard — Local input &amp; output layers (fastest)</option>
-          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle noise</option>
+          <option value="standard">Standard — Local opening &amp; closing layers (fastest; sends intermediate activations)</option>
+          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle Stage-0 noise</option>
           <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
         </select>
-        <p class="hint">Makes prompts and outputs much harder to reconstruct from middle-layer activations during GPU pooling.</p>
+        <p class="hint">Best-effort heuristic defense during GPU pooling (not cryptographic encryption): helpers receive intermediate activations rather than raw text. Run the full model locally for sensitive prompts.</p>
 
         <details class="form-disclosure form-disclosure--spaced" id="settings-network-advanced">
           <summary class="form-disclosure__summary">Advanced network &amp; credit settings (limits, prices, discovery servers)</summary>
@@ -815,10 +757,6 @@
             <label for="s-dht_bootstrap">DHT entry points, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
             <label for="s-iroh_relays">Relay servers, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
           </div>
-        </details>
-        <details class="form-disclosure" id="settings-optional-usdc">
-          <summary class="form-disclosure__summary">Optional USDC settlement (off by default)</summary>
-          <div class="inline"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC settlement…</button><span class="hint">µSwarm uses free BitTorrent-style swarm ratio; USDC is strictly optional.</span></div>
         </details>
       </div>
 
@@ -859,7 +797,6 @@
   <button type="button" id="privacy-state" title="Relay-only privacy mode is active — hides your IP and nickname from peers. Click to open Privacy settings." hidden><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l5.5 2.2v4.5c0 3.2-2.3 5.4-5.5 6.3-3.2-.9-5.5-3.1-5.5-6.3V3.7z"/></svg>Relay only</button>
   <button type="button" id="ratio" title="Your swarm ratio from work shared vs. used with peers. Click to open Activity."></button>
   <button type="button" id="sharing-state" title="Sharing and seeding status. Click to open Network &amp; sharing settings."></button>
-  <button type="button" id="payments-state" title="Optional USDC settlement status. Click to open Activity." hidden></button>
   <button type="button" id="engine-count" title="Connected inference engines. Click to open Engines settings."></button>
   <span class="spacer"></span>
   <button type="button" id="update-status" hidden></button>
@@ -883,7 +820,7 @@
   <div class="welcome-details" id="welcome-details" hidden>
     <p><strong>Neutral local software.</strong> The µSwarm project trains no models, hosts no weights, and runs no central servers; your device seeds only what you choose to share.</p>
     <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
-    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer is seen by that peer; use local execution or Shielded GPU Pool mode (which runs input and output layers locally) to keep prompts on your device. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
+    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer or in All Cloud GPU Pool mode is seen by that peer. Shielded GPU Pool mode runs opening and closing layers locally so helpers receive intermediate hidden-state activations rather than raw text (a best-effort defense, not cryptographic encryption); run the full model locally for sensitive prompts. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
@@ -921,7 +858,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
       </span>
       <strong>Shielded GPU pooling</strong>
-      <p>Pair devices in Friends &amp; Devices. Shielded mode keeps text on your computer. All-Cloud sends it to remote GPUs.</p>
+      <p>Pair devices in Friends &amp; Devices. Shielded mode runs opening &amp; closing layers locally (helpers receive intermediate activations, not raw text); All Cloud sends full prompts to remote GPUs.</p>
     </div>
   </div>
   <button type="button" class="welcome-cta" id="welcome-how-next-btn">Continue →</button>

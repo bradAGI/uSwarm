@@ -77,12 +77,12 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
   await assert.rejects(openai(keyed, 'sk-uswarm-wrong').chat.completions.create(chat(engine.model)), OpenAI.AuthenticationError);
   await assert.rejects(anthropic(keyed, 'sk-uswarm-wrong').messages.create(chat(engine.model)), Anthropic.AuthenticationError);
 
-  // With the key, the page, its API, the wallet and the payments are not there at all.
+  // With the key, the page and its control API are not there at all.
   const bearer = { Authorization: `Bearer ${key}` };
-  for (const path of ['/', '/index.html', '/api/state', '/api/events', '/api/wallet', '/api/payments', '/api/payments/export', '/shared/protocol/sse-events.ts']) {
+  for (const path of ['/', '/index.html', '/api/state', '/api/events', '/shared/protocol/sse-events.ts']) {
     assert.equal((await fetched(path, bearer)).status, 404, path);
   }
-  for (const [method, path] of [['PUT', '/api/settings'], ['POST', '/api/keys'], ['POST', '/api/wallet/recovery-key'], ['POST', '/api/refresh']]) {
+  for (const [method, path] of [['PUT', '/api/settings'], ['POST', '/api/keys'], ['POST', '/api/refresh']]) {
     assert.equal((await fetched(path, bearer, { method, body: JSON.stringify({ confirm: true, api_listen: '' }) })).status, 404, path);
   }
   assert.equal(node.sidecar.state().settings.api_listen.startsWith('127.0.0.1:'), true);

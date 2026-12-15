@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../../src/server/models/license-terms.ts';
-import { CHECK_STATUSES, InvalidLicenseOverridesError, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare, maySharePublicly } from '../../../src/server/models/licenses.ts';
+import { CHECK_STATUSES, InvalidLicenseOverridesError, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, mayShare, maySharePublicly } from '../../../src/server/models/licenses.ts';
 import { scratchDir } from '../../support/helpers.ts';
 
 const UNKNOWN = { license: 'unknown', paid_serving: 'unknown', sharing: 'unknown', conditions: [], source_url: null };
@@ -50,7 +50,7 @@ test('a model under the Qwen Community License is never sold, shared only when i
   assert.deepEqual([record.license, record.paid_serving, record.sharing, record.source_url], [
     LICENSE_TERMS['qwen-community-1.0'].name, 'forbidden', 'unknown', 'https://huggingface.co/Qwen/Qwen3.8-Flash-Next/raw/main/LICENSE',
   ]);
-  assert.deepEqual([maySell(record), mayShare(record), allowsSharing(record)], [false, true, false]);
+  assert.deepEqual([mayShare(record), allowsSharing(record)], [true, false]);
   assert.deepEqual([maySharePublicly(record, false), maySharePublicly(record, true)], [false, true]);
 });
 
@@ -75,12 +75,11 @@ test('every license says where it was read, and one that is undeclared or unread
     assert.deepEqual(Object.keys(record).sort(), [...Object.keys(UNKNOWN), 'declared', 'provenance', 'base_check', 'stated_source'].sort(), id);
     assert.ok(PERMISSIONS.includes(record.paid_serving) && PERMISSIONS.includes(record.sharing), id);
     assert.equal(new URL(record.source_url).protocol, 'https:', id);
-    assert.equal(maySell(record), record.paid_serving === 'allowed', id);
     assert.equal(mayShare(record), record.sharing !== 'forbidden', id);
   }
   for (const unread of [null, hub('other'), hub('deepseek'), { id: 'other', name: 'modified-mit', link: null }]) {
     const record = licenseOf(declaring(unread));
-    assert.deepEqual([record.license, mayShare(record), maySharePublicly(record, false), maySell(record), record.declared], ['unknown', true, false, false, unread], JSON.stringify(unread));
+    assert.deepEqual([record.license, mayShare(record), maySharePublicly(record, false), record.declared], ['unknown', true, false, unread], JSON.stringify(unread));
   }
 });
 

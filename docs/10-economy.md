@@ -6,7 +6,7 @@
 
 Credit is not a balance anyone holds for you. It is what each node concludes for itself from signed receipts: a tab between peers, settled in service.
 
-A credit is a unit for counting work, made of 10,000 base units. The page and the command line show and take credits, to four decimals at most ("47", "0.1971"), or in a compact form where space is tight ("1.5k"). The ledger, receipts, `settings.json` and the API count whole base units: 470,000 there is 47 credits here. Credit is not money, has no cash value and is never cashed out. A provider may sell it ([Payments](11-payments.md)); nothing turns it back into money.
+A credit is a non-monetary swarm ratio unit for counting work, made of 10,000 base units. The page and the command line show and take credits, to four decimals at most ("47", "0.1971"), or in a compact form where space is tight ("1.5k"). The ledger, receipts, `settings.json` and the API count whole base units: 470,000 there is 47 credits here. Credit is not money, has no cash value, and cannot be bought, transferred, redeemed or cashed out.
 
 Settings that this page names, with their defaults:
 
@@ -22,7 +22,7 @@ Settings that this page names, with their defaults:
 | `max_price` | 4 | Highest price you pay, as a multiple of the typical one |
 | `price_cap_per_million` | 20,000,000 (2,000 credits) | Highest price you pay per million tokens, whatever anyone claims |
 
-All are in [Settings](17-settings.md).
+All are in [Settings](16-settings.md).
 
 ## Prices
 
@@ -36,7 +36,7 @@ Every model a node offers has a price in its catalog, as hosted APIs post theirs
 | 70B at Q4_K_M | 42.5 GB | 85 | 21.25 |
 | A 140 MB file | 140 MB | 0.28 | 0.07 |
 
-The rate comes from the market: the median, per gigabyte of Q4_K_M weights, of what OpenRouter asked for ten popular open-weight models on 2026-12-02 (0.4 to 16 credits per gigabyte, 1.96 in the middle, at the rate of [Payments](11-payments.md)). The sources are in `src/shared/economy/pricing.ts`. The same models are priced to read at 0.15 to 0.97 of their writing price; the suggestion keeps a quarter, which is what batched reading costs an engine.
+The rate gives models a consistent relative weight by size: the median, per gigabyte of Q4_K_M weights, of relative OpenRouter pricing for ten popular open-weight models on 2026-12-02 (0.4 to 16 credits per gigabyte, 1.96 in the middle). The sources are in `src/shared/economy/pricing.ts`. The same models are priced to read at 0.15 to 0.97 of their writing price; the suggestion keeps a quarter, which is what batched reading costs an engine.
 
 **Active size.** A mixture-of-experts model runs each token through a few experts, so only part of its weights is read. When the node reads a GGUF or `.rad` file itself, it takes the expert counts the file states and the tensors that hold the experts, and prices the active size: the file without the share of expert weights a token skips. A model with 8 experts of which 2 are used counts a quarter of its expert weights and all the rest. Everything else (Ollama, safetensors repositories, a model on another machine) is priced at its whole size, since nothing read there says reliably which weights are experts; hosted providers also price such models well above their active size. Set your own price for such a model if you like. Nothing is guessed from a name.
 
@@ -88,7 +88,7 @@ line = min(standing, its balance with you if positive + receipt_credit_cap), at 
      + min(newcomer_credit - how far its standing is below zero, what is left of newcomer_credit_budget)
 ```
 
-What is left of `newcomer_credit_budget` is the budget less everything peers owe you that no service of theirs covers. A request is served only if its worst case, with everything already in flight for that peer, fits the line. The default `newcomer_credit` is one full 2,048-token reply from a 70B model at its suggested price, or about nine from an 8B one. Credit a peer bought from you with a payment pays for models that may be sold only, and never counts toward standing or the leaderboard ([Payments](11-payments.md)).
+What is left of `newcomer_credit_budget` is the budget less everything peers owe you that no service of theirs covers. A request is served only if its worst case, with everything already in flight for that peer, fits the line. The default `newcomer_credit` is one full 2,048-token reply from a 70B model at its suggested price, or about nine from an 8B one.
 
 The Peers view shows each peer's standing and line. Each provider also tells each peer what is left of its line there: when they meet, before refusing it for lack of credit, and after each booked reply. The asker shows the sum in the Activity view and each figure in the peer's details as Can spend there. When every provider refused for lack of credit, the API answers with the longest reply that would fit ([Errors](06-api.md#errors)). That figure is the provider's word, used only to show and size requests.
 
@@ -102,7 +102,7 @@ Some peers are served past their credit line. Their replies are still booked and
 | Any peer, with `idle_seeding` on (the default) | While your node is serving no other peer request |
 | A peer that shares at least one model, or lends a public GPU Pool | Even while you are busy, up to `max_concurrent` |
 
-Idle seeding never applies to a model for sale while you accept payments: such a peer is offered credit to buy instead. Turn `idle_seeding` off in Settings → Network & sharing to hold every public peer to its credit line.
+Turn `idle_seeding` off in Settings → Network & sharing to hold every public peer to its credit line.
 
 ### What this guarantees
 
@@ -123,9 +123,9 @@ Idle seeding never applies to a model for sale while you accept payments: such a
 
 ![Credit served and used over 30 days](screenshots/activity.png)
 
-The **Activity** view adds up what your node served and used, and the USDC it received and paid, over the last 7, 30 or 90 days: totals, a chart by UTC day, and a table by model, peer or day. Credit comes from the receipts both sides signed, payments from the journal once settled. Your ledger may hold a little more than the receipts show (a reply a peer left unsigned, or one older than the receipts kept); the view says how much.
+The **Activity** view adds up what your node served and used over the last 7, 30 or 90 days: totals, a chart by UTC day, and a table by model, peer or day. Credit comes from the receipts both sides signed. Your ledger may hold a little more than the receipts show (a reply a peer left unsigned, or one older than the receipts kept); the view says how much.
 
-**Export CSV** writes one row per day, peer and model: `day`, `peer_id`, `model_id` (empty for a payment), `served_credits`, `used_credits` (credits, exact decimals), `received_usd`, `paid_usd` (USDC, exact).
+**Export CSV** writes one row per day, peer and model: `day`, `peer_id`, `model_id`, `served_credits`, `used_credits` (credits, exact decimals).
 
 ## What the network wants
 
@@ -139,4 +139,4 @@ A peer's list is its claim. Each peer counts once per model, a new list replaces
 
 ---
 
-← [Choosing a peer and checking it](09-choosing-peers.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Payments](11-payments.md) →
+← [Choosing a peer and checking it](09-choosing-peers.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Content check and model licenses](11-safety-and-licenses.md) →

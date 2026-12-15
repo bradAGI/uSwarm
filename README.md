@@ -11,7 +11,7 @@
 <p align="center">
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/03-install.md">Install</a> ·
-  <a href="docs/16-pipeline-cluster.md">GPU Pools</a> ·
+  <a href="docs/15-pipeline-cluster.md">GPU Pools</a> ·
   <a href="docs/06-api.md">API Reference</a> ·
   <a href="docs/07-build-on-uswarm.md">Build on µSwarm</a> ·
   <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
@@ -42,9 +42,9 @@
   ```
 
 - **Docker:** `docker compose up -d --build` serves the page and API on http://localhost:8001, published on loopback only ([Docker](docs/03-install.md#docker)).
-- **Server:** `scripts/install.sh` installs a headless node as the `uswarm` command and service on Linux or macOS ([Run on a server](docs/13-server.md)).
+- **Server:** `scripts/install.sh` installs a headless node as the `uswarm` command and service on Linux or macOS ([Run on a server](docs/12-server.md)).
 
-For your first chat, download the suggested model during setup or add an existing engine in [Settings → Engines](docs/04-engines.md). To combine machines, pair them in **Friends & Devices** and open [GPU Pool](docs/16-pipeline-cluster.md).
+For your first chat, download the suggested model during setup or add an existing engine in [Settings → Engines](docs/04-engines.md). To combine machines, pair them in **Friends & Devices** and open [GPU Pool](docs/15-pipeline-cluster.md).
 
 **Before sending**, check where Chat will run. A peer serving the whole model receives your prompt and prior turns. Sharing your own models is optional. Use **Swarms** for private groups and **Public** for public access.
 
@@ -76,16 +76,16 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings and Anthrop
 | Capability | How it works |
 |---|---|
 | **BitTorrent model seeding** | Browse and pull model magnets (GGUF, MLX, Safetensors, LoRA) from the magnet index, with live **seeds / leechers** scraped over the **BEP-15 UDP tracker** and the **BEP-33 Mainline DHT**, **Hugging Face BEP-19 web seeds**, file-by-file checks against Hugging Face's digests, **per-model seeding switches** and **per-torrent upload and download caps** ([Install](docs/03-install.md)). |
-| **Cross-vendor GPU Pools** | Split large `.safetensors` models (Qwen, DeepSeek, Kimi, Llama, Gemma, Mixtral, Mamba / Jamba) across mixed **Apple MLX**, **NVIDIA CUDA** (`stage_torch` and native `mlx-cuda`) and **AMD ROCm** GPUs over a pinned TLS lane, with **iroh QUIC** as the fallback. Each machine downloads **only its own layer shards**, runs each GPU in its own process, lets Macs and Linux NVIDIA machines pool the same `mlx-community/*-4bit` model, and respects your memory cap ([GPU Pools](docs/16-pipeline-cluster.md)). |
+| **Cross-vendor GPU Pools** | Split large `.safetensors` models (Qwen, DeepSeek, Kimi, Llama, Gemma, Mixtral, Mamba / Jamba) across mixed **Apple MLX**, **NVIDIA CUDA** (`stage_torch` and native `mlx-cuda`) and **AMD ROCm** GPUs over a pinned TLS lane, with **iroh QUIC** as the fallback. Each machine downloads **only its own layer shards**, runs each GPU in its own process, lets Macs and Linux NVIDIA machines pool the same `mlx-community/*-4bit` model, and respects your memory cap ([GPU Pools](docs/15-pipeline-cluster.md)). |
 | **Speed stack** | Multi-stage KV prefix caching and a reusable GPU KV slab pool, pipelined chunked prefill across stages, confidence-gated MTP / EAGLE-3 drafting (`k=2..10`) with tree drafting on Torch and MLX, fused Triton kernels (GatedDeltaNet, `causal_conv1d`, RMSNorm, INT4 MoE, W4A16 / FP8), CUDA graphs, FP8 / INT8 KV cache, local NCCL and Thunderbolt tensor parallel (`tp_size=2..4`), and `int4` / `int8` / `mxfp8` wire compression. |
-| **Shielded privacy, All-Cloud and co-op access** | In **Head-and-Tail Shielded** mode (the default with public helpers), your machine runs the first and last layers and the sampling, so helpers only run middle layers and never see the prompt or the reply as text. **All-Cloud** (0 local layers) uses no local memory or downloads and turns shielding off: remote GPUs then see your prompts. Contributors get local API access to the pooled model. |
-| **Zero-coordinator P2P and credits** | Peers find each other through the **BitTorrent Mainline DHT**, **Nostr relays**, **peer exchange** and remembered peers, with invite-only **private groups** and your own machines paired by an 8-character code under **Friends & Devices**. Work is counted in **credits**, earned by serving and spent by asking, each billed request backed by a receipt both sides sign. Credit is not money; buying it with USDC is optional and off ([Economy](docs/10-economy.md), [Payments](docs/11-payments.md)). |
+| **Shielded privacy, All-Cloud and co-op access** | In **Head-and-Tail Shielded** mode (the default with public helpers), your machine runs opening and closing layers and sampling so helpers only receive intermediate hidden-state activations rather than raw prompt or reply text (a best-effort heuristic defense, not cryptographic encryption). **All-Cloud** (0 local layers) uses no local memory or downloads and turns shielding off: remote GPUs process your full prompts and replies. Contributors get local API access to the pooled model. |
+| **Zero-coordinator P2P and credits** | Peers find each other through the **BitTorrent Mainline DHT**, **Nostr relays**, **peer exchange** and remembered peers, with invite-only **private groups** and your own machines paired by an 8-character code under **Friends & Devices**. Work is counted in **credits**, earned by serving and spent by asking, each billed request backed by a receipt both sides sign. Credit is a non-monetary swarm ratio unit only: it is not money, has no cash value, and cannot be bought, transferred or cashed out ([Economy](docs/10-economy.md)). |
 
 ---
 
 ## Performance
 
-These figures are the maintainer's own measured runs on rented and personal hardware ([measured benchmarks](docs/16-pipeline-cluster.md#measured-benchmarks)); no script in this repository reproduces them, so treat them as examples of what the GPU Pool can do, not guarantees.
+These figures are the maintainer's own measured runs on rented and personal hardware ([measured benchmarks](docs/15-pipeline-cluster.md#measured-benchmarks)); no script in this repository reproduces them, so treat them as examples of what the GPU Pool can do, not guarantees.
 
 - **Single-peer / local hosting (0 hops):** network latency is paid **once** before the first token; tokens then stream at the GPU's own speed.
 - **LAN tensor lane (pinned TLS):** measured **14.22 Gbps** (~95–98% of local multi-GPU speed).
@@ -126,7 +126,7 @@ Measured on the same **`2× NVIDIA L4` (`$1.60/hr`, 2 isolated processes)** and 
 | **Prompt privacy** | **Head-and-Tail Shielded** + encrypted TLS / iroh QUIC | Trusted own-device LAN only | Client-side embeddings and `lm_head` | Plaintext TCP |
 | **Model distribution** | **Built-in BitTorrent** (magnet index, HF web seeds, digest checks) + shard-only pulls | Hugging Face downloads | Hugging Face / server blocks | Manual GGUF downloads |
 
-µSwarm also runs a GGUF model across your own machines with llama.cpp RPC ([Cluster](docs/15-cluster.md)); its tunnel authenticates each connection but does not encrypt.
+µSwarm also runs a GGUF model across your own machines with llama.cpp RPC ([Cluster](docs/14-cluster.md)); its tunnel authenticates each connection but does not encrypt.
 
 ### Diverse and cross-vendor hardware (real WAN runs)
 
@@ -145,10 +145,10 @@ Measured on the same **`2× NVIDIA L4` (`$1.60/hr`, 2 isolated processes)** and 
 |---|---|
 | **Start** | [How it works](docs/01-how-it-works.md) · [Glossary](docs/02-glossary.md) · [Install](docs/03-install.md) · [Engines](docs/04-engines.md) |
 | **Use it** | [The command line](docs/05-cli.md) · [API Reference](docs/06-api.md) · [Build on µSwarm](docs/07-build-on-uswarm.md) · [Agent Skill](skills/uswarm/SKILL.md) |
-| **The network** | [Discovery and private groups](docs/08-network.md) · [Choosing peers](docs/09-choosing-peers.md) · [Credits and accounting](docs/10-economy.md) · [Payments](docs/11-payments.md) · [Safety and licenses](docs/12-safety-and-licenses.md) |
-| **Run and scale** | [Run on a server](docs/13-server.md) · [Operator's guide](docs/14-operators.md) · [Cluster (llama.cpp RPC)](docs/15-cluster.md) · [GPU Pools](docs/16-pipeline-cluster.md) · [Settings](docs/17-settings.md) |
-| **Reference** | [Peer protocol](docs/18-protocol.md) · [Reference](docs/19-reference.md) · [FAQ](docs/20-faq.md) |
-| **Contribute** | [Development](docs/21-development.md) · [Architecture](docs/22-architecture.md) · [Repository guide](docs/25-repository-guide.md) |
+| **The network** | [Discovery and private groups](docs/08-network.md) · [Choosing peers](docs/09-choosing-peers.md) · [Credits and accounting](docs/10-economy.md) · [Safety and licenses](docs/11-safety-and-licenses.md) |
+| **Run and scale** | [Run on a server](docs/12-server.md) · [Operator's guide](docs/13-operators.md) · [Cluster (llama.cpp RPC)](docs/14-cluster.md) · [GPU Pools](docs/15-pipeline-cluster.md) · [Settings](docs/16-settings.md) |
+| **Reference** | [Peer protocol](docs/17-protocol.md) · [Reference](docs/18-reference.md) · [FAQ](docs/19-faq.md) |
+| **Contribute** | [Development](docs/20-development.md) · [Architecture](docs/21-architecture.md) · [Repository guide](docs/24-repository-guide.md) |
 
 See [docs/README.md](docs/README.md) for the complete documentation map. AI tools can start from [llms.txt](llms.txt).
 
@@ -156,7 +156,7 @@ See [docs/README.md](docs/README.md) for the complete documentation map. AI tool
 
 ## Contributing & Security
 
-- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md) and [Development](docs/21-development.md). `npm run test:setup` once, then `npm test` runs the full suite; `npm run test:doctor` shows what your machine skips.
+- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md) and [Development](docs/20-development.md). `npm run test:setup` once, then `npm test` runs the full suite; `npm run test:doctor` shows what your machine skips.
 - **Security:** report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 - **Changes:** see [CHANGELOG.md](CHANGELOG.md). Contributors follow the [code of conduct](CODE_OF_CONDUCT.md).
 
@@ -164,8 +164,8 @@ See [docs/README.md](docs/README.md) for the complete documentation map. AI tool
 
 µSwarm is neutral, open-source developer software licensed under the [MIT License](LICENSE):
 
-- **No central service, no hosted weights, no fees:** µSwarm trains no models, ships no model weights, operates no central inference servers or hosted trackers, and takes no fee on payments.
-- **Private and license-checked by default:** local models are never shared until you opt in. A model reaches the public network only when its license is known to allow sharing, or on your per-model override where the license does not forbid it; choose Swarms to grant access only to current private groups ([Safety and licenses](docs/12-safety-and-licenses.md)).
+- **No central service, no hosted weights, no fees:** µSwarm trains no models, ships no model weights, operates no central inference servers or hosted trackers, and is 100% free P2P with no payments or fees.
+- **Private and license-checked by default:** local models are never shared until you opt in. A model reaches the public network only when its license is known to allow sharing, or on your per-model override where the license does not forbid it; choose Swarms to grant access only to current private groups ([Safety and licenses](docs/11-safety-and-licenses.md)).
 - **Inference only, with local privacy:** µSwarm performs inference only (no distributed training), keeps **Head-and-Tail Shielded** prompt privacy on GPU Pools with public helpers (unless you choose All-Cloud), checks strangers' requests before answering them (`blocked-terms.txt` and an optional safety model), and pauses sharing or stays private in one click.
 - **Operator responsibility:** each node operator chooses which engines and open-weight models to download, seed or serve, and is solely responsible for complying with model licenses, intellectual-property rights, export regulations and the law where they run a node.
 

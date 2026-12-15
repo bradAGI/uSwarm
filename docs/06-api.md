@@ -89,7 +89,6 @@ its closing chunk (OpenAI) or its `message_delta` event (Anthropic).
 | `truncated` | `true` when the reply stopped before it was finished |
 
 Amounts of credit in the API are whole base units, 10,000 to a credit ([Economy](10-economy.md)).
-Fields ending in `_usd` are USDC, as exact decimal text.
 
 ### Limits
 
@@ -139,7 +138,7 @@ of this is sent to a peer. How peers are ranked is in
 | `provider.require_parameters` | Taken, either value: a peer is only asked when its catalog says it can do everything the request needs |
 | `provider.data_collection: "allow"`, `provider.zdr: false`, `provider.enforce_distillable_text: false` | Taken; they ask for nothing |
 | `models` | Models to try in order after `model`. The next is tried only when the one before found nobody to answer before any reply arrived. A reply that has begun is never continued with another model. When every model fails, the last failure is the answer |
-| `provider.max_price` | `{ "prompt", "completion" }`, either part optional: the most this request pays per million tokens read and written, on top of `max_price` and `price_cap_per_million` ([Settings](17-settings.md)). Each 1 is read as 1,000,000 base units (100 credits), so `{ "prompt": 0.1, "completion": 0.4 }` is 10 and 40 credits per million |
+| `provider.max_price` | `{ "prompt", "completion" }`, either part optional: the most this request pays per million tokens read and written, on top of `max_price` and `price_cap_per_million` ([Settings](16-settings.md)). Each 1 is read as 1,000,000 base units (100 credits), so `{ "prompt": 0.1, "completion": 0.4 }` is 10 and 40 credits per million |
 | `provider.quantizations` | OpenRouter's levels a copy may be in: `int4`, `int8`, `fp4` (also takes `mxfp4` and `nvfp4`), `mxfp4`, `nvfp4`, `fp6`, `fp8` (also takes `mxfp8`), `mxfp8`, `fp16`, `bf16`, `fp32`, and `unknown` for a copy that states none. A copy's level is the scheme and width of its claimed `quantization` (`Q4_K_M` is `int4`, `Q8_0` is `int8`); one in no level, such as `Q5_K_M`, matches no list |
 | `sidecar.min_bits_per_weight` | The fewest bits per weight a copy may have, by its catalog's claim; a copy that states none is left out |
 
@@ -204,8 +203,7 @@ The node's own routes (`/api/*`, `/healthz`, `/readyz`, `/metrics`) answer
 
 `code` is the one to act on: a stable word from the spec's `ErrorCode`
 (`src/server/core/error-codes.ts`). `type` is the code as a URI, an identifier rather than a page.
-`detail` says what went wrong this time. `errors` (a refused settings change) and `reason` (a refused
-payment) carry details. `error` repeats the message in OpenAI's shape. A failure inside the node is
+`detail` says what went wrong this time. `errors` (a refused settings change) carries details. `error` repeats the message in OpenAI's shape. A failure inside the node is
 `internal_error`, 500, with nothing of what went wrong; the log has the rest.
 
 Every answer, on both listeners, carries an `x-request-id` header: the client's own when it sends one
@@ -224,7 +222,7 @@ once in a browser, which sets an `HttpOnly`, `SameSite=Strict` cookie. Without i
 on every route but `/healthz` and `/readyz`. The command line's `status`, `models`, `config`, `keys`,
 `chat` and `doctor` send it from `USWARM_CONTROL_TOKEN` ([The command line](05-cli.md)).
 
-The token opens everything, the wallet included: keep it as you would the wallet's key, and use
+The token opens everything on the node: keep it secret, and use
 [API keys](#api-keys) to share inference.
 
 ## API keys
@@ -234,7 +232,7 @@ names (`--api-listen 127.0.0.1:8090`, or Settings → API), serves only the infe
 `GET /v1/models`, and only to a request that carries a key, as `Authorization: Bearer <key>` or
 `x-api-key: <key>`. Everything else is 404 with a key, 401 without one. It answers whatever host a
 request names, so a proxy or a tunnel can reach it. It does not encrypt: from beyond this machine,
-put TLS in front of it ([Run on a server](13-server.md#letting-others-use-your-node)). There is no
+put TLS in front of it ([Run on a server](12-server.md#letting-others-use-your-node)). There is no
 default address; `0.0.0.0` is taken only when you write it.
 
 ```bash
@@ -263,7 +261,6 @@ except that:
 - its text goes through the content check as a peer's does (422 when declined; nothing of it is
   logged or kept);
 - a request with images is refused with 400 unless `peer_images` is on;
-- it never buys credit: a provider that wants payment is passed over;
 - limits are checked before the body is read, so a request over one reaches no engine;
 - spot checks that follow it are billed to you, not to the key.
 
@@ -349,7 +346,7 @@ it. `GET /` and the files it loads serve the page.
 
 | Route | What it does |
 |---|---|
-| `PUT /api/settings` | Changes the settings named and returns the state. An unknown setting or a bad value is 400 (`invalid_settings`), nothing saved, with `errors` naming each setting at fault ([Settings](17-settings.md)). |
+| `PUT /api/settings` | Changes the settings named and returns the state. An unknown setting or a bad value is 400 (`invalid_settings`), nothing saved, with `errors` naming each setting at fault ([Settings](16-settings.md)). |
 | `GET /api/engines` | Looks for inference servers at their default addresses on this machine, and their models. |
 | `POST /api/refresh` | Asks every engine again which models it serves, and returns the state. |
 | `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |
@@ -414,9 +411,9 @@ without the managed engine.
 |---|---|
 | `POST /api/cluster/pairing` | Shows a pairing code, valid for 5 minutes, to type on another of your machines. |
 | `POST /api/cluster/pair` | Pairs with a connected machine (`peer_id`) by the `code` it shows. 403 when the code is wrong. |
-| `POST /api/cluster/start` | Starts the [cluster](15-cluster.md): `llama-server` here, with your other machines' memory. 409 until it has a model, helpers and your word that the network is trusted. |
+| `POST /api/cluster/start` | Starts the [cluster](14-cluster.md): `llama-server` here, with your other machines' memory. 409 until it has a model, helpers and your word that the network is trusted. |
 | `POST /api/cluster/stop` | Stops the cluster. |
-| `POST /api/pipeline/start` | Starts a [GPU Pool](16-pipeline-cluster.md). 409 on a node without GPU Pools, as for the three below. |
+| `POST /api/pipeline/start` | Starts a [GPU Pool](15-pipeline-cluster.md). 409 on a node without GPU Pools, as for the three below. |
 | `POST /api/pipeline/stop` | Stops the GPU Pool. |
 | `POST /api/pipeline/env/install` | Installs the Python runtime the GPU Pool's workers run in. |
 | `POST /api/pipeline/env/uninstall` | Removes that runtime. |
@@ -442,25 +439,11 @@ characters; a group lists at most 256 members.
 | `POST /api/keys` | Creates a key and returns it, the one time it is shown. 409 when 64 keys are kept and none is revoked. |
 | `POST /api/keys/revoke` | Revokes a key (`id`) and returns the state. |
 
-### Payments
-
-See [Payments](11-payments.md).
-
-| Route | What it does |
-|---|---|
-| `GET /api/wallet` | The wallet's address, balance and totals. |
-| `GET /api/payments` | The payment journal. |
-| `GET /api/wallet/binding-statement` | The text a wallet at `address` signs to be paid in place of the node's own (`payment_pay_to`). 400 for an address that is not `0x` and 40 hex digits. |
-| `POST /api/payments/disclosure` | Accepts the payment disclosure at its `version`. 409 for a version not in force. |
-| `POST /api/wallet/recovery-key` | The wallet's private key, only with `confirm: true`; `null` when there is no wallet. |
-| `POST /api/wallet/withdraw` | Sends `amount` (USDC base units) from the node's wallet `to` an address, only with `confirm: true`. 409 with no wallet, no RPC server, or when the send fails. |
-
 ### Activity
 
 | Route | What it does |
 |---|---|
-| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits, `received_usd` and `paid_usd` in USDC. |
-| `GET /api/payments/export` | Every payment as CSV. |
+| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits. |
 
 ### Desktop
 

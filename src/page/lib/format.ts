@@ -1,5 +1,5 @@
 // Text the page writes from numbers and names: pure, no DOM, no state.
-import { formatCredits, formatTokenAmount, toBaseUnits, TOKEN_DECIMALS, typedCredits, UNITS_PER_CREDIT } from '../shared/economy/money.ts';
+import { formatCredits, typedCredits, UNITS_PER_CREDIT } from '../shared/economy/money.ts';
 
 export const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
@@ -22,8 +22,6 @@ export const creditsText = units => `${formatCredits(units)} credit${Math.round(
 export const creditsTyped = text => typedCredits(text) ?? text;
 // A price, `{ input, output }` in base units of credit per million tokens, as credits: what reading and what writing cost.
 export const priceText = ({ input, output }) => `${formatCredits(input)} in · ${formatCredits(output)} out`;
-// Payments are kept as exact decimal amounts of the payment token (`usd` in the journal), and shown as such.
-export const usd = amount => formatTokenAmount(toBaseUnits(amount, TOKEN_DECIMALS));
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 // Empty when the engine did not report a size.

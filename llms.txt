@@ -21,9 +21,9 @@ Key facts for working with this repository:
 - [Install](https://github.com/bradAGI/uswarm/blob/main/docs/03-install.md): desktop installers, source, Docker
 - [Engines](https://github.com/bradAGI/uswarm/blob/main/docs/04-engines.md): supported engines, detection, keys
 - [Command line](https://github.com/bradAGI/uswarm/blob/main/docs/05-cli.md): the `uswarm` commands (start, status, models, config, keys, chat, doctor, version, help)
-- [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/17-settings.md): every setting, its flag and default
-- [Peer protocol](https://github.com/bradAGI/uswarm/blob/main/docs/18-protocol.md): the frames and message types nodes exchange
-- [Reference](https://github.com/bradAGI/uswarm/blob/main/docs/19-reference.md): environment variables, ports, versioning
+- [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/16-settings.md): every setting, its flag and default
+- [Peer protocol](https://github.com/bradAGI/uswarm/blob/main/docs/17-protocol.md): the frames and message types nodes exchange
+- [Reference](https://github.com/bradAGI/uswarm/blob/main/docs/18-reference.md): environment variables, ports, versioning
 - [Glossary](https://github.com/bradAGI/uswarm/blob/main/docs/02-glossary.md): every term, with the page that explains it
 - [Agent skill](https://github.com/bradAGI/uswarm/blob/main/skills/uswarm/SKILL.md): how a coding agent uses a running node
 
@@ -32,27 +32,26 @@ Key facts for working with this repository:
 - [Network](https://github.com/bradAGI/uswarm/blob/main/docs/08-network.md): discovery and private groups
 - [Choosing peers](https://github.com/bradAGI/uswarm/blob/main/docs/09-choosing-peers.md): how providers are ranked and spot-checked
 - [Economy](https://github.com/bradAGI/uswarm/blob/main/docs/10-economy.md): credits, prices, receipts, standing
-- [Payments](https://github.com/bradAGI/uswarm/blob/main/docs/11-payments.md): optional USDC payments for credit over x402
-- [Safety and licenses](https://github.com/bradAGI/uswarm/blob/main/docs/12-safety-and-licenses.md): content checks and license rules
+- [Safety and licenses](https://github.com/bradAGI/uswarm/blob/main/docs/11-safety-and-licenses.md): content checks and license rules
 
 ## Scaling and operations
 
-- [GPU Pool](https://github.com/bradAGI/uswarm/blob/main/docs/16-pipeline-cluster.md): one model split by layers across machines, with its benchmarks
-- [Cluster](https://github.com/bradAGI/uswarm/blob/main/docs/15-cluster.md): llama.cpp RPC across your own machines
-- [Run on a server](https://github.com/bradAGI/uswarm/blob/main/docs/13-server.md): `scripts/install.sh`, the `uswarm` service
-- [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/14-operators.md): what a node exposes and how to run it responsibly
+- [GPU Pool](https://github.com/bradAGI/uswarm/blob/main/docs/15-pipeline-cluster.md): one model split by layers across machines, with its benchmarks
+- [Cluster](https://github.com/bradAGI/uswarm/blob/main/docs/14-cluster.md): llama.cpp RPC across your own machines
+- [Run on a server](https://github.com/bradAGI/uswarm/blob/main/docs/12-server.md): `scripts/install.sh`, the `uswarm` service
+- [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/13-operators.md): what a node exposes and how to run it responsibly
 
 ## Development
 
 - [AGENTS.md](https://github.com/bradAGI/uswarm/blob/main/AGENTS.md): the guide for coding agents and contributors: commands, what to keep in step with every change, structure and naming, invariants (billing, receipts, routing, licenses, privacy) and codebase notes; `CLAUDE.md` and `GEMINI.md` only load it. Read it before changing behaviour
-- [Development](https://github.com/bradAGI/uswarm/blob/main/docs/21-development.md): project structure, test suites, CI
-- [Repository guide](https://github.com/bradAGI/uswarm/blob/main/docs/25-repository-guide.md): every file by folder, and where to start for common changes
+- [Development](https://github.com/bradAGI/uswarm/blob/main/docs/20-development.md): project structure, test suites, CI
+- [Repository guide](https://github.com/bradAGI/uswarm/blob/main/docs/24-repository-guide.md): every file by folder, and where to start for common changes
 - [Contributing](https://github.com/bradAGI/uswarm/blob/main/CONTRIBUTING.md) and [Security policy](https://github.com/bradAGI/uswarm/blob/main/SECURITY.md)
 
 ## Optional
 
-- [FAQ](https://github.com/bradAGI/uswarm/blob/main/docs/20-faq.md)
-- [Architecture](https://github.com/bradAGI/uswarm/blob/main/docs/22-architecture.md): the patterns the code follows and every source file mapped to its layer
+- [FAQ](https://github.com/bradAGI/uswarm/blob/main/docs/19-faq.md)
+- [Architecture](https://github.com/bradAGI/uswarm/blob/main/docs/21-architecture.md): the patterns the code follows and every source file mapped to its layer
 - [Changelog](https://github.com/bradAGI/uswarm/blob/main/CHANGELOG.md)
-- [TypeScript migration](https://github.com/bradAGI/uswarm/blob/main/docs/23-typescript-migration.md): how the code moved to TypeScript and its folders
-- [TypeScript version](https://github.com/bradAGI/uswarm/blob/main/docs/24-typescript-version.md): why TypeScript 7
+- [TypeScript migration](https://github.com/bradAGI/uswarm/blob/main/docs/22-typescript-migration.md): how the code moved to TypeScript and its folders
+- [TypeScript version](https://github.com/bradAGI/uswarm/blob/main/docs/23-typescript-version.md): why TypeScript 7

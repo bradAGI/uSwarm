@@ -19,7 +19,4 @@ export const activityRoutes = (facade): Routes => ({
     if (!ACTIVITY_PERIODS.includes(days)) throw new HttpError(400, 'invalid_request', `days must be one of: ${ACTIVITY_PERIODS.join(', ')}`);
     response.writeHead(200, csvHeaders(`uswarm-activity-${days}-days.csv`)).end(facade.activityCsv(days));
   },
-  'GET /api/payments/export': (request, response) => {
-    response.writeHead(200, csvHeaders('uswarm-payments.csv')).end(facade.paymentsCsv());
-  },
 });

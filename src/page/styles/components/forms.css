@@ -1,4 +1,4 @@
-/* Forms: the label column and field column of settings and the wallet, choices, inline rows,
+/* Forms: the label column and field column of settings, choices, inline rows,
    labeled fields in strips, path fields, banners and the save bar. */
 @layer components {
   /* A labeled choice in a strip: the route beside the model, the least precision above a listing's providers. */
@@ -10,16 +10,12 @@
   .form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
   .form > h3:first-child, .form > [data-section] > h3:first-child { padding-top: 0; border-top: 0; }
   /* A group is laid out as if its fields were the form's own, so it can be hidden as one. */
-  .form .group:not([hidden]), #wallet-panel { display: contents; }
+  .form .group:not([hidden]) { display: contents; }
   .form select { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: inherit; font: inherit; }
   .form input[type="radio"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
-  .form .recent-payments { grid-column: 2; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-  .form .recent-payments .hint { padding: 8px 10px; }
   .form label { align-self: center; color: var(--text-secondary); }
   .form label:has(+ .choices) { align-self: start; padding-top: 8px; }
-  .form .hint, .form .payment-actions { grid-column: 2; }
-  .form .hint { margin-top: -4px; }
-  .form .payment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .form .hint { grid-column: 2; margin-top: -4px; }
   .form input, .form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
   .form textarea { font: 400 var(--text-12)/1.6 var(--mono); resize: none; field-sizing: content; }
   .form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
@@ -44,7 +40,7 @@
   .form input:focus, .form textarea:focus, .form select:focus { border-color: var(--accent); outline: none; }
   .form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 var(--text-12) var(--mono); }
   .hint { font-size: var(--text-12); color: var(--text-muted); }
-  /* What payments do right now, at the top of the wallet: off unless the owner switched them on. */
+  /* Notice banner spanning the full width of a form. */
   .banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-secondary); }
   .banner strong { color: var(--text-primary); }
   .banner .state { flex: none; font-weight: 600; color: var(--text-primary); }
@@ -55,7 +51,7 @@
   .status-msg.err { color: var(--red); }
   @media (max-width: 700px) {
     .form { grid-template-columns: minmax(0, 1fr); }
-    .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }
+    .form .hint { grid-column: 1; }
   }
   /* Inline rows that wrap, center their items, or sit closer together. */
   .inline--wrap { flex-wrap: wrap; }

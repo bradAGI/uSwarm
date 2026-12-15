@@ -5,7 +5,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 ## Before you start
 
 - [AGENTS.md](AGENTS.md) is the one guide for every contributor, person or agent: the commands, what to keep in step with each change, the structure and naming rules, and the codebase notes for the part you are changing. `CLAUDE.md` and `GEMINI.md` only load it.
-- [Development](docs/21-development.md) has the project layout and how to run each test suite. `npm test` needs Node.js 22.18 or newer; tests that need more (llama.cpp's programs, which `npm run test:setup` downloads, Python, Hardhat's binary...) are skipped with the reason where it is missing, and `npm run test:doctor` lists what is.
+- [Development](docs/20-development.md) has the project layout and how to run each test suite. `npm test` needs Node.js 22.18 or newer; tests that need more (llama.cpp's programs, which `npm run test:setup` downloads, Python, Hardhat's binary...) are skipped with the reason where it is missing, and `npm run test:doctor` lists what is.
 - For anything larger than a fix, open an issue first, so we can agree on the approach.
 
 ## What a change needs
@@ -15,7 +15,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 - **Rules in one place.** Change a rule where it lives (`billedRequest` in `src/shared/economy/credits.ts`, `cost` in `src/shared/economy/pricing.ts`, credit lines in `src/shared/economy/standing.ts`), never at a call site.
 - **The layout and naming rules** of AGENTS.md, Structure and naming. Tests check file names (`tests/packaging/file-names.test.ts`), that every page module is served (`tests/packaging/page-modules.test.ts`) and the page's stylesheet order (`tests/packaging/page-styles.test.ts`).
 - **No renamed wire strings.** A string that crosses the wire or derives keys (`sidecar_v9`, refusal texts, the `sidecar` fields of replies) never changes.
-- **Docs that still match**, in the same change: the page in `docs/` that describes it, `docs/openapi.yaml` for an API change (then `npm run docs:api:lint`), a row in the [repository guide](docs/25-repository-guide.md) for every file added, moved or deleted, and a line in [CHANGELOG.md](CHANGELOG.md) under Unreleased for anything a user or operator would notice.
+- **Docs that still match**, in the same change: the page in `docs/` that describes it, `docs/openapi.yaml` for an API change (then `npm run docs:api:lint`), a row in the [repository guide](docs/24-repository-guide.md) for every file added, moved or deleted, and a line in [CHANGELOG.md](CHANGELOG.md) under Unreleased for anything a user or operator would notice.
 - **Checks passing:** `npm test`, `npm run typecheck` at 0 errors, and `npm run test:install` for a change to `scripts/install.sh`.
 - **One pull request per effort**, with its "Status (kept current)" checklist describing what is in it now.
 

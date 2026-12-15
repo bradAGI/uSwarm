@@ -20,7 +20,7 @@
     /* Wraps rather than scrolls: a view cut off at the edge of a narrow window looks absent. */
     #nav { flex-direction: row; flex-wrap: wrap; gap: 0; padding: 4px; }
     #nav button { flex: 1; justify-content: center; gap: 5px; padding: 0 4px; }
-    /* The Wallet view says whether payments are on; dropping the word here keeps every tab on one row. */
+    /* Dropping status labels on narrow windows keeps every tab on one row. */
     #nav .status { display: none; }
   }
 }

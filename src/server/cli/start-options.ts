@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../../shared/economy/money.ts';
+import { typedCredits } from '../../shared/economy/money.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { LOG_FORMATS, LOG_LEVELS } from '../core/logger.ts';
 import type { LogFormat, LogLevel } from '../core/logger.ts';
@@ -51,11 +51,6 @@ Credit and prices
   --price-cap-per-million <n>   Most credits this node pays a peer per million tokens, read or written,
                                 whatever the model (e.g. 2000 or 2k)
 
-Payments (switched on in the page, after its disclosure is accepted)
-  --payment-facilitator <url>   Who settles the payments received: an x402 facilitator's URL, or "self"
-  --payment-max-per-payment <amount>  Most this node pays at a time, in the payment token (e.g. 0.10)
-  --payment-max-per-day <amount>      Most this node pays in any 24 hours, in the payment token
-
 Network
   --no-public-network           Stay out of the public network: announce only to this node's private
                                 groups and refuse every peer that is not a member
@@ -69,7 +64,7 @@ This node's server
                                 machines need the control token the node prints at start
   --api-listen <host:port>      Also serve the inference API alone, to holders of this node's API keys,
                                 on this address ("" for none). It does not encrypt: put TLS in front of it
-  --data-dir <dir>              Where the identity, settings, ledger, receipts and wallet are kept
+  --data-dir <dir>              Where the identity, settings, ledger and receipts are kept
                                 (default: ~/.sidecar)
 
 Logging (to stderr; stdout carries only the ready line or the banner)
@@ -79,9 +74,8 @@ Logging (to stderr; stdout carries only the ready line or the banner)
 
 Units and secrets
   Credit is given in credits, to four decimals at most (0.0001), with k, M, B or T for thousands and
-  up (2k), and kept in base units, 10,000 to a credit. Payment limits are given in the payment token,
-  to its smallest part (0.000001). The RPC URL is set in the page, because a command line is visible
-  to every user of the machine. For the same reason an engine's key is given in the environment:
+  up (2k), and kept in base units, 10,000 to a credit. An engine's key is given in the environment,
+  because a command line is visible to every user of the machine:
   SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
   of the engines. Each key is sent to its own engine only.`;
 
@@ -118,14 +112,6 @@ function numberFrom(setting, text, { whole = false } = {}) {
   return Number(text);
 }
 
-// The base units an amount of the payment token given on the command line comes to, or undefined when it was not given.
-function tokenUnitsFrom(setting, amount) {
-  if (amount === undefined) return undefined;
-  const units = toBaseUnits(amount, TOKEN_DECIMALS);
-  if (units === null) throw new InvalidSettingsError({ [setting]: `Must be an amount of the payment token, such as 0.10, of at most ${TOKEN_DECIMALS} decimals` });
-  return units;
-}
-
 // `args` and `env` default to this process's own. `help` is true when the usage was asked for.
 export function readStartOptions({ args = process.argv.slice(2), env = process.env }: { args?: string[]; env?: Record<string, string | undefined> } = {}) {
   const { values } = parseArgs({
@@ -154,9 +140,6 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       'price-cap-per-million': { type: 'string' },
       'spot-check-every': { type: 'string' },
       'public-network': { type: 'boolean' },
-      'payment-facilitator': { type: 'string' },
-      'payment-max-per-payment': { type: 'string' },
-      'payment-max-per-day': { type: 'string' },
       'nostr-relays': { type: 'string' },
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
@@ -188,9 +171,6 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
     price_cap_per_million: creditsFrom('price_cap_per_million', values['price-cap-per-million']),
     spot_check_every: numberFrom('spot_check_every', values['spot-check-every'], { whole: true }),
     public_network: values['public-network'],
-    payment_facilitator: values['payment-facilitator'],
-    payment_max_per_payment: tokenUnitsFrom('payment_max_per_payment', values['payment-max-per-payment']),
-    payment_max_per_day: tokenUnitsFrom('payment_max_per_day', values['payment-max-per-day']),
     nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),

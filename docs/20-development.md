@@ -4,7 +4,7 @@ The commands are in the Commands table of [AGENTS.md](../AGENTS.md#commands), wi
 
 ## Project structure
 
-The [repository guide](25-repository-guide.md) describes every file, folder by folder; the tree below is the overview.
+The [repository guide](24-repository-guide.md) describes every file, folder by folder; the tree below is the overview.
 
 ```text
 src/                  # All TypeScript, no build step (Node and Electron strip types)
@@ -19,7 +19,6 @@ src/                  # All TypeScript, no build step (Node and Electron strip t
     models/           #   what a model is: GGUF and .rad headers, Hugging Face, licenses
     network/          #   iroh QUIC swarm, discovery (Nostr, DHT), peer network, groups
     economy/          #   ledger, accounting, receipts, spot checks
-    payments/         #   wallet, x402 provider and buyer, payment journal, chain checks, denylist
     safety/           #   content check
     transfer/         #   model downloads from peers, BitTorrent and the magnet index
     cluster/          #   Clusters: llama.cpp RPC across your own machines
@@ -57,14 +56,14 @@ node --test tests/server/http/api-contract.test.ts   # one file
 ```
 
 - **The engine:** `npm run test:setup` downloads the llama.cpp build pinned in `tests/engines/llama-cpp.json` (a CPU build for this machine, checked against its SHA-256), and `tests/support/test-engines.ts` puts it first on `PATH` for every test, with `llama-server`, `llama-gguf-split` and `llama-quantize`. Without it, the tests use whatever `llama-server` is on `PATH`. To move to a newer build, change the tag and every asset's digest in that file; CI reads the same file.
-- **No public servers:** tests run a local Nostr relay, a private DHT, iroh with its relays off and an in-process Hardhat chain with a test token (`tests/fixtures/UsdcLikeToken.sol`), and replay saved Hugging Face answers. No test needs funds or reaches a public server.
+- **No public servers:** tests run a local Nostr relay, a private DHT, iroh with its relays off, and replay saved Hugging Face answers. No test reaches a public server.
 - **Apple Silicon:** the MLX tests run `mlx_lm.server` through `uvx` as an engine (`mlx-community/SmolLM-135M-Instruct-4bit`, and `mlx-community/Qwen3-0.6B-4bit` for thinking), downloaded on first run.
 - **The packaged app:** build it with `npm run dist -- --dir`, then `SIDECAR_BUILT_APP=<built executable> npm test` also runs the desktop test against it.
 
 ### Optional pieces and skipped tests
 
 `npm test` passes on any machine with Node.js and `npm ci`: a test that needs a piece the machine
-lacks is skipped with the reason (`needs llama-server (run npm run test:setup; see docs/21-development.md)`),
+lacks is skipped with the reason (`needs llama-server (run npm run test:setup; see docs/20-development.md)`),
 never failed, so a failure is always yours. `tests/support/requirements.ts` checks each piece once
 per test process, and `npm run test:doctor` prints what is here, what is missing and which files
 skip tests for it. Where a piece is present, its tests run as they always did.
@@ -74,7 +73,6 @@ skip tests for it. Where a piece is present, its tests run as they always did.
 | `llama-server` | Tests of llama-server's own behaviour (routers, relative paths, `/metrics` against real tokens, what it counts itself) are skipped. Tests that only need an engine serving the fixture run against `tests/support/engines/gguf-engine.ts`, a real HTTP server that serves the file as llama-server presents it (`/props`, `/v1/models`, `/metrics`, streamed replies with usage, embeddings with `--embedding`) without running it. | `npm run test:setup`, or llama.cpp on `PATH` |
 | `llama-gguf-split`, `llama-quantize`, `llama-gguf` | Tests of split, quantized and mixture-of-experts files are skipped. | Same as `llama-server` |
 | Python 3 with numpy | The pipeline's Python transport test is skipped. | python.org or a package manager, then `python3 -m pip install numpy` |
-| Hardhat's EDR native module | The payment suites on a local chain are skipped. | `npm ci` on a platform `@nomicfoundation/edr` has a build for |
 | `better-sqlite3` built for this Node.js | Nothing is skipped: the tests' Nostr relay keeps its events in `tests/support/memory-event-repository.ts` instead, the same relay over the same NIP-01 WebSocket protocol. | `npm ci` on a Node.js it has a prebuilt binary for |
 | Playwright's Chromium | Tests that open the page in a headless browser are skipped. | `npx playwright install chromium` |
 | Symbolic links | Tests of links out of a folder and of the Hugging Face cache's links are skipped. | On Windows, Developer Mode or an administrator |
@@ -137,4 +135,4 @@ With `MAC_CSC_LINK` set, the workflow signs with the certificate instead of ad h
 
 ---
 
-← [Frequently Asked Questions](20-faq.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Architecture and patterns](22-architecture.md) →
+← [Frequently Asked Questions](19-faq.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Architecture and patterns](21-architecture.md) →

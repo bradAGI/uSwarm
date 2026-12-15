@@ -112,7 +112,6 @@ const PEER_COLUMNS = [
     },
   },
   { key: 'credit', label: 'Credit left', head: 'fit num wide', title: 'Credits your node would extend it right now', sort: peer => peer.credit, cell: peer => `<td class="fit num wide">${formatCredits(peer.credit)}</td>` },
-  { key: 'prepaid', label: 'Prepaid', head: 'fit num wide', title: 'Credits it bought from you with a payment and has not used yet', sort: peer => peer.prepaid, cell: peer => `<td class="fit num wide">${formatCredits(peer.prepaid)}</td>` },
   { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests this peer answered', sort: peer => peer.success_rate ?? -1, cell: peer => `<td class="fit num wide">${fmtRate(peer.success_rate)}</td>` },
   { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers', sort: peer => peer.tokens_per_second ?? -1, cell: peer => `<td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>` },
   { key: 'latency', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token, from your request', sort: peer => peer.first_token_ms ?? Infinity, cell: peer => `<td class="fit num wide">${fmtSeconds(peer.first_token_ms)}</td>` },
@@ -121,7 +120,7 @@ const PEER_COLUMNS = [
 ];
 
 const DEFAULT_PEER_COLUMNS = ['peer', 'hardware', 'models', 'served', 'used', 'ratio', 'standing', 'speed', 'connection'];
-const PEER_DESCENDING_FIRST = new Set(['hardware', 'served', 'used', 'ratio', 'standing', 'credit', 'prepaid', 'success', 'speed', 'models']);
+const PEER_DESCENDING_FIRST = new Set(['hardware', 'served', 'used', 'ratio', 'standing', 'credit', 'success', 'speed', 'models']);
 
 function storedPeerView() {
   const saved = storage.read(PEER_VIEW_KEY, null);
@@ -202,7 +201,7 @@ const PEER_TABS = {
       ['Groups', esc(groups)],
       ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (credits)`],
       ['Standing', `${fmtSigned(peer.standing)} credits`],
-      ['Priority left here', `${formatCredits(peer.credit)}${peer.prepaid ? ` · ${formatCredits(peer.prepaid)} prepaid` : ''}`],
+      ['Priority left here', formatCredits(peer.credit)],
       ['Can spend there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
       ['Performance', peer.success_rate === null && peer.tokens_per_second === null && peer.first_token_ms === null
         ? 'No requests answered yet'

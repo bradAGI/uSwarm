@@ -8,7 +8,7 @@ import { $ } from '../../components/dom.ts';
 import { renderDiscoverDetail } from '../discover/discover-detail.ts';
 import { triggerInstallUpdate } from '../settings/desktop.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
-import { discoverPaneControl, showCreditsTab, switchView } from './sidebar.ts';
+import { discoverPaneControl, switchView } from './sidebar.ts';
 
 const SHARING_LABELS = {
   active: 'Sharing',
@@ -160,24 +160,11 @@ export function mountStatusBar() {
     renderDiscoverDetail();
   });
   $('ratio').addEventListener('click', () => {
-    showCreditsTab('activity');
     switchView('credits');
   });
   $('sharing-state').addEventListener('click', () => {
     switchView('settings');
     showSettingsSection('sharing');
-  });
-  $('payments-state').addEventListener('click', () => {
-    const walletTab = $('credits-wallet-tab');
-    if (walletTab) walletTab.hidden = false;
-    showCreditsTab('wallet');
-    switchView('credits');
-  });
-  $('open-optional-usdc')?.addEventListener('click', () => {
-    const walletTab = $('credits-wallet-tab');
-    if (walletTab) walletTab.hidden = false;
-    showCreditsTab('wallet');
-    switchView('credits');
   });
   $('engine-count').addEventListener('click', () => {
     switchView('settings');

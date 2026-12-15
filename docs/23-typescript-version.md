@@ -1,6 +1,6 @@
 # TypeScript version and references
 
-Status: **adopted.** The decision record for the TypeScript migration ([23-typescript-migration.md](23-typescript-migration.md)), applied in the same change. Checked on 2026-12-14.
+Status: **adopted.** The decision record for the TypeScript migration ([22-typescript-migration.md](22-typescript-migration.md)), applied in the same change. Checked on 2026-12-14.
 
 ## Decision
 
@@ -73,10 +73,10 @@ These are the sources the migration follows. Prefer them over blog posts and thi
 
 ## Applied
 
-`typescript` moved from `^5.9.3` to `~7.0.2`, the 18 TS2810 hints were added, and the migration went on to make every file TypeScript with `npm run typecheck` at zero errors ([23-typescript-migration.md](23-typescript-migration.md)).
+`typescript` moved from `^5.9.3` to `~7.0.2`, the 18 TS2810 hints were added, and the migration went on to make every file TypeScript with `npm run typecheck` at zero errors ([22-typescript-migration.md](22-typescript-migration.md)).
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
 ---
 
-← [TypeScript migration: findings and plan](23-typescript-migration.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Repository guide](25-repository-guide.md) →
+← [TypeScript migration: findings and plan](22-typescript-migration.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Repository guide](24-repository-guide.md) →

@@ -57,17 +57,12 @@ These terms explain, in plain words, what you agree to by installing and using
    engine reads it and refuses some content, but you remain responsible for
    what your computer serves.
 
-5. Credit is not money. Credit is a unit for counting work done between peers.
-   It has no cash value, cannot be bought back, refunded or moved, and is never
-   cashed out. Nothing in the app offers to turn it into money.
+5. Credit is not money. Credit is a non-monetary unit for counting work done
+   between peers. It has no cash value, cannot be bought, transferred, refunded
+   or moved, and is never cashed out. Nothing in the app offers to turn it into
+   money.
 
-6. Payments are optional and off. The app can hold a small wallet and pay or
-   accept stablecoin payments for credit with a peer, but only after you switch
-   that on and accept its own disclosure in the app. Payments are final, and
-   you are responsible for taxes, sanctions rules and the law where you live.
-   The project holds no funds and no keys, moves no money and takes no fee.
-
-7. The app connects to the internet. To find and reach peers it connects to
+6. The app connects to the internet. To find and reach peers it connects to
    other µSwarm nodes and to public discovery services: Nostr relays, the
    BitTorrent Mainline DHT and iroh relay servers. You can turn each of these
    off in Settings. It also checks GitHub for app updates, looks model
@@ -77,12 +72,12 @@ These terms explain, in plain words, what you agree to by installing and using
    your node does or uses (who, which model, how many tokens, at what price)
    travel between peers. The text of your chats is never put in a receipt.
 
-8. No usage reporting. The app sends no usage statistics, analytics or crash
+7. No usage reporting. The app sends no usage statistics, analytics or crash
    reports to the project.
 
-9. Your data stays on your computer. Your identity key, settings, credit
+8. Your data stays on your computer. Your identity key, settings, credit
    ledger, receipts and chats are kept in the app's data folder. Uninstalling
    the app leaves that folder in place, so a reinstall keeps your identity and
    credit; delete the folder yourself to remove them.
 
-10. Use it lawfully. Do not use µSwarm to break the law or to harm others.
+9. Use it lawfully. Do not use µSwarm to break the law or to harm others.

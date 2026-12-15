@@ -7,7 +7,7 @@ import { sealMap, unsealMap } from './secret-box.ts';
 import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../../shared/economy/credits.ts';
-import { TOKEN_DECIMALS, UNITS_PER_CREDIT } from '../../shared/economy/money.ts';
+import { UNITS_PER_CREDIT } from '../../shared/economy/money.ts';
 import { MAX_NICKNAME_LENGTH } from '../../shared/protocol/protocol.ts';
 import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../../shared/models/quantization.ts';
@@ -15,8 +15,6 @@ import { DEFAULT_DHT_BOOTSTRAP } from '../network/dht.ts';
 import { MAX_FOLDERS_PER_ENGINE, MAX_PATH_LENGTH, isEngineFolders } from '../engines/engine-paths.ts';
 import { isRepoId } from '../models/hf-snapshot.ts';
 import { DEFAULT_NOSTR_RELAYS } from '../network/discovery.ts';
-import { BASE, PAYMENT_NETWORKS } from '../payments/payment-networks.ts';
-import { OFAC_SDN_URL } from '../payments/denylist.ts';
 import { DEFAULT_IROH_RELAYS } from '../network/swarm.ts';
 import { UswarmError } from '../core/uswarm-error.ts';
 import { log } from '../core/logger.ts';
@@ -31,18 +29,11 @@ const LEGACY_PRIVATE_MODELS = 'private_models';
 const LISTED_MODELS = 'listed_models';
 const MAX_LISTED_MODELS = 4 * MAX_SHARED_MODELS;
 const OWNER_ONLY = 0o600;
-// `payment_facilitator` when the node submits transfers itself instead of naming a facilitator's URL.
-export const SELF_FACILITATOR = 'self';
-// The most any one amount of the payment token in the settings may be, in its base units.
+// The most any one amount of credit in the settings may be, in base units.
 const MAX_AMOUNT = 1e12;
-// The most a buyer pays per million tokens, read or written, whatever the model, in base units of credit: above
-// the 16,000,000 per million written that the dearest open-weight model on OpenRouter came to
-// on 2026-12-02 (moonshotai/kimi-k3, https://openrouter.ai/api/v1/models), counted one per
-// base unit of the payment token, so that no market price is refused, and still a bound on a
-// lone provider that claims a huge model.
+// The most a peer may ask per million tokens, read or written, whatever the model, in base units of credit:
+// a bound on a lone provider that claims a huge model.
 const DEFAULT_PRICE_CAP_PER_MILLION = 20_000_000;
-const MAX_SIGNATURE_LENGTH = 2048;
-const MAX_TOKEN_LABEL_LENGTH = 64;
 const MAX_OWN_MACHINES = 64;
 const PEER_ID = /^[0-9a-f]{32}$/;
 // Addresses that mean every interface at once, which a cluster helper never listens on.
@@ -104,7 +95,7 @@ export const DEFAULT_SETTINGS = {
   // Most all peers together may owe us with nothing behind it; past it, newcomers get no credit.
   newcomer_credit_budget: DEFAULT_NEWCOMER_CREDIT_BUDGET,
   // BitTorrent-style idle seeding: serve public peers freely while idle (0 active requests),
-  // enforcing swarm ratio and credit limits under load or when selling for USDC.
+  // enforcing swarm ratio and credit limits under load.
   idle_seeding: true,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
@@ -188,35 +179,6 @@ export const DEFAULT_SETTINGS = {
   // Look for a new version at every launch.
   // Off by default until release builds are cryptographically signed.
   auto_update: false,
-  // Payments. Both switches are off, and neither works until the owner has accepted the
-  // payments disclosure (src/server/payments/cashier.ts). Amounts of payments are in base units of the payment
-  // token, which has six decimals, and a payment buys one base unit of credit for each of them.
-  // Sell credit to a peer that has none left, for models whose license allows paid serving.
-  accept_payments: false,
-  // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee: 0.01 of the token.
-  payment_min_sale: 10_000,
-  // An address to be paid at instead of the node's own wallet, with that wallet's signature of
-  // the statement that binds it to this node. Both empty for the node's own wallet.
-  payment_pay_to: '',
-  payment_pay_to_signature: '',
-  // Who verifies and settles the payments received: the URL of an x402 facilitator the owner
-  // chose, or `self` for the node itself, through `payment_rpc_url`. None is assumed.
-  payment_facilitator: '',
-  // The chain and the token payments are made in, both ways, as a CAIP-2 id and the token's
-  // address and EIP-712 domain. The page offers the entries of src/server/payments/payment-networks.ts.
-  payment_network: BASE,
-  payment_asset: PAYMENT_NETWORKS[BASE].asset,
-  // JSON-RPC server of that chain: for the wallet's balance, for checking that a payment made
-  // really settled, and for settling payments oneself. It may carry an API key.
-  payment_rpc_url: '',
-  // Where the list of sanctioned wallet addresses is fetched from, at start and once a day
-  // while payments are on. Empty to never fetch: the lists on this machine are then all there is.
-  sanctions_list_url: OFAC_SDN_URL,
-  // Buy credit from a provider that refuses for lack of it, within the two limits below.
-  pay_automatically: false,
-  // Most paid in one payment, 0.10 of the token, and in any 24 hours, 1.
-  payment_max_per_payment: 100_000,
-  payment_max_per_day: 1_000_000,
   // The address, as host:port, of a second listener that serves the inference API alone, to
   // whoever holds one of the owner's API keys (src/server/http/api-keys.ts). Empty: none. It does not
   // encrypt: anything beyond this machine reaches it through TLS in front of it.
@@ -314,18 +276,6 @@ const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
 // How an amount of credit is named to whoever sends one: settings count in base units, whatever a person reads.
 const WHOLE_CREDIT = `whole number of base units of credit (${UNITS_PER_CREDIT.toLocaleString('en-US')} to a credit)`;
 const credits = [v => Number.isSafeInteger(v) && v >= 0, `Must be a ${WHOLE_CREDIT}, zero or more`];
-const isAmount = v => Number.isSafeInteger(v) && v > 0 && v <= MAX_AMOUNT;
-const amount = [isAmount, `Must be a whole number of the payment token's smallest parts, from 1 to ${MAX_AMOUNT}`];
-const isAddress = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
-const isName = v => typeof v === 'string' && v.length > 0 && v.length <= MAX_TOKEN_LABEL_LENGTH;
-const ASSET_FIELDS = ['address', 'decimals', 'name', 'version'];
-
-// A payment buys a base unit of credit for each base unit of the token, which holds only for a token
-// of six decimals: a base unit is a millionth of the token's whole unit, the peg every price was set at.
-function isAsset(v) {
-  if (v === null || typeof v !== 'object' || Object.keys(v).sort().join() !== ASSET_FIELDS.join()) return false;
-  return isAddress(v.address) && isName(v.name) && isName(v.version) && v.decimals === TOKEN_DECIMALS;
-}
 
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
@@ -367,18 +317,6 @@ const RULES = {
   idle_minutes: [v => Number.isInteger(v) && v >= 0, 'Must be a whole number of minutes, zero or more'],
   share_on_ac_only: boolean,
   auto_update: boolean,
-  accept_payments: boolean,
-  payment_min_sale: amount,
-  payment_pay_to: [v => v === '' || isAddress(v), 'Must be an address (0x and 40 hexadecimal digits), or empty for the node\'s own wallet'],
-  payment_pay_to_signature: [v => v === '' || (typeof v === 'string' && v.length <= MAX_SIGNATURE_LENGTH && /^0x[0-9a-fA-F]+$/.test(v)), 'Must be a signature in hexadecimal, or empty'],
-  payment_facilitator: [v => v === '' || v === SELF_FACILITATOR || isUrl(v, ['http:', 'https:']), `Must be an http or https URL, "${SELF_FACILITATOR}", or empty for none`],
-  payment_network: [v => typeof v === 'string' && /^eip155:[1-9]\d{0,15}$/.test(v), 'Must be a CAIP-2 id of an EVM chain, such as eip155:8453'],
-  payment_asset: [isAsset, `Must be a token as { address, name, version, decimals }, of ${TOKEN_DECIMALS} decimals`],
-  payment_rpc_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty for none'],
-  sanctions_list_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty to never fetch the list'],
-  pay_automatically: boolean,
-  payment_max_per_payment: amount,
-  payment_max_per_day: amount,
   api_listen: [v => v === '' || listenAddressOf(v) !== null, 'Must be host:port, the host an address of this machine (127.0.0.1, [::1], 0.0.0.0 for every interface...) or localhost, and the port 1 to 65535; or empty for none'],
   own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   cluster_helper: boolean,
@@ -421,10 +359,6 @@ const TOGETHER: [string, (s: any) => boolean, string][] = [
   ['price_ceiling', s => s.price_ceiling >= s.price_floor, 'Must be at least price_floor'],
   // A budget smaller than one newcomer's credit would cut that credit short without saying so.
   ['newcomer_credit_budget', s => s.newcomer_credit_budget >= s.newcomer_credit, 'Must be at least the credit one newcomer gets (newcomer_credit)'],
-  ['payment_facilitator', s => !s.accept_payments || s.payment_facilitator !== '', 'Choose who settles payments before accepting them: a facilitator\'s URL, or yourself'],
-  ['payment_rpc_url', s => s.payment_facilitator !== SELF_FACILITATOR || s.payment_rpc_url !== '', 'Settling payments yourself needs an RPC server'],
-  ['payment_pay_to_signature', s => (s.payment_pay_to === '') === (s.payment_pay_to_signature === ''), 'An address to be paid at and its signature go together'],
-  ['payment_max_per_day', s => s.payment_max_per_day >= s.payment_max_per_payment, 'Must be at least the most paid in one payment'],
   ['cluster_interface', s => !s.cluster_helper || s.cluster_interface !== '', 'Choose the network interface other machines reach this one on before helping them'],
   ['cluster_network_trusted', s => !s.cluster_helper || s.cluster_network_trusted, 'Confirm that the network is one you trust before helping other machines'],
   ['cluster_helpers', s => s.cluster_helpers.every(id => s.own_machines.includes(id)), 'Every helper must be one of your own machines'],

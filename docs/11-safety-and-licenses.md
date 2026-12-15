@@ -29,13 +29,13 @@ selection as a public request. Choose **Swarms** again or **Off** to clear that 
 
 What a license allows decides where a model can go:
 
-| The license, on sharing | Your private groups | The public network | Sold for USDC |
-|---|---|---|---|
-| Allowed | yes | yes | only if it also allows paid serving |
-| Unknown (none declared, none read, or terms that leave it open, such as the Qwen Community License) | yes | only with `public_override` | only if it allows paid serving |
-| Forbidden | no | no | no |
+| The license, on sharing | Your private groups | The public network |
+|---|---|---|
+| Allowed | yes | yes |
+| Unknown (none declared, none read, or terms that leave it open, such as the Qwen Community License) | yes | only with `public_override` |
+| Forbidden | no | no |
 
-`public_override` is the checkbox **Offer it on the public network anyway** in the model's details. It is your decision and your responsibility; it is never on by default, `share_new_models` never sets it, and it never lifts a license that forbids sharing. How credit is sold is in [Payments](11-payments.md). The state carries, per model, `shareable`, `shared_publicly`, `public_override` and `sellable`.
+`public_override` is the checkbox **Offer it on the public network anyway** in the model's details. It is your decision and your responsibility; it is never on by default, `share_new_models` never sets it, and it never lifts a license that forbids sharing. The state carries, per model, `shareable`, `shared_publicly` and `public_override`.
 
 ### Your own terms
 
@@ -53,7 +53,7 @@ To state terms yourself, write `licenses.json` in the data directory, keyed by t
 }
 ```
 
-`paid_serving` and `sharing` are `allowed`, `unknown` or `forbidden`; `conditions` is a list of strings; `source_url` a URL or `null`. A file with any other field, or a bad value, is rejected whole and the node does not start, so a typo cannot put a model up for sale.
+`paid_serving` and `sharing` are `allowed`, `unknown` or `forbidden`; `conditions` is a list of strings; `source_url` a URL or `null`. A file with any other field, or a bad value, is rejected whole and the node does not start, so a typo cannot quietly change a model's sharing terms.
 
 ### Looking a license up
 
@@ -90,4 +90,4 @@ Each model's details say where its license came from. The state carries the same
 
 ---
 
-← [Payments](11-payments.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Run on a server](13-server.md) →
+← [Credit, prices and demand](10-economy.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Run on a server](12-server.md) →

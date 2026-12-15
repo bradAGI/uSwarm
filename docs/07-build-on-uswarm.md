@@ -5,7 +5,7 @@ What you can build on a node, with a short sample for each. A node answers on
 [API page](06-api.md) describes every route, and [`openapi.yaml`](openapi.yaml) every field and
 status; `npm run docs:api` builds a browsable page from it. The docs workflow publishes that page
 at bradagi.github.io/uswarm once GitHub Pages is turned on for the repository. How the API, the
-client and the protocol change between versions is in [Versioning](19-reference.md#versioning).
+client and the protocol change between versions is in [Versioning](18-reference.md#versioning).
 
 | You want to | Use | Section |
 |---|---|---|
@@ -155,7 +155,7 @@ the control token: `new ApiClient({ baseUrl, headers: { Authorization: 'Bearer <
 `startApp` in `src/server/app.ts` runs a whole node in your process, as the desktop app does. It
 resolves to a `StartedApp`: `facade` (the node, a `NodeFacade`), `url` (its page and API on
 localhost) and `close()`. `dataDir` and `port` are required. `settings` are saved to the data
-directory as `uswarm start`'s options are ([Settings](17-settings.md)). `shell` is a `NodeShell`
+directory as `uswarm start`'s options are ([Settings](16-settings.md)). `shell` is a `NodeShell`
 (`src/server/system/node-shell.ts`): what a host app tells the node about the machine. Leave it out
 and the node behaves as a command-line node.
 
@@ -291,7 +291,7 @@ state: 0 peers, 1 engines
 What every program needs, each described once on the API page:
 
 - **Authentication.** On `127.0.0.1` nothing is checked. From another machine, a node listening
-  beyond loopback wants its control token, which opens everything, the wallet included: never give
+  beyond loopback wants its control token, which opens everything on the node: never give
   it out. To let others run models, set `api_listen` and make them API keys, which open only the
   inference routes and `/v1/models` ([Authentication](06-api.md#authentication),
   [API keys](06-api.md#api-keys)).

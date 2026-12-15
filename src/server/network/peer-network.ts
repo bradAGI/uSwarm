@@ -1,5 +1,5 @@
 // PeerNetwork, this node's place in the swarm: it connects the asking and serving sides, offers,
-// payments, receipts and groups over the links `swarm.ts` makes.
+// receipts and groups over the links `swarm.ts` makes.
 import { EventEmitter } from 'node:events';
 
 import { receiptId } from '../../shared/economy/receipts.ts';
@@ -11,7 +11,6 @@ import { ReceiptGossip } from '../economy/receipt-gossip.ts';
 import { networkModels, recordOf } from './network-catalog.ts';
 import { ModelOffers } from './model-offers.ts';
 import { PeerAsker } from './peer-asker.ts';
-import { PeerPayments } from './peer-payments.ts';
 import { PeerRequests } from './peer-requests.ts';
 import { PeerServer } from './peer-server.ts';
 import { SwarmSeeds } from './swarm-seeds.ts';
@@ -47,8 +46,8 @@ const TRANSFER_TICK_MS = 1000;
 //
 // It holds the connections (one session per link) and routes each message to the part that
 // handles it: `ModelOffers` (what this node offers and at what price), `PeerServer` (answering
-// peers), `PeerAsker` with `PeerRequests` (asking peers), `PeerPayments` (buying and selling
-// credit), `SwarmSeeds` (models seeded across the swarm) and `ReceiptGossip`. Each is handed the
+// peers), `PeerAsker` with `PeerRequests` (asking peers), `SwarmSeeds` (models seeded across
+// the swarm) and `ReceiptGossip`. Each is handed the
 // part of this class's state it needs as constructor arguments.
 export class PeerNetwork extends EventEmitter {
   #identity;
@@ -56,7 +55,6 @@ export class PeerNetwork extends EventEmitter {
   #accounting;
   #gossip;
   #remembered;
-  #cashier;
   #groups;
   #spotChecks;
   #transfers;
@@ -72,20 +70,18 @@ export class PeerNetwork extends EventEmitter {
   #streamHandlers = new Map(); // 4-byte hex magic -> (peerId, stream, link) => Promise<void>
   #offers;
   #seeds;
-  #payments;
   #requests;
   #asker;
   #server;
 
   // `moderator` judges a peer's conversation before an engine reads it (src/server/safety/moderation.ts);
   // `licenses` gives the license record of one of this node's models (src/server/models/licenses.ts); `receipts` is
-  // the store `accounting` writes to, read here to pass receipts on; `cashier` sells credit to
-  // peers and buys it from them where the owner allows (src/server/payments/cashier.ts). A peer that sends
+  // the store `accounting` writes to, read here to pass receipts on. A peer that sends
   // nothing for `replyInactivityMs` while it owes a reply is given up on. `loaded` says which local
   // models an engine holds in memory (src/server/engines/loaded-models.ts). `groups` are the private groups
   // this node is in, `spotChecks` what it found out about the peers it asks (src/server/economy/spot-checks.ts),
   // and `memory` the rest of what it learned on the network (src/server/network/network-memory.ts).
-  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, transfers = null, library = null, facts = null, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
+  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, loaded, groups, spotChecks, memory, transfers = null, library = null, facts = null, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -93,7 +89,6 @@ export class PeerNetwork extends EventEmitter {
     this.#gossip = new ReceiptGossip({ receipts, learn: receipt => accounting.learn(receipt), shows: (session, receipt) => this.#shows(session, receipt) });
     accounting.on('changed', () => this.emit('changed'));
     this.#remembered = remembered;
-    this.#cashier = cashier;
     this.#wanted = new WantedList(identity.peerId);
     this.#wanted.on('changed', () => this.emit('changed'));
     this.#groups = groups;
@@ -105,14 +100,13 @@ export class PeerNetwork extends EventEmitter {
     const syncTransferTimer = () => this.#syncTransferTimer();
     this.#offers = new ModelOffers({ settings, registry, licenses, groups, library, facts, memory, loaded });
     this.#seeds = new SwarmSeeds({ swarm: () => this.#swarm, changed });
-    this.#payments = new PeerPayments({ cashier, accounting, isLive, changed, replyInactivityMs });
     this.#requests = new PeerRequests({ changed, syncTransferTimer, replyInactivityMs });
     this.#asker = new PeerAsker({
-      settings, registry, accounting, cashier, spotChecks, memory, requests: this.#requests, payments: this.#payments,
+      settings, registry, accounting, spotChecks, memory, requests: this.#requests,
       peers: () => this.#byPeer().values(), isLive, changed, replyInactivityMs,
     });
     this.#server = new PeerServer({
-      settings, accounting, moderator, licenses, cashier, offers: this.#offers, payments: this.#payments, wanted: this.#wanted,
+      settings, accounting, moderator, offers: this.#offers, wanted: this.#wanted,
       knownAs: modelId => this.#knownAs(modelId),
       admits: () => this.admits(),
       sharesGroupWith: peerId => this.sharesGroupWith(peerId),
@@ -524,8 +518,6 @@ export class PeerNetwork extends EventEmitter {
     this.#introduce(session);
     this.#gossip.connected(session);
     this.#wanted.connected(session);
-    // A payment whose answer was lost, to a crash or a dropped connection, is asked about again.
-    for (const query of this.#cashier.unsettled(session.remotePeerId)) session.send({ type: 'payment_query', ...query });
     // Any receipt offer that could not be delivered before a previous disconnect is re-offered now.
     for (const { jobId, offer } of this.#accounting.pendingOffersFor(session.remotePeerId)) {
       session.send({ type: 'receipt_offer', job_id: jobId, offer });
@@ -542,7 +534,6 @@ export class PeerNetwork extends EventEmitter {
     this.#wanted.disconnected(session);
     this.#requests.disconnected(session);
     this.#server.abortWhere(job => job.session === session);
-    this.#payments.disconnected(session);
     if (!this.#byPeer().has(session.remotePeerId)) {
       this.emit('gone', session.remotePeerId);
       this.emit('peer.disconnected', { peer_id: session.remotePeerId });
@@ -591,10 +582,6 @@ export class PeerNetwork extends EventEmitter {
     receipt_summary: (session, { ids }) => this.#gossip.summarized(session, ids),
     receipt_request: (session, { ids }) => this.#gossip.requested(session, ids),
     receipt_batch: (session, { receipts }) => this.#gossip.delivered(session, receipts),
-    payment_required: (session, quote) => this.#requests.quoted(session, quote),
-    payment: (session, { payload }) => this.#payments.received(session, payload),
-    payment_response: (session, { nonce, settlement }) => this.#payments.answered(session, nonce, settlement),
-    payment_query: (session, query) => this.#payments.queried(session, query),
     // A newer roster changes the groups (`changed`), which passes it on to the other members connected here.
     // Any connected peer may deliver a newer owner-signed roster for a group this node belongs to (e.g. a newly invited member).
     group_roster: (session, { roster }) => {

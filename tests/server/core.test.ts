@@ -16,7 +16,6 @@ import { MAX_BODY_BYTES } from '../../src/server/http/read-json.ts';
 import { loadOrCreateIdentity } from '../../src/server/network/load-or-create-identity.ts';
 import { LEDGER_UNIT, Ledger } from '../../src/server/economy/ledger.ts';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../src/server/network/remembered-peers.ts';
-import { TOKEN_DECIMALS } from '../../src/shared/economy/money.ts';
 import { InvalidSettingsError, MAX_SHARED_MODELS, SettingsStore } from '../../src/server/config/settings-store.ts';
 import { request, startNode } from '../support/helpers.ts';
 import { absent } from '../support/requirements.ts';
@@ -208,15 +207,6 @@ test('amounts stored in a credit of another size are not read as credits of this
   };
   await writeFile(path, JSON.stringify(stored));
   assert.deepEqual((await SettingsStore.open(path)).all(), defaults);
-});
-
-test('payments are only ever in a token of six decimals, whose smallest part buys one credit', async () => {
-  const settings = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
-  const asset = settings.get('payment_asset');
-  assert.equal(asset.decimals, TOKEN_DECIMALS);
-  for (const decimals of [0, 2, 5, 7, 18]) {
-    await assert.rejects(settings.update({ payment_asset: { ...asset, decimals } }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'payment_asset');
-  }
 });
 
 test('a settings file from another version opens: settings that do not exist here are dropped, the rest are kept', async () => {
@@ -509,8 +499,8 @@ test('a body that is not a JSON object is refused as a bad request on every rout
   const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
   const routes = [
     ['PUT', '/api/settings'], ['POST', '/api/sharing/toggle'], ['POST', '/api/groups'], ['POST', '/api/groups/invite'], ['POST', '/api/groups/remove'], ['POST', '/api/groups/join'],
-    ['POST', '/api/groups/leave'], ['PUT', '/api/groups/models'], ['POST', '/api/cluster/pair'], ['POST', '/api/payments/disclosure'],
-    ['POST', '/api/wallet/recovery-key'], ['POST', '/api/starter/pull'], ['POST', '/v1/chat/completions'], ['POST', '/v1/messages'],
+    ['POST', '/api/groups/leave'], ['PUT', '/api/groups/models'], ['POST', '/api/cluster/pair'],
+    ['POST', '/api/starter/pull'], ['POST', '/v1/chat/completions'], ['POST', '/v1/messages'],
   ];
   for (const [method, path] of routes) {
     for (const body of [null, [], 7, 'text']) assert.equal((await request(node, method, path, body)).status, 400, `${method} ${path} ${JSON.stringify(body)}`);

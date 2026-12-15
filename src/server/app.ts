@@ -1,5 +1,5 @@
 // Wires a node together and starts it (`startApp`): settings, identity, engines, models, the
-// ledger and receipts, the peer network, payments and the HTTP server, handed to one NodeFacade.
+// ledger and receipts, the peer network and the HTTP server, handed to one NodeFacade.
 import type { AddressInfo } from 'node:net';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +8,6 @@ import { Reply } from '../shared/protocol/protocol.ts';
 import { OLLAMA_URL } from './engines/engine-detection.ts';
 import { Accounting } from './economy/accounting.ts';
 import { ApiKeys } from './http/api-keys.ts';
-import { Cashier } from './payments/cashier.ts';
 import { Cluster } from './cluster/cluster.ts';
 import { EngineError } from './engines/engine.ts';
 import { EngineRegistry } from './engines/engine-registry.ts';
@@ -34,7 +33,7 @@ import { PipelineCluster } from './pipeline/pipeline-cluster.ts';
 import { PipelineEnvManager } from './pipeline/pipeline-env.ts';
 import { ReceiptStore } from './economy/receipt-store.ts';
 import { RememberedPeers } from './network/remembered-peers.ts';
-import { InvalidSettingsError, SettingsStore } from './config/settings-store.ts';
+import { SettingsStore } from './config/settings-store.ts';
 import { SharingGate } from './network/sharing-gate.ts';
 import { NodeFacade } from './facade/node-facade.ts';
 import { SpotChecks } from './economy/spot-checks.ts';
@@ -52,9 +51,7 @@ const MODERATION_TIMEOUT_MS = 30_000;
 // fetched through Ollama, and `hubUrl` where Hugging Face is asked for the license of a model whose
 // card is not on this device. `replyInactivityMs` (how long a peer that owes a reply may stay
 // silent), `countersignTimeoutMs` (how long a peer has to sign a receipt),
-// `loadedCheckMs` (how often engines are asked what they hold in memory),
-// `paymentConfirmationMs` (how long the chain has to show a payment a provider reported) and
-// `sanctionsRefreshMs` (how often the sanctions list is fetched afresh) are the node's own
+// `loadedCheckMs` (how often engines are asked what they hold in memory) are the node's own
 // defaults unless given. `shell` is what a desktop app around the node offers it, and is
 // absent for a node on its own (src/server/system/node-shell.ts). `logger` is where the node
 // logs (src/server/core/logger.ts): every line it writes, from whichever part, goes through it;
@@ -73,8 +70,6 @@ export interface StartAppOptions {
   replyInactivityMs?: number;
   countersignTimeoutMs?: number;
   loadedCheckMs?: number;
-  paymentConfirmationMs?: number;
-  sanctionsRefreshMs?: number;
   // The command that runs a pipeline stage worker, as [program, ...args]; by default it is found or installed.
   pipelineWorkerCommand?: string[] | null;
   hfCacheDir?: string;
@@ -102,21 +97,11 @@ export function startApp({ logger = currentLogger(), ...options }: StartAppOptio
   });
 }
 
-async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: Omit<StartAppOptions, 'logger'>): Promise<StartedApp> {
+async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: Omit<StartAppOptions, 'logger'>): Promise<StartedApp> {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
-  const cashier = await Cashier.open({ identity, settings, dataDir, confirmationTimeoutMs: paymentConfirmationMs, sanctionsRefreshMs });
-  if (Object.keys(initial).length) {
-    // Settings given at the start pass the same gate as those from the page: no payments without the accepted disclosure.
-    // Only what was given is judged: a switch left on in the file by an owner who has not accepted
-    // simply does nothing, and must not stop the node over an unrelated setting.
-    const judged = await cashier.objections(settings.preview(initial));
-    const objections = Object.fromEntries(Object.entries(judged).filter(([key]) => Object.hasOwn(initial, key)));
-    if (Object.keys(objections).length) throw new InvalidSettingsError(objections);
-    await settings.update(initial);
-    await cashier.sync();
-  }
+  if (Object.keys(initial).length) await settings.update(initial);
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dataDir, 'receipts.jsonl'), identity.peerId);
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
@@ -148,13 +133,11 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
       return verdict.text;
     },
   });
-  const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
-  // Credit counts from the moment the journal holds a settled payment, however the node came to know of it.
-  cashier.on('sold', () => accounting.purchased());
+  const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs });
   const modelsDir = join(dataDir, 'models');
   const library = new ModelLibrary({ defaultDir: modelsDir, settings, facts });
   const transfers = new ModelTransfers({ defaultDir: modelsDir, settings });
-  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, transfers, library, facts, replyInactivityMs });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, loaded, groups, spotChecks, memory, transfers, library, facts, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
@@ -218,10 +201,10 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
   // The facade is made before its keyed server, which answers through it.
   let facade = null;
   const keyListener = new KeyListener(() => createKeyServer(facade));
-  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, torrentIndex, hubUrl, shell });
+  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, torrentIndex, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
-  // changes what may be shared and sold; peers and the page are then told.
+  // changes what may be shared; peers and the page are then told.
   const reidentify = () => Promise.all([
     facade.refreshEngines().catch(e => log.error('[models] could not refresh engines:', e)),
     library.scan().catch(e => log.error('[library] could not scan models folder:', e)),
@@ -265,7 +248,7 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     }
     await facade.stop();
     // The process may exit as soon as this resolves.
-    await Promise.allSettled([torrentIndex.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
+    await Promise.allSettled([torrentIndex.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), spotChecks.close(), groups.close()]);
   };
   try {
     facts.on('changed', reidentify);

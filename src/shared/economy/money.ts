@@ -1,16 +1,10 @@
-// Credit, and amounts of the payment token. Both are kept as whole base units, the token's
-// smallest part: what the node books, prices, signs, compares and sends is a whole number of base
-// units of credit, and a payment buys one for each base unit of the token. Only what a person
-// reads or types is in credits, UNITS_PER_CREDIT base units each, and is never written as money.
-// The payment token is real money, moved only by the owner's own wallet when payments are on:
-// amounts of it are written as people write them ("0.05").
+// Credit: non-monetary swarm ratio units kept as whole base units. What the node books, prices,
+// signs, compares and sends is a whole number of base units of credit; only what a person reads
+// or types is in credits, UNITS_PER_CREDIT base units each. Credit is not money, has no cash
+// value, cannot be bought, transferred or cashed out, and is never written as money.
 // Exact amounts are worked out on digits, never in floating point, so none is off by a rounding.
-export const TOKEN_DECIMALS = 6;
-// The decimals a credit is written to at most, so that its last is one base unit.
-export const CREDIT_DECIMALS = TOKEN_DECIMALS - 2;
+export const CREDIT_DECIMALS = 4;
 export const UNITS_PER_CREDIT = 10 ** CREDIT_DECIMALS;
-// The fraction digits an amount of the token is shown with at least, as amounts of money are.
-const MIN_TOKEN_DECIMALS = 2;
 // Where space is tight, credits are shown to this many significant digits, with a unit per thousand.
 const COMPACT_DIGITS = 3;
 const COMPACT_UNITS = ['', 'k', 'M', 'B', 'T'];
@@ -18,7 +12,7 @@ const THOUSAND = 1000;
 
 const grouped = digits => digits.replace(/\B(?=(\d{3})+$)/g, ',');
 
-// Base units as a decimal number of whole tokens, without trailing zeros.
+// Base units as a decimal number of whole credits, without trailing zeros.
 export function fromBaseUnits(units, decimals) {
   const digits = String(units).padStart(decimals + 1, '0');
   const whole = digits.slice(0, digits.length - decimals);
@@ -26,8 +20,8 @@ export function fromBaseUnits(units, decimals) {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
-// The base units a decimal number of whole tokens comes to, or null when the text is not
-// such a number or is finer than the token's smallest part.
+// The integer base units a decimal number comes to at `decimals` fractional places, or null when
+// the text is not such a number or has more decimal places than `decimals`.
 export function toBaseUnits(text, decimals) {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(text.trim());
   if (!match || (match[2] ?? '').length > decimals) return null;
@@ -75,21 +69,4 @@ export function compactCredits(units) {
   // Rounding can carry into the next unit: 999,999 is "1M", not "1000k".
   if (scaledAt(unit) >= THOUSAND && unit < COMPACT_UNITS.length - 1) unit += 1;
   return `${units < 0 ? '-' : ''}${scaledAt(unit)}${COMPACT_UNITS[unit]}`;
-}
-
-// Base units of the payment token as an amount of it, exactly, with thousands separators and at
-// least two decimals ("1,234.50", "0.000844"). `units` is a number, a bigint or whole digits as text.
-export function formatTokenAmount(units) {
-  const [whole, fraction = ''] = fromBaseUnits(BigInt(units), TOKEN_DECIMALS).split('.');
-  return `${grouped(whole)}.${fraction.padEnd(MIN_TOKEN_DECIMALS, '0')}`;
-}
-
-// The exact sum of decimal numbers written as text ("0.05"), as text without trailing zeros.
-export function sumDecimals(values) {
-  const decimals = Math.max(0, ...values.map(value => (value.split('.')[1] ?? '').length));
-  const total = values.reduce((sum, value) => {
-    const [whole, fraction = ''] = value.split('.');
-    return sum + BigInt(whole + fraction.padEnd(decimals, '0'));
-  }, 0n);
-  return fromBaseUnits(total, decimals);
 }

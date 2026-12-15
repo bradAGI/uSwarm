@@ -55,7 +55,7 @@ itself. A **listing** gathers them, by what each file declares and never by name
 A fine-tune's or merge's base models (`general.base_model.*`, other card bases) name other weights
 and never group. A model that declares nothing, and has no stated source, is a listing of its own.
 What a peer declares, and what an owner states, is a claim nothing checks
-([Safety and licenses](12-safety-and-licenses.md)). A request for `hf:<repository>` asks for any
+([Safety and licenses](11-safety-and-licenses.md)). A request for `hf:<repository>` asks for any
 copy in the listing ([Listings](06-api.md#listings)).
 
 When more peers serve a different copy under the same name as one of yours, the model's details
@@ -93,7 +93,7 @@ In Library, **Swarms** clears the public request and shares with all current pri
 To choose individual groups, use **Friends & Devices**. **Off** removes both public and group
 access. If any update fails, check the reported groups and retry. **Public pending** means
 public access was requested but is currently blocked. It can take effect later. A license
-that forbids sharing blocks it everywhere. See [Model licenses](12-safety-and-licenses.md#model-licenses).
+that forbids sharing blocks it everywhere. See [Model licenses](11-safety-and-licenses.md#model-licenses).
 
 The listing checkbox, row menu and Space shortcut can add eligible copies to public
 sharing. They skip copies already reserved for private groups and models with unclear
@@ -108,8 +108,7 @@ cases are served without that limit:
 - **Idle seeding** (`idle_seeding`, on by default): while your node serves no other peer request, it
   answers any peer that has run out of credit, and it always does so for a peer that shares models
   or lends a public GPU. The reply is still booked and receipted, so that peer's balance goes
-  further below zero. This does not apply to a model for sale while you accept payments
-  ([Payments](11-payments.md)).
+  further below zero.
 - **Pausing** stops all of it: the tray's **Pause sharing**, or the rules "only while I am away" and
   "only on AC power" ([Install](03-install.md#background-and-tray)).
 

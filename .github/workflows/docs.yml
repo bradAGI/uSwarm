@@ -2,7 +2,7 @@ name: Docs
 
 # Builds the browsable API reference from docs/openapi.yaml (`npm run docs:api`) and publishes it
 # to GitHub Pages, at https://bradagi.github.io/uswarm/. The repository's owner must once set
-# Settings → Pages → Source to "GitHub Actions" (docs/21-development.md); until then the deploy
+# Settings → Pages → Source to "GitHub Actions" (docs/20-development.md); until then the deploy
 # job fails and nothing else is affected.
 on:
   push:

@@ -144,10 +144,6 @@ test('backend QA regressions: one-word discover, CSV filenames, µSwarm invite e
   const actCsv = await fetch(`${node.url}/api/activity/export?days=7`);
   assert.equal(actCsv.status, 200);
   assert.match(actCsv.headers.get('content-disposition') ?? '', /uswarm-activity-7-days\.csv/);
-
-  const payCsv = await fetch(`${node.url}/api/payments/export`);
-  assert.equal(payCsv.status, 200);
-  assert.match(payCsv.headers.get('content-disposition') ?? '', /uswarm-payments\.csv/);
 });
 
 test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors', async t => {

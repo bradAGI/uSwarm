@@ -13,9 +13,8 @@ The page puts them in these places:
 | Library, a model's details | sharing, prices, stated facts, seeding |
 | Friends & Devices | the public network switch, groups, pairing |
 | GPU Pool | pool, lending and cluster settings (cluster under **Tuning**) |
-| Activity → USDC Settlement | payment settings, shown once payments are configured |
 
-**Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). Payment limits are in USDC: the page and the CLI take them in USDC, and `settings.json` holds the token's smallest unit (`1000000` is 1 USDC). The defaults below are in stored units, with credits or USDC in parentheses.
+**Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). The defaults below are in stored units, with credits in parentheses.
 
 **Unknown settings.** A stored setting this version does not have is dropped when the file is opened, with one line in the log; a setting whose unit changed got a new name, so an old one is dropped, never converted. A known setting with a bad value stops the node. A change through the API or the CLI that names an unknown setting, or breaks a rule below, is refused whole.
 
@@ -29,7 +28,7 @@ The page puts them in these places:
 | `engine_keys` | `SIDECAR_ENGINE_KEYS` in the environment | none | Bearer keys by engine URL; each URL must be in `engines`, and each key goes to its own engine only. A change names only the keys it sets, and `""` removes one: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_key` |
 | `engine_paths` | — | none | For an engine in a container, where the folders it names model files by are on this machine: `{"http://127.0.0.1:8000/v1": {"/models": "/data/models/rad"}}`. Each engine must be in `engines`, with at most 8 folders, full paths without `.`, `..` or a trailing slash. A file is read only if it lies inside the mapped folder once links are followed ([Engines in a container](04-engines.md#engines-in-a-container)) |
 | `models_dir` | — | (empty: `models` in the data directory) | Absolute folder where downloaded model files are saved |
-| `license_lookup` | `--license-lookup` / `--no-license-lookup` | `true` | For a Hugging Face model whose card is not on this device, ask huggingface.co what license the repository declares, and for a conversion what its base declares. Only repository names and revisions are sent ([Model licenses](12-safety-and-licenses.md#model-licenses)) |
+| `license_lookup` | `--license-lookup` / `--no-license-lookup` | `true` | For a Hugging Face model whose card is not on this device, ask huggingface.co what license the repository declares, and for a conversion what its base declares. Only repository names and revisions are sent ([Model licenses](11-safety-and-licenses.md#model-licenses)) |
 | `model_sizes` | — | none | Size of a model's weights in bytes, by the name its engine reports: `{"llama3.3:70b": 66000000000}`. The page takes GB. The suggested price follows from it |
 | `model_sources` | — | none | The Hugging Face repository (`org/name`, not a URL) a model was converted from: `{"flashnext": "Qwen/Qwen3-0.6B"}`. The model joins that repository's listing, and is still billed, receipted and spot-checked as itself. It never gives the model a license |
 | `model_quantizations` | — | none | How a model's weights are quantized: one of `llama-quantize`'s GGUF file types (`Q4_K_M`, `Q8_0`, `IQ4_XS`, `F16`, `BF16`, `F32`, `MXFP4_MOE`...) or a level (`INT4`, `INT8`, `FP4`, `MXFP4`, `FP6`, `FP8`, `MXFP8`). Requests that name `provider.quantizations` route by it ([Routing](06-api.md#routing)) |
@@ -41,7 +40,7 @@ The page puts them in these places:
 | `shared_models` | `--share` (repeat it) | none | Model names requested for public sharing (at most 256), as reported by their engines. Unclear terms require `public_override` for public access. Private groups have separate sharing lists |
 | `public_override` | — | none | Shared models offered on the public network although their license does not clearly allow it (**Offer it on the public network anyway**). Your decision, model by model; never set for you, and of no effect on a license that forbids sharing |
 | `share_new_models` | `--share-new-models` / `--no-share-new-models` | `false` | Share a model the first time an engine lists it, when its license is known to allow sharing. The node keeps the names it has seen in `listed_models` beside the settings, so a model is new once |
-| `idle_seeding` | — | `true` | While this node serves no request, serve any public peer whatever its credit; serve a peer that shares models or lends a public GPU past its credit even while busy. `max_concurrent` and the content check still apply. Never for a model sold while payments are on. Groups and paired machines are always served without a credit limit, whatever this says ([Running a node](14-operators.md#credit-and-its-limits)) |
+| `idle_seeding` | — | `true` | While this node serves no request, serve any public peer whatever its credit; serve a peer that shares models or lends a public GPU past its credit even while busy. `max_concurrent` and the content check still apply. Groups and paired machines are always served without a credit limit, whatever this says ([Running a node](13-operators.md#credit-and-its-limits)) |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
 | `moderation_model` | `--moderation-model` | (empty) | A safety model one of your engines serves, asked about every peer and API-key request. While it cannot answer, those requests are refused |
@@ -86,25 +85,6 @@ The page puts them in these places:
 |---|---|---|---|
 | `api_listen` | `--api-listen` | (empty) | Where a second listener serves the inference API alone to holders of your API keys: `127.0.0.1:8090`, `[::1]:8090`, `localhost:8090`, or `0.0.0.0:8090`, taken only when written out. It does not encrypt ([API keys](06-api.md#api-keys)). An address that cannot be had is refused; at start the node runs without it and the state says why |
 
-## Payments
-
-All are in Activity → USDC Settlement. Neither switch works until the disclosure is accepted ([Payments](11-payments.md)).
-
-| Setting | Flag | Default | Description |
-|---|---|---|---|
-| `accept_payments` | — | `false` | Sell credit to a peer that has none left, for models whose license allows paid serving. Needs `payment_facilitator` |
-| `pay_automatically` | — | `false` | Buy credit from a provider that refuses for lack of it, within the limits below |
-| `payment_min_sale` | — | `10000` (0.01 USDC) | The least a peer is asked to pay at a time |
-| `payment_max_per_payment` | `--payment-max-per-payment` | `100000` (0.10 USDC) | Most paid at a time |
-| `payment_max_per_day` | `--payment-max-per-day` | `1000000` (1 USDC) | Most paid in any 24 hours; not below `payment_max_per_payment` |
-| `payment_facilitator` | `--payment-facilitator` | (empty) | Who settles what you are paid: an x402 facilitator's URL, or `self`, which needs `payment_rpc_url` |
-| `payment_network`, `payment_asset` | — | Base (`eip155:8453`) and its USDC | Chain and token of payments, both ways. The token must have six decimals. The page also offers Base Sepolia |
-| `payment_rpc_url` | — | (empty) | JSON-RPC server of that chain, for the balance, checking payments, finding an interrupted one, and settling yourself. May carry a key, so the state masks it |
-| `payment_pay_to`, `payment_pay_to_signature` | — | (empty) | An address to be paid at instead of the node's wallet, with that wallet's signature of the statement the page shows. Set both or neither |
-| `sanctions_list_url` | — | the US Treasury's SDN list | Where sanctioned addresses are fetched from while payments are on; empty to never fetch |
-
-Payment amounts are whole units of the token, from 1 to 10<sup>12</sup>.
-
 ## Desktop app
 
 | Setting | Default | Description |
@@ -114,7 +94,7 @@ Payment amounts are whole units of the token, from 1 to 10<sup>12</sup>.
 
 ## Cluster
 
-In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](15-cluster.md)).
+In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](14-cluster.md)).
 
 | Setting | Default | Description |
 |---|---|---|
@@ -127,7 +107,7 @@ In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](15-cluste
 
 ## GPU Pool
 
-In the GPU Pool view ([GPU Pool](16-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Network & sharing.
+In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Network & sharing.
 
 | Setting | Default | Description |
 |---|---|---|
@@ -172,18 +152,16 @@ The data directory is `~/.sidecar` for a node started by hand (`%USERPROFILE%\.s
 | `spot-checks.json` | what spot checks found | the node |
 | `api-keys.json` | API keys, as hashes, with their limits and use | the node |
 | `control-token` | the control token, when the node listens beyond loopback | the node |
-| `wallet.json`, `payments.jsonl`, `payment-disclosure.json`, `sanctions-ofac.txt` | the wallet key, payment records, the accepted disclosure, the fetched sanctions list | the node, once payments were switched on |
 | `models/` | downloaded model files, unless `models_dir` says otherwise | the node |
 | `engines/llama-cpp/` | the managed `llama-server` | the node, when installed |
 | `pipeline-venv/`, `pipeline-uv/` | the GPU Pool runtime | the node, when installed |
 | `blocked-terms.txt` | words and phrases the content check refuses, one per line, `#` for comments | you; read at start |
-| `licenses.json` | license terms you hold for your models ([Model licenses](12-safety-and-licenses.md#model-licenses)) | you; read at start |
-| `sanctions.txt` | wallet addresses your node neither pays nor accepts payment from | you |
+| `licenses.json` | license terms you hold for your models ([Model licenses](11-safety-and-licenses.md#model-licenses)) | you; read at start |
 
-How each file's format changes between versions is in [Reference](19-reference.md#versioning).
+How each file's format changes between versions is in [Reference](18-reference.md#versioning).
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
 ---
 
-← [GPU Pool](16-pipeline-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [The peer protocol](18-protocol.md) →
+← [GPU Pool](15-pipeline-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [The peer protocol](17-protocol.md) →

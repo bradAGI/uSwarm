@@ -8,20 +8,20 @@ collects, and how each part of µSwarm is versioned.
 | Subject | Page | Source of truth |
 |---|---|---|
 | The `uswarm` commands, their options, output and exit codes | [Command line](05-cli.md) | `src/server/cli/` |
-| Every setting, its option and its default; the files in the data directory | [Settings](17-settings.md) | `src/server/config/settings-store.ts` |
+| Every setting, its option and its default; the files in the data directory | [Settings](16-settings.md) | `src/server/config/settings-store.ts` |
 | Every HTTP route, in prose | [API](06-api.md) | `src/server/http/routes/` (one file per tag) and `src/server/http/health-routes.ts`; guards in `src/server/http/http-server.ts` |
 | Every HTTP route, field and status, machine-readable | [`openapi.yaml`](openapi.yaml) (`npm run docs:api` builds a browsable page) | the same; `tests/server/http/api-contract.test.ts` checks the node against it |
-| The messages nodes exchange, and their framing | [Peer protocol](18-protocol.md) | `src/shared/protocol/protocol.ts` |
-| Running a node on a server, the installer | [Server](13-server.md), [Operators](14-operators.md) | `scripts/install.sh` |
-| Logs, request ids, health checks | [Server](13-server.md#logs) | `src/server/core/logger.ts`, `src/server/core/request-id.ts`, `src/server/http/health-routes.ts` |
-| How the code is laid out, how to work on it, and the variables only tests read | [Development](21-development.md), [`AGENTS.md`](../AGENTS.md) | the repository |
-| The patterns the code follows, the plan, and every file's place | [Architecture](22-architecture.md) | `src/` |
+| The messages nodes exchange, and their framing | [Peer protocol](17-protocol.md) | `src/shared/protocol/protocol.ts` |
+| Running a node on a server, the installer | [Server](12-server.md), [Operators](13-operators.md) | `scripts/install.sh` |
+| Logs, request ids, health checks | [Server](12-server.md#logs) | `src/server/core/logger.ts`, `src/server/core/request-id.ts`, `src/server/http/health-routes.ts` |
+| How the code is laid out, how to work on it, and the variables only tests read | [Development](20-development.md), [`AGENTS.md`](../AGENTS.md) | the repository |
+| The patterns the code follows, the plan, and every file's place | [Architecture](21-architecture.md) | `src/` |
 | Building apps, tools and programs on a node | [Build on µSwarm](07-build-on-uswarm.md) | the API and `src/server/app.ts` |
 | How versions change | [Versioning](#versioning) | `package.json`, `docs/openapi.yaml`, `src/shared/protocol/protocol.ts`, `src/shared/economy/receipts.ts` |
 
 ## Environment variables
 
-Options are command-line flags or settings ([Settings](17-settings.md)). The environment carries
+Options are command-line flags or settings ([Settings](16-settings.md)). The environment carries
 only what must not appear on a command line, or what other programs set.
 
 | Variable | Read by | Meaning |
@@ -41,7 +41,7 @@ only what must not appear on a command line, or what other programs set.
 The installer's options file (`/etc/uswarm/uswarm.env`, or `${XDG_CONFIG_HOME:-~/.config}/uswarm/uswarm.env`
 for a per-user install) sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
 `SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each into
-the matching option ([Server](13-server.md)). It also takes each spelled `USWARM_` (`USWARM_ENGINES`,
+the matching option ([Server](12-server.md)). It also takes each spelled `USWARM_` (`USWARM_ENGINES`,
 `USWARM_PORT`, ...), from the file or its environment; where both are set, the `USWARM_` one wins. Of
 these options-file variables, the node itself reads only the `SIDECAR_` spelling.
 
@@ -81,14 +81,13 @@ Each part of µSwarm that others depend on has its own version and its own rule 
 | The peer protocol | `sidecar_v9` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
 | Receipts | 3, signed as `sidecar-receipt-v3` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
 | The credit ledger | unit `microdollar` | `LEDGER_UNIT` in `src/server/economy/ledger.ts` |
-| The payment disclosure | `2026-12-14.1` | `PAYMENT_DISCLOSURE` in `src/server/payments/payment-disclosure.ts` |
 
 ### The app
 
 The app follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Changes go under
 **Unreleased** in [`CHANGELOG.md`](../CHANGELOG.md) as they are made; a release moves them under its
 version and date. A release is the tag `v<version>`: the release workflow refuses a tag that does
-not match `package.json` ([Development](21-development.md#releases-and-installers)). The node
+not match `package.json` ([Development](20-development.md#releases-and-installers)). The node
 reports its version as `version` in the state, as `uswarm_info{version}` on `/metrics`, and in
 `uswarm version`.
 
@@ -129,7 +128,7 @@ marked `@deprecated` before it goes, as `StartedApp.sidecar` is for `facade`.
 Nodes connect over iroh on the ALPN `sidecar_v9`. Nodes on different protocol names do not connect
 at all. Within one name, a new field or message is added beside the old ones: a receiver keeps only
 the messages and fields its normalizers know (`MESSAGES` in `protocol.ts`) and drops the rest, so an
-older peer ignores what it does not know ([The peer protocol](18-protocol.md)). A change an older
+older peer ignores what it does not know ([The peer protocol](17-protocol.md)). A change an older
 peer would misread, such as a field whose meaning or unit changes, needs a new protocol name.
 
 A receipt's body and its signature go together: `RECEIPT_VERSION` and the signing context change
@@ -151,16 +150,9 @@ and the credit ledger.
 | `ledger.json` | It names its unit. A ledger with no unit holds credit of an earlier size: it is dropped and rewritten, with one logged line. A ledger of a unit this version does not know stops the node. The unit stays `microdollar` only so that existing ledgers load |
 | `receipts.jsonl` | Each line names its version (`v`). Lines of an earlier version are dropped and the file rewritten; any other line that is not a receipt stops the node |
 | `settings.json` | A setting whose unit changes gets a new name. The old one is dropped when the file is opened, never converted. A setting this version does not have is dropped with one logged line; a known setting with a bad value stops the node |
-| `payments.jsonl` | An entry that carries `credits` was written in credit of an earlier size. It stays a record and a CSV row, and buys nothing |
-
-### The payment disclosure
-
-The disclosure an owner accepts before either payment switch works has a `version`, a date and a
-count. A change to any of its statements changes the version, and an owner who accepted the old text
-must accept the new one before payments work again ([Payments](11-payments.md)).
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
 ---
 
-← [The peer protocol](18-protocol.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Frequently Asked Questions](20-faq.md) →
+← [The peer protocol](17-protocol.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Frequently Asked Questions](19-faq.md) →

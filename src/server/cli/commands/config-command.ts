@@ -1,7 +1,7 @@
 // `uswarm config`: reads and changes a running node's settings through its HTTP API, one at a
 // time. Values are as `settings.json` and the API hold them (amounts of credit in base units).
-// Secrets are never shown: the state leaves engine keys out (only whether an engine has one) and
-// masks `payment_rpc_url`, and a secret is set from stdin, never from an argument that every user
+// Secrets are never shown: the state leaves engine keys out (only whether an engine has one),
+// and a secret is set from stdin, never from an argument that every user
 // of the machine could read.
 import { clientFor, CliUsageError, NODE_OPTIONS, NODE_OPTIONS_USAGE, parseOptions, println, readAll, styleOf } from '../cli-command.ts';
 import type { CliCommand } from '../cli-command.ts';
@@ -9,7 +9,7 @@ import { columns } from '../terminal-style.ts';
 import type { TerminalStyle } from '../terminal-style.ts';
 
 // Settings that hold a secret: set only from stdin.
-const SECRET_SETTINGS = new Set(['engine_keys', 'payment_rpc_url']);
+const SECRET_SETTINGS = new Set(['engine_keys']);
 // How an engine's key is shown: that there is one, never what it is.
 const KEY_SHOWN = '(set)';
 
@@ -19,15 +19,15 @@ const CONFIG_USAGE = `Usage: uswarm config list [--url <url>] [--json]
        uswarm config set <key> - < file
 
 Reads and changes the settings of a running node, as the page does. Every setting is in
-docs/17-settings.md; amounts of credit are whole base units (10,000 to a credit), as the node
+docs/16-settings.md; amounts of credit are whole base units (10,000 to a credit), as the node
 keeps them.
 
   list              Every setting and its value
   get <key>         One setting's value: text as it is, anything else as JSON
   set <key> <value> Change one setting. The value is read as JSON when it is JSON (5, true,
                     ["a","b"], {"x":1}), and as text otherwise: '"123"' is the text 123. With -,
-                    the value is read from stdin, which is the only way to set engine_keys and
-                    payment_rpc_url. The node checks the change and refuses it whole, naming
+                    the value is read from stdin, which is the only way to set engine_keys.
+                    The node checks the change and refuses it whole, naming
                     the setting at fault
 
 ${NODE_OPTIONS_USAGE}`;

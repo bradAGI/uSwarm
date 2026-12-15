@@ -4,8 +4,7 @@
 // an identifier, not a page to fetch), `title` that kind in words, `detail` this occurrence in
 // words, `code` the stable code alone (src/server/core/error-codes.ts), `instance` the path
 // asked, and `request_id` the request's id. The error's own details are extension members beside
-// them (`errors` for a refused settings change, `reason` for a refused payment, `checks` for a
-// node not ready). So that clients written before this keep
+// them (`errors` for a refused settings change, `checks` for a node not ready). So that clients written before this keep
 // working, the body also carries the OpenAI-style `error` object those clients read, with the
 // same message and fields as before (`error.message`, `error.errors`...).
 // `/v1/*` never uses this: it keeps OpenAI's and Anthropic's own error shapes.

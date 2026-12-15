@@ -1,25 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits, typedCount, typedCredits } from '../../../src/shared/economy/money.ts';
+import { CREDIT_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, fromBaseUnits, toBaseUnits, typedCount, typedCredits } from '../../../src/shared/economy/money.ts';
 import { median } from '../../../src/shared/economy/pricing.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
-test('amounts of a token are written and read back exactly', () => {
+test('base units are written and read back exactly', () => {
   assert.deepEqual([fromBaseUnits(50_000, 6), fromBaseUnits(1_000_000, 6), fromBaseUnits(0, 6), fromBaseUnits(1, 6), fromBaseUnits(12, 0)], ['0.05', '1', '0', '0.000001', '12']);
   assert.deepEqual([toBaseUnits('0.05', 6), toBaseUnits(' 1 ', 6), toBaseUnits('0.000001', 6), toBaseUnits('12', 0)], [50_000, 1_000_000, 1, 12]);
-  // Not a number, negative, finer than the token's smallest part, or past what a number holds exactly.
+  // Not a number, negative, finer than the scale, or past what a number holds exactly.
   for (const text of ['', 'abc', '-1', '1e3', '.5', '0.0000001', '1,5', '9'.repeat(17)]) assert.equal(toBaseUnits(text, 6), null, text);
   for (let i = 0; i < 1000; i++) {
     const [units, decimals] = [Math.floor(Math.random() * 1e12), Math.floor(Math.random() * 10)];
     assert.equal(toBaseUnits(fromBaseUnits(units, decimals), decimals), units);
-  }
-  // An amount is shown exactly, as money is written.
-  assert.deepEqual([formatTokenAmount(844), formatTokenAmount(2_000_000), formatTokenAmount(0), formatTokenAmount(1n), formatTokenAmount('1234567890')],
-    ['0.000844', '2.00', '0.00', '0.000001', '1,234.56789']);
-  for (let i = 0; i < 1000; i++) {
-    const units = Math.floor(Math.random() * 1e15);
-    assert.equal(toBaseUnits(formatTokenAmount(units).replaceAll(',', ''), TOKEN_DECIMALS), units);
   }
 });
 
@@ -90,18 +83,4 @@ test('a count is typed with the same separators and k, M, B or T, as a whole num
   const typed: [string, number][] = [['2000', 2000], ['200k', 200_000], ['1.5k', 1500], ['1,000', 1000]];
   for (const [text, count] of typed) assert.equal(typedCount(text), count, text);
   for (const text of ['', '1.5', '1.2345k', '0,2', '-5']) assert.equal(typedCount(text), null, text);
-});
-
-test('decimal amounts add up exactly, however they are grouped', () => {
-  const random = generator(9);
-  for (let run = 0; run < 300; run++) {
-    const units = Array.from({ length: Math.floor(random() * 12) }, () => Math.floor(random() * 1e9));
-    const decimals = units.map(() => Math.floor(random() * 7));
-    const values = units.map((unit, i) => fromBaseUnits(unit, decimals[i]));
-    const exact = units.reduce((sum, unit, i) => sum + BigInt(unit) * 10n ** BigInt(6 - decimals[i]), 0n);
-    assert.equal(sumDecimals(values), fromBaseUnits(exact, 6));
-    const cut = Math.floor(random() * (values.length + 1));
-    assert.equal(sumDecimals([sumDecimals(values.slice(0, cut)), sumDecimals(values.slice(cut))]), sumDecimals(values));
-  }
-  assert.equal(sumDecimals([]), '0');
 });

@@ -4,7 +4,7 @@ A GPU Pool runs one Hugging Face safetensors model across several machines by pi
 
 ## GPU Pool or cluster
 
-| | GPU Pool | [Cluster (llama.cpp RPC)](15-cluster.md) |
+| | GPU Pool | [Cluster (llama.cpp RPC)](14-cluster.md) |
 |---|---|---|
 | Model format | Hugging Face safetensors | GGUF |
 | Runs on | MLX, PyTorch (CUDA, ROCm, MPS, CPU) | llama.cpp |
@@ -23,7 +23,7 @@ With no helper online, a model that fits this machine starts here alone; one tha
 
 A machine lends its GPU with **Lend GPU** in the GPU Pool view: **Friends** (`pipeline_helper`) serves your paired machines and members of your groups; **Public** (`pipeline_public_helper`) also serves any public peer, one session at a time.
 
-The pool's owner picks helpers from the network chosen when the model was added (`pipeline_swarm`: `auto`, `public`, `private` or a group). To pin them instead, list your paired machines in `pipeline_helpers` ([Pair your machines](15-cluster.md#pair-your-machines)); `pipeline_use_public_swarm` then adds public helpers beside them.
+The pool's owner picks helpers from the network chosen when the model was added (`pipeline_swarm`: `auto`, `public`, `private` or a group). To pin them instead, list your paired machines in `pipeline_helpers` ([Pair your machines](14-cluster.md#pair-your-machines)); `pipeline_use_public_swarm` then adds public helpers beside them.
 
 When the node picks from more than four helpers, four run layers and the rest wait as standbys. If a helper drops, a standby takes its layers and the session continues. Contributors may chat with the pooled model through their own node while `pipeline_symmetric_access` is on (the default).
 
@@ -62,7 +62,7 @@ The desktop app bundles no PyTorch or MLX. The first time it needs them, or when
 
 ## Settings
 
-Every setting is described in [Settings](17-settings.md#gpu-pool). The ones that shape speed: `pipeline_wire_dtype` compresses activations on the wire (`int8`, `int4`, `mxfp8`), `pipeline_draft_dir` names a draft model for speculative decoding, `pipeline_ram_offload` caches hot MoE experts in GPU VRAM (LRU) and streams cold experts from host RAM over PCIe when huge MoE models overflow VRAM (zero overhead when a model fits in VRAM), and `pipeline_max_shard_cache_gb` caps the disk used by downloaded shards (50 GB by default, oldest dropped first).
+Every setting is described in [Settings](16-settings.md#gpu-pool). The ones that shape speed: `pipeline_wire_dtype` compresses activations on the wire (`int8`, `int4`, `mxfp8`), `pipeline_draft_dir` names a draft model for speculative decoding, `pipeline_ram_offload` caches hot MoE experts in GPU VRAM (LRU) and streams cold experts from host RAM over PCIe when huge MoE models overflow VRAM (zero overhead when a model fits in VRAM), and `pipeline_max_shard_cache_gb` caps the disk used by downloaded shards (50 GB by default, oldest dropped first).
 
 ## Measured benchmarks
 
@@ -90,4 +90,4 @@ The test pairs three local nodes, verifies direct TLS and runs four concurrent p
 
 ---
 
-← [Cluster (llama.cpp RPC)](15-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Settings](17-settings.md) →
+← [Cluster (llama.cpp RPC)](14-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Settings](16-settings.md) →

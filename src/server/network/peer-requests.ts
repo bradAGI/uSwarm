@@ -1,10 +1,10 @@
 // The requests of ours that peers are answering, from the `request` sent to the closing
-// `response`: their fragments, the silence allowed and any credit offered for sale.
+// `response`: their fragments and the silence allowed.
 import { randomUUID } from 'node:crypto';
 
 import { newNonce } from '../../shared/protocol/identity.ts';
-import { CREDIT_REFUSAL, Reply, deltaFits } from '../../shared/protocol/protocol.ts';
-import { PeerError, PeerWantsPaymentError, REFUSALS } from './peer-errors.ts';
+import { Reply, deltaFits } from '../../shared/protocol/protocol.ts';
+import { PeerError, REFUSALS } from './peer-errors.ts';
 import type { PeerSession } from './peer-session.ts';
 
 // No tokenizer averages this many characters per token, so a reply past it is not what was asked for.
@@ -13,8 +13,8 @@ const MAX_REPLY_CHARS_PER_TOKEN = 64;
 const MAX_FRAGMENTS_SLACK = 64;
 
 // The requests of ours that peers are answering, from the `request` this node sends to the
-// provider's closing `response`: the fragments as they arrive, the silence allowed between them,
-// and any credit the provider offers to sell before it refuses. `changed` is called when one
+// provider's closing `response`: the fragments as they arrive and the silence allowed between them.
+// `changed` is called when one
 // starts or ends, and `syncTransferTimer` after the count of requests in flight changes. A peer
 // that sends nothing for `replyInactivityMs` while it owes a reply is given up on.
 export class PeerRequests {
@@ -65,8 +65,6 @@ export class PeerRequests {
         session, modelId, resolve, reject, cancel, onDelta, signal, nonce, request,
         reply: new Reply(), fragments: 0, maxFragments,
         sentAt: performance.now(), sentWallAt: Date.now(), firstTextAt: null, timeout: null, maxLength: (request.max_tokens ?? 0) * MAX_REPLY_CHARS_PER_TOKEN,
-        // The credit the peer offers to sell, if it says so before it refuses.
-        quote: null,
       });
       this.#changed();
       this.#syncTransferTimer();
@@ -135,16 +133,8 @@ export class PeerRequests {
   settled(session, { job_id, usage = null, finish_reason: finishReason = null, error }) {
     const job = this.#pending.get(job_id);
     if (job?.session !== session) return;
-    const failure = error === undefined ? null
-      : error === CREDIT_REFUSAL && job.quote ? new PeerWantsPaymentError(error, job.quote)
-        : new (REFUSALS.get(error) ?? PeerError)(error);
+    const failure = error === undefined ? null : new (REFUSALS.get(error) ?? PeerError)(error);
     this.#finish(job_id, usage, failure, finishReason);
-  }
-
-  // A peer's `payment_required`: the credit it offers to sell before it refuses a request of ours.
-  quoted(session, { job_id, required, binding }) {
-    const job = this.#pending.get(job_id);
-    if (job?.session === session) job.quote = { required, binding };
   }
 
   // A closed connection can never answer, so its requests end now instead of waiting out the timeout.

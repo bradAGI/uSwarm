@@ -1,4 +1,4 @@
-// The sidebar's navigation, switching between views, the tabs of Peers and Credits, the toolbar search,
+// The sidebar's navigation, switching between views, the tabs of Peers, the toolbar search,
 // and the resizable panes of Models, Discover and Peers.
 import { formatCredits } from '../../shared/economy/money.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
@@ -22,7 +22,6 @@ import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers
 import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from '../settings/engines.ts';
-import { refreshWallet, renderPayments } from '../settings/payments.ts';
 import { fillSettings } from '../settings/settings-form.ts';
 import { renderGroups } from '../groups/groups-view.ts';
 
@@ -63,13 +62,6 @@ function poolNavStatus() {
     return `${total} ${total === 1 ? 'GPU' : 'GPUs'}`;
   }
   return getState().node?.settings?.pipeline_public_helper ? 'Public' : getState().node?.settings?.pipeline_helper ? 'Ready' : '';
-}
-
-function creditsNavStatus() {
-  if (!getState().node) return '';
-  const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
-  if (told.length) return formatCredits(told.reduce((sum, peer) => sum + peer.credit_to_spend, 0));
-  return getState().node.payments.accepting || getState().node.payments.paying ? 'USDC' : '';
 }
 
 const NAV = [
@@ -119,23 +111,6 @@ function showPeersTopTab(tab) {
   if (getState().node && peersTopTab === 'leaderboard') renderLeaderboard();
 }
 
-export function showCreditsTab(tab) {
-  update({ creditsTab: tab === 'wallet' ? 'wallet' : 'activity' });
-  for (const btn of $('credits-tabs').querySelectorAll<HTMLElement>('[data-credits-tab]')) {
-    const active = btn.dataset.creditsTab === getState().creditsTab;
-    btn.setAttribute('aria-selected', String(active));
-    btn.tabIndex = active ? 0 : -1;
-  }
-  $('credits-activity-panel').hidden = getState().creditsTab !== 'activity';
-  $('credits-wallet-panel').hidden = getState().creditsTab !== 'wallet';
-  if (getState().node && getState().creditsTab === 'wallet') {
-    renderPayments();
-    refreshWallet();
-  } else if (getState().node) {
-    renderActivity();
-  }
-}
-
 export function renderCreditsKpi() {
   if (!getState().node) return;
   const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
@@ -145,11 +120,6 @@ export function renderCreditsKpi() {
   $('credits-kpi-spend').textContent = told.length ? formatCredits(spendable) : '—';
   $('credits-kpi-earned').textContent = formatCredits(served);
   $('credits-kpi-spent').textContent = formatCredits(used);
-  const walletTab = $('credits-wallet-tab');
-  if (walletTab) {
-    const showWallet = Boolean(getState().node.payments.accepting || getState().node.payments.paying || getState().creditsTab === 'wallet');
-    walletTab.hidden = !showWallet;
-  }
 }
 
 function syncSearchInput() {
@@ -168,8 +138,7 @@ function syncSearchInput() {
 
 export function switchView(view, filter = getState().modelFilter) {
   // Backwards-compatible aliases for merged views
-  if (view === 'activity') { view = 'credits'; showCreditsTab('activity'); }
-  else if (view === 'wallet') { view = 'credits'; showCreditsTab('wallet'); }
+  if (view === 'activity') { view = 'credits'; }
   else if (view === 'leaderboard') { view = 'peers'; showPeersTopTab('leaderboard'); }
   if (view === 'models' && filter === WANTED) {
     update({ discoverWantedMode: true });
@@ -209,8 +178,7 @@ export function switchView(view, filter = getState().modelFilter) {
   }
   if (view === 'credits') {
     renderCreditsKpi();
-    if (getState().creditsTab === 'wallet') { renderPayments(); refreshWallet(); }
-    else renderActivity();
+    renderActivity();
   }
   if (view === 'peers') {
     renderPeers();
@@ -244,11 +212,6 @@ export function mountSidebar() {
     if (tab) showPeersTopTab(tab.dataset.peersView);
   });
   wireTablistKeys($('peers-top-tabs'), tab => showPeersTopTab(tab.dataset.peersView));
-  $('credits-tabs').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
-    const tab = e.target.closest<HTMLElement>('[data-credits-tab]');
-    if (tab) showCreditsTab(tab.dataset.creditsTab);
-  });
-  wireTablistKeys($('credits-tabs'), tab => showCreditsTab(tab.dataset.creditsTab));
   $('models-get-btn').addEventListener('click', () => {
     update({ discoverWantedMode: false });
     openDiscover();

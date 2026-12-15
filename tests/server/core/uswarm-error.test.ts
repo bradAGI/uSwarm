@@ -8,7 +8,6 @@ import { ChatError } from '../../../src/server/facade/chat-error.ts';
 import { FeatureUnavailableError } from '../../../src/server/facade/feature-unavailable-error.ts';
 import { ApiKeyError } from '../../../src/server/http/api-keys.ts';
 import { InvalidSettingsError } from '../../../src/server/config/settings-store.ts';
-import { PaymentError } from '../../../src/server/payments/payment-error.ts';
 import { PeerRepricedError, PeerShortOfCreditError, PeerUnavailableError } from '../../../src/server/network/peer-errors.ts';
 
 test('a family names its status and code, and an error may name its own', () => {
@@ -22,7 +21,6 @@ test('a family names its status and code, and an error may name its own', () => 
   assert.equal(new ApiKeyError(429, 'slow down', 3).code, 'rate_limited');
   assert.equal(new ApiKeyError(429, 'slow down', 3).retryAfter, 3);
   assert.deepEqual(new InvalidSettingsError({ nickname: 'Too long' }).details, { errors: { nickname: 'Too long' } });
-  assert.equal(new PaymentError('wrong_amount', 'no').reason, 'wrong_amount');
   assert.equal(new ChatError(502, 'out', { code: 'insufficient_credit' }).code, 'insufficient_credit');
   assert.equal(new ChatError(404, 'nobody').code, 'model_not_found');
 });

@@ -1,4 +1,4 @@
-/* The Settings view and the wallet: groups, pairing, engines, payments. */
+/* The Settings view: groups, pairing, engines. */
 @layer views {
   .peer-id-pill { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-12); color: var(--text-muted); margin-right: 4px; }
   .peer-id-pill code { font: 400 var(--text-11-5)/1 var(--mono); color: var(--text-secondary); }
@@ -18,23 +18,5 @@
   .group-head .btn { height: 22px; padding: 0 8px; }
   .group-card .choices { border: 0; border-radius: 0; }
   .group-card .hint { padding: 6px 10px; }
-  .wallet-inline-confirm { grid-column: 1 / -1; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-wash); display: flex; flex-direction: column; gap: 8px; }
-  .wallet-inline-confirm p { margin: 0; font-size: var(--text-13); line-height: 1.45; }
-  .wallet-advanced { grid-column: 1 / -1; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; }
-  .wallet-advanced > summary { padding: 10px 14px; font-weight: 600; font-size: var(--text-13); color: var(--text-secondary); cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; justify-content: space-between; }
-  .wallet-advanced > summary::-webkit-details-marker { display: none; }
-  .wallet-advanced > summary::after { content: "▸"; font-size: var(--text-11); opacity: 0.7; transition: transform 0.15s ease; }
-  .wallet-advanced[open] > summary::after { transform: rotate(90deg); }
-  .wallet-advanced-body { padding: 4px 14px 14px; border-top: 1px solid var(--border); display: grid; grid-template-columns: subgrid; gap: 10px 16px; align-items: start; }
-  @media (max-width: 720px) { .wallet-advanced-body { grid-template-columns: 1fr; } }
-  #p-payment_max_per_day { max-width: 140px; }
-  .wallet-advanced__actions { grid-column: 1 / -1; margin-top: var(--space-3); }
-  #settings-optional-usdc > .inline { padding: var(--space-5) 0 var(--space-2); }
   #managed-model-select { max-width: 340px; }
-  /* The payment notice folded under the box that turns payments on. */
-  .wallet-inline-confirm summary { font-size: var(--text-12); color: var(--text-secondary); cursor: pointer; }
-  .wallet-inline-confirm .prose { margin-top: var(--space-3); font-size: var(--text-12); }
-  /* The withdraw dialog. */
-  .withdraw__form { padding: 0; grid-template-columns: 1fr; gap: var(--space-4); margin-top: var(--space-4); }
-  .withdraw__actions { margin-top: var(--space-6); }
 }

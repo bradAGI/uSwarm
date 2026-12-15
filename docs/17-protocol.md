@@ -70,15 +70,6 @@ sender's claim.
 
 A billed reply ends in this order: `response`, then `receipt_offer`, then `receipt_signed`.
 
-### Payments
-
-| Message | What it says | Fields |
-|---|---|---|
-| `payment_required` | Sent before a `CREDIT_REFUSAL`: what credit the provider sells, on what terms, and proof that the wallet is its own | `job_id`, `required` (x402), `binding` |
-| `payment` | The asker's signed payment for that credit | `payload` (x402) |
-| `payment_response` | What became of a payment | `nonce`, `settlement` |
-| `payment_query` | Asks what became of a payment whose answer never came | `payer`, `nonce` |
-
 ### Clusters, groups and GPU Pools
 
 | Message | What it says | Fields |
@@ -97,7 +88,7 @@ The asker matches them verbatim (`REFUSALS` in `src/server/network/peer-errors.t
 | Constant | Text | What the asker does |
 |---|---|---|
 | `BUSY_REFUSAL` | Serving as many peer requests as this node allows at once | Tries the next provider; 503 if none answers |
-| `CREDIT_REFUSAL` | This request could take your balance below the credit limit | Tries the next provider; pays a `payment_required` that came first only after every other provider was asked; else 502 `insufficient_credit` |
+| `CREDIT_REFUSAL` | This request could take your balance below the credit limit | Tries the next provider; else 502 `insufficient_credit` |
 | `PRICE_REFUSAL` | This model no longer costs what the request offers | Asks again at the price of the new catalog, which the provider sends first; not a failure |
 | `UNMETERED_REFUSAL` | The inference server did not report token usage | Nothing is billed on either side |
 | `COUNTERSIGN_REFUSAL` | This node stopped serving you because receipts it offered you came back unsigned | Tries the next provider; the refusal lasts until the provider restarts |
@@ -150,4 +141,4 @@ the type of a message as its normalizer accepts it.
 
 ---
 
-← [Settings](17-settings.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Reference](19-reference.md) →
+← [Settings](16-settings.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Reference](18-reference.md) →

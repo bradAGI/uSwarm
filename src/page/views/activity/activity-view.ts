@@ -5,7 +5,7 @@ import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from '../../shared/ui/table-sort.ts';
-import { creditsText, peerName, usd } from '../../lib/format.ts';
+import { creditsText, peerName } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
 import { wireTablistKeys } from '../../components/controls.ts';
@@ -19,7 +19,6 @@ let activityGroup = 'model';
 const CHART_HEIGHT = 100;
 const BAR_GAP = 0.2;
 
-const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 // A model as the page names it, with its exact id on hover; one no longer listed by the name it
 // was asked for, else by the start of its id. HTML: names go through esc.
 export function modelLabel(modelId) {
@@ -51,29 +50,26 @@ function activityChart(days) {
 }
 
 const ACTIVITY_GROUPS = {
-  model: { title: 'Model', rows: summary => summary.by_model, label: row => modelLabel(row.model_id), money: false },
-  peer: { title: 'Peer', rows: summary => summary.by_peer, label: row => esc(peerLabel(row.peer_id)), money: true },
-  day: { title: 'Day (UTC)', rows: summary => summary.by_day.filter(day => day.served || day.used || hasMoney(day)).reverse(), label: row => row.day, money: true },
+  model: { title: 'Model', rows: summary => summary.by_model, label: row => modelLabel(row.model_id) },
+  peer: { title: 'Peer', rows: summary => summary.by_peer, label: row => esc(peerLabel(row.peer_id)) },
+  day: { title: 'Day (UTC)', rows: summary => summary.by_day.filter(day => day.served || day.used).reverse(), label: row => row.day },
 };
 
 let activityView = { sort: 'served', descending: true };
 
 export function renderActivity() {
   if (getState().currentView !== 'credits') return;
-  const { activity, payments } = getState().node;
+  const { activity } = getState().node;
   const summary = summarize(activity.rows, activityDays, Date.now());
   const { totals } = summary;
-  // Money appears where payments are on or money has moved: otherwise it is a column of zeros.
-  const money = payments.accepting || payments.paying || activity.rows.some(hasMoney);
   part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
   $<HTMLAnchorElement>('activity-export').href = client.activityExportUrl(activityDays);
   const tiles = [
     ['served', formatCredits(totals.served), 'Shared with peers'],
     ['used', formatCredits(totals.used), 'Used from peers'],
-    ...(money ? [['received_usd', usd(totals.received_usd), 'USDC received'], ['paid_usd', usd(totals.paid_usd), 'USDC paid']] : []),
   ];
   part('activity-totals').html = tiles.map(([key, value, label]) => `<div class="tile" data-total="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('');
-  const hasAnyActivity = summary.by_day.some(day => day.served || day.used || hasMoney(day));
+  const hasAnyActivity = summary.by_day.some(day => day.served || day.used);
   $('activity-chart').hidden = !hasAnyActivity;
   $('activity-tabs').hidden = !hasAnyActivity;
   if (hasAnyActivity) part('activity-chart').html = activityChart(summary.by_day);
@@ -83,26 +79,21 @@ export function renderActivity() {
     tab.tabIndex = selected ? 0 : -1;
   }
   const group = ACTIVITY_GROUPS[activityGroup];
-  const withMoney = money && group.money;
   const rawRows = group.rows(summary).map(row => ({
     ...row,
     label: activityGroup === 'model' ? (allModels().find(m => m.model_id === row.model_id)?.name ?? row.model_id) : activityGroup === 'peer' ? peerLabel(row.peer_id) : row.day,
-    received: withMoney ? Number(row.received_usd ?? 0) : 0,
-    paid: withMoney ? Number(row.paid_usd ?? 0) : 0,
   }));
-  const cols = ACTIVITY_COLUMNS
-    .filter(c => withMoney || (c.key !== 'received' && c.key !== 'paid'))
-    .map(c => (c.key === 'label' ? { ...c, label: group.title } : c));
+  const cols = ACTIVITY_COLUMNS.map(c => (c.key === 'label' ? { ...c, label: group.title } : c));
   const rows = sortedBy(rawRows, cols.find(c => c.key === activityView.sort), activityView.descending);
   part('activity-table').html = rows.length
     ? `<thead><tr>${headerCells(cols, activityView, 'data-act-sort')}</tr></thead>
-      <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${formatCredits(row.served)}</td><td class="fit num">${formatCredits(row.used)}</td>${withMoney ? `<td class="fit num">${usd(row.received_usd)}</td><td class="fit num">${usd(row.paid_usd)}</td>` : ''}</tr>`).join('')}</tbody>`
+      <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${formatCredits(row.served)}</td><td class="fit num">${formatCredits(row.used)}</td></tr>`).join('')}</tbody>`
     : '';
   const { ledger, receipted } = activity;
   const unreceipted = { served: ledger.served - receipted.served, used: ledger.used - receipted.used };
   $('activity-note').textContent = [
     rows.length ? '' : `Nothing shared or used in the last ${activityDays} days.`,
-    money ? 'Credit is counted from signed receipts; optional USDC settlements appear once confirmed.' : 'Credit is counted from the receipts both sides signed.',
+    'Credit is counted from the receipts both sides signed. Credits are non-monetary swarm ratio units only.',
     unreceipted.served || unreceipted.used
       ? `Your ledger also holds ${formatCredits(unreceipted.served)} shared and ${formatCredits(unreceipted.used)} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
       : '',

@@ -132,9 +132,9 @@ test('a download can be canceled, and the page downloads a starter model with it
   assert.deepEqual([engine.url, engine.error, engine.models.map(model => model.name)], [engineUrl, null, [MODEL.name]]);
   // The offer to share it was left unticked, so the model is private like any other. What it is, is read from
   // the model itself: Ollama states the weights it holds and the license they declare.
-  const [{ share_requested, shared, verified, fingerprint, shareable, sellable }] = engine.models;
+  const [{ share_requested, shared, verified, fingerprint, shareable }] = engine.models;
   assert.deepEqual([(await settings()).shared_models, share_requested, shared], [[], false, false]);
-  assert.deepEqual([verified, fingerprint.kind, shareable, sellable], [true, 'sha256', true, true]);
+  assert.deepEqual([verified, fingerprint.kind, shareable], [true, 'sha256', true]);
   // With a model on the device, the offer is gone.
   assert.equal(await page.locator('[data-starter-pull]').count(), 0);
 

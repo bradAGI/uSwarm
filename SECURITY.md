@@ -8,10 +8,9 @@ Report a vulnerability privately through [GitHub's private reporting](https://gi
 
 µSwarm talks to strangers and can hold money, so these matter most:
 
-- A peer that makes your node run code, read files, reach its local API or page, or spend from its wallet
+- A peer that makes your node run code, read files, or reach its local API or page
 - A peer that gets served without being billed, or bills you for what it did not serve, past what [the economy page](docs/10-economy.md) says a peer can get away with
 - A forged receipt, roster or signed message accepted as genuine
-- A payment credited twice, or any payment made or accepted without the payment disclosure accepted
 - A way past the content check that reaches an engine with text the check should have read
 - A web page that drives the local API from a browser (the API refuses requests from other origins)
 - Reaching the control listener from another machine without the control token, or with a forged `Host`, `Origin` or forwarded-for header
@@ -19,4 +18,4 @@ Report a vulnerability privately through [GitHub's private reporting](https://gi
 - A crafted model file or card that makes the node read outside the folders `engine_paths` maps
 - A way into a Cluster helper's `rpc-server` without the pairing token
 
-Known limits are not vulnerabilities; the [Operator's guide](docs/14-operators.md) lists them. For example, a peer reads the prompts it answers, the local API has no authentication on `127.0.0.1`, and the Cluster tunnel does not encrypt.
+Known limits are not vulnerabilities; the [Operator's guide](docs/13-operators.md) lists them. For example, a peer reads the prompts it answers, the local API has no authentication on `127.0.0.1`, and the Cluster tunnel does not encrypt.

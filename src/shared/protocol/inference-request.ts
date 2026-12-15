@@ -1,7 +1,7 @@
 // The inference request: the one shape every route (OpenAI's and Anthropic's) and the peer wire
 // share, with the limits on what one may carry, and the routing a client asks for, which stays
 // with the asker and never crosses the wire.
-import { TOKEN_DECIMALS, toBaseUnits } from '../economy/money.ts';
+import { toBaseUnits } from '../economy/money.ts';
 import { ROUTE_SORTS } from '../economy/provider-score.ts';
 import { QUANTIZATION_LEVELS } from '../models/quantization.ts';
 
@@ -393,11 +393,10 @@ function sortOf(sort) {
   return by;
 }
 
-// OpenRouter's limit as a price here. OpenRouter states it in its own currency per million
-// tokens; here each whole 1 of it is a million base units of credit, the payment token's peg (one for
-// each base unit of a token of TOKEN_DECIMALS decimals), read exactly from the number as written and
-// never rounded into a limit the client did not set.
-const MAX_PRICE_TERMS = `per million tokens, above 0 and to ${TOKEN_DECIMALS} decimals at most: each 1 is ${(10 ** TOKEN_DECIMALS).toLocaleString('en-US')} base units of credit`;
+// OpenRouter's limit as a price here. Each whole 1 of it is a million base units of credit
+// (100 credits), read to 6 decimals at most and never rounded into a limit the client did not set.
+const MAX_PRICE_DECIMALS = 6;
+const MAX_PRICE_TERMS = `per million tokens, above 0 and to ${MAX_PRICE_DECIMALS} decimals at most: each 1 is ${(10 ** MAX_PRICE_DECIMALS).toLocaleString('en-US')} base units of credit`;
 function routeMaxPriceOf(value): Route['max_price'] {
   if (!isObject(value)) invalid(`provider.max_price must be { prompt, completion }, ${MAX_PRICE_TERMS}`);
   for (const [field, limit] of Object.entries(value)) {
@@ -405,7 +404,7 @@ function routeMaxPriceOf(value): Route['max_price'] {
   }
   const part = v => {
     if (!given(v)) return null;
-    const credits = typeof v === 'number' && v > 0 ? toBaseUnits(String(v), TOKEN_DECIMALS) : null;
+    const credits = typeof v === 'number' && v > 0 ? toBaseUnits(String(v), MAX_PRICE_DECIMALS) : null;
     return credits ?? invalid(`provider.max_price.prompt and .completion must be ${MAX_PRICE_TERMS}`);
   };
   return Object.fromEntries(Object.entries(MAX_PRICE_PARTS).map(([field, pricePart]) => [pricePart, part(value[field])])) as Route['max_price'];

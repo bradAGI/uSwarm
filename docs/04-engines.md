@@ -24,7 +24,7 @@ llama-server, Ollama, LM Studio, vLLM, `mlx_lm`, KoboldCpp or radiance process. 
 finds for you to add; it adds nothing itself. Another µSwarm node is never taken for an engine.
 
 vLLM's own default port, 8000, is also the CLI node's; run one of them on another port
-([Ports](19-reference.md#ports)).
+([Ports](18-reference.md#ports)).
 
 **llama-server flags:** `--jinja` for tool calls, `--mmproj <file>` for images, `--embedding` for
 embeddings, and `--reasoning-format deepseek` to separate a thinking model's reasoning from its
@@ -53,7 +53,7 @@ An engine behind a proxy or on a private server may need a bearer key.
   its owner only, and the desktop app encrypts the keys in it with the operating system's key store.
 - **On the command line:** never as an argument, which other users can read. Give
   `SIDECAR_ENGINE_KEYS`, entries `<engine url>=<key>` separated by spaces, each URL one of the
-  node's engines ([Environment variables](19-reference.md#environment-variables)):
+  node's engines ([Environment variables](18-reference.md#environment-variables)):
 
 ```bash
 SIDECAR_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start -- --engine https://engine.example/v1

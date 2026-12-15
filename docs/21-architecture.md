@@ -17,14 +17,14 @@ below adopts it).
 
 | Pattern | Where it applies here | Status |
 |---|---|---|
-| [Hexagonal architecture (ports and adapters)](https://alistair.cockburn.us/hexagonal-architecture/) | The core (`facade/`, the domain folders, `src/shared/`) knows nothing of HTTP, the terminal or Electron; `http/`, `cli/` and `src/desktop/` drive it, and `engines/`, `network/`, `payments/` adapters are driven by it | In use |
+| [Hexagonal architecture (ports and adapters)](https://alistair.cockburn.us/hexagonal-architecture/) | The core (`facade/`, the domain folders, `src/shared/`) knows nothing of HTTP, the terminal or Electron; `http/`, `cli/` and `src/desktop/` drive it, and `engines/`, `network/` adapters are driven by it | In use |
 | [Composition root](https://blog.ploeh.dk/2011/07/28/CompositionRoot/) | Objects are wired in one place: `src/server/app.ts`, `src/desktop/main.ts`, `src/page/app.ts` | In use |
 | [Functional core, imperative shell](https://www.destroyallsoftware.com/screencasts/catalog/functional-core-imperative-shell) | Billing, pricing, standing, listings and the protocol's checks are pure functions in `src/shared/`; I/O lives around them | In use |
 | [Facade](https://refactoring.guru/design-patterns/facade) | `NodeFacade` is the one door every adapter uses | In use |
 | [Anti-corruption layer](https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer) | `openai-api.ts` and `anthropic-api.ts` translate each vendor's shape into the node's one request shape and back | In use |
-| [Mediator](https://refactoring.guru/design-patterns/mediator) | `PeerNetwork` coordinates sessions, offers, requests, payments and gossip | In use |
+| [Mediator](https://refactoring.guru/design-patterns/mediator) | `PeerNetwork` coordinates sessions, offers, requests and gossip | In use |
 | [Repository](https://martinfowler.com/eaaCatalog/repository.html) | `SettingsStore`, `Ledger`, `ReceiptStore`, `ApiKeys`, `NetworkMemory`, `Groups`; the page's `storage.ts` | In use |
-| [Adapter](https://refactoring.guru/design-patterns/adapter) and [Gateway](https://martinfowler.com/articles/gateway-pattern.html) | Engines, Hugging Face, iroh, the DHT, Nostr, x402, the OS keychain | In use |
+| [Adapter](https://refactoring.guru/design-patterns/adapter) and [Gateway](https://martinfowler.com/articles/gateway-pattern.html) | Engines, Hugging Face, iroh, the DHT, Nostr, the OS keychain | In use |
 | [Policy / Strategy](https://refactoring.guru/design-patterns/strategy) | `licenses.ts`, `sharing-gate.ts`, `moderation.ts`, `denylist.ts`, the provider ranking | In use |
 | [Command](https://refactoring.guru/design-patterns/command) | CLI commands (`cli-commands.ts`), desktop menu items | In use |
 | [Observer](https://refactoring.guru/design-patterns/observer) | `changed` events from the stores up to `NodeFacade` and the page | In use, with typed events beside `changed` (B5) |
@@ -39,8 +39,7 @@ below adopts it).
 | Generated client | `src/shared/protocol/api-client.ts`, written from `openapi.yaml` by `scripts/generate-api-client.ts` and committed; a test fails while the two differ | In use |
 | [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) | One error body for the node's own `/api/*` routes, with a stable `code`; `/v1/*` keeps OpenAI's and Anthropic's shapes | In use |
 | Typed error hierarchy | One `UswarmError` base with `status`, `code` and `details`, which every error class extends | In use |
-| [Idempotent receiver](https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html) | A repeated payment or payment query is answered from the journal, so settlement is credited once | In use |
-| Append-only log | `receipts.jsonl` and the payment journal | In use |
+| Append-only log | `receipts.jsonl` | In use |
 | Atomic write (write, then rename) | `NetworkMemory` and the stores that save through a rename | Partly |
 | [Optimistic concurrency](https://martinfowler.com/eaaCatalog/optimisticOfflineLock.html) | `If-Match` on `PUT /api/settings` (API-10) | Planned |
 
@@ -294,13 +293,13 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Old name, app file names, Ollama, the vLLM port, the CI job list and the contributor type-check rule fixed
 
 **Follow-ups**
-- [x] Bring `23-typescript-migration.md` up to date, with its "Still to split" table
-- [x] Bring `24-typescript-version.md` up to date
+- [x] Bring `22-typescript-migration.md` up to date, with its "Still to split" table
+- [x] Bring `23-typescript-version.md` up to date
 - [x] README: trim the marketing language and the tables that cannot be checked; point the quickstart at `03-install.md` instead of repeating it
 - [x] Decide the copyright holder in `LICENSE`, matching `package.json`
 - [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
 - [x] A "Build on µSwarm" guide (X-4), and the API reference published with the docs: [`07-build-on-uswarm.md`](07-build-on-uswarm.md), and `.github/workflows/docs.yml` publishing `npm run docs:api` to GitHub Pages
-- [x] A versioning policy for the API, the SDK and the protocol (X-6, API-9): [Versioning](19-reference.md#versioning)
+- [x] A versioning policy for the API, the SDK and the protocol (X-6, API-9): [Versioning](18-reference.md#versioning)
 - [ ] `src/page/README.md` lists the components and their patterns (with F3)
 - [ ] Each docs change keeps the docs test passing: numbers, index, footers, links
 
@@ -319,7 +318,7 @@ screens, what each holds, the files that draw it, and the components the plan gi
 | GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
 | Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/groups/groups-view.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
 | Peers | `#view-peers` | Connected peers and Leaderboard tabs; peers table with connection, credit and speed; column menu; peer pane with tabs (General, Models offered, Spot checks, Exchanges) | `views/peers/peers-view.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
-| Activity | `#view-credits` | Totals, Swarm Activity tab (periods, export), USDC Settlement (optional) tab (payments, withdrawal) | `views/activity/activity-view.ts`, `views/settings/payments.ts` | `tabs`, `data-table`, `confirm-dialog`, `form-field` |
+| Activity | `#view-credits` | Totals, Swarm Activity (periods, chart, export) | `views/activity/activity-view.ts` | `tabs`, `data-table` |
 | Settings | `#view-settings` | General, Engines, Network & sharing, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
 
 Around every screen (the window frame, in `views/shell/`, and the welcome screen):
@@ -334,7 +333,7 @@ Around every screen (the window frame, in `views/shell/`, and the welcome screen
 
 ## File map
 
-For a plain description of every file in the repository, tests and docs included, see the [repository guide](25-repository-guide.md).
+For a plain description of every file in the repository, tests and docs included, see the [repository guide](24-repository-guide.md).
 
 Every file under `src/` (images aside), by folder: its layer, the pattern it follows, and what
 the plan still changes. "Keep" means it already fits.
@@ -434,7 +433,6 @@ the plan still changes. "Keep" means it already fits.
 | `gpu-pool-models.ts` | Page: store | Action creators (async actions) | Keep |
 | `models.ts` | Page: store | Action creators (async actions) | Keep |
 | `node.ts` | Page: store | Action creators (async actions) | Keep |
-| `payments.ts` | Page: store | Action creators (async actions) | Keep |
 | `settings.ts` | Page: store | Action creators (async actions) | Keep |
 
 ### `src/page/styles/`
@@ -521,7 +519,6 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `desktop.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `engines.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `path-pickers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
-| `payments.ts` | Page: views | Feature view | Use `confirm-dialog` (F3) |
 | `setting-readers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `settings-form.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 
@@ -695,7 +692,6 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `peer-asker.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-errors.ts` | Domain | Typed errors | Extend `UswarmError` (done, B2) |
 | `peer-network.ts` | Application layer | Mediator (peers, offers, requests) | Keep |
-| `peer-payments.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-requests.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-server.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-session.ts` | Domain | Interface (port) | Keep |
@@ -704,23 +700,6 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `swarm-seeds.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `swarm.ts` | Driven adapter | Transport adapter (iroh) | Keep |
 | `wanted-list.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
-
-### `src/server/payments/`
-
-| File | Layer | Pattern | Change |
-|---|---|---|---|
-| `cashier.ts` | Application layer | Application service | Keep |
-| `chain.ts` | Driven adapter | Gateway (chain, through an RPC server) | Keep |
-| `denylist.ts` | Domain + driven adapter | Policy + Gateway | Keep |
-| `ofac-snapshot.txt` | Domain | Reference data | Keep |
-| `payment-buyer.ts` | Domain + driven adapter | Adapter (x402) / Policy (the owner's limits) | Keep |
-| `payment-disclosure.ts` | Domain | Reference data | Keep |
-| `payment-error.ts` | Domain | Typed error | Extends `UswarmError` (done, B2) |
-| `payment-journal.ts` | Driven adapter | Repository (append-only log) | Keep |
-| `payment-networks.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
-| `payment-provider.ts` | Domain + driven adapter | Adapter (x402, facilitator) | Keep |
-| `payment-requirements.ts` | Domain | Value objects (x402 requirements, resource) | Keep |
-| `wallet.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
 
 ### `src/server/pipeline/`
 
@@ -856,7 +835,6 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `identity.ts` | Shared contract | Cryptographic identity | Keep |
 | `inference-request.ts` | Shared contract | Wire contract: the inference request and routing (DTOs + validators) | Keep |
 | `node-state.ts` | Shared contract | DTO (the node's state) | New (SDK-3) |
-| `payment-wire.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
 | `protocol.ts` | Shared contract | Wire contract: DTOs + validators | Keep; the inference request and routing are in `inference-request.ts` (done) |
 | `sse-events.ts` | Shared contract | Stream parser | Keep |
 | `wire-session.ts` | Shared contract | Session protocol (signed frames) | Keep |
@@ -876,4 +854,4 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 ---
 
-← [Development](21-development.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript migration: findings and plan](23-typescript-migration.md) →
+← [Development](20-development.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript migration: findings and plan](22-typescript-migration.md) →

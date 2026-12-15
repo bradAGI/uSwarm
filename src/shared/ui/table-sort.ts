@@ -100,7 +100,5 @@ export const ACTIVITY_COLUMNS = [
   { key: 'label', label: 'Item', sort: row => row.label.toLowerCase() },
   { key: 'served', label: 'Shared (credits)', head: 'fit num', sort: row => row.served },
   { key: 'used', label: 'Used (credits)', head: 'fit num', sort: row => row.used },
-  { key: 'received', label: 'Received (USDC)', head: 'fit num wide', sort: row => row.received ?? 0 },
-  { key: 'paid', label: 'Paid (USDC)', head: 'fit num wide', sort: row => row.paid ?? 0 },
 ];
-export const ACTIVITY_DESCENDING_FIRST = new Set(['served', 'used', 'received', 'paid']);
+export const ACTIVITY_DESCENDING_FIRST = new Set(['served', 'used']);

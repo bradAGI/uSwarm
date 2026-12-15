@@ -1,6 +1,6 @@
 # Cluster (llama.cpp RPC)
 
-A cluster runs one GGUF model across your own machines on a trusted local network. Each helper runs llama.cpp's `rpc-server` to lend its memory; the main machine runs `llama-server --rpc`, which spreads the layers across them, and lists the result as a local engine. For safetensors models, other GPU vendors or helpers beyond your LAN, see [GPU Pool](16-pipeline-cluster.md), which compares the two.
+A cluster runs one GGUF model across your own machines on a trusted local network. Each helper runs llama.cpp's `rpc-server` to lend its memory; the main machine runs `llama-server --rpc`, which spreads the layers across them, and lists the result as a local engine. For safetensors models, other GPU vendors or helpers beyond your LAN, see [GPU Pool](15-pipeline-cluster.md), which compares the two.
 
 ![The cluster controls](screenshots/cluster.png)
 
@@ -38,4 +38,4 @@ The model appears in the Library under its file's fingerprint. **Stop**, or clos
 
 ---
 
-← [Running a µSwarm node](14-operators.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [GPU Pool](16-pipeline-cluster.md) →
+← [Running a µSwarm node](13-operators.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [GPU Pool](15-pipeline-cluster.md) →

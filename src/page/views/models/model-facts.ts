@@ -268,7 +268,7 @@ const baseFact = base => [
 // What is known of a local model's license, as rows for the details pane. When the card it
 // came from names the models it was made from, what their cards declare is shown beside it;
 // it is never taken for this model's own.
-export function licenseFacts({ license, sellable, base_models: bases }) {
+export function licenseFacts({ license, base_models: bases }) {
   const statedSource = license.stated_source ? [[
     'Stated source',
     `${hubLink(license.stated_source.model)}: ${license.stated_source.declared ? `${licenseText(license.stated_source)}. ` : ''}${CHECK_WORDS[license.stated_source.provenance.status](license.stated_source.provenance)}. Not taken as this model's license, since only your word ties these weights to that repository: if they are under its terms, state them in <code>licenses.json</code> in the data directory`,
@@ -285,7 +285,6 @@ export function licenseFacts({ license, sellable, base_models: bases }) {
     ...madeFrom,
     ...statedSource,
     ['Sharing', PERMISSIONS[license.sharing]],
-    ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
     ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
     ['Terms read from', source],
   ];

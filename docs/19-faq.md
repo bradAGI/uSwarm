@@ -5,7 +5,7 @@
 ### Does µSwarm run models itself?
 No. A node talks to OpenAI-compatible inference servers ("engines"): the managed `llama-server` the app can install for you, Ollama, `mlx_lm.server`, vLLM, LM Studio, radiance, or any other OpenAI-compatible endpoint. See [Engines & Model Formats](04-engines.md).
 
-For a model too large for one device, there are two ways to spread it across machines: a [GPU Pool](16-pipeline-cluster.md) splits it by layers across Apple, NVIDIA and AMD GPUs, and a [Cluster](15-cluster.md) runs one GGUF model across your own machines with llama.cpp's RPC.
+For a model too large for one device, there are two ways to spread it across machines: a [GPU Pool](15-pipeline-cluster.md) splits it by layers across Apple, NVIDIA and AMD GPUs, and a [Cluster](14-cluster.md) runs one GGUF model across your own machines with llama.cpp's RPC.
 
 ### Can my code use µSwarm as a drop-in OpenAI or Anthropic API?
 Yes. Every node answers `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` (Anthropic) and `/v1/models`:
@@ -32,10 +32,10 @@ Open **Get Models**. It searches peers, the magnet index and Hugging Face. A dow
 ## Credit
 
 ### Is µSwarm free? Do I need crypto?
-It is free, and no wallet is needed. You earn credit by serving peers and spend it by using theirs. Credit is not money and has no cash value ([Credits & Pricing](10-economy.md)). Buying credit with USDC is optional and off: it is under **Activity → USDC Settlement (optional)**, opened from Settings ([Optional USDC Wallet](11-payments.md)).
+Yes — µSwarm is 100% free and has no cryptocurrency, wallet, or payments. You earn credit by serving peers and spend it by using theirs. Credit is a non-monetary swarm ratio unit only: it is not money, has no cash value, and cannot be bought, transferred, or cashed out ([Credits & Pricing](10-economy.md)).
 
 ### Why was a chat refused for lack of credit?
-Every peer serving the model would have had to extend more credit than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what you can spend. Share a model and leave your node running to earn more, or turn on **Auto-top-up when out of credits** in USDC Settlement.
+Every peer serving the model would have had to extend more credit than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what you can spend. Share a model or lend your GPU to build your ratio, or chat with models on your own device or in a private group.
 
 ## Troubleshooting
 
@@ -51,4 +51,4 @@ It spent the whole **Max tokens** budget (2,048 by default) on its reasoning. Th
 
 ---
 
-← [Reference](19-reference.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Development](21-development.md) →
+← [Reference](18-reference.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Development](20-development.md) →

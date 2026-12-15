@@ -28,7 +28,7 @@ for (const file of SUITES.flatMap(testFiles)) {
 // Tests that use llama-server where it is and the stand-in engine where it is not.
 const standIn = SUITES.flatMap(testFiles).filter(file => readFileSync(join(ROOT, file), 'utf8').includes('llamaServerOrStandIn('));
 
-console.log('Optional pieces for npm test (how to install each: docs/21-development.md, "Running Tests")\n');
+console.log('Optional pieces for npm test (how to install each: docs/20-development.md, "Running Tests")\n');
 let lacking = 0;
 for (const [name, { what, unlocks, install }] of Object.entries(REQUIREMENTS)) {
   const found = await requirement(name);

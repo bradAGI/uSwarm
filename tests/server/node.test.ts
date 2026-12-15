@@ -133,8 +133,8 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.deepEqual([offered.price, offered.suggested_price], [basePrice, suggestedPrice(offered.facts.active_bytes)]);
   // The most a request of CHAT can cost: its reply at full length, and its prompt.
   const worstCase = cost(worstCaseTokens(chatRequest()), basePrice);
-  // The model declares no license: it is shared for credit, marked as unknown, and not for sale.
-  assert.deepEqual([offered.license.sharing, offered.shared, offered.shareable, offered.sellable], ['unknown', true, true, false]);
+  // The model declares no license: it is shared for credit and marked as unknown.
+  assert.deepEqual([offered.license.sharing, offered.shared, offered.shareable], ['unknown', true, true]);
   // An engine started on a file names the model by its path; peers are told the file's name
   // only, since the path would show them how the owner's disk is laid out, user name and all.
   assert.deepEqual(seen.network_models.map(m => [m.model_id, m.verified, m.fingerprint, m.name, m.peers, m.price]), [[modelId, true, MODEL_FINGERPRINT, basename(engine.model), 1, basePrice]]);
@@ -553,16 +553,16 @@ test('a model is shared and sold by the license its file declares, until its own
   const everything = { engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model), public_override: [silent.model] };
   const dataDir = await scratchDir();
   const verdicts = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models)
-    .map(model => [model.name, [model.license.license, model.shared, model.shareable, model.sellable, model.license.provenance.source]]));
+    .map(model => [model.name, [model.license.license, model.shared, model.shareable, model.license.provenance.source]]));
 
   const provider = await startNode(t, { ...swarm, ...everything, nickname: 'keeper' }, dataDir);
   const consumer = await startNode(t, swarm);
   // The owner asked for all three to be shared; the license of each decides what comes of it.
   assert.deepEqual(verdicts(provider), {
-    'research-stories': ['Mistral Non-Production License', false, false, false, 'model-file'],
-    'open-stories': ['Apache-2.0', true, true, true, 'model-file'],
-    // No license declared: shared for credit, publicly only on its owner's word, marked, and never sold.
-    'silent-stories': ['unknown', true, true, false, 'model-file'],
+    'research-stories': ['Mistral Non-Production License', false, false, 'model-file'],
+    'open-stories': ['Apache-2.0', true, true, 'model-file'],
+    // No license declared: shared for credit, publicly only on its owner's word, marked.
+    'silent-stories': ['unknown', true, true, 'model-file'],
   });
   const researchModel = provider.sidecar.state().engines[0].models[0];
   assert.deepEqual(researchModel.license.declared, { id: 'other', name: 'mnpl', link: null });
@@ -588,7 +588,7 @@ test('a model is shared and sold by the license its file declares, until its own
     'research-stories': { license: 'Negotiated terms', sharing: 'allowed', paid_serving: 'allowed', conditions, source_url: 'https://example.com/terms' },
   }));
   const restated = await startNode(t, {}, dataDir);
-  assert.deepEqual(verdicts(restated)['research-stories'], ['Negotiated terms', true, true, true, 'owner']);
+  assert.deepEqual(verdicts(restated)['research-stories'], ['Negotiated terms', true, true, 'owner']);
   const { license } = restated.sidecar.state().engines[0].models[0];
   assert.deepEqual([license.conditions, license.source_url, license.declared], [conditions, 'https://example.com/terms', { id: 'other', name: 'mnpl', link: null }]);
   await stateWhen(consumer, seen => seen.network_models.some(model => model.model_id === researchModel.model_id));
@@ -597,10 +597,10 @@ test('a model is shared and sold by the license its file declares, until its own
 test('options given on the command line are saved as settings, credit in base units', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '2000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '0.05', '--receipt-credit-cap', '0.03k', '--newcomer-credit-budget', '0.09', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '2000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '0.05', '--receipt-credit-cap', '0.03k', '--newcomer-credit-budget', '0.09', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
   await startUntil(t, process.execPath, [join(ROOT, 'src/server/cli.ts'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 20_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300_000, newcomer_credit_budget: 900, payment_max_per_payment: 250_000, payment_max_per_day: 2_500_000, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 20_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300_000, newcomer_credit_budget: 900, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
