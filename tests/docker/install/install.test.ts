@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { chmod, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,8 +14,8 @@ const exec = promisify(execFile);
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const TIMEOUT_MS = 900_000;
 // Debian and Ubuntu, with systemd and git added by tests/docker/install/Dockerfile.
-const DEBIAN = 'sidecar-install-test:debian';
-const UBUNTU = 'sidecar-install-test:ubuntu';
+const DEBIAN = 'uswarm-install-test:debian';
+const UBUNTU = 'uswarm-install-test:ubuntu';
 // Another family: musl instead of glibc, BusyBox account tools, no systemd.
 const ALPINE = 'node:22-alpine';
 // The unprivileged account each image comes with.
@@ -24,6 +24,10 @@ const SHELLCHECK = 'koalaman/shellcheck:stable';
 // The tree is mounted read-only: the installer may write nowhere in it.
 const MOUNT = ['-v', `${ROOT}:/src:ro`];
 const CHECK = ['node', '/src/tests/docker/install/check.ts'];
+// The last release whose installer installed under the name sidecar: the migration tests install
+// it first, from a tarball of its tag that `git archive` makes here and the containers read.
+const PREVIOUS_TAG = 'v3.2.0';
+let previous = { mount: [], env: {} };
 
 const docker = (...args) => exec('docker', args, { maxBuffer: 64 * 1024 * 1024 });
 
@@ -37,8 +41,16 @@ async function passes(run) {
   }
 }
 
-test.before(() => Promise.all([[DEBIAN, 'debian'], [UBUNTU, 'ubuntu']].map(([tag, target]) =>
-  docker('build', '-q', '--target', target, '-t', tag, join(ROOT, 'tests/docker/install')))), { timeout: TIMEOUT_MS });
+test.before(async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-previous-'));
+  // Read by the unprivileged user of each container too.
+  await chmod(dir, 0o755);
+  await exec('git', ['-C', ROOT, 'archive', '--format=tar.gz', `--prefix=sidecar-${PREVIOUS_TAG}/`, '-o', join(dir, 'release.tar.gz'), PREVIOUS_TAG]);
+  await chmod(join(dir, 'release.tar.gz'), 0o644);
+  previous = { mount: ['-v', `${dir}:/previous:ro`, '-e', 'PREVIOUS_RELEASE=/previous/release.tar.gz'], env: { PREVIOUS_RELEASE: join(dir, 'release.tar.gz') } };
+  await Promise.all([[DEBIAN, 'debian'], [UBUNTU, 'ubuntu']].map(([tag, target]) =>
+    docker('build', '-q', '--target', target, '-t', tag, join(ROOT, 'tests/docker/install'))));
+}, { timeout: TIMEOUT_MS });
 
 test('the installer is clean POSIX shell', { timeout: TIMEOUT_MS }, () =>
   passes(() => docker('run', '--rm', ...MOUNT, SHELLCHECK, '--shell=sh', '/src/scripts/install.sh')));
@@ -53,9 +65,17 @@ for (const image of [DEBIAN, UBUNTU, ALPINE]) {
     passes(() => docker('run', '--rm', '--user', USERS[image], ...MOUNT, image, ...CHECK, 'user')));
 }
 
-for (const image of [DEBIAN, UBUNTU]) test(`under a running systemd on ${image} the service starts as its own user, inside its sandbox`, { timeout: TIMEOUT_MS }, async t => {
+for (const image of [DEBIAN, UBUNTU]) {
+  test(`a machine-wide install under the name sidecar on ${image} is moved to uswarm and keeps its identity`, { timeout: TIMEOUT_MS }, () =>
+    passes(() => docker('run', '--rm', ...MOUNT, ...previous.mount, image, ...CHECK, 'migrate', 'system')));
+  test(`a per-user install under the name sidecar on ${image} is moved to uswarm and keeps its identity`, { timeout: TIMEOUT_MS }, () =>
+    passes(() => docker('run', '--rm', '--user', USERS[image], ...MOUNT, ...previous.mount, image, ...CHECK, 'migrate', 'user')));
+}
+
+// Boots systemd in a container and runs check.ts with `args` inside it.
+async function underSystemd(t, image, ...args) {
   const { stdout } = await docker('run', '-d', '-t', '--privileged', '--cgroupns=private', '--tmpfs', '/run', '--tmpfs', '/run/lock', '--tmpfs', '/tmp',
-    ...MOUNT, image, '/lib/systemd/systemd', '--show-status=true');
+    ...MOUNT, ...previous.mount, image, '/lib/systemd/systemd', '--show-status=true');
   const container = stdout.trim();
   t.after(() => docker('rm', '-f', container));
   // systemd reports each step of its start on the console, which is the container's log.
@@ -64,12 +84,26 @@ for (const image of [DEBIAN, UBUNTU]) test(`under a running systemd on ${image} 
     if (line.includes('multi-user.target')) break;
   }
   log.kill();
-  await passes(() => docker('exec', container, ...CHECK, 'booted'));
+  await passes(() => docker('exec', container, ...CHECK, ...args));
+}
+
+for (const image of [DEBIAN, UBUNTU]) {
+  test(`under a running systemd on ${image} the service starts as its own user, inside its sandbox`, { timeout: TIMEOUT_MS }, t =>
+    underSystemd(t, image, 'booted'));
+  test(`under a running systemd on ${image} a running sidecar service is replaced by uswarm, as the same node`, { timeout: TIMEOUT_MS }, t =>
+    underSystemd(t, image, 'migrate', 'booted'));
+}
+
+// XDG variables of the real session would lead the installer out of the scratch home.
+const { XDG_DATA_HOME, XDG_CONFIG_HOME, ...macEnv } = process.env;
+const onMac = { timeout: TIMEOUT_MS, skip: process.platform !== 'darwin' && 'macOS only' };
+
+test('a per-user install on macOS runs from a scratch home and is removed whole', onMac, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'uswarm-home-'));
+  await passes(() => exec('node', [join(ROOT, 'tests/docker/install/check.ts'), 'user'], { env: { ...macEnv, HOME: home } }));
 });
 
-test('a per-user install on macOS runs from a scratch home and is removed whole', { timeout: TIMEOUT_MS, skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
-  const home = await mkdtemp(join(tmpdir(), 'sidecar-home-'));
-  // XDG variables of the real session would lead the installer out of the scratch home.
-  const { XDG_DATA_HOME, XDG_CONFIG_HOME, ...env } = process.env;
-  await passes(() => exec('node', [join(ROOT, 'tests/docker/install/check.ts'), 'user'], { env: { ...env, HOME: home } }));
+test('a per-user install under the name sidecar on macOS is moved to uswarm and keeps its identity', onMac, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'uswarm-home-'));
+  await passes(() => exec('node', [join(ROOT, 'tests/docker/install/check.ts'), 'migrate', 'user'], { env: { ...macEnv, ...previous.env, HOME: home } }));
 });

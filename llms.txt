@@ -35,7 +35,7 @@ Key facts for working with this repository:
 
 - [GPU swarms](https://github.com/bradAGI/uswarm/blob/main/docs/15-pipeline-cluster.md): pipeline-parallel inference across machines
 - [LAN clusters](https://github.com/bradAGI/uswarm/blob/main/docs/14-cluster.md): llama.cpp RPC across your own machines
-- [Server deployment](https://github.com/bradAGI/uswarm/blob/main/docs/12-server.md) and [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/13-operators.md)
+- [Server deployment](https://github.com/bradAGI/uswarm/blob/main/docs/12-server.md): `scripts/install.sh` installs the `uswarm` command and service and moves installs made under the name `sidecar` (data stays in `/var/lib/sidecar` or `~/.sidecar`); and [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/13-operators.md)
 
 ## Development
 

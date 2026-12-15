@@ -22,16 +22,16 @@ Install the node as a service, as described below, then tell it which engine to 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/v3.2.0/scripts/install.sh
 sudo sh install.sh
-sudoedit /etc/sidecar/sidecar.env
+sudoedit /etc/uswarm/uswarm.env
 #   SIDECAR_ENGINES="http://localhost:11434/v1"
 #   SIDECAR_SHARE="qwen2.5:0.5b"
 #   SIDECAR_NICKNAME="my-server"
-sudo systemctl restart sidecar
-sidecar status                              # engines, models, peers and credit ([The command line](05-cli.md))
+sudo systemctl restart uswarm
+uswarm status                               # engines, models, peers and credit ([The command line](05-cli.md))
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
 ```
 
-Peers reach the node over UDP. It works behind a firewall or NAT through hole punching and relays; a direct connection is faster. To allow one, open the UDP ports the log names at start (`journalctl -u sidecar | grep UDP`: one per address family after "listening for peers", and one after "in the DHT"). They are derived from the node's identity and stay the same across restarts:
+Peers reach the node over UDP. It works behind a firewall or NAT through hole punching and relays; a direct connection is faster. To allow one, open the UDP ports the log names at start (`journalctl -u uswarm | grep UDP`: one per address family after "listening for peers", and one after "in the DHT"). They are derived from the node's identity and stay the same across restarts:
 
 ```bash
 sudo ufw allow <port>/udp
@@ -67,31 +67,47 @@ The script never calls `sudo` itself. What it does depends on who runs it:
 
 | | As root | As yourself |
 |---|---|---|
-| Files | `/opt/sidecar` | `~/.local/share/sidecar` |
-| Command | `/usr/local/bin/sidecar` | `~/.local/bin/sidecar` |
-| Options | `/etc/sidecar/sidecar.env` | `~/.config/sidecar/sidecar.env` |
+| Files | `/opt/uswarm` | `~/.local/share/uswarm` |
+| Command | `/usr/local/bin/uswarm` | `~/.local/bin/uswarm` |
+| Options | `/etc/uswarm/uswarm.env` | `~/.config/uswarm/uswarm.env` |
 | Data (identity, settings, ledger) | `/var/lib/sidecar` | `~/.sidecar` |
-| Runs as | a new system user, `sidecar` | you |
-| Service | systemd unit `sidecar.service` | systemd user unit (Linux), launchd agent `app.sidecar.node` (macOS) |
+| Runs as | a new system user, `uswarm` (`sidecar` for an install moved from that name) | you |
+| Service | systemd unit `uswarm.service` | systemd user unit `uswarm.service` (Linux), launchd agent `app.uswarm.node` (macOS) |
+| Log | the journal | the journal (Linux), `~/Library/Logs/uswarm.log` (macOS) |
 
-On macOS only the per-user install exists. The system unit runs the node with no new privileges, a read-only file system apart from its data directory, no access to home directories, and a private `/tmp`; for that reason a system-wide install refuses a Node.js that lives in a home directory (nvm, for instance). A systemd user unit stops when you log out unless you turn lingering on: `loginctl enable-linger $USER`. On a system without systemd, such as Alpine, everything but the service is installed: have your init system run `/usr/local/bin/sidecar` as the `sidecar` user.
+The data directory keeps the name it had before µSwarm was renamed, on new installs too. It holds the node's identity key, which is who the node is to its peers, and its credit ledger and receipts; moving it is a risk with nothing to gain, and `~/.sidecar` is also the node's own default `--data-dir`, so a node started by hand finds the same identity.
+
+On macOS only the per-user install exists. The system unit runs the node with no new privileges, a read-only file system apart from its data directory, no access to home directories, and a private `/tmp`; for that reason a system-wide install refuses a Node.js that lives in a home directory (nvm, for instance). A systemd user unit stops when you log out unless you turn lingering on: `loginctl enable-linger $USER`. On a system without systemd, such as Alpine, everything but the service is installed: have your init system run `/usr/local/bin/uswarm` as the `uswarm` user.
 
 ```bash
-systemctl status sidecar            # as yourself: systemctl --user status sidecar
-journalctl -u sidecar -f
-sudoedit /etc/sidecar/sidecar.env   # then: sudo systemctl restart sidecar
+systemctl status uswarm             # as yourself: systemctl --user status uswarm
+journalctl -u uswarm -f             # as yourself: journalctl --user -u uswarm -f
+sudoedit /etc/uswarm/uswarm.env     # then: sudo systemctl restart uswarm
 ```
 
-The options file is created once and never overwritten. It sets the engines, the port, the relays and the engines' keys (`SIDECAR_ENGINE_KEYS`); every line starts commented out, and a value set there is applied at each start, over what the Settings page saved.
+The options file is created once and never overwritten. It sets the engines, the port, the relays and the engines' keys (`SIDECAR_ENGINE_KEYS`); every line starts commented out, and a value set there is applied at each start, over what the Settings page saved. Each variable keeps its `SIDECAR_` name, which the node and older options files use; the launcher also takes it spelled `USWARM_` (`USWARM_ENGINES`, `USWARM_PORT`, ...), and where both are set the `USWARM_` one wins.
 
 Other options: `--prefix <dir>`, `--source <directory or tarball>` to install from a copy you already have, `--repo <url>` for a mirror, `--no-start` to write the service without starting it. Running the installer again upgrades in place and keeps your options and data.
 
 ```bash
-sudo sh /opt/sidecar/install.sh --uninstall            # as yourself: sh ~/.local/share/sidecar/install.sh --uninstall
-sudo sh /opt/sidecar/install.sh --uninstall --purge    # the data directory too
+sudo sh /opt/uswarm/install.sh --uninstall            # as yourself: sh ~/.local/share/uswarm/install.sh --uninstall
+sudo sh /opt/uswarm/install.sh --uninstall --purge    # the data directory too
 ```
 
-Uninstalling removes what the installer created (files, command, options, service, and the `sidecar` user) and leaves the data directory, which holds your identity and credits, unless you add `--purge`.
+Uninstalling removes what the installer created (files, the `uswarm` command and the `sidecar` one it may have left, options, service, and the service user) and leaves the data directory, which holds your identity and credits, unless you add `--purge`.
+
+### Moving an install from the name sidecar
+
+Releases up to 3.2.0 installed the node under the name `sidecar`: the command `sidecar`, the unit `sidecar.service` or agent `app.sidecar.node`, `/opt/sidecar` and `/etc/sidecar/sidecar.env` (or their places in your home). Run the new installer the same way you ran the old one, and it moves that install:
+
+1. It installs the new files first, so a failed download or `npm ci` leaves the old node running.
+2. It stops and disables the `sidecar` service, so two nodes never use one data directory.
+3. It moves the options file to `/etc/uswarm/uswarm.env` (or `~/.config/uswarm/uswarm.env`) unchanged. If one is already there, the old file is left where it is.
+4. It removes what the old install's manifest lists (its command, unit or agent, and `/opt/sidecar`), as the old `--uninstall` would, but keeps the data directory and the `sidecar` account.
+5. It writes `sidecar` as a small command that runs `uswarm` and notes on stderr that the name changed, so scripts that call `sidecar status` keep working.
+6. It starts `uswarm.service` (or loads `app.uswarm.node`), which runs the same node, with the same identity and credit.
+
+A machine-wide install keeps running as the `sidecar` account, which owns `/var/lib/sidecar`: nothing changes owner, and no `uswarm` account is made. The installer finds an install made with `--prefix` through the prefix its `sidecar` command names. If it finds an old command or unit but not the old manifest, it stops before changing anything: remove the old install with its own `install.sh --uninstall`, which keeps the data, then run the installer again.
 
 ## Reaching a node on a server
 

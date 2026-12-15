@@ -5,7 +5,7 @@ own HTTP API, the one the page and the SDKs use, so anything it shows you can al
 
 | Where you are | The command |
 |---|---|
-| Installed with `scripts/install.sh` | `sidecar <command>` (the installer's name for it) |
+| Installed with `scripts/install.sh` | `uswarm <command>` (an install moved from the name `sidecar` keeps `sidecar <command>` working too) |
 | A copy of the repository | `npm start -- <command>`, or `node src/server/cli.ts <command>` |
 | A copy linked with `npm link` | `uswarm <command>` |
 
