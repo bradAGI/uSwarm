@@ -1,17 +1,17 @@
 // Discover: the Swarm P2P and Hugging Face catalog, loading it, and its list of repositories.
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { DISCOVER_COLUMNS, FORMAT_LABELS, sortedBy } from '../../shared/ui/table-sort.ts';
-import { plural } from '../../shared/format.ts';
+import { plural } from '../../lib/format.ts';
 import { discoverModels, downloadSwarmModel, fetchHfFiles, findModels, pullHf } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../components/dom.ts';
-import { headerCells } from '../components/tables.ts';
+import { $, part } from '../../components/dom.ts';
+import { headerCells } from '../../components/tables.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
 import { renderWanted } from '../models/wanted.ts';
-import { discoverPaneControl, switchView } from '../sidebar.ts';
+import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 import { renderDiscoverDetail } from './discover-detail.ts';
 
 // (DHT lookups in Discover run automatically in the background; Wanted rows keep targeted Find on DHT.)

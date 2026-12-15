@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { sseEvents } from '../../../src/shared/protocol/sse.ts';
+import { sseEvents } from '../../../src/shared/protocol/sse-events.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
 // A byte stream that hands out `text` in pieces of random size, as a network would.

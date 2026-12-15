@@ -1,6 +1,6 @@
 // How a setting typed in a field is shown in it and read back from it.
 import { CREDIT_DECIMALS, formatCredits } from '../../shared/economy/money.ts';
-import { creditsTyped } from '../../shared/format.ts';
+import { creditsTyped } from '../../lib/format.ts';
 
 export const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 export const AS_TEXT = { show: value => value, read: text => text.trim() };

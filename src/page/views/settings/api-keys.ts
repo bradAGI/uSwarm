@@ -1,12 +1,12 @@
 // Settings → API keys.
 import { formatCredits, typedCount, typedCredits } from '../../shared/economy/money.ts';
 import * as client from '../../node-api/client.ts';
-import { esc } from '../../shared/ui/html.ts';
-import { plural } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { plural } from '../../lib/format.ts';
 import { reloadNodeState, sendRequest } from '../../store/actions/node.ts';
 import { getState } from '../../store/store.ts';
-import { copyText } from '../components/clipboard.ts';
-import { $, part } from '../components/dom.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { $, part } from '../../components/dom.ts';
 import { AS_SOME_CREDITS, lines } from './setting-readers.ts';
 import { showSettingsStatus } from './settings-form.ts';
 

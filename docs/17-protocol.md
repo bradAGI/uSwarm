@@ -6,7 +6,7 @@ most `MAX_FRAME_BYTES`, so frames arrive whole and in order. Everything here is 
 `src/shared/protocol/`:
 - `protocol.ts` holds the limits and the normalizers, and types every message as `PeerMessage`.
 - `inference-request.ts` reads the inference request a `request` message carries (the same shape every API route builds), with its limits.
-- `peer-wire.ts` holds the session that signs and checks frames.
+- `wire-session.ts` holds the session that signs and checks frames.
 
 Every name on this page crosses the wire: the ALPN, the frame and message `type`s, and their fields.
 None of them may change; a new field or message is added beside the old ones.

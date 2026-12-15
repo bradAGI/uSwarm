@@ -1,16 +1,16 @@
-// First run: the full-window welcome screen.
-import { esc } from '../shared/ui/html.ts';
-import { fmtSize } from '../shared/format.ts';
-import { pullHf } from '../store/actions/models.ts';
-import { receiveNodeState } from '../store/actions/node.ts';
-import { installManagedEngine, saveSettings } from '../store/actions/settings.ts';
-import { DISCLAIMER_KEY, storage } from '../store/storage.ts';
-import { getState, update } from '../store/store.ts';
-import { $ } from './components/dom.ts';
-import { renderDiscover } from './discover/discover-list.ts';
-import { isActiveDownload } from './models/model-pane.ts';
-import { fillSettings } from './settings/settings-form.ts';
-import { discoverPaneControl, switchView } from './sidebar.ts';
+// The welcome screen: the full-window first run.
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize } from '../../lib/format.ts';
+import { pullHf } from '../../store/actions/models.ts';
+import { receiveNodeState } from '../../store/actions/node.ts';
+import { installManagedEngine, saveSettings } from '../../store/actions/settings.ts';
+import { DISCLAIMER_KEY, storage } from '../../store/storage.ts';
+import { getState, update } from '../../store/store.ts';
+import { $ } from '../../components/dom.ts';
+import { renderDiscover } from '../discover/discover-list.ts';
+import { isActiveDownload } from '../models/model-pane.ts';
+import { fillSettings } from '../settings/settings-form.ts';
+import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 
 // The model the second step offers: the file as its repository lists it (size read 2026-12-11).
 const FIRST_MODEL = {
@@ -152,7 +152,7 @@ function installWelcomeEngine() {
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
-export function mountFirstRun() {
+export function mountWelcomeScreen() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;
   $('welcome-model-tags').innerHTML = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');

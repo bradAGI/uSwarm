@@ -1,13 +1,13 @@
 // The status bar: sharing switch, peers, privacy, transfers, credit, engines, updates and this node's id.
-import { formatCredits } from '../shared/economy/money.ts';
-import { fmtSize, peerName, plural } from '../shared/format.ts';
-import { toggleNodeSharing } from '../store/actions/node.ts';
-import { getState, update } from '../store/store.ts';
-import { copyText } from './components/clipboard.ts';
-import { $ } from './components/dom.ts';
-import { renderDiscoverDetail } from './discover/discover-detail.ts';
-import { triggerInstallUpdate } from './settings/desktop.ts';
-import { showSettingsSection } from './settings/settings-form.ts';
+import { formatCredits } from '../../shared/economy/money.ts';
+import { fmtSize, peerName, plural } from '../../lib/format.ts';
+import { toggleNodeSharing } from '../../store/actions/node.ts';
+import { getState, update } from '../../store/store.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { $ } from '../../components/dom.ts';
+import { renderDiscoverDetail } from '../discover/discover-detail.ts';
+import { triggerInstallUpdate } from '../settings/desktop.ts';
+import { showSettingsSection } from '../settings/settings-form.ts';
 import { discoverPaneControl, showCreditsTab, switchView } from './sidebar.ts';
 
 const SHARING_LABELS = {

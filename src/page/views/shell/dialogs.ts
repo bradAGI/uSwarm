@@ -1,15 +1,15 @@
 // Dialogs: one at a time, and the links handed to the page from outside (magnets, models, pipelines).
-import { shareChoice } from '../shared/models/model-status.ts';
-import { esc } from '../shared/ui/html.ts';
-import { startPipeline } from '../store/actions/cluster.ts';
-import { pirateFaceDownload } from '../store/actions/models.ts';
-import { addPoolModel } from '../store/actions/pool-models.ts';
-import { clearExternalLink, saveSettings } from '../store/actions/settings.ts';
-import { SHARE_CHOSEN_KEY, storage } from '../store/storage.ts';
-import { getState, update } from '../store/store.ts';
-import { localModels, renderSetup } from './chat/messages.ts';
-import { $ } from './components/dom.ts';
-import { showSettingsSection } from './settings/settings-form.ts';
+import { shareChoice } from '../../shared/models/model-status.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { startPipeline } from '../../store/actions/gpu-pool.ts';
+import { pirateFaceDownload } from '../../store/actions/models.ts';
+import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
+import { clearExternalLink, saveSettings } from '../../store/actions/settings.ts';
+import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
+import { getState, update } from '../../store/store.ts';
+import { localModels, renderSetup } from '../chat/messages.ts';
+import { $ } from '../../components/dom.ts';
+import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from './sidebar.ts';
 
 // One dialog at a time. Escape closes one that may be left unanswered, and the keyboard goes

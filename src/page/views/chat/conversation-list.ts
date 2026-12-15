@@ -1,9 +1,9 @@
 // Chat: the list of conversations.
 import { conversationTitle, newConversation } from '../../shared/ui/conversations.ts';
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { chats, currentChat, dropLegacyHistory, saveChats } from '../../store/conversations.ts';
 import { getState, update } from '../../store/store.ts';
-import { $ } from '../components/dom.ts';
+import { $ } from '../../components/dom.ts';
 import { renderChat } from './messages.ts';
 
 export const NO_MODEL_NOTICE = 'No model can answer yet. Add an engine, or wait for a peer that serves one.';

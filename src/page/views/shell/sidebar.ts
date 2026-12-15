@@ -1,30 +1,30 @@
 // The sidebar's navigation, switching between views, the tabs of Peers and Credits, the toolbar search,
 // and the resizable panes of Models, Discover and Peers.
-import { formatCredits } from '../shared/economy/money.ts';
-import { esc } from '../shared/ui/html.ts';
-import { plural } from '../shared/format.ts';
-import { copiesOf, modelRows } from '../store/selectors.ts';
-import { getState, update } from '../store/store.ts';
-import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY } from '../store/storage.ts';
-import { renderActivity } from './activity.ts';
-import { renderSetup } from './chat/messages.ts';
-import { renderModelPicker } from './chat/model-picker.ts';
-import { refreshLocalModels } from './cluster/pool-models.ts';
-import { renderCluster } from './cluster/render-cluster.ts';
-import { wirePaneSplitter, wireTablistKeys } from './components/controls.ts';
-import { $, part } from './components/dom.ts';
-import { loadDiscover, openDiscover, renderDiscover } from './discover/discover-list.ts';
-import { isActiveDownload } from './models/model-pane.ts';
-import { renderModels } from './models/models-view.ts';
-import { loadStarter, needsStarter } from './models/starter.ts';
-import { changeExploreFilters } from './models/network-filters.ts';
-import { renderLeaderboard, renderModeration, renderPeers } from './peers.ts';
-import { renderApiKeys } from './settings/api-keys.ts';
-import { renderDesktopSettings } from './settings/desktop.ts';
-import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from './settings/engines.ts';
-import { refreshWallet, renderPayments } from './settings/payments.ts';
-import { fillSettings } from './settings/settings-form.ts';
-import { renderGroups } from './swarms.ts';
+import { formatCredits } from '../../shared/economy/money.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { plural } from '../../lib/format.ts';
+import { copiesOf, modelRows } from '../../store/selectors.ts';
+import { getState, update } from '../../store/store.ts';
+import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY } from '../../store/storage.ts';
+import { renderActivity } from '../activity/activity-view.ts';
+import { renderSetup } from '../chat/messages.ts';
+import { renderModelPicker } from '../chat/model-picker.ts';
+import { refreshLocalModels } from '../gpu-pool/pool-models.ts';
+import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
+import { wirePaneSplitter, wireTablistKeys } from '../../components/controls.ts';
+import { $, part } from '../../components/dom.ts';
+import { loadDiscover, openDiscover, renderDiscover } from '../discover/discover-list.ts';
+import { isActiveDownload } from '../models/model-pane.ts';
+import { renderModels } from '../models/models-view.ts';
+import { loadStarter, needsStarter } from '../models/starter.ts';
+import { changeExploreFilters } from '../models/network-filters.ts';
+import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers-view.ts';
+import { renderApiKeys } from '../settings/api-keys.ts';
+import { renderDesktopSettings } from '../settings/desktop.ts';
+import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from '../settings/engines.ts';
+import { refreshWallet, renderPayments } from '../settings/payments.ts';
+import { fillSettings } from '../settings/settings-form.ts';
+import { renderGroups } from '../groups/groups-view.ts';
 
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
 export const MODEL_FILTERS = { all: () => true, local: row => row.local, network: row => !row.local, attention: row => copiesOf(row).some(model => getState().attention.models.has(model.model_id)) };
@@ -194,7 +194,7 @@ export function switchView(view, filter = getState().modelFilter) {
     renderGroups();
   }
   if (view === 'pool') {
-    renderCluster();
+    renderGpuPool();
     refreshLocalModels();
   }
   if (view === 'settings') {

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
-import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
+import { WireSession } from '../../src/shared/protocol/wire-session.ts';
 import { parseMessage as parsePeerMessage } from '../../src/shared/protocol/protocol.ts';
 import { InvalidRequestError, MAX_NAME_LENGTH } from '../../src/shared/protocol/inference-request.ts';
 import { STATED_QUANTIZATIONS } from '../../src/shared/models/quantization.ts';

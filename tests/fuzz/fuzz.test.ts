@@ -13,7 +13,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 
 import { newNonce } from '../../src/shared/protocol/identity.ts';
 import * as paymentWire from '../../src/shared/protocol/payment-wire.ts';
-import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
+import { WireSession } from '../../src/shared/protocol/wire-session.ts';
 import { suggestedPrice } from '../../src/shared/economy/pricing.ts';
 import { ROUTE_SORTS } from '../../src/shared/economy/provider-score.ts';
 import * as protocol from '../../src/shared/protocol/protocol.ts';

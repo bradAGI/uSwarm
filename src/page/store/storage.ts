@@ -44,4 +44,4 @@ export const MODELS_PANE_KEY = 'sidecar_models_pane';
 export const DISCOVER_PANE_KEY = 'sidecar_discover_pane';
 export const PEERS_PANE_KEY = 'sidecar_peers_pane';
 export const POOL_PANE_KEY = 'sidecar_pool_pane';
-export const SWARMS_PANE_KEY = 'sidecar_swarms_pane';
+export const GROUPS_PANE_KEY = 'sidecar_swarms_pane';

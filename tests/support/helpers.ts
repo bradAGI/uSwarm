@@ -17,7 +17,7 @@ import DHT from 'bittorrent-dht';
 import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
 import { suggestedPrice } from '../../src/shared/economy/pricing.ts';
 import { Reply } from '../../src/shared/protocol/protocol.ts';
-import { sseEvents } from '../../src/shared/protocol/sse.ts';
+import { sseEvents } from '../../src/shared/protocol/sse-events.ts';
 import { startApp } from '../../src/server/app.ts';
 import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
 import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';

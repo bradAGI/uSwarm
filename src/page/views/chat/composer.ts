@@ -1,17 +1,17 @@
 // Chat: asking for a reply and writing it as it streams in, and the composer and message actions.
 import { requestMessages, requestRouting } from '../../shared/ui/conversations.ts';
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { streamChat } from '../../store/actions/chat.ts';
-import { startPipeline, stopPipeline } from '../../store/actions/cluster.ts';
-import { addPoolModel } from '../../store/actions/pool-models.ts';
+import { startPipeline, stopPipeline } from '../../store/actions/gpu-pool.ts';
+import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
 import { getState, update } from '../../store/store.ts';
-import { copyText } from '../components/clipboard.ts';
-import { $ } from '../components/dom.ts';
-import { openModal, openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../dialogs.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { $ } from '../../components/dom.ts';
+import { openModal, openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
-import { switchView } from '../sidebar.ts';
+import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
 import { conversationChanged, drawReply, followNewText, renderComposer, renderSystemPrompt, renderThinkingSwitch } from './messages.ts';
 import { chatModel, sanitizeMaxTokens } from './model-picker.ts';

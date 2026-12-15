@@ -7,7 +7,7 @@ import { createWriteStream } from 'node:fs';
 import type { WriteStream } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 
-import { isLoopbackAddress } from './loopback.ts';
+import { isLoopbackAddress } from './is-loopback-address.ts';
 import { USER_AGENT } from './user-agent.ts';
 
 // The hosts a release's metadata and assets are served from and redirected through.

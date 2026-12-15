@@ -3,21 +3,21 @@ import { DISCOVER_DESCENDING_FIRST, FILES_DESCENDING_FIRST, nextSort } from '../
 import * as client from '../../node-api/client.ts';
 import { btIndexDownload, btIndexSync, findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
-import { addPoolModel } from '../../store/actions/pool-models.ts';
+import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { allModels } from '../../store/selectors.ts';
 import { DISCOVER_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
-import { saveCluster } from '../cluster/pool-controls.ts';
-import { copyText } from '../components/clipboard.ts';
-import { wireTablistKeys } from '../components/controls.ts';
-import { $ } from '../components/dom.ts';
-import { openPasteMagnetDialog } from '../dialogs.ts';
+import { saveCluster } from '../gpu-pool/pool-controls.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { wireTablistKeys } from '../../components/controls.ts';
+import { $ } from '../../components/dom.ts';
+import { openPasteMagnetDialog } from '../shell/dialogs.ts';
 import { promptTorrentLimits, setModelSeeding } from '../models/torrent-limits.ts';
 import { modelDownloadAction } from '../models/models-view.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
 import { findOnDht } from '../models/wanted.ts';
 import { managedEngineAction } from '../settings/engines.ts';
-import { discoverPaneControl, switchView } from '../sidebar.ts';
+import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 import { renderDiscoverDetail } from './discover-detail.ts';
 import {
   discoverKeyOf, inspectDiscoverRepo, loadDiscover, loadMoreDiscover, openDiscover, probeDhtQuietly,

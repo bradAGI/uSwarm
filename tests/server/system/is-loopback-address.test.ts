@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isLoopbackAddress } from '../../../src/server/system/loopback.ts';
+import { isLoopbackAddress } from '../../../src/server/system/is-loopback-address.ts';
 
 test('isLoopbackAddress takes every spelling of this machine', () => {
   const loopback = [

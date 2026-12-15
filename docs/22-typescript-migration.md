@@ -116,7 +116,7 @@ src/
     app.ts, cli.ts   wiring (startApp) and the uswarm command's entry point
     cli/             the uswarm commands (commands/: models, config, keys, doctor), their options, banner and node client
     config/          settings-store, secret-box
-    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), chat-error, model-id
+    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), chat-error, model-id-pattern
     http/            http-server, read-page-file, control-access, openai-api, anthropic-api, api-keys, key-listener
     engines/         engine, engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
     models/          model-facts, model-library, local-models, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
@@ -127,14 +127,14 @@ src/
     transfer/        model-transfers (+ peer/), torrent/ (torrent-index and its parts), file-safety, transfer-error
     cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs, cluster-error
     pipeline/        pipeline-cluster (+ cluster/), pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire, ephemeral-tls
-    system/          app-version, node-shell, owned-program, path-picker, user-agent, loopback, release-download, find-binary
+    system/          app-version, node-shell, owned-program, pick-native-path, user-agent, is-loopback-address, release-download, find-binary
   shared/            used by the node and, where STATIC_FILES lists a file, the page (served at /shared/...)
-    protocol/        protocol, inference-request, peer-wire, payment-wire, identity, sse*
+    protocol/        protocol, inference-request, wire-session, payment-wire, identity, sse-events*
     economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
     models/          listings*, quantization*, model-name*, standard-copy*, model-status*
-    ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
+    ui/              conversations*, explore*, escape-html*, markdown*, model-view*, table-sort*
   desktop/           main.ts (composition root), lifecycle/, window/, system/, menus/, updates/
-  page/              index.html, app.ts, boot.ts, node-api/, store/, views/, styles/, shared/, icons/, images/ (README.md)
+  page/              index.html, app.ts, boot.ts, node-api/, store/, views/ (a folder per screen, shell/ for the window frame), components/, lib/, styles/, icons/, images/ (README.md)
 tests/               mirrors src/
   shared/            {protocol,economy,models,ui}/
   server/            <domain>/ as in src/server, core.test.ts, node.test.ts (a whole node)

@@ -1,5 +1,5 @@
 // Drag-to-resize column headers across all main tables (persisted in localStorage; double-click to reset).
-import { COL_WIDTHS_KEY, storage } from '../../store/storage.ts';
+import { COL_WIDTHS_KEY, storage } from '../store/storage.ts';
 
 // Drag-to-resize column headers across all main tables (persisted in localStorage; double-click to reset).
 const savedColWidths = storage.read(COL_WIDTHS_KEY, {}) || {};

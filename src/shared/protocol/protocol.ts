@@ -544,7 +544,7 @@ type Accepted<T extends (raw: any) => unknown> = Exclude<ReturnType<T>, false | 
 // One message, or (with no type named) any of them: `PeerMessage<'request'>`, `PeerMessage`.
 export type PeerMessage<T extends MessageType = MessageType> = T extends MessageType ? { type: T } & Accepted<(typeof MESSAGES)[T]> : never;
 
-// The two frames a message travels in: an unsigned `hello`, then `signed` ones (peer-wire.ts).
+// The two frames a message travels in: an unsigned `hello`, then `signed` ones (wire-session.ts).
 export type FrameType = keyof typeof FRAMES;
 export type PeerFrame<T extends FrameType = FrameType> = T extends FrameType ? { type: T } & Accepted<(typeof FRAMES)[T]> : never;
 

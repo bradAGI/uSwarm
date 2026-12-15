@@ -1,9 +1,9 @@
 // Choosing files and folders for settings through the desktop app's dialog.
-import { addPoolModel } from '../../store/actions/pool-models.ts';
+import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { pickPath, saveSettings } from '../../store/actions/settings.ts';
 import { getState } from '../../store/store.ts';
-import { saveCluster, showSwarmsStatus } from '../cluster/pool-controls.ts';
-import { $ } from '../components/dom.ts';
+import { saveCluster, showStatusMessage } from '../gpu-pool/pool-controls.ts';
+import { $ } from '../../components/dom.ts';
 import { fillSettings, showSettingsStatus } from './settings-form.ts';
 
 const LOCAL_MODEL_SELECT_MAP = {
@@ -66,7 +66,7 @@ export function mountPathPickers() {
           await applyPickedPath(target, res.path);
         }
       } catch (err) {
-        if (target.dataset.clusterSetting) showSwarmsStatus(err.message, 'err');
+        if (target.dataset.clusterSetting) showStatusMessage(err.message, 'err');
         else showSettingsStatus(err.message, 'err');
       } finally {
         pickBtn.disabled = false;

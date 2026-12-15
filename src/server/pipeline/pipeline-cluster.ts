@@ -36,7 +36,7 @@ import { HeadCoordinator } from './cluster/head-coordinator.ts';
 import { HelperHost } from './cluster/helper-host.ts';
 import { effectiveModelBytes } from './cluster/model-dir.ts';
 import { startOpenAiBridge } from './cluster/openai-bridge.ts';
-import { loadPoolModel, resolveStartOptions } from './cluster/start-options.ts';
+import { loadPoolModel, resolveStartOptions } from './cluster/resolve-start-options.ts';
 import { withHelperProgress } from './cluster/start-progress.ts';
 import type { PipelineProgressMessage } from './cluster/start-progress.ts';
 import { DEFAULT_STAGE_SERVER } from './cluster/stage-worker.ts';

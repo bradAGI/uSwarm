@@ -4,16 +4,16 @@ import { meetsBits } from '../../shared/models/listings.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { apiKindOf, apiSnippet } from '../../shared/ui/explore.ts';
-import { esc } from '../../shared/ui/html.ts';
-import { fmtSize, peerName, plural, priceText } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
 import { allModels, copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { modelLabel } from '../activity.ts';
+import { modelLabel } from '../activity/activity-view.ts';
 import { ROUTE_NAMES } from '../chat/model-picker.ts';
-import { machineName } from '../cluster/pool-models.ts';
+import { machineName } from '../gpu-pool/pool-models.ts';
 import { fmtCompact } from '../discover/discover-list.ts';
 import { connectionsKnown } from './network-filters.ts';
-import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers.ts';
+import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import {
   capitalized, contextText, copyNote, facts, formatFact, formatOf, hubLink,
   identityFacts, licenseFacts, licenseName, loadedFact, nameFact, networkLicenseText, offerChecks,

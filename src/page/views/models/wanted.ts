@@ -1,12 +1,12 @@
 // Models peers asked for that nobody serves, and finding a model on the DHT.
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { nextSort, sortedBy, WANTED_COLUMNS, WANTED_DESCENDING_FIRST } from '../../shared/ui/table-sort.ts';
-import { fmtRelativeTime, plural } from '../../shared/format.ts';
+import { fmtRelativeTime, plural } from '../../lib/format.ts';
 import { findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../components/dom.ts';
-import { headerCells } from '../components/tables.ts';
+import { $, part } from '../../components/dom.ts';
+import { headerCells } from '../../components/tables.ts';
 import { fullFingerprint, shortFingerprint } from './model-facts.ts';
 import { renderModelsAlert } from './models-view.ts';
 

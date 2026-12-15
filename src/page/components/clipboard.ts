@@ -1,6 +1,6 @@
 // Copying text to the clipboard, with a moment of "Copied" on the button that did it.
-import { getState } from '../../store/store.ts';
-import { renderStatusBar } from '../status-bar.ts';
+import { getState } from '../store/store.ts';
+import { renderStatusBar } from '../views/shell/status-bar.ts';
 
 const COPIED_NOTICE_MS = 1500;
 

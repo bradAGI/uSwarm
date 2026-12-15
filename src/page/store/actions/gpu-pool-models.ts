@@ -1,5 +1,5 @@
 // Adding models to the GPU Pool list and taking them off, which also moves the selection.
-import { loadPoolModels, savePoolModels } from '../pool-models.ts';
+import { loadPoolModels, savePoolModels } from '../gpu-pool-models.ts';
 import { getState, update } from '../store.ts';
 
 export function addPoolModel(repo, swarm = 'auto') {

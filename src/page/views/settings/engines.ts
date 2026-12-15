@@ -1,15 +1,15 @@
 // Settings → Engines: the managed engine, the engines chosen from what is running, and their folders.
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import * as client from '../../node-api/client.ts';
-import { fmtSize, plural } from '../../shared/format.ts';
+import { fmtSize, plural } from '../../lib/format.ts';
 import { refreshNode, sendCommand } from '../../store/actions/node.ts';
 import { detectEngines, saveSettings } from '../../store/actions/settings.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, drawnParts, part } from '../components/dom.ts';
+import { $, drawnParts, part } from '../../components/dom.ts';
 import { openDiscover } from '../discover/discover-list.ts';
 import { renderModels } from '../models/models-view.ts';
 import { deleteLocalModelAction } from '../models/row-menu.ts';
-import { switchView } from '../sidebar.ts';
+import { switchView } from '../shell/sidebar.ts';
 import { showSettingsStatus } from './settings-form.ts';
 
 // Engines are chosen from what is running, not typed: a tick takes effect at once.
