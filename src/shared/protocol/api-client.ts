@@ -612,10 +612,14 @@ export type AnthropicErrorBody = {
   type: "error";
   /** What went wrong. */
   error: {
-    /** Anthropic's type for the status: 400, 415 and 422 are `invalid_request_error`, 503 `overloaded_error`, 500 and 502 `api_error`. */
+    /** Anthropic's type for the status: 400, 415 and 422 are `invalid_request_error`, 401 `authentication_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 503 `overloaded_error`, 500 and 502 `api_error`. */
     type: "invalid_request_error" | "authentication_error" | "permission_error" | "not_found_error" | "request_too_large" | "rate_limit_error" | "overloaded_error" | "api_error";
     /** What went wrong, in words meant for a person. */
     message: string;
+    /** `insufficient_credit` when every peer refused for lack of credit. */
+    code?: string;
+    /** With `insufficient_credit`: the longest `max_tokens` that fits the credit providers extend you. */
+    retry_max_tokens?: number | null;
   };
 };
 
@@ -675,7 +679,7 @@ export type DownloadEvent = {
   model_id: string;
   /** The file or model being downloaded. */
   name?: string | null;
-  /** `p2p`, `hf` or `pirateface` (BitTorrent). */
+  /** `p2p`, `huggingface` or `pirateface` (BitTorrent), as the download's `source` in the state. */
   source: string;
   /** Its status: `downloading` while it moves; `completed`, `failed` or `canceled` once finished. */
   status: string;
@@ -722,7 +726,7 @@ export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "un
 export type ApiKeyLimits = {
   /** Requests let in over any 60 seconds; past it, 429 with `Retry-After`. */
   requests_per_minute?: number | null;
-  /** Tokens read and written per UTC day; replies are cut to what is left, and past it, 429 with `Retry-After`. */
+  /** Tokens read and written per UTC day, counted as a peer request is billed. */
   tokens_per_day?: number | null;
   /** Base units of credit per million tokens, read or written: no peer that asks more is asked for this key. */
   max_price_per_million?: number | null;
@@ -763,7 +767,7 @@ export type PaymentEntry = {
   [key: string]: any;
 };
 
-// Options for a GPU pipeline swarm.
+// Options for a GPU Pool.
 export type PipelineStart = {
   /** Hugging Face repository of the model. */
   model?: string;
@@ -771,7 +775,7 @@ export type PipelineStart = {
   model_dir?: string;
   /** Paired machines to use as stages (alias: `helper_peers`). */
   helpers?: PeerId[];
-  /** Also use public swarm helpers (alias: `pipeline_swarm`, `swarm`). */
+  /** Also use helpers from the public network (alias: `pipeline_swarm`, `swarm`). */
   use_public_swarm?: boolean;
   /** Helpers held in reserve. */
   standby_helpers?: PeerId[];
@@ -792,9 +796,9 @@ export type SettingsUpdate = {
   nickname?: string;
   /** Base URLs of OpenAI-compatible inference servers, http or https, at most 16, e.g. */
   engines?: string[];
-  /** Bearer keys by engine URL; `""` removes one. */
+  /** Bearer keys by engine URL, each up to 4096 visible characters without spaces; `""` removes one. */
   engine_keys?: { [key: string]: string };
-  /** For an engine in a container: by engine URL, each folder the engine names mapped to the same folder on this machine, both full paths. */
+  /** For an engine in a container: by engine URL, up to 8 folders the engine names, each mapped to the same folder on this machine, both full paths written without `.`, `..` or a trailing slash. */
   engine_paths?: { [key: string]: { [key: string]: string } };
   /** Names of models, as the engines report them, offered to peers. */
   shared_models?: string[];
@@ -806,14 +810,16 @@ export type SettingsUpdate = {
   public_network?: boolean;
   /** The owner's base price by model name, `{ input, output }` in base units of credit per million tokens, each 1 to 10^12. */
   model_base_prices?: { [key: string]: {
-    input?: BaseUnits;
-    output?: BaseUnits;
+    /** Base units of credit per million tokens read. */
+    input?: number;
+    /** Base units of credit per million tokens written. */
+    output?: number;
   } };
   /** The owner's statement of a model's size in bytes of weights, by model name, used only while the node cannot read it. */
   model_sizes?: { [key: string]: number };
   /** The Hugging Face repository (`org/name`) a model was converted from, by model name, used only while nothing read gives one. */
   model_sources?: { [key: string]: string };
-  /** How a model's weights are quantized, by model name, for a model whose files the node cannot read. */
+  /** How a model's weights are quantized, by model name, for a model whose files the node cannot read: a GGUF file type as `llama-quantize` names it (`Q4_K_M`, `Q8_0`...) or one of `INT4`, `INT8`, `FP4`, `MXFP4`, `FP6`, `FP8`, `MXFP8`. */
   model_quantizations?: { [key: string]: string };
   /** The lowest multiple of its base price that demand may move a model's price to. */
   price_floor?: number;
@@ -849,7 +855,7 @@ export type SettingsUpdate = {
   dht_bootstrap?: string[];
   /** iroh relays (http or https URLs) that carry traffic between nodes that cannot connect directly. */
   iroh_relays?: string[];
-  /** Hide this node's IP addresses and nickname from peers and connect only through relays. */
+  /** Relay-only mode: hide this node's IP addresses and nickname from peers, connect only through relays, and stop DHT announcements and BitTorrent. */
   privacy_relay_only?: boolean;
   /** The `host:port` of the keyed listener, for API-key holders; empty for none. */
   api_listen?: string;
@@ -857,7 +863,7 @@ export type SettingsUpdate = {
   accept_payments?: boolean;
   /** Buy credit for USDC from a provider that refuses for lack of it, within the payment limits. */
   pay_automatically?: boolean;
-  /** Who settles payments received: an x402 facilitator's http or https URL, `self`, or empty for none. */
+  /** Who settles payments received: an x402 facilitator's http or https URL, `self` (the node settles over `payment_rpc_url`, which `self` then needs), or empty for none. */
   payment_facilitator?: string;
   /** The chain's JSON-RPC server (http or https), for balances and settling; empty for none. */
   payment_rpc_url?: string;
@@ -877,11 +883,85 @@ export type SettingsUpdate = {
   auto_update?: boolean;
   /** Lend this machine's memory to your other machines' llama.cpp RPC cluster. */
   cluster_helper?: boolean;
-  /** The IP address of the one network interface a helper's tunnel listens on, never every interface; empty for none. */
+  /** The IP address of the one network interface a helper's tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. */
   cluster_interface?: string;
   /** The owner's word that the network on `cluster_interface` is trusted, which helping needs. */
   cluster_network_trusted?: boolean;
-  [key: string]: any;
+  /** While this node serves no request, serve any peer past its credit line; a peer that shares models or lends a public GPU is served past it even when busy (up to `max_concurrent`). */
+  idle_seeding?: boolean;
+  /** Names or repositories of local models whose file seeding (peer-to-peer and BitTorrent) the owner turned off one by one. */
+  unseeded_models?: string[];
+  /** Per-torrent bandwidth caps by model name or repository, `{ upload_bps, download_bps }` in whole bytes per second, either optional. */
+  torrent_limits?: { [key: string]: {
+    /** Upload cap in bytes per second. */
+    upload_bps?: number;
+    /** Download cap in bytes per second. */
+    download_bps?: number;
+  } };
+  /** Let peers download the verified weights of the models this node shares. */
+  share_model_files?: boolean;
+  /** Seed the verified models in `models_dir` to peers even when no engine has them loaded. */
+  seed_models_dir?: boolean;
+  /** The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`. */
+  models_dir?: string;
+  /** The least a peer is asked to pay at a time, in USDC base units, so a payment is worth its fee. */
+  payment_min_sale?: number;
+  /** An address (`0x` and 40 hexadecimal digits) to be paid at instead of the node's own wallet, or empty. */
+  payment_pay_to?: string;
+  /** That wallet's signature of the binding statement, in `0x` hexadecimal, or empty. */
+  payment_pay_to_signature?: string;
+  /** The chain payments are made on, as a CAIP-2 id: `eip155:8453` (Base, the default) or `eip155:84532` (Base Sepolia, a test network). */
+  payment_network?: string;
+  /** The token payments are made in, with its EIP-712 domain. */
+  payment_asset?: {
+    address: WalletAddress;
+    /** The token's EIP-712 domain name. */
+    name: string;
+    /** The token's EIP-712 domain version. */
+    version: string;
+    /** Always 6: a payment buys one base unit of credit per base unit of the token. */
+    decimals: 6;
+  };
+  /** Where the list of sanctioned wallet addresses is fetched from (http or https), at once and daily while a payment switch is on; empty to never fetch. */
+  sanctions_list_url?: string;
+  /** Peer ids of the owner's other machines, normally added by pairing (`POST /api/cluster/pair`). */
+  own_machines?: PeerId[];
+  /** As the main machine: the helpers to spread the cluster's model across. */
+  cluster_helpers?: PeerId[];
+  /** As the main machine: the full path of the GGUF file the cluster runs; empty for none. */
+  cluster_model?: string;
+  /** Lend this machine's GPU to the owner's own machines' GPU Pools. */
+  pipeline_helper?: boolean;
+  /** Let any peer of the public network run layers on this GPU, one session at a time, shielded. */
+  pipeline_public_helper?: boolean;
+  /** When starting a GPU Pool, also use helpers from the public network beside paired machines. */
+  pipeline_use_public_swarm?: boolean;
+  /** Which helpers a GPU Pool joins: `auto`, `public`, `private`, or a private group's id. */
+  pipeline_swarm?: string;
+  /** The GPU memory cap in GB for GPU Pool workers; 0 for 75% of Apple Silicon unified memory, or all of a GPU's memory. */
+  pipeline_max_vram_gb?: number;
+  /** The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. */
+  pipeline_max_shard_cache_gb?: number;
+  /** The GPU Pool worker backend. */
+  pipeline_backend?: "auto" | "mlx" | "torch";
+  /** The Python executable GPU Pool workers run with; empty for the managed runtime or the system's `python3`. */
+  pipeline_python?: string;
+  /** The model a GPU Pool runs: an absolute snapshot folder or a Hugging Face repository id (`org/model`); empty for none. */
+  pipeline_model_dir?: string;
+  /** A draft model for speculative decoding: an absolute folder or a Hugging Face repository id; empty to choose one automatically. */
+  pipeline_draft_dir?: string;
+  /** Helpers to pin for a GPU Pool. */
+  pipeline_helpers?: PeerId[];
+  /** How activations are compressed on the wire between stages. */
+  pipeline_wire_dtype?: "auto" | "bf16" | "int8" | "int4" | "mxfp8";
+  /** Keep the embeddings, the first and last layers and sampling on this machine, so helpers see activations but never the text or tokens. */
+  pipeline_shielded?: boolean;
+  /** Run every layer on helpers and none here; shielding is then off. */
+  pipeline_all_cloud?: boolean;
+  /** How hard shielded mode makes activations to invert: deeper local splits, length bucketing and noise; `maximum` also connects through relays only. */
+  pipeline_privacy_shield?: "standard" | "enhanced" | "maximum";
+  /** Let helpers that run layers of this node's GPU Pool chat with the pooled model too. */
+  pipeline_symmetric_access?: boolean;
 };
 
 // Everything the page draws, as one object: the node's own engines and models, what peers serve, peers and groups, credit, downloads, settings and the rest.
@@ -1111,17 +1191,17 @@ export type StartClusterEngineAnswer = State;
 // POST /api/cluster/stop: Stop the llama.cpp RPC cluster
 export type StopClusterEngineAnswer = State;
 
-// POST /api/pipeline/start: Start a GPU pipeline swarm
+// POST /api/pipeline/start: Start a GPU Pool
 export type StartPipelineBody = PipelineStart;
 export type StartPipelineAnswer = State;
 
-// POST /api/pipeline/stop: Stop the GPU pipeline swarm
+// POST /api/pipeline/stop: Stop the GPU Pool
 export type StopPipelineAnswer = State;
 
-// POST /api/pipeline/env/install: Install the pipeline's Python environment
+// POST /api/pipeline/env/install: Install the GPU Pool's Python environment
 export type InstallPipelineEnvAnswer = State;
 
-// POST /api/pipeline/env/uninstall: Remove the pipeline's Python environment
+// POST /api/pipeline/env/uninstall: Remove the GPU Pool's Python environment
 export type UninstallPipelineEnvAnswer = State;
 
 // POST /api/groups: Create a group
@@ -1631,22 +1711,22 @@ export class ApiClient {
     return this.#json('stopClusterEngine', { body: {}, ...options });
   }
 
-  // POST /api/pipeline/start: Start a GPU pipeline swarm
+  // POST /api/pipeline/start: Start a GPU Pool
   startPipeline(body: StartPipelineBody, options?: CallOptions): Promise<StartPipelineAnswer> {
     return this.#json('startPipeline', { body: body, ...options });
   }
 
-  // POST /api/pipeline/stop: Stop the GPU pipeline swarm
+  // POST /api/pipeline/stop: Stop the GPU Pool
   stopPipeline(options?: CallOptions): Promise<StopPipelineAnswer> {
     return this.#json('stopPipeline', { body: {}, ...options });
   }
 
-  // POST /api/pipeline/env/install: Install the pipeline's Python environment
+  // POST /api/pipeline/env/install: Install the GPU Pool's Python environment
   installPipelineEnv(options?: CallOptions): Promise<InstallPipelineEnvAnswer> {
     return this.#json('installPipelineEnv', { body: {}, ...options });
   }
 
-  // POST /api/pipeline/env/uninstall: Remove the pipeline's Python environment
+  // POST /api/pipeline/env/uninstall: Remove the GPU Pool's Python environment
   uninstallPipelineEnv(options?: CallOptions): Promise<UninstallPipelineEnvAnswer> {
     return this.#json('uninstallPipelineEnv', { body: {}, ...options });
   }
