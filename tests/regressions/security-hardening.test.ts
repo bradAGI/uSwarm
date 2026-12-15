@@ -16,8 +16,8 @@ import {
   validateRemoteShardOrigin,
   validateRemoteShardPath,
 } from '../../src/server/pipeline/pipeline-cluster.ts';
-import { computeShieldedLayerSplits } from '../../src/server/pipeline/pipeline-wire.ts';
-import { TorrentIndex } from '../../src/server/transfer/torrent-index.ts';
+import { computeShieldedLayerSplits } from '../../src/server/pipeline/cluster/layer-plan.ts';
+import { TorrentIndex } from '../../src/server/transfer/torrent/torrent-index.ts';
 import { createSecretBox, ENC_PREFIX } from '../../src/server/config/secret-box.ts';
 import { SettingsStore } from '../../src/server/config/settings-store.ts';
 

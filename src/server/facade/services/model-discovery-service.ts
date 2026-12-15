@@ -1,7 +1,9 @@
+// Search across where models can be had: peers on the swarm, the local BitTorrent magnet index
+// with its live DHT counts, and Hugging Face.
 import { searchHfModels } from '../../models/hf-download.ts';
 import { isRepoId } from '../../models/hf-snapshot.ts';
-import { parseRawMagnet } from '../../transfer/torrent-index.ts';
-import { allowsLiveDht } from './allows-live-dht.ts';
+import { parseRawMagnet } from '../../transfer/torrent/torrent-index.ts';
+import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
 
 // Search across where models can be had: the live Sidecar P2P swarm, the local PirateFace
 // BitTorrent magnet index (`torrentIndex`) with its live DHT counts, and Hugging Face.

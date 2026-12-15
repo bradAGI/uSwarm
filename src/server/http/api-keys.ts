@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { ACTIVITY_PERIODS, dayOf } from '../../shared/economy/activity.ts';
-import { MAX_NAME_LENGTH } from '../../shared/protocol/protocol.ts';
+import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 
 const KEY_PREFIX = 'sk-uswarm-';
 const SECRET_BYTES = 32;

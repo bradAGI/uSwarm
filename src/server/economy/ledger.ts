@@ -1,3 +1,5 @@
+// This node's own dealings with each peer, in base units of credit, kept in `ledger.json`: the
+// truth for what it served and was served, from which standing is read.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 // What the amounts in the file count: credits of the size they have now, a base unit of the

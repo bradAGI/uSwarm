@@ -10,10 +10,9 @@ import { homedir, networkInterfaces } from 'node:os';
 import { ClusterEngine } from './cluster-engine.ts';
 import { ClusterLending } from './cluster-lending.ts';
 import type { SystemMemory } from './cluster-lending.ts';
-import { ClusterError } from './cluster-programs.ts';
+import { ClusterError } from './cluster-error.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 
-export { ClusterError };
 
 // Crockford's base 32: no I, L, O or U, so a code read off one screen is typed right on another.
 const PAIRING_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';

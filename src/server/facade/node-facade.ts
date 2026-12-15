@@ -1,3 +1,5 @@
+// NodeFacade, the whole node behind one interface for the HTTP layer and the desktop shell: each
+// feature is a service in `services/`, and every public method delegates to one.
 import { EventEmitter } from 'node:events';
 
 import { HUB_URL } from '../models/hf-hub.ts';

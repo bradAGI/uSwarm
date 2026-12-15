@@ -1,3 +1,5 @@
+// The requests of ours that peers are answering, from the `request` sent to the closing
+// `response`: their fragments, the silence allowed and any credit offered for sale.
 import { randomUUID } from 'node:crypto';
 
 import { newNonce } from '../../shared/protocol/identity.ts';

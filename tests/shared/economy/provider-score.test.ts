@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   NO_OBSERVATIONS, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
 } from '../../../src/shared/economy/provider-score.ts';
-import { DEFAULT_ROUTE } from '../../../src/shared/protocol/protocol.ts';
+import { DEFAULT_ROUTE } from '../../../src/shared/protocol/inference-request.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
 type Observations = { recent: readonly any[]; strikes: number; cooldownUntil: number };

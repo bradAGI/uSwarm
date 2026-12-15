@@ -14,12 +14,12 @@ src/                  # All TypeScript, no build step (Node and Electron strip t
     models/           #   what a model is: GGUF/.rad headers, Hugging Face, licenses
     network/          #   iroh QUIC swarm, discovery (Nostr, DHT), peer network, groups
     economy/          #   ledger, accounting, receipts, spot checks
-    payments/         #   wallet, x402 payments, sanctions list
+    payments/         #   wallet, x402 provider and buyer, payment journal, chain checks, sanctions denylist
     safety/           #   content check
     transfer/         #   P2P model transfers, BitTorrent index
     cluster/          #   llama.cpp RPC clusters across your machines
     pipeline/         #   pipeline-parallel GPU swarms
-    system/           #   child programs, native file picker
+    system/           #   child programs, native file picker, loopback check, release downloads, program lookup
   shared/             # Pure logic shared by the node and the page: protocol/, economy/, models/, ui/
   page/               # The page: index.html, app.ts, node-api/, store/, views/ (see its README.md)
   desktop/            # Electron shell: lifecycle/, window/, system/, menus/, updates/

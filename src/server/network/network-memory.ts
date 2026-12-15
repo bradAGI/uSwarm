@@ -1,3 +1,5 @@
+// What this node learned about peers on the network (how each answered, model by model) and the
+// demand multipliers of its prices, kept across restarts in `network-memory.json`.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { NO_OBSERVATIONS, RECENT_REQUESTS } from '../../shared/economy/provider-score.ts';

@@ -1,3 +1,5 @@
+// The owner's control of models spread across machines: the llama.cpp RPC cluster and the
+// pipeline cluster.
 import { FeatureUnavailableError } from '../feature-unavailable-error.ts';
 
 // The owner's control of models spread across machines: the llama.cpp RPC cluster of their own

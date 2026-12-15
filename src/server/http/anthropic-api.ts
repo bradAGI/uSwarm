@@ -1,9 +1,9 @@
 // The Anthropic Messages routes, translated to and from the node's one request shape
-// (src/shared/protocol/protocol.ts), so that an Anthropic client is routed, billed and checked exactly as an
+// (src/shared/protocol/inference-request.ts), so that an Anthropic client is routed, billed and checked exactly as an
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequestError, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../../shared/protocol/protocol.ts';
+import { InvalidRequestError, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../../shared/protocol/inference-request.ts';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.ts';
 import { answeredBy } from './openai-api.ts';
 

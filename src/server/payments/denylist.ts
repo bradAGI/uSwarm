@@ -1,3 +1,5 @@
+// The sanctions denylist: EVM addresses no payment is made to or taken from, from a bundled
+// snapshot of the US Treasury's list, the owner's own file, and refreshes of the list.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 

@@ -1,14 +1,15 @@
 // Multi-peer pipeline-parallel inference cluster (Apple MLX + NVIDIA CUDA + AMD ROCm)
-// over Sidecar's authenticated secondary iroh QUIC streams ("SP01").
+// over µSwarm's authenticated secondary iroh QUIC streams ("SP01").
 //
-// - Own paired machines (`own_machines`) only for Slice 1.
+// - Helpers are the owner's paired machines (`own_machines`), a private group's GPUs, or, on the
+//   public network, any peer offering its GPU (`cluster/collect-auto-helpers.ts` picks them).
 // - Helper side: accepts "SP01" binary QUIC streams from paired peers, verifies the requested
 //   model revision exists locally inside allowed folders, spawns a local stage worker on a
 //   private Unix socket, and pumps OP_INFO / OP_OPEN / OP_FORWARD / OP_TRUNCATE / OP_CLOSE frames.
 // - Head side: probes each paired helper's GPU profile (`OP_INFO`), splits layers proportionally
 //   to memory bandwidth/VRAM (`computeLayerSplits`), spawns Stage 0 locally, opens secondary QUIC
 //   streams to each remote stage, and exposes a standard local OpenAI-compatible HTTP server
-//   (`/v1/models`, `/v1/chat/completions`) that Sidecar's EngineRegistry lists and fingerprints
+//   (`/v1/models`, `/v1/chat/completions`) that the node's EngineRegistry lists and fingerprints
 //   like any other local engine.
 // - Designed for monotonic compute scaling:
 //   * Multi-stage weighted layer sharding (faster GPUs take more layers).
@@ -28,7 +29,7 @@ import { EventEmitter } from 'node:events';
 import { homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
 
-import { ClusterError } from '../cluster/cluster-programs.ts';
+import { ClusterError } from '../cluster/cluster-error.ts';
 import { answerCoopStream } from './cluster/coop-access.ts';
 import { handleHelperFailover } from './cluster/failover.ts';
 import { HeadCoordinator } from './cluster/head-coordinator.ts';
@@ -39,7 +40,7 @@ import { loadPoolModel, resolveStartOptions } from './cluster/start-options.ts';
 import { withHelperProgress } from './cluster/start-progress.ts';
 import type { PipelineProgressMessage } from './cluster/start-progress.ts';
 import { DEFAULT_STAGE_SERVER } from './cluster/stage-worker.ts';
-import { collectAutoHelpers } from './cluster/swarm-helpers.ts';
+import { collectAutoHelpers } from './cluster/collect-auto-helpers.ts';
 import { listCachedShardRepos } from './pipeline-shards.ts';
 import { COOP_MAGIC, PIPELINE_MAGIC } from './pipeline-wire.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';

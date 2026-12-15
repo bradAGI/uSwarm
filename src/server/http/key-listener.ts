@@ -1,3 +1,5 @@
+// Binds the keyed API (`createKeyServer`) to the address `api_listen` names, and moves it when
+// that setting changes.
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 

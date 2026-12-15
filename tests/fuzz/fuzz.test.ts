@@ -17,6 +17,7 @@ import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
 import { suggestedPrice } from '../../src/shared/economy/pricing.ts';
 import { ROUTE_SORTS } from '../../src/shared/economy/provider-score.ts';
 import * as protocol from '../../src/shared/protocol/protocol.ts';
+import * as inference from '../../src/shared/protocol/inference-request.ts';
 import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../src/shared/models/quantization.ts';
 import * as receipts from '../../src/shared/economy/receipts.ts';
 import * as anthropic from '../../src/server/http/anthropic-api.ts';
@@ -30,20 +31,23 @@ import { FUZZ_RUNS, assertPlain, assertUntouched, fuzz, garble, limitsOf, mutate
 import { startNode } from '../support/helpers.ts';
 
 const {
-  InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_IMAGES, MAX_NAME_LENGTH,
-  MAX_FRAME_BYTES, MAX_NICKNAME_LENGTH, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_TOOL_CALLS, MAX_WANTED_MODELS,
-  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, Reply, imageCount, inferenceRequest, parseFrame, parseMessage, replyDelta, wireDeltas,
+  MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_FRAME_BYTES, MAX_NICKNAME_LENGTH, MAX_WANTED_MODELS,
+  Reply, parseFrame, parseMessage, replyDelta, wireDeltas,
 } = protocol;
+const {
+  InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_IMAGES, MAX_NAME_LENGTH, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_TOOL_CALLS,
+  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, imageCount, inferenceRequest,
+} = inference;
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
 const VOCABULARY = vocabularyOf(
-  '../../src/shared/protocol/protocol.ts', '../../src/shared/protocol/payment-wire.ts', '../../src/shared/economy/receipts.ts',
+  '../../src/shared/protocol/protocol.ts', '../../src/shared/protocol/inference-request.ts', '../../src/shared/protocol/payment-wire.ts', '../../src/shared/economy/receipts.ts',
   '../../src/server/http/openai-api.ts', '../../src/server/http/anthropic-api.ts', '../../src/server/network/groups.ts', '../../src/server/network/discovery.ts',
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.
 const LIST_LIMITS = [MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, MAX_IMAGES, MAX_TOOLS,
   MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, MAX_TOOL_CALLS, MAX_STOP_SEQUENCES, MAX_EMBEDDING_INPUTS, MAX_GROUP_MEMBERS, paymentWire.MAX_PAYMENT_OPTIONS];
-const STRING_LIMITS = limitsOf(protocol, receipts, paymentWire).filter(limit => limit < MAX_FRAME_BYTES);
+const STRING_LIMITS = limitsOf(protocol, inference, receipts, paymentWire).filter(limit => limit < MAX_FRAME_BYTES);
 // JSON schemas are passed on unread, so whatever they hold is theirs.
 const OPAQUE = ['parameters', 'schema'];
 
@@ -142,7 +146,7 @@ async function wireSamples() {
   const address = fill => `0x${fill.repeat(40)}`;
   const hash = fill => `0x${fill.repeat(64)}`;
   const accepted = { scheme: 'exact', network: 'eip155:8453', asset: address('a'), amount: '3150', payTo: address('b'), maxTimeoutSeconds: 120, extra: { name: 'USD Coin', version: '2' } };
-  const resource = { url: `sidecar://${provider.peerId}/credits/63`, description: '63 Sidecar credits' };
+  const resource = { url: `sidecar://${provider.peerId}/credits/63`, description: '63 µSwarm credits' };
   const authorization = { from: address('d'), to: address('b'), value: '3150', validAfter: '0', validBefore: '1795000000', nonce: hash('e') };
 
   return [

@@ -1,18 +1,19 @@
-// Self-optimizing performance tuner for Sidecar's multi-peer Pipeline Cluster.
+// Self-optimizing performance tuner for µSwarm's multi-peer Pipeline Cluster.
 // Maximizes tok/sec across heterogeneous hardware (Apple Metal / NVIDIA CUDA / AMD ROCm / CPU)
 // and arbitrary network locations (0.5 ms LAN, 10 ms Metro, 30 ms Regional, 80+ ms Cross-Country).
 //
 // Pure functions + stateful per-replica runtime tuner:
-//   1. `orderStagesByRtt(helpersWithRtt)` — orders remote stages by ascending measured iroh RTT
-//      to minimize ring latency and avoid straggler hops.
-//   2. `effectiveComputeWeight(profile)` — prefers real empirically measured GPU memory bandwidth
-//      (`measured_gbps` from the 15 ms worker micro-bench) over static device guesses.
-//   3. `optimalSpeculativeK({ ringRttMs, draftMsPerTok, verifyBaseMs, verifyPerTokMs, acceptRate })`
-//      — picks exact k* in {0, 2, 3, 4, 5, 6, 8, 10} maximizing expected tok/s under current RTT & GPU timings.
-//   4. `selectWireDtype({ mode, seqLen, hiddenSize, linkMbps })` — picks lossless BF16 vs MXFP8
+//   1. `orderHelpersByRtt`, `orderHelpersByRingTsp`, `ringCycleRttMs` and `selectMinHopHelpers` —
+//      order and choose remote stages by measured iroh RTT, preferring each GPU's empirically
+//      measured memory bandwidth (`measured_gbps` from the worker micro-bench) over static guesses.
+//   2. `optimalSpeculativeK` and `optimalSpeculativeTree` — pick the speculative depth or tree
+//      that maximizes expected tok/s under the current RTT and GPU timings.
+//   3. `selectWireDtype({ mode, seqLen, hiddenSize, linkMbps })` — picks lossless BF16 vs MXFP8
 //      based on exact wire transfer time vs link speed.
-//   5. `selectPrefillChunkSize({ linkMbps, hiddenSize })` — picks chunk size minimizing TTFT across
+//   4. `selectPrefillChunkSize({ linkMbps, hiddenSize })` — picks chunk size minimizing TTFT across
 //      slow home uploads vs 1 Gbps fiber vs 10GbE LAN.
+//   5. `recommendedMicrobatchDepth` and `PipelineTuner` — overlap micro-batches and track live
+//      timings per replica.
 
 const CANDIDATE_KS = [0, 2, 3, 4, 5, 6, 8, 10];
 // Switch from lossless BF16 to MXFP8 whenever BF16 wire transfer would exceed 0.6 ms on the measured link.
@@ -351,45 +352,6 @@ export function selectPrefillChunkSize({ linkMbps = 180, hiddenSize = 1024 }) {
   if (raw <= 256) return 256;
   if (raw <= 512) return 512;
   return 1024;
-}
-
-// 2D Hybrid TP x PP topology planner:
-// Groups ultra-low-latency local peers (Thunderbolt 4/5 / JACCL / NVLink / 100GbE: rttMs <= 0.4ms
-// & same backend supporting TP) into local Tensor-Parallel "super-stages" (for monotonic single-user
-// speedup!), while Pipeline-Parallelizing across higher-latency LAN/WAN peers.
-export function planHybridTopology(nodes) {
-  // nodes: [{ peerId, rttMs, linkMbps, info: { backend, supports_tp, measured_gbps, vram_mb } }]
-  const superStages = [];
-  const used = new Set();
-  for (let i = 0; i < nodes.length; i++) {
-    if (used.has(i)) continue;
-    const base = nodes[i];
-    const group = [base];
-    used.add(i);
-    if (base.info?.supports_tp) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        if (used.has(j)) continue;
-        const cand = nodes[j];
-        const sameBackend = cand.info?.backend === base.info?.backend;
-        const ultraFastLink = (cand.rttMs ?? Infinity) <= 0.4 && (cand.linkMbps ?? 0) >= 10_000;
-        if (sameBackend && cand.info?.supports_tp && ultraFastLink && group.length < 4) {
-          group.push(cand);
-          used.add(j);
-        }
-      }
-    }
-    const combinedBw = group.reduce((s, n) => s + effectiveBandwidthGbps(n.info), 0);
-    const combinedVram = group.reduce((s, n) => s + Number(n.info?.vram_mb || 8192), 0);
-    superStages.push({
-      mode: group.length > 1 ? 'tp' : 'pp',
-      tp_size: group.length,
-      members: group,
-      effective_gbps: Number(combinedBw.toFixed(1)),
-      vram_mb: combinedVram,
-      rttMs: Math.max(...group.map(n => n.rttMs ?? 0)),
-    });
-  }
-  return superStages;
 }
 
 // Online runtime tuner tracked per PipelineReplica using exponential moving averages (EMA).

@@ -5,11 +5,11 @@
 import { access, constants } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
-import { ClusterError } from '../../cluster/cluster-programs.ts';
+import { ClusterError } from '../../cluster/cluster-error.ts';
 import { ensureModelMetadata } from '../pipeline-shards.ts';
 import { describeModelDir } from './model-dir.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
-import { collectAutoHelpers } from './swarm-helpers.ts';
+import { collectAutoHelpers } from './collect-auto-helpers.ts';
 
 // Resolves the options of `opts` (camelCase or snake_case) and checks every helper may be pooled.
 // `recentlyReleased` (peerId -> when this node released it) is the cluster's record of helpers it

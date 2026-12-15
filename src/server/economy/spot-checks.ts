@@ -1,3 +1,5 @@
+// Spot checks of the providers this node asks: probing them with short requests, and keeping
+// what came of each in `spot-checks.json`.
 import { randomInt } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';

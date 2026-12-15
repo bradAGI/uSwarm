@@ -1,12 +1,12 @@
 // On-demand managed `llama-server` inference engine.
 //
-// Keeps Sidecar's desktop installer small while giving newcomers a 1-click path from
+// Keeps µSwarm's desktop installer small while giving newcomers a 1-click path from
 // downloading a GGUF model to running & serving it locally:
 //  - Uses an existing `llama-server` binary if already installed on the machine, OR
 //  - Downloads the official `ggml-org/llama.cpp` GitHub Release binary into `dataDir/engines/llama-cpp/`
 //    with strict HTTPS GitHub host allowlisting and SHA-256 verification when GitHub provides a digest.
-//  - Spawns `llama-server` bound strictly to `127.0.0.1`, auto-attaches its `/v1` URL to Sidecar's
-//    engine registry, and shuts it down cleanly when Sidecar exits.
+//  - Spawns `llama-server` bound strictly to `127.0.0.1`, auto-attaches its `/v1` URL to the node's
+//    engine registry, and shuts it down cleanly when the node exits.
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { constants as fsConstants } from 'node:fs';
@@ -17,8 +17,8 @@ import { homedir } from 'node:os';
 import { basename, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { findBinary } from '../system/find-binary.ts';
 import { childEnv } from '../system/owned-program.ts';
-import { findBinary } from './starter.ts';
 import { OTHER_ENGINES } from './starter-data.ts';
 import { downloadReleaseAsset, fetchRelease, ReleaseDownloadError } from '../system/release-download.ts';
 
@@ -211,7 +211,7 @@ export class ManagedEngine extends EventEmitter {
 
   state() {
     const sourceLabel = this.#source === 'managed'
-      ? 'Sidecar managed'
+      ? 'µSwarm managed'
       : this.#source === 'system'
         ? (this.#binaryPath?.includes('/homebrew/') ? 'Homebrew' : 'System')
         : null;
@@ -288,7 +288,7 @@ export class ManagedEngine extends EventEmitter {
   async uninstall() {
     await this.stop();
     if (this.#source !== 'managed') {
-      throw new ManagedEngineError(409, 'Only Sidecar-managed llama-server copies can be uninstalled here');
+      throw new ManagedEngineError(409, 'Only llama-server copies µSwarm installed can be uninstalled here');
     }
     await rm(this.#installDir, { recursive: true, force: true });
     this.#binaryPath = null;

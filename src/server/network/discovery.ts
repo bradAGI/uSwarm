@@ -1,3 +1,5 @@
+// Finding nodes through Nostr relays: the signed announcement of this node's address on each
+// channel (public or a group's), published and read as NIP-78 events that expire.
 import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool';
 import { finalizeEvent, validateEvent, verifyEvent } from 'nostr-tools/pure';
 import WebSocket from 'ws';

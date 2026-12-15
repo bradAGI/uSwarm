@@ -1,3 +1,5 @@
+// PeerNetwork, this node's place in the swarm: it connects the asking and serving sides, offers,
+// payments, receipts and groups over the links `swarm.ts` makes.
 import { EventEmitter } from 'node:events';
 
 import { receiptId } from '../../shared/economy/receipts.ts';
@@ -50,7 +52,6 @@ const TRANSFER_TICK_MS = 1000;
 export class PeerNetwork extends EventEmitter {
   #identity;
   #settings;
-  #registry;
   #accounting;
   #gossip;
   #remembered;
@@ -87,7 +88,6 @@ export class PeerNetwork extends EventEmitter {
     super();
     this.#identity = identity;
     this.#settings = settings;
-    this.#registry = registry;
     this.#accounting = accounting;
     this.#gossip = new ReceiptGossip({ receipts, learn: receipt => accounting.learn(receipt), shows: (session, receipt) => this.#shows(session, receipt) });
     accounting.on('changed', () => this.emit('changed'));

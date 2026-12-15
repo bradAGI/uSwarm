@@ -4,7 +4,7 @@
   // emitted: `npm run typecheck` only checks. .ts files may use only syntax that strips
   // away (erasableSyntaxOnly) and import each other with their .ts extension.
   // The page (src/page) and the shared files it loads are TypeScript too: the node strips their types
-  // as it serves them (src/server/http/page-files.ts).
+  // as it serves them (src/server/http/read-page-file.ts).
   "compilerOptions": {
     "target": "es2023",
     "lib": ["es2023", "dom"],

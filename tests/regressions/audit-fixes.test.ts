@@ -20,7 +20,7 @@ import { readCardFile } from '../../src/server/models/hf-snapshot.ts';
 import { Ledger } from '../../src/server/economy/ledger.ts';
 import { createModerator } from '../../src/server/safety/moderation.ts';
 import { childEnv } from '../../src/server/system/owned-program.ts';
-import { PaymentJournal } from '../../src/server/payments/payments.ts';
+import { PaymentJournal } from '../../src/server/payments/payment-journal.ts';
 import { ReceiptGossip } from '../../src/server/economy/receipt-gossip.ts';
 import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';

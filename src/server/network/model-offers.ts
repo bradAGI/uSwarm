@@ -1,10 +1,12 @@
+// What this node offers peers of its own models and at what price: who is offered which model,
+// the catalog sent to each, and the price demand moves.
 import { basePrice, boundedMultiplier, postedPrice, samePrice, steppedMultiplier, suggestedPrice } from '../../shared/economy/pricing.ts';
 import { CAPABILITIES } from '../../shared/protocol/protocol.ts';
 import { SERVICES } from '../../shared/models/model-status.ts';
 import { publicName } from '../engines/engine-registry.ts';
 import { licenseKey } from '../models/license-terms.ts';
 import { mayShare, maySharePublicly } from '../models/licenses.ts';
-import { isUnseeded } from '../models/unseeded-models.ts';
+import { isUnseeded } from '../models/is-unseeded.ts';
 import { ADVERTISED_FACTS, OLLAMA_SOURCE } from './network-catalog.ts';
 
 // What this node offers peers of its own models, and at what price: which models each peer is

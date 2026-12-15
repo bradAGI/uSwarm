@@ -13,7 +13,8 @@ import OpenAI from 'openai';
 import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../../src/shared/economy/credits.ts';
 import { TOKEN_DECIMALS, fromBaseUnits } from '../../../src/shared/economy/money.ts';
 import { cost } from '../../../src/shared/economy/pricing.ts';
-import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, MAX_IMAGES, MAX_IMAGE_BYTES, Reply, inferenceRequest } from '../../../src/shared/protocol/protocol.ts';
+import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, Reply } from '../../../src/shared/protocol/protocol.ts';
+import { MAX_IMAGES, MAX_IMAGE_BYTES, inferenceRequest } from '../../../src/shared/protocol/inference-request.ts';
 import { ALONE, ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 600_000;

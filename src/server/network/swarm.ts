@@ -1,3 +1,5 @@
+// The only file that knows how nodes connect: iroh QUIC links, the `sidecar_v9` handshake and
+// signed frames, peer exchange, and the four ways nodes learn each other's addresses.
 import { hkdfSync } from 'node:crypto';
 
 import { Endpoint, EndpointAddr, EndpointTicket, presetMinimal, RelayMode } from '@number0/iroh';

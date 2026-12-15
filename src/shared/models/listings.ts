@@ -104,6 +104,6 @@ export function localListings(localModels) {
 // Whether a copy meets a request's least bits per weight (null for none); one that states none does not.
 export const meetsBits = (bitsPerWeight, least) => least === null || (bitsPerWeight !== null && bitsPerWeight >= least);
 
-// Whether a copy, by what is said of its weights, is one a request's route (src/shared/protocol/protocol.ts) takes:
+// Whether a copy, by what is said of its weights, is one a request's route (src/shared/protocol/inference-request.ts) takes:
 // of at least its least bits per weight, and in one of the quantization levels it names.
 export const meetsPrecision = ({ bits_per_weight: bits, quantization }, route) => meetsBits(bits, route.min_bits_per_weight) && meetsQuantizations(quantization, route.quantizations);

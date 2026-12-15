@@ -14,18 +14,18 @@
 import { EventEmitter } from 'node:events';
 import { join, resolve } from 'node:path';
 
-import { HUB_URL } from '../models/hf-hub.ts';
-import { MagnetIndex } from './torrent/magnet-index.ts';
-import { SwarmScrape } from './torrent/swarm-scrape.ts';
-import { TorrentClient } from './torrent/torrent-client.ts';
-import { TorrentDownloads } from './torrent/torrent-downloads.ts';
-import { TorrentSeeds } from './torrent/torrent-seeds.ts';
-import { TorrentThrottles } from './torrent/torrent-throttles.ts';
-import { WebSeedProxy } from './torrent/web-seed.ts';
+import { HUB_URL } from '../../models/hf-hub.ts';
+import { MagnetIndex } from './magnet-index.ts';
+import { SwarmScrape } from './swarm-scrape.ts';
+import { TorrentClient } from './torrent-client.ts';
+import { TorrentDownloads } from './torrent-downloads.ts';
+import { TorrentSeeds } from './torrent-seeds.ts';
+import { TorrentThrottles } from './torrent-throttles.ts';
+import { WebSeedProxy } from './web-seed.ts';
 
-export { isSafeTorrentModelFile } from './file-safety.ts';
-export { estimateBloom } from './torrent/bep33-bloom.ts';
-export { loadIndexFromDir } from './torrent/magnet-index.ts';
+export { isSafeTorrentModelFile } from '../file-safety.ts';
+export { estimateBloom } from './bep33-bloom.ts';
+export { loadIndexFromDir } from './magnet-index.ts';
 export {
   BOOTSTRAP_INDEX_MAGNET,
   INDEX_REPO,
@@ -36,8 +36,8 @@ export {
   normalizeInfohash,
   parseMagnetLine,
   parseRawMagnet,
-} from './torrent/magnet-links.ts';
-export { hfWebSeedUrl } from './torrent/web-seed.ts';
+} from './magnet-links.ts';
+export { hfWebSeedUrl } from './web-seed.ts';
 
 export class TorrentIndex extends EventEmitter {
   #maySeed;

@@ -1,3 +1,5 @@
+// The model files this node holds and fetches: downloads from peers, BitTorrent and Hugging Face,
+// the local models found on disk, and deleting what lies in the models folder.
 import { readdir, realpath, rm } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -5,9 +7,9 @@ import { listHfRepoFiles, validateRevision } from '../../models/hf-download.ts';
 import { isRepoId } from '../../models/hf-snapshot.ts';
 import { allowsSharing } from '../../models/licenses.ts';
 import { TransferError } from '../../transfer/model-transfers.ts';
-import { discoverLocalModels } from '../../system/path-picker.ts';
+import { discoverLocalModels } from '../../models/local-models.ts';
 import { MODEL_ID } from '../model-id.ts';
-import { allowsLiveDht } from './allows-live-dht.ts';
+import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
 
 // The model files this node holds and fetches: P2P downloads from peers over iroh QUIC, Hugging
 // Face pulls (swarm first, then BitTorrent with a web seed, then HTTPS), BitTorrent downloads
@@ -295,7 +297,7 @@ export class ModelLibraryService {
       }
     }
     if (!candidatePath) {
-      throw new TransferError(400, 'Only models saved inside Sidecar\'s models folder can be deleted here');
+      throw new TransferError(400, 'Only models saved inside µSwarm\'s models folder can be deleted here');
     }
 
     let realRoot;
@@ -309,7 +311,7 @@ export class ModelLibraryService {
 
     const rel = relative(realRoot, realTarget);
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-      throw new TransferError(403, 'Refused to delete files outside Sidecar\'s models folder');
+      throw new TransferError(403, 'Refused to delete files outside µSwarm\'s models folder');
     }
     const topSeg = rel.split(sep)[0];
     if (!topSeg || topSeg.startsWith('.')) {

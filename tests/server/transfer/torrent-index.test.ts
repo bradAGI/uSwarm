@@ -18,7 +18,7 @@ import {
   loadIndexFromDir,
   parseMagnetLine,
   parseRawMagnet,
-} from '../../../src/server/transfer/torrent-index.ts';
+} from '../../../src/server/transfer/torrent/torrent-index.ts';
 
 const HASH_A = 'a'.repeat(40);
 const HASH_B = 'b'.repeat(40);

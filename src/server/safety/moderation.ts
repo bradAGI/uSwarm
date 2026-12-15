@@ -1,6 +1,8 @@
+// The content check run before a stranger is answered: word lists and, when configured, a safety
+// model. It never logs or stores the text it judges.
 import { readFile } from 'node:fs/promises';
 
-import { EngineError } from '../engines/engine-registry.ts';
+import { EngineError } from '../engines/engine.ts';
 import { ADULT_AGE, MINOR_TERMS, NUMBER_WORDS, SEXUAL_TERMS, SUBSTITUTIONS } from './moderation-terms.ts';
 
 export const CATEGORIES = ['csam', 'blocked_term', 'moderation_model', 'moderation_failed'];
@@ -251,7 +253,7 @@ export function createModerator({ blockedTerms = [], model = () => null, classif
   }
 
   return {
-    // Judges a request (src/shared/protocol/protocol.ts). Resolves to { allowed: true } or { allowed: false, category, reason }.
+    // Judges a request (src/shared/protocol/inference-request.ts). Resolves to { allowed: true } or { allowed: false, category, reason }.
     async check(request, options = {}) {
       const conversation = textOf(request);
       const seen = read(conversation);

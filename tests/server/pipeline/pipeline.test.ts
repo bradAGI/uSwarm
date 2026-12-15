@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { generateEphemeralTlsCert } from '../../../src/shared/protocol/ephemeral-tls.ts';
+import { generateEphemeralTlsCert } from '../../../src/server/pipeline/ephemeral-tls.ts';
 import {
   IROH_CHUNK_BYTES,
   OP_FORWARD,
@@ -19,20 +19,16 @@ import {
   OP_OK,
   PIPELINE_MAGIC,
   SocketFrameClient,
-  computeLayerSplits,
-  computePayoutShares,
-  computeShieldedLayerSplits,
   encodeFrame,
-  planReplicas,
   toByteArray,
 } from '../../../src/server/pipeline/pipeline-wire.ts';
+import { computeLayerSplits, computePayoutShares, computeShieldedLayerSplits, planReplicas } from '../../../src/server/pipeline/cluster/layer-plan.ts';
 import {
   PipelineTuner,
   optimalSpeculativeK,
   optimalSpeculativeTree,
   orderHelpersByRtt,
   orderHelpersByRingTsp,
-  planHybridTopology,
   recommendedMicrobatchDepth,
   ringCycleRttMs,
   selectMinHopHelpers,
@@ -319,19 +315,6 @@ test('pipeline-tuner scales speculative k* across LAN/Metro/Regional/Cross-Count
     { peerId: 'near', rttMs: 3, info: { measured_gbps: 400 } },
   ]);
   assert.equal(ordered[0].peerId, 'near');
-
-  // 2D Hybrid TP x PP: 2 Thunderbolt Macs (<0.4ms, 40Gbps) group into 1 TP super-stage, WAN GPU stays a PP stage!
-  const topo = planHybridTopology([
-    { peerId: 'mac1', rttMs: 0, linkMbps: 40000, info: { backend: 'mlx', supports_tp: true, measured_gbps: 500, vram_mb: 65536 } },
-    { peerId: 'mac2', rttMs: 0.15, linkMbps: 40000, info: { backend: 'mlx', supports_tp: true, measured_gbps: 500, vram_mb: 65536 } },
-    { peerId: 'rtx-wan', rttMs: 28, linkMbps: 500, info: { backend: 'torch', supports_tp: false, measured_gbps: 1000, vram_mb: 24576 } },
-  ]);
-  assert.equal(topo.length, 2);
-  assert.equal(topo[0].mode, 'tp');
-  assert.equal(topo[0].tp_size, 2);
-  assert.equal(topo[0].effective_gbps, 1000);
-  assert.equal(topo[1].mode, 'pp');
-  assert.equal(topo[1].tp_size, 1);
 
   const tuner = new PipelineTuner({ initialRttMs: 25, initialLinkMbps: 200 });
   tuner.recordPlainStep({ totalMs: 32, payloadBytes: 16384 });

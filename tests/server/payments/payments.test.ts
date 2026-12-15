@@ -12,10 +12,12 @@ import { isHash, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { generateKeyPair, identityFrom } from '../../../src/shared/protocol/identity.ts';
-import {
-  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
-} from '../../../src/server/payments/payments.ts';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from '../../../src/server/payments/sanctions.ts';
+import { chainHead, findSettlement, seenOnChain } from '../../../src/server/payments/chain.ts';
+import { PaymentBuyer } from '../../../src/server/payments/payment-buyer.ts';
+import { PaymentError } from '../../../src/server/payments/payment-error.ts';
+import { PaymentJournal } from '../../../src/server/payments/payment-journal.ts';
+import { PaymentProvider, remoteFacilitator, selfFacilitator } from '../../../src/server/payments/payment-provider.ts';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from '../../../src/server/payments/denylist.ts';
 import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../../src/server/payments/wallet.ts';
 import { startChain } from '../../support/chain.ts';
 import { scratchDir } from '../../support/helpers.ts';

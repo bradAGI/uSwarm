@@ -1,3 +1,5 @@
+// The BitTorrent Mainline DHT as a way for nodes to find each other: announcing this node's DHT
+// port under each channel's key and asking whoever is found there for its signed announcement.
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 

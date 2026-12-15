@@ -1,3 +1,5 @@
+// Puts together the state the page draws (`GET /api/state` and every `/api/events` push) from
+// what each part of the node knows, changing nothing.
 import { readFileSync } from 'node:fs';
 
 import { localListings, networkListings } from '../../../shared/models/listings.ts';

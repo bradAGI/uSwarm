@@ -5,11 +5,11 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 
-import { ClusterError } from '../../cluster/cluster-programs.ts';
-import { OP_FORWARD, OP_INFO, OP_OPEN, planReplicas } from '../pipeline-wire.ts';
+import { ClusterError } from '../../cluster/cluster-error.ts';
+import { OP_FORWARD, OP_INFO, OP_OPEN } from '../pipeline-wire.ts';
 import { enforceShardDiskCap, ensureStageShards } from '../pipeline-shards.ts';
 import { extractHost } from './direct-hosts.ts';
-import { planLayers } from './layer-plan.ts';
+import { planLayers, planReplicas } from './layer-plan.ts';
 import { PipelineReplica } from './pipeline-replica.ts';
 import { openRemoteStages } from './remote-stage-opener.ts';
 import { RemoteStageClient } from './remote-stage-client.ts';

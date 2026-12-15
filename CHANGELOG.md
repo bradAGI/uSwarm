@@ -53,6 +53,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - The shared files the page loads are served under `/shared/` (for example `/shared/ui/markdown.ts`).
   - The page's images moved to `/images/`.
 - **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
+- **The server is tidied by the plan's phase B0, with nothing on the wire changed.** The payments core is four files (`payment-provider.ts`, `payment-buyer.ts`, `payment-journal.ts`, `chain.ts`); the inference request and routing are `src/shared/protocol/inference-request.ts`, beside the wire contract in `protocol.ts`; the pipeline's layer and payout maths are in `cluster/layer-plan.ts`; the scan for local models is `models/local-models.ts`, and reads the Hugging Face cache where the rest of the node does (`XDG_CACHE_HOME` included); the `Engine` client, `ClusterError`, `findBinary` and the torrent index each have their own file, and five files are renamed after what they export. Dead code is gone, including the unused hybrid topology planner.
+- **Messages say µSwarm:** the managed `llama-server` is labelled "µSwarm managed", and the errors about deleting models, uninstalling the managed engine and the missing folder picker, and the description of credit sold for money, no longer say Sidecar. The payments disclosure says µSwarm too, so its version is now `2026-12-14.1` and an owner who accepted the earlier text is asked again before payments can be switched on.
 
 ### Removed
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).

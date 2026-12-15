@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 
 import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../../src/shared/economy/credits.ts';
 import { TOKENS_PER_PRICE, cost } from '../../../src/shared/economy/pricing.ts';
-import { Reply, UNMETERED_REFUSAL, contentText, imageCount, inferenceRequest } from '../../../src/shared/protocol/protocol.ts';
-import type { ChatRequest, EmbeddingRequest } from '../../../src/shared/protocol/protocol.ts';
+import { Reply, UNMETERED_REFUSAL } from '../../../src/shared/protocol/protocol.ts';
+import { contentText, imageCount, inferenceRequest } from '../../../src/shared/protocol/inference-request.ts';
+import type { ChatRequest, EmbeddingRequest } from '../../../src/shared/protocol/inference-request.ts';
 import { PIXEL, REQUEST, TOOLS, parseMessage, replyOf, replyOverTheWire, sampleDeltas, samplePrice, sampleText } from '../../support/protocol-fixtures.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
