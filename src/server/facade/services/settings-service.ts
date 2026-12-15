@@ -22,7 +22,7 @@ export class SettingsService {
   #managedEngine;
   #cluster;
   #pipeline;
-  #pirateface;
+  #torrentIndex;
   #sharing;
   #shell;
   #refreshEngines;
@@ -32,7 +32,7 @@ export class SettingsService {
   #updating = Promise.resolve();
 
   constructor({
-    settings, cashier, keyListener, network, registry, library, managedEngine, cluster, pipeline, pirateface, sharing, shell, refreshEngines, modelsChanged,
+    settings, cashier, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines, modelsChanged,
     syncBitTorrentSeeds, changed,
   }) {
     this.#settings = settings;
@@ -44,7 +44,7 @@ export class SettingsService {
     this.#managedEngine = managedEngine;
     this.#cluster = cluster;
     this.#pipeline = pipeline;
-    this.#pirateface = pirateface;
+    this.#torrentIndex = torrentIndex;
     this.#sharing = sharing;
     this.#shell = shell;
     this.#refreshEngines = refreshEngines;
@@ -109,11 +109,11 @@ export class SettingsService {
       || !sameList(before.dht_bootstrap, after.dht_bootstrap)
     ) this.#syncBitTorrentSeeds();
     if (before.privacy_relay_only !== after.privacy_relay_only || !sameList(before.dht_bootstrap, after.dht_bootstrap)) {
-      if (after.privacy_relay_only || after.dht_bootstrap.length === 0) this.#pirateface?.stopBackgroundCrawl();
-      else this.#pirateface?.startBackgroundCrawl();
+      if (after.privacy_relay_only || after.dht_bootstrap.length === 0) this.#torrentIndex?.stopBackgroundCrawl();
+      else this.#torrentIndex?.startBackgroundCrawl();
     }
     if (!isDeepStrictEqual(before.torrent_limits, after.torrent_limits)) {
-      this.#pirateface?.syncTorrentLimits();
+      this.#torrentIndex?.syncTorrentLimits();
     }
     this.#sharing.refresh();
     this.#changed();

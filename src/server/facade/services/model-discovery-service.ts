@@ -4,21 +4,21 @@ import { parseRawMagnet } from '../../transfer/torrent-index.ts';
 import { allowsLiveDht } from './allows-live-dht.ts';
 
 // Search across where models can be had: the live Sidecar P2P swarm, the local PirateFace
-// BitTorrent magnet index (`pirateface`) with its live DHT counts, and Hugging Face.
+// BitTorrent magnet index (`torrentIndex`) with its live DHT counts, and Hugging Face.
 export class ModelDiscoveryService {
   #settings;
   #registry;
   #network;
   #library;
-  #pirateface;
+  #torrentIndex;
   #hubUrl;
 
-  constructor({ settings, registry, network, library, pirateface, hubUrl }) {
+  constructor({ settings, registry, network, library, torrentIndex, hubUrl }) {
     this.#settings = settings;
     this.#registry = registry;
     this.#network = network;
     this.#library = library;
-    this.#pirateface = pirateface;
+    this.#torrentIndex = torrentIndex;
     this.#hubUrl = hubUrl;
   }
 
@@ -36,9 +36,9 @@ export class ModelDiscoveryService {
     // Direct raw magnet:? paste support (just like uTorrent).
     const rawMagnet = parseRawMagnet(cleanQuery);
     if (rawMagnet) {
-      const dht = this.#pirateface?.getDhtCount(rawMagnet.infohash) ?? null;
-      if (this.#pirateface && allowsLiveDht(this.#settings, this.#pirateface)) {
-        this.#pirateface.queueDhtScrape([rawMagnet.infohash]);
+      const dht = this.#torrentIndex?.getDhtCount(rawMagnet.infohash) ?? null;
+      if (this.#torrentIndex && allowsLiveDht(this.#settings, this.#torrentIndex)) {
+        this.#torrentIndex.queueDhtScrape([rawMagnet.infohash]);
       }
       return {
         items: [{
@@ -66,10 +66,10 @@ export class ModelDiscoveryService {
           },
           seeders: dht?.seeders ?? null,
           leechers: dht?.leechers ?? null,
-          dht_pending: Boolean(this.#pirateface?.isDhtPending(rawMagnet.infohash)),
+          dht_pending: Boolean(this.#torrentIndex?.isDhtPending(rawMagnet.infohash)),
         }],
         hf_error: null,
-        pirateface: this.#pirateface?.indexStatus() ?? null,
+        pirateface: this.#torrentIndex?.indexStatus() ?? null,
       };
     }
 
@@ -83,10 +83,10 @@ export class ModelDiscoveryService {
     }
 
     const pfAttach = repo => {
-      if (!repo || !this.#pirateface) return null;
-      const entry = this.#pirateface.getEntry(repo);
+      if (!repo || !this.#torrentIndex) return null;
+      const entry = this.#torrentIndex.getEntry(repo);
       if (!entry) return null;
-      const dht = this.#pirateface.getStoredDhtCount(entry.infohash);
+      const dht = this.#torrentIndex.getStoredDhtCount(entry.infohash);
       return {
         infohash: entry.infohash,
         magnet: entry.magnet,
@@ -278,9 +278,9 @@ export class ModelDiscoveryService {
     let totalMatches = results.length;
     let hasMore = false;
     let nextOffset = cleanOffset;
-    if (this.#pirateface && (cleanSource === 'pirateface' || cleanSource === 'all')) {
+    if (this.#torrentIndex && (cleanSource === 'pirateface' || cleanSource === 'all')) {
       const needed = cleanOffset === 0 && !globalSwarmSort ? Math.max(0, pageLimit - results.length) : pageLimit;
-      const page = this.#pirateface.searchPage({
+      const page = this.#torrentIndex.searchPage({
         query: cleanQuery,
         format,
         sort: globalSwarmSort ? sort : null,
@@ -315,18 +315,18 @@ export class ModelDiscoveryService {
     // Queue 100% P2P Mainline BitTorrent DHT (BEP-33) scrapes in the background for ALL
     // returned BitTorrent infohashes — zero HTTP calls to pirateface.co, non-blocking, and
     // streamed live into the UI via SSE `/api/events` as DHT nodes reply.
-    if (this.#pirateface && allowsLiveDht(this.#settings, this.#pirateface)) {
+    if (this.#torrentIndex && allowsLiveDht(this.#settings, this.#torrentIndex)) {
       const hashes = results
         .map(item => item.pirateface?.infohash)
         .filter(Boolean);
       if (hashes.length > 0) {
-        this.#pirateface.queueDhtScrape(hashes, cleanOffset === 0 ? { replace: true } : { append: true });
+        this.#torrentIndex.queueDhtScrape(hashes, cleanOffset === 0 ? { replace: true } : { append: true });
       }
     }
 
     for (const item of results) {
       const hash = item.pirateface?.infohash ?? null;
-      const dht = hash ? this.#pirateface?.getStoredDhtCount(hash) : null;
+      const dht = hash ? this.#torrentIndex?.getStoredDhtCount(hash) : null;
       if (dht && item.pirateface) {
         item.pirateface.seeders = dht.seeders;
         item.pirateface.leechers = dht.leechers;
@@ -336,7 +336,7 @@ export class ModelDiscoveryService {
       const swarmPeers = item.swarm_downloadable ? (item.swarm_peers || 0) : 0;
       item.seeders = (btSeeders !== null || swarmPeers > 0) ? (btSeeders ?? 0) + swarmPeers : null;
       item.leechers = btLeechers;
-      item.dht_pending = Boolean(hash && this.#pirateface?.isDhtPending(hash));
+      item.dht_pending = Boolean(hash && this.#torrentIndex?.isDhtPending(hash));
     }
 
     if (globalSwarmSort) {
@@ -366,7 +366,7 @@ export class ModelDiscoveryService {
       next_offset: nextOffset,
       limit: pageLimit,
       hf_error: hfError,
-      pirateface: this.#pirateface?.indexStatus() ?? null,
+      pirateface: this.#torrentIndex?.indexStatus() ?? null,
     };
   }
 }

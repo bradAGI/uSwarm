@@ -42,7 +42,7 @@ export class StateAssembler {
   #transfers;
   #library;
   #managedEngine;
-  #pirateface;
+  #torrentIndex;
   #activity;
   #seeding;
   #modelLibrary;
@@ -50,7 +50,7 @@ export class StateAssembler {
 
   constructor({
     identity, settings, accounting, registry, network, moderator, licenses, sharing, cashier, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
-    transfers, library, managedEngine, pirateface, activity, seeding, modelLibrary, links,
+    transfers, library, managedEngine, torrentIndex, activity, seeding, modelLibrary, links,
   }) {
     this.#identity = identity;
     this.#settings = settings;
@@ -71,7 +71,7 @@ export class StateAssembler {
     this.#transfers = transfers;
     this.#library = library;
     this.#managedEngine = managedEngine;
-    this.#pirateface = pirateface;
+    this.#torrentIndex = torrentIndex;
     this.#activity = activity;
     this.#seeding = seeding;
     this.#modelLibrary = modelLibrary;
@@ -102,7 +102,7 @@ export class StateAssembler {
           seeding_publicly: this.#network.seedsPublicly(model),
           seeding_disabled: this.#seeding.isModelUnseeded(model),
           torrent_limit: this.#seeding.torrentLimitOf(model),
-          bt_seed: this.#pirateface?.seedStatusFor(repo, localPath || model.facts?.source?.path) ?? null,
+          bt_seed: this.#torrentIndex?.seedStatusFor(repo, localPath || model.facts?.source?.path) ?? null,
           can_seed_files: Boolean(mayShare(license)),
           local_path: localPath,
           deletable: Boolean(localPath),
@@ -151,9 +151,9 @@ export class StateAssembler {
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
       transfers: this.#network.activeTransfers(),
-      downloads: [...(this.#transfers?.list() ?? []), ...(this.#pirateface?.listDownloads() ?? [])],
-      pirateface: this.#pirateface?.indexStatus() ?? null,
-      pirateface_counts: this.#pirateface?.dhtCountsSnapshot() ?? null,
+      downloads: [...(this.#transfers?.list() ?? []), ...(this.#torrentIndex?.listDownloads() ?? [])],
+      pirateface: this.#torrentIndex?.indexStatus() ?? null,
+      pirateface_counts: this.#torrentIndex?.dhtCountsSnapshot() ?? null,
       pending_link: this.#links.pending,
       models_dir: this.#transfers?.modelsDir() ?? null,
       seeded_models: seededModels,
@@ -192,7 +192,7 @@ export class StateAssembler {
     const localPath = this.#modelLibrary.managedPathOf(model);
     const repo = model.facts?.repository || model.facts?.converted_from || null;
     const sourcePath = localPath || model.facts?.source?.path || null;
-    const btSeed = this.#pirateface?.seedStatusFor(repo, sourcePath) ?? null;
+    const btSeed = this.#torrentIndex?.seedStatusFor(repo, sourcePath) ?? null;
     return {
       ...model,
       loaded: this.#loaded.of(model),
@@ -203,7 +203,7 @@ export class StateAssembler {
       seeding_disabled: this.#seeding.isModelUnseeded(model),
       torrent_limit: this.#seeding.torrentLimitOf(model),
       bt_seed: btSeed,
-      can_seed_files: Boolean(mayShare(license) && (sourcePath || btSeed || (repo && this.#pirateface?.getEntry?.(repo)))),
+      can_seed_files: Boolean(mayShare(license) && (sourcePath || btSeed || (repo && this.#torrentIndex?.getEntry?.(repo)))),
       local_path: localPath,
       deletable: Boolean(localPath),
       price,

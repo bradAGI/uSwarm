@@ -4,20 +4,20 @@ import { mayShare } from '../../models/licenses.ts';
 import { isUnseeded } from '../../models/unseeded-models.ts';
 
 // What the owner set about seeding model files over BitTorrent: models not to seed, per-model
-// speed limits, and the list of local models the BitTorrent engine (`pirateface`) seeds.
+// speed limits, and the list of local models the BitTorrent engine (`torrentIndex`) seeds.
 export class SeedingService {
   #settings;
   #registry;
   #library;
   #licenses;
-  #pirateface;
+  #torrentIndex;
 
-  constructor({ settings, registry, library, licenses, pirateface }) {
+  constructor({ settings, registry, library, licenses, torrentIndex }) {
     this.#settings = settings;
     this.#registry = registry;
     this.#library = library;
     this.#licenses = licenses;
-    this.#pirateface = pirateface;
+    this.#torrentIndex = torrentIndex;
   }
 
   torrentLimitOf(model) {
@@ -39,7 +39,7 @@ export class SeedingService {
   }
 
   syncBitTorrentSeeds() {
-    if (!this.#pirateface) return;
+    if (!this.#torrentIndex) return;
     const baseDir = this.#library?.modelsDir?.() ?? null;
     const seen = new Set();
     const localModels = [];
@@ -60,6 +60,6 @@ export class SeedingService {
     };
     for (const m of this.#library?.models() ?? []) add(m);
     for (const m of this.#registry.models()) add(m);
-    this.#pirateface.syncSeeding(localModels).catch(() => {});
+    this.#torrentIndex.syncSeeding(localModels).catch(() => {});
   }
 }

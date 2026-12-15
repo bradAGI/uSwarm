@@ -7,14 +7,14 @@ import { allowsLiveDht } from './allows-live-dht.ts';
 // held until the page acts on it or dismisses it. `state` is the node's own; `changed` tells the page.
 export class ExternalLinkService {
   #settings;
-  #pirateface;
+  #torrentIndex;
   #state;
   #changed;
   #pendingLink = null;
 
-  constructor({ settings, pirateface, state, changed }) {
+  constructor({ settings, torrentIndex, state, changed }) {
     this.#settings = settings;
-    this.#pirateface = pirateface;
+    this.#torrentIndex = torrentIndex;
     this.#state = state;
     this.#changed = changed;
   }
@@ -29,8 +29,8 @@ export class ExternalLinkService {
     if (!clean || clean.length > 8192) throw new TransferError(400, 'Invalid link');
     const magnet = parseRawMagnet(clean);
     if (magnet) {
-      if (this.#pirateface && allowsLiveDht(this.#settings, this.#pirateface)) {
-        this.#pirateface.queueDhtScrape([magnet.infohash]);
+      if (this.#torrentIndex && allowsLiveDht(this.#settings, this.#torrentIndex)) {
+        this.#torrentIndex.queueDhtScrape([magnet.infohash]);
       }
       this.#pendingLink = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

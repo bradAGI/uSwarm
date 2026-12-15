@@ -56,7 +56,7 @@ export class NodeFacade extends EventEmitter {
   #shellService;
   #stateAssembler;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, pirateface = null, hubUrl = HUB_URL, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, torrentIndex = null, hubUrl = HUB_URL, shell }) {
     super();
     this.#identity = identity;
     this.#registry = registry;
@@ -75,10 +75,10 @@ export class NodeFacade extends EventEmitter {
     const refreshEngines = () => this.refreshEngines();
     const updateSettings = patch => this.updateSettings(patch);
     this.#activity = new ActivityService({ identity, accounting, cashier });
-    this.#seeding = new SeedingService({ settings, registry, library, licenses, pirateface });
+    this.#seeding = new SeedingService({ settings, registry, library, licenses, torrentIndex });
     this.#engines = new EngineService({ settings, registry, network, licenses, loaded, library, cluster, pipeline, managedEngine, changed });
     this.#settingsService = new SettingsService({
-      settings, cashier, keyListener, network, registry, library, managedEngine, cluster, pipeline, pirateface, sharing, shell, refreshEngines,
+      settings, cashier, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines,
       modelsChanged: () => this.#engines.modelsChanged(),
       syncBitTorrentSeeds: () => this.syncBitTorrentSeeds(),
       changed,
@@ -86,22 +86,22 @@ export class NodeFacade extends EventEmitter {
     this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, changed });
     this.#apiKeyService = new ApiKeyService({ apiKeys, registry, network });
     this.#modelLibrary = new ModelLibraryService({
-      settings, registry, network, licenses, transfers, library, pirateface, managedEngine, hubUrl, state, refreshEngines, updateSettings,
+      settings, registry, network, licenses, transfers, library, torrentIndex, managedEngine, hubUrl, state, refreshEngines, updateSettings,
       startManagedEngine: modelPath => this.startManagedEngine(modelPath),
       changed,
     });
-    this.#discovery = new ModelDiscoveryService({ settings, registry, network, library, pirateface, hubUrl });
-    this.#links = new ExternalLinkService({ settings, pirateface, state, changed });
+    this.#discovery = new ModelDiscoveryService({ settings, registry, network, library, torrentIndex, hubUrl });
+    this.#links = new ExternalLinkService({ settings, torrentIndex, state, changed });
     this.#clusterService = new ClusterService({ cluster, pipeline, state, refreshEngines });
     this.#managedEngineService = new ManagedEngineService({ managedEngine, state, refreshEngines });
     this.#starterService = new StarterService({ settings, starter, updateSettings, refreshEngines });
     this.#shellService = new DesktopShellService({ shell, sharing, state, changed });
     this.#stateAssembler = new StateAssembler({
       identity, settings, accounting, registry, network, moderator, licenses, sharing, cashier, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
-      transfers, library, managedEngine, pirateface, activity: this.#activity, seeding: this.#seeding, modelLibrary: this.#modelLibrary, links: this.#links,
+      transfers, library, managedEngine, torrentIndex, activity: this.#activity, seeding: this.#seeding, modelLibrary: this.#modelLibrary, links: this.#links,
     });
     transfers?.on('changed', () => this.emit('changed'));
-    pirateface?.on('changed', () => this.emit('changed'));
+    torrentIndex?.on('changed', () => this.emit('changed'));
     managedEngine?.on('changed', () => this.emit('changed'));
     managedEngine?.on('engines', this.#managedEngineChanged);
     apiKeys.on('changed', () => this.emit('changed'));

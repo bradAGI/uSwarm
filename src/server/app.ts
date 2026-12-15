@@ -167,7 +167,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     syncBitTorrentSeeds();
   });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
-  const pirateface = new TorrentIndex({
+  const torrentIndex = new TorrentIndex({
     dataDir,
     modelsDir: () => transfers.modelsDir(),
     hubUrl,
@@ -196,12 +196,12 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
       }
     },
   });
-  await pirateface.init();
+  await torrentIndex.init();
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The facade is made before its keyed server, which answers through it.
   let facade = null;
   const keyListener = new KeyListener(() => createKeyServer(facade));
-  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, pirateface, hubUrl, shell });
+  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, torrentIndex, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
@@ -248,7 +248,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     }
     await facade.stop();
     // The process may exit as soon as this resolves.
-    await Promise.allSettled([pirateface.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
+    await Promise.allSettled([torrentIndex.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
   };
   try {
     facts.on('changed', reidentify);
@@ -257,10 +257,10 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     await network.start();
     await Promise.all([facade.refreshEngines(), library.scan(), managedEngine.refresh()]);
     if (settings.get('dht_bootstrap').length > 0) {
-      if (!settings.get('privacy_relay_only')) pirateface.startBackgroundCrawl();
-      pirateface.syncIndex().then(() => {
+      if (!settings.get('privacy_relay_only')) torrentIndex.startBackgroundCrawl();
+      torrentIndex.syncIndex().then(() => {
         syncBitTorrentSeeds();
-        if (!settings.get('privacy_relay_only')) pirateface.startBackgroundCrawl();
+        if (!settings.get('privacy_relay_only')) torrentIndex.startBackgroundCrawl();
       }).catch(() => {});
     }
     syncBitTorrentSeeds();
