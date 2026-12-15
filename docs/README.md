@@ -8,52 +8,58 @@ Welcome to the **µSwarm** *(formerly Sidecar)* documentation. µSwarm pairs a B
 
 ---
 
-## Learn
+## Contents
 
-Start here to install µSwarm, connect your first engine, and understand how models and routing work.
+The pages are numbered in reading order. Words used throughout are defined in the [glossary](18-glossary.md).
 
-| Guide | Description |
-|---|---|
-| [Getting Started](install.md) | Desktop installers, source & Docker setup, first engine + model, tray mode, and updates |
-| [Engines & Model Formats](engines.md) | Supported OpenAI-compatible servers (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`), keys, and container paths |
-| [How It Works](how-it-works.md) | Exact-weight fingerprinting, model listings, quantization detection, chat, and browsing the swarm |
-| [FAQ](faq.md) | Quick answers on privacy, credits, engines, model sharing, and troubleshooting |
+### Start
 
----
+| # | Page | What it covers |
+|---|---|---|
+| 01 | [How it works](01-how-it-works.md) | Exact-weight fingerprints, model listings, quantization, chat, and browsing the swarm |
+| 02 | [Install](02-install.md) | Desktop installers, running from source or Docker, a first engine and model, the tray, updates |
+| 03 | [Engines and model formats](03-engines.md) | The OpenAI-compatible servers a node uses (`llama-server`, `mlx_lm.server`, vLLM, LM Studio, radiance), their keys and paths |
+| 04 | [Command line](04-cli.md) | The `uswarm` commands (`start`, `status`, `models`, `chat`, `version`, `help`), their output and exit codes |
 
-## Scale & Network
+### Run a node
 
-Pool multiple GPUs across machines, build private team swarms, and tune peer selection.
+| # | Page | What it covers |
+|---|---|---|
+| 05 | [Server](05-server.md) | The Linux and macOS installer, its service and sandbox, reaching a node on a server, Windows |
+| 06 | [Operators](06-operators.md) | Security boundaries, the threat model, licensing, and running a public node |
 
-| Guide | Description |
-|---|---|
-| [Encrypted Pipeline Clusters](pipeline-cluster.md) | Pool Apple MLX, NVIDIA CUDA, and AMD ROCm GPUs over pinned TLS 1.3 with Shielded privacy, speculative decoding, and WAN overlap |
-| [LAN RPC Clusters](cluster.md) | Split GGUF models across trusted LAN machines with `llama.cpp` `rpc-server` |
-| [Discovery, Groups & Identity](network.md) | Mainline DHT, Nostr relays, peer exchange, iroh relays, invite-only Private Groups, and P-256 identity keys |
-| [Peer Routing & Spot Checks](choosing-peers.md) | How µSwarm ranks peers by speed, reliability, ratio, and standing — plus spot-check verification |
+### Network and credit
 
----
+| # | Page | What it covers |
+|---|---|---|
+| 07 | [Network](07-network.md) | Discovery (DHT, Nostr, peer exchange, iroh relays), private groups and identity keys |
+| 08 | [Choosing a peer](08-choosing-peers.md) | How a node ranks peers by speed, reliability, ratio and standing, and spot checks |
+| 09 | [Economy](09-economy.md) | Signed receipts, credit lines, prices and demand, billing, activity, the wanted list |
+| 10 | [Payments](10-payments.md) | The optional USDC wallet: earning, spending caps, x402 settlement, sanctions screening, withdrawals |
+| 11 | [Safety and licenses](11-safety-and-licenses.md) | The content check, `blocked-terms.txt`, safety models, license checks, safe downloads |
 
-## Economy, Safety & Payments
+### Scale across machines
 
-Understand peer credits, content moderation, model licensing rules, and optional on-chain USDC settlement.
+| # | Page | What it covers |
+|---|---|---|
+| 12 | [Clusters](12-cluster.md) | One GGUF model across your own trusted machines with llama.cpp's `rpc-server` |
+| 13 | [GPU Pools](13-pipeline-cluster.md) | One large model split by layers across Apple MLX, NVIDIA CUDA and AMD ROCm GPUs, with shielded privacy |
 
-| Guide | Description |
-|---|---|
-| [Credits, Prices & Demand](economy.md) | Signed receipts, credit lines, demand-driven pricing, billing rules, activity logs, and Wanted lists |
-| [Optional USDC Wallet](payments.md) | 1-screen Base USDC Wallet: earning, auto-pay caps, x402 settlement, sanctions screening, and on-chain withdrawals |
-| [Content Checks & Licenses](safety-and-licenses.md) | Pre-inference moderation, `blocked-terms.txt`, safety models, license verification, and safe static-file downloads |
+### Reference
 
----
+| # | Page | What it covers |
+|---|---|---|
+| 14 | [API](14-api.md) | Every HTTP route: the OpenAI and Anthropic routes, routing fields, errors, API keys, the node's own routes. Machine-readable: [`openapi.yaml`](openapi.yaml) |
+| 15 | [Settings](15-settings.md) | Every setting, its option and default, and the files in the data directory |
+| 16 | [Peer protocol](16-protocol.md) | The signed frames and the 23 message types nodes exchange |
+| 17 | [Reference](17-reference.md) | Where each fact is written down, the environment variables, and the ports |
+| 18 | [Glossary](18-glossary.md) | Every term µSwarm uses, with the page that explains it |
+| 19 | [FAQ](19-faq.md) | Short answers on privacy, credit, engines, sharing and troubleshooting |
 
-## Reference & Operations
+### Contribute
 
-| Guide | Description |
-|---|---|
-| [Local API Reference](api.md) | OpenAI (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`) and Anthropic (`/v1/messages`) routes, routing headers, limits, and API keys |
-| [Peer Protocol](protocol.md) | The signed frames and the 23 message types nodes exchange over iroh QUIC, with their fields |
-| [Command Line](cli.md) | The `uswarm` commands: `start`, `status`, `models`, `chat`, `version`, `help`; output, exit codes, and talking to a node elsewhere |
-| [Settings Reference](settings.md) | Every `settings.json` field, CLI flag, default value, and data directory file |
-| [Server Deployment](server.md) | Headless Ubuntu/Linux installer, `systemd` sandbox, remote access, and Windows service setup |
-| [Operator's Guide](OPERATORS.md) | Security boundaries, threat model, legal/licensing considerations, and running public nodes |
-| [Development](development.md) | Repository layout, local & real-model test suites, Hardhat payment tests, and CI workflows |
+| # | Page | What it covers |
+|---|---|---|
+| 20 | [Development](20-development.md) | The repository's layout, the test suites, the payment tests and CI. Agents and contributors also read [`AGENTS.md`](../AGENTS.md) |
+| 21 | [TypeScript migration](21-typescript-migration.md) | How the code moved to TypeScript and to its folders, and why |
+| 22 | [TypeScript version](22-typescript-version.md) | Which TypeScript the project uses, and the reference documents behind the choice |

@@ -4,7 +4,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 
 ## Before you start
 
-- [Development](docs/development.md) has the project layout and how to run each test suite. `npm test` needs Node.js 22.18 or newer and llama.cpp's `llama-server` and `llama-gguf-split` on `PATH`.
+- [Development](docs/20-development.md) has the project layout and how to run each test suite. `npm test` needs Node.js 22.18 or newer and llama.cpp's `llama-server` and `llama-gguf-split` on `PATH`.
 - [AGENTS.md](AGENTS.md) holds the commands, what to keep in step with each change, the structure and naming rules, and how the code fits together: read the notes for the part you are changing. `CLAUDE.md` and `GEMINI.md` load it for Claude Code and Gemini CLI.
 - For anything larger than a fix, open an issue first, so we can agree on the approach before you write it.
 
@@ -16,7 +16,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 - **Docs that still match.** A change to how someone installs, runs or configures a node updates the page in `docs/` that describes it.
 - **`npm test` passing**, plus `npm run test:install` for a change to `scripts/install.sh`, and `npm run typecheck` reporting no more errors than before.
 - **A line in [CHANGELOG.md](CHANGELOG.md)** under Unreleased for anything a user or operator would notice.
-- **The repository's layout and naming**: a file goes in the folder of its domain and is named after its main export, in kebab-case; error classes end in `Error` (see section 3 of [docs/typescript-migration.md](docs/typescript-migration.md)). `.editorconfig` and `.gitattributes` keep formatting and line endings the same on every platform.
+- **The repository's layout and naming**: a file goes in the folder of its domain and is named after its main export, in kebab-case; error classes end in `Error` (see section 3 of [docs/21-typescript-migration.md](docs/21-typescript-migration.md)). `.editorconfig` and `.gitattributes` keep formatting and line endings the same on every platform.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 

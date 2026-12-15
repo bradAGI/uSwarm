@@ -1,11 +1,11 @@
 # Optional USDC Wallet (Base / x402)
 
-Payments are **off by default** and completely optional. Free peer credits earned by serving remain the primary way Sidecar peers trade.
+Payments are **off by default** and completely optional. Free peer credits earned by serving remain the primary way µSwarm peers trade.
 
 When enabled, the **Wallet** view lets a node that runs out of credit with a provider automatically top up credit in **USDC on Base** via [x402](https://docs.x402.org) — directly from your node's wallet to the provider's, with zero fees taken by Sidecar.
 
 > [!IMPORTANT]
-> Nothing here is legal or tax advice. Read the [Operator's Guide](OPERATORS.md) before enabling payments.
+> Nothing here is legal or tax advice. Read the [Operator's Guide](06-operators.md) before enabling payments.
 > **Fixed rate:** `0.01 USDC` = `1 credit` (`10,000` base units; `1` smallest unit of 6-decimal USDC = `1` base unit of credit). Credit is not money, has no cash value, and is never refunded or cashed out.
 
 ---
@@ -20,13 +20,13 @@ The **Wallet** view puts everything on one screen with working Base defaults bui
    - **Auto-pay when out of credits (`pay_automatically`)** — Buy credit only after every non-paying provider has been tried, bounded by your **Daily spend cap** (`1.00 USDC / 24h` and `0.10 USDC / payment` by default).
 3. **Advanced Drawer (collapsed)** — Override RPC URL, custom x402 facilitator URL (or self-settle with your own ETH gas), network (`Base Mainnet` / `Base Sepolia`), minimum sale threshold (`0.01 USDC`), sanctions list URL, and recovery key export.
 
-The first time you flip either switch on, Sidecar shows an inline confirmation prompt, records which disclosure text you accepted, and generates a local hot wallet in `wallet.json` (owner-readable only inside your data directory).
+The first time you flip either switch on, µSwarm shows an inline confirmation prompt, records which disclosure text you accepted, and generates a local hot wallet in `wallet.json` (owner-readable only inside your data directory).
 
 ---
 
 ## Withdrawing USDC
 
-Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base address (`0x…`). Sidecar validates the destination address, screens it against the sanctions list, checks your USDC balance and Base ETH gas balance, submits the ERC-20 `transfer`, and waits for the on-chain receipt.
+Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base address (`0x…`). µSwarm validates the destination address, screens it against the sanctions list, checks your USDC balance and Base ETH gas balance, submits the ERC-20 `transfer`, and waits for the on-chain receipt.
 
 > [!WARNING]
 > Your node wallet (`wallet.json`) is a **hot wallet** intended for small working balances. Anyone with read access to your data directory can spend its funds, and deleting the directory without backing up the recovery key loses access to the funds.
@@ -44,4 +44,4 @@ Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base
 - **Licenses:** Only models whose license is verified to allow paid serving are sold for USDC; others remain credit-only.
 - **Bought credit:** Tied to the single provider paid, excluded from peer standing and leaderboards, non-transferable, and subject to the same content checks as free requests.
 - **Sanctions screening:** Both sides screen counterparty addresses against the US Treasury [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) (refreshed daily, with a bundled fallback in `src/server/payments/ofac-snapshot.txt`) plus your optional `sanctions.txt` in the data directory.
-- **Non-custodial:** Sidecar holds no keys, routes no payments, operates no facilitator, and takes no fee.
+- **Non-custodial:** µSwarm holds no keys, routes no payments, operates no facilitator, and takes no fee.

@@ -3,13 +3,13 @@
 Pool heterogeneous **Apple Silicon (MLX)**, **NVIDIA (CUDA)**, and **AMD (ROCm)** machines into one unified model — over fast LAN or across the public internet.
 
 > [!NOTE]
-> **Whole-model peers always win first.** Sidecar routes to a single machine whenever one fits the model (paying network latency only once). Pipeline clusters activate when a model (e.g. 32B–671B) exceeds any single device's VRAM.
+> **Whole-model peers always win first.** µSwarm routes to a single machine whenever one fits the model (paying network latency only once). Pipeline clusters activate when a model (e.g. 32B–671B) exceeds any single device's VRAM.
 
 ---
 
 ## Architecture Overview
 
-Unlike tensor parallelism (~160 all-reduce round-trips per token on a 70B model) or unencrypted `llama.cpp` RPC, Sidecar splits transformer layers into contiguous stages (`layers[a:b)`) across peers:
+Unlike tensor parallelism (~160 all-reduce round-trips per token on a 70B model) or unencrypted `llama.cpp` RPC, µSwarm splits transformer layers into contiguous stages (`layers[a:b)`) across peers:
 
 ```text
 Standard mode:
@@ -25,7 +25,7 @@ Only tiny hidden-state activations cross the network (`~8–16 KB/token` for 70B
 
 ## Unified Cross-Vendor Pool & Model Support
 
-Apple Metal (`mlx`), NVIDIA (`cuda`), AMD (`rocm`), and CPU nodes participate in **one unified pool** over identical Hugging Face `.safetensors` repository revisions — preserving Sidecar's exact `hf-revision` fingerprint.
+Apple Metal (`mlx`), NVIDIA (`cuda`), AMD (`rocm`), and CPU nodes participate in **one unified pool** over identical Hugging Face `.safetensors` repository revisions — preserving µSwarm's exact `hf-revision` fingerprint.
 
 - **Supported model families:** Verified bit-exact across **Kimi K2 / K2.5** (block-scaled FP8 `weight_scale_inv` & `compressed-tensors` pack-quantized INT4 + on-load FP8→INT4 repacking), **DeepSeek-V3 / R1 (MLA + MoE)**, **Qwen4 & Qwen4-MoE** (Hyper-Connections, GatedDeltaNet linear attention, indexed attention, 3D MRoPE, PLE), **Qwen3 / 3.5 / MoE**, **Qwen2 / 2.5**, **Llama 3 / 4**, **Gemma 2 / 3**, **Mixtral**, **Phi-3 / 4**, Mistral, Cohere, Olmo2, Granite, StarCoder2, and VLM text backbones.
 - **Per-vendor backends:**
@@ -45,7 +45,7 @@ When enabled, the requester's device keeps both the **head layers** (`embed_toke
 When you contribute layers to a pipeline pool, the coordinator opens a bidirectional co-op stream (`SP02`) and automatically registers a local OpenAI-compatible bridge on your machine. Every layer contributor immediately gets full Chat and `/v1/chat/completions` access to the pooled model.
 
 ### Proportional Payout Shares
-When a pooled model earns credits or optional x402 USDC payouts, Sidecar computes exact `10,000`-bps proportional shares weighted by each peer's served layer count and active parameter bytes.
+When a pooled model earns credits or optional x402 USDC payouts, µSwarm computes exact `10,000`-bps proportional shares weighted by each peer's served layer count and active parameter bytes.
 
 ---
 
@@ -90,7 +90,7 @@ End-to-end measurements across an **Apple M5 Max** (MLX Q4) and a cloud **NVIDIA
 
 ## Zero-CLI GPU Worker Setup
 
-Sidecar never bundles PyTorch or MLX inside the Electron installer. Under **Settings → Cluster**, Sidecar automatically detects your GPU (**Apple Silicon MLX**, **NVIDIA CUDA** — including RTX 3090/4090/5090 — **AMD ROCm**, or CPU) and provisions an isolated Python 3.12 runtime inside `<dataDir>/pipeline-venv` in **one click** (or automatically when you turn on helper mode or start a pipeline):
+µSwarm never bundles PyTorch or MLX inside the Electron installer. Under **Settings → Cluster**, µSwarm automatically detects your GPU (**Apple Silicon MLX**, **NVIDIA CUDA** — including RTX 3090/4090/5090 — **AMD ROCm**, or CPU) and provisions an isolated Python 3.12 runtime inside `<dataDir>/pipeline-venv` in **one click** (or automatically when you turn on helper mode or start a pipeline):
 
 - Downloads standalone `uv` (verified via GitHub Releases SHA-256) if not already installed — **no pre-installed Python or terminal commands required**
 - **Apple Silicon:** installs `mlx-lm safetensors numpy` (~407 MB)

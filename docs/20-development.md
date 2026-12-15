@@ -27,6 +27,8 @@ workers/pipeline/     # Python MLX & PyTorch stage workers + pinned TLS 1.3 dire
 scripts/install.sh    # Headless Linux/macOS server installer & systemd/launchd setup
 scripts/make-tray-icons.ts  # npm run icons:tray: the Windows and Linux tray icons, made from build/icon.png
 build/                # App icon (icon.png, 1024 px) and tray icons; see AGENTS.md
+docs/                 # Pages numbered in reading order (NN-name.md), the index in README.md, openapi.yaml
+skills/uswarm/        # The agent skill (SKILL.md) for using a running node
 tests/                # Laid out like src/: shared/, server/<domain>/, desktop/, regressions/, fuzz/,
                       # packaging/; support/ (helpers, fake engines, relay), docker/, models/, fixtures/
 Dockerfile          # Container build for headless deployments

@@ -40,7 +40,7 @@ SIDECAR_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start
 
 ## Engines in a container
 
-µSwarm reads weight headers locally to compute fingerprints, active parameter bytes, quantization, trained context length, and license info (see [How It Works](how-it-works.md#what-counts-as-the-same-model)).
+µSwarm reads weight headers locally to compute fingerprints, active parameter bytes, quantization, trained context length, and license info (see [How It Works](01-how-it-works.md#what-counts-as-the-same-model)).
 
 When an engine runs inside Docker (`llama-server`, `vLLM`, `radiance`), its `/v1/models` or `/props` response reports container-internal paths such as `/models/model.rad`. Map container directories to host directories in **Settings → Engines** or `settings.json`:
 

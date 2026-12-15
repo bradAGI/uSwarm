@@ -1,4 +1,4 @@
-# Running a Sidecar node
+# Running a µSwarm node
 
 Read this before serving other people. It is not legal advice: laws differ by country, so consult a lawyer.
 
@@ -57,7 +57,7 @@ Your node sometimes compares a provider's answer with another copy of the model 
 
 ## Model licenses
 
-Sidecar reads the license a model declares, never its name, and for a Hugging Face model without its card on your device asks huggingface.co, sending only the repository's name and revision (`--no-license-lookup` turns this off). A conversion's license is compared with its base model's, and the stricter applies. A license that forbids sharing keeps the model from peers; an unknown one reaches only your groups and is never sold. The verdict can be wrong, and you remain responsible. To state your own terms, write `licenses.json` in the data directory; see [Content check and model licenses](safety-and-licenses.md#model-licenses).
+µSwarm reads the license a model declares, never its name, and for a Hugging Face model without its card on your device asks huggingface.co, sending only the repository's name and revision (`--no-license-lookup` turns this off). A conversion's license is compared with its base model's, and the stricter applies. A license that forbids sharing keeps the model from peers; an unknown one reaches only your groups and is never sold. The verdict can be wrong, and you remain responsible. To state your own terms, write `licenses.json` in the data directory; see [Content check and model licenses](11-safety-and-licenses.md#model-licenses).
 
 ## Payments
 

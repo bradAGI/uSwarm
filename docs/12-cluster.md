@@ -1,9 +1,9 @@
 # LAN RPC Clusters (`llama.cpp`)
 
 > [!TIP]
-> Looking to pool **Apple MLX + NVIDIA CUDA + AMD ROCm** machines over encrypted TLS 1.3 or the internet with Shielded privacy? Use [Encrypted Cross-Vendor Pipeline Clusters](pipeline-cluster.md) instead.
+> Looking to pool **Apple MLX + NVIDIA CUDA + AMD ROCm** machines over encrypted TLS 1.3 or the internet with Shielded privacy? Use [Encrypted Cross-Vendor Pipeline Clusters](13-pipeline-cluster.md) instead.
 
-For **GGUF** models across your own machines on a fast, trusted local network, Sidecar also supports `llama.cpp` RPC clusters: `rpc-server` on each helper lends its memory, and `llama-server --rpc` on the main machine spreads layers across them and registers the result as a standard local engine.
+For **GGUF** models across your own machines on a fast, trusted local network, µSwarm also supports `llama.cpp` RPC clusters: `rpc-server` on each helper lends its memory, and `llama-server --rpc` on the main machine spreads layers across them and registers the result as a standard local engine.
 
 ![Cluster settings under Settings → Cluster](screenshots/cluster.png)
 
@@ -38,5 +38,5 @@ The pooled model appears under **Models** by its exact file fingerprint. Clickin
 
 ## Security Boundary
 
-- `rpc-server` itself has no authentication. Sidecar binds it strictly to `127.0.0.1`, launches it only on demand from a paired main machine, and proxies traffic through a challenge-response authenticated tunnel keyed over the signed Sidecar link.
-- **Plaintext transport:** The `rpc-server` tunnel authenticates connections but **does not encrypt** weights or activations on the LAN. Use `llama.cpp` RPC clusters **only on a trusted home or office LAN**, never on public or shared Wi-Fi. For encrypted multi-machine splitting, use [Pipeline Clusters](pipeline-cluster.md).
+- `rpc-server` itself has no authentication. µSwarm binds it strictly to `127.0.0.1`, launches it only on demand from a paired main machine, and proxies traffic through a challenge-response authenticated tunnel keyed over the signed µSwarm link.
+- **Plaintext transport:** The `rpc-server` tunnel authenticates connections but **does not encrypt** weights or activations on the LAN. Use `llama.cpp` RPC clusters **only on a trusted home or office LAN**, never on public or shared Wi-Fi. For encrypted multi-machine splitting, use [Pipeline Clusters](13-pipeline-cluster.md).

@@ -42,9 +42,9 @@ npm start -- --engine http://localhost:8080/v1    # Headless CLI (UI + API on ht
 docker compose up -d --build                      # UI + API on http://localhost:8001
 ```
 
-The page asks for the control token the node printed at start: open the `/?token=…` address from `docker compose logs` once ([Authentication](api.md#authentication)). Reach an inference engine running on the Docker host via `http://host.docker.internal:<port>/v1`. Pass flags such as `--engine` and `--share` in `docker-compose.yml`'s `command`. Behind Docker NAT, some peers may connect through a relay rather than directly; run natively on the host for lowest latency.
+The page asks for the control token the node printed at start: open the `/?token=…` address from `docker compose logs` once ([Authentication](14-api.md#authentication)). Reach an inference engine running on the Docker host via `http://host.docker.internal:<port>/v1`. Pass flags such as `--engine` and `--share` in `docker-compose.yml`'s `command`. Behind Docker NAT, some peers may connect through a relay rather than directly; run natively on the host for lowest latency.
 
-For unattended headless servers (`systemd` / `launchd`), see [Server Deployment](server.md).
+For unattended headless servers (`systemd` / `launchd`), see [Server Deployment](05-server.md).
 
 ---
 
@@ -54,7 +54,7 @@ On first launch, µSwarm walks you through setting up an engine, pulling a model
 
 1. **Engine setup (**Settings → Engines**):**
    - **1-click managed `llama-server`:** Install, start, stop, or uninstall `llama-server` directly inside the app — zero manual builds.
-   - **Existing local engines:** µSwarm automatically detects running local servers (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`) or lets you add any OpenAI-compatible URL + optional API key. See [Engines & Model Formats](engines.md).
+   - **Existing local engines:** µSwarm automatically detects running local servers (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`) or lets you add any OpenAI-compatible URL + optional API key. See [Engines & Model Formats](03-engines.md).
 2. **Pull a model (**Models → Discover**):**
    - Search both the **µSwarm P2P swarm** and **Hugging Face** in one unified table, filterable by source (`All`, `P2P / DHT`, `HF`) and format (`GGUF`, `MLX`, `Safetensors`, `LoRA`).
    - Downloads pull from µSwarm peers over encrypted QUIC whenever available, falling back automatically to **Hugging Face HTTPS** with LFS **SHA-256** verification and a strict static-file allowlist (never downloading `.py` scripts or pickle checkpoints).
