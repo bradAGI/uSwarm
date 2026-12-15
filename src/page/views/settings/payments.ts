@@ -1,11 +1,11 @@
 // Payments: the wallet, its settings and the disclosure that comes before them.
 import { formatTokenAmount, fromBaseUnits, toBaseUnits, TOKEN_DECIMALS } from '../../shared/economy/money.ts';
 import { esc } from '../../shared/ui/html.ts';
-import { plural } from '../../shared/format.ts';
+import { plural, usd } from '../../shared/format.ts';
+import { paymentsExportUrl } from '../../node-api/client.ts';
 import { acceptPaymentDisclosure, fetchBindingStatement, fetchRecoveryKey, fetchWallet, withdraw } from '../../store/actions/payments.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState } from '../../store/store.ts';
-import { usd } from '../activity.ts';
 import { copyText } from '../components/clipboard.ts';
 import { $, part } from '../components/dom.ts';
 import { closeModal, openModal } from '../dialogs.ts';
@@ -228,7 +228,7 @@ export async function refreshWallet() {
     <p class="hint">Send USDC on ${esc(networkName)} to top up (${usd(wallet.earned_usd)} earned · ${usd(wallet.spent_usd)} spent). Tokens sent on any other network are lost.</p>
     <label>Recent payments</label>
     <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num" title="In USDC. A payment buys one credit for each 0.01 USDC with the peer paid">Amount</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No USDC payments yet.</p>'}</div>
-    <div class="payment-actions"><a class="btn" id="payments-export" href="/api/payments/export" download>Export CSV</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>`;
+    <div class="payment-actions"><a class="btn" id="payments-export" href="${paymentsExportUrl}" download>Export CSV</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>`;
 }
 
 function showWithdrawModal() {

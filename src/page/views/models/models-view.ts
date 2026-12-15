@@ -14,12 +14,12 @@ import { copyText } from '../components/clipboard.ts';
 import { wireTablistKeys } from '../components/controls.ts';
 import { $, drawnParts, part } from '../components/dom.ts';
 import { openDiscover } from '../discover/discover-list.ts';
-import { renderNetworkFilters } from '../network-filters.ts';
+import { renderNetworkFilters } from './network-filters.ts';
 import { chosenEngines, managedEngineAction, scanEngines, useEngines } from '../settings/engines.ts';
 import { AS_SOME_CREDITS } from '../settings/setting-readers.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { MODEL_FILTERS, modelsPaneControl, switchView } from '../sidebar.ts';
-import { BYTES_PER_GB, licenseName, parseMbpsToBps, PRICE_PARTS, promptTorrentLimits, quantText, saveTorrentLimit, setModelSeeding } from './model-facts.ts';
+import { BYTES_PER_GB, licenseName, PRICE_PARTS, quantText } from './model-facts.ts';
 import { leastBits, MODEL_TABS, selectedRow } from './model-pane.ts';
 import {
   commonText, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn,
@@ -27,6 +27,7 @@ import {
 } from './model-table.ts';
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
 import { loadStarter, needsStarter, pullStarterModel, starterAction, starterPanel } from './starter.ts';
+import { parseMbpsToBps, promptTorrentLimits, saveTorrentLimit, setModelSeeding } from './torrent-limits.ts';
 
 export function renderModelsAlert() {
   const modErr = getState().node.moderation.error && (getState().modelFilter === 'attention' || getState().modelFilter === 'all' || getState().modelFilter === 'local');

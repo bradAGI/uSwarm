@@ -14,7 +14,7 @@ import { formatOf, placeOf } from '../models/model-facts.ts';
 import { leastBits } from '../models/model-pane.ts';
 import { hideColumnMenu, isFsPath, nameHtml, nameText, shownName } from '../models/model-table.ts';
 import { hideRowMenu } from '../models/row-menu.ts';
-import { closeFilterPopovers } from '../network-filters.ts';
+import { closeFilterPopovers } from '../models/network-filters.ts';
 import { hidePeerColumnMenu } from '../peers.ts';
 import { discoverPaneControl, modelsPaneControl, peersPaneControl } from '../sidebar.ts';
 import { NO_MODEL_NOTICE, showConversationList } from './conversation-list.ts';

@@ -5,6 +5,7 @@ import { esc } from '../shared/ui/html.ts';
 import { plural } from '../shared/format.ts';
 import { copiesOf, modelRows } from '../store/selectors.ts';
 import { getState, update } from '../store/store.ts';
+import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY } from '../store/storage.ts';
 import { renderActivity } from './activity.ts';
 import { renderSetup } from './chat/messages.ts';
 import { renderModelPicker } from './chat/model-picker.ts';
@@ -16,7 +17,7 @@ import { loadDiscover, openDiscover, renderDiscover } from './discover/discover-
 import { isActiveDownload } from './models/model-pane.ts';
 import { renderModels } from './models/models-view.ts';
 import { loadStarter, needsStarter } from './models/starter.ts';
-import { changeExploreFilters } from './network-filters.ts';
+import { changeExploreFilters } from './models/network-filters.ts';
 import { renderLeaderboard, renderModeration, renderPeers } from './peers.ts';
 import { renderApiKeys } from './settings/api-keys.ts';
 import { renderDesktopSettings } from './settings/desktop.ts';
@@ -226,9 +227,9 @@ export function switchView(view, filter = getState().modelFilter) {
   }
 }
 
-export const modelsPaneControl = wirePaneSplitter('models-splitter', 'models-pane', 'models-pane-toggle', 'sidecar_models_pane');
-export const discoverPaneControl = wirePaneSplitter('discover-splitter', 'discover-pane', 'discover-pane-toggle', 'sidecar_discover_pane');
-export const peersPaneControl = wirePaneSplitter('peers-splitter', 'peers-pane', 'peers-pane-toggle', 'sidecar_peers_pane');
+export const modelsPaneControl = wirePaneSplitter('models-splitter', 'models-pane', 'models-pane-toggle', MODELS_PANE_KEY);
+export const discoverPaneControl = wirePaneSplitter('discover-splitter', 'discover-pane', 'discover-pane-toggle', DISCOVER_PANE_KEY);
+export const peersPaneControl = wirePaneSplitter('peers-splitter', 'peers-pane', 'peers-pane-toggle', PEERS_PANE_KEY);
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountSidebar() {

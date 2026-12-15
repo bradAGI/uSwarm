@@ -3,6 +3,7 @@
 {
   let theme = null;
   try {
+    // A classic script cannot import store/storage.ts: this is its THEME_KEY, read the same way.
     theme = JSON.parse(localStorage.getItem('sidecar_theme'));
   } catch (e) {
     console.warn('[theme] could not read the saved theme:', e);

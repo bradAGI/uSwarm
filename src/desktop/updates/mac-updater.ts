@@ -89,7 +89,7 @@ export function compareVersions(a, b) {
   return left.pre.localeCompare(right.pre, undefined, { numeric: true });
 }
 
-// Extracts the `.app` bundle path from an executable path like `/Applications/Sidecar.app/Contents/MacOS/Sidecar`.
+// Extracts the `.app` bundle path from an executable path like `/Applications/uSwarm.app/Contents/MacOS/uSwarm`.
 export function bundlePathOf(execPath) {
   if (typeof execPath !== 'string') return null;
   const idx = execPath.indexOf('.app/Contents/MacOS/');
@@ -358,7 +358,7 @@ const timer = setInterval(() => {
       relaunch.unref();
     }
   } catch (err) {
-    console.error('[sidecar-updater] swap failed:', err);
+    console.error('[uswarm-updater] swap failed:', err);
   }
   process.exit(0);
 }, 150);

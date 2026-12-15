@@ -4,6 +4,7 @@ import { modelName, titleOf } from '../../shared/models/model-name.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/html.ts';
 import { restoredColumns } from '../../shared/ui/model-view.ts';
+import { compareValues } from '../../shared/ui/table-sort.ts';
 import { fmtSize, plural } from '../../shared/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
@@ -11,10 +12,10 @@ import { getState, update } from '../../store/store.ts';
 import { showModelMenu } from '../chat/model-picker.ts';
 import { hidePoolRowMenu } from '../cluster/pool-controls.ts';
 import { $, part } from '../components/dom.ts';
-import { closeFilterPopovers } from '../network-filters.ts';
+import { closeFilterPopovers } from './network-filters.ts';
 import { fmtSpeed, hidePeerColumnMenu } from '../peers.ts';
 import { attentionTotal, MODEL_FILTERS, switchView } from '../sidebar.ts';
-import { formatOf, licenseName, LOADED_NOTES, loadedOf, quantText, runsOn, verifiedCell } from './model-facts.ts';
+import { formatOf, licenseName, LOADED_NOTES, loadedOf, quantText, runsOn, statedBy, verifiedCell } from './model-facts.ts';
 import { rangeText, rowTransferTag } from './model-pane.ts';
 import { renderModels } from './models-view.ts';
 import { hideRowMenu } from './row-menu.ts';
@@ -84,9 +85,6 @@ function shareAllCell(row) {
 const listingName = name => ({ ...titleOf(name), full: name, stated: false, served_as: null });
 // What a row or a chat target is shown as: a listing by its repository, a model by what it is known to be.
 export const shownName = target => (target.listing ? listingName(target.listing === true ? target.name : target.listing.name) : modelName(target));
-
-// Whose word a source is, where only someone's word ties the weights to it.
-export const statedBy = target => (target.local ? 'you' : 'its provider\'s owner');
 
 export const isFsPath = s => typeof s === 'string' && (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s));
 
@@ -234,16 +232,6 @@ export function changeModelView(change) {
 }
 
 export const shownColumns = () => MODEL_COLUMNS.filter(column => column.always || getState().modelView.columns.includes(column.key));
-
-// Compares two sort values, numbers or texts or lists of them; texts as people read them, "model-9" before "model-10".
-export function compareValues(a, b) {
-  const [left, right] = [[a].flat(), [b].flat()];
-  for (const [i, value] of left.entries()) {
-    const order = typeof value === 'string' ? value.localeCompare(right[i], undefined, { numeric: true, sensitivity: 'base' }) : value - right[i];
-    if (order) return order;
-  }
-  return 0;
-}
 
 export function sortedModels(models) {
   const column = MODEL_COLUMNS.find(candidate => candidate.key === getState().modelView.sort);

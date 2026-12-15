@@ -12,15 +12,15 @@ import { modelLabel } from '../activity.ts';
 import { ROUTE_NAMES } from '../chat/model-picker.ts';
 import { machineName } from '../cluster/pool-models.ts';
 import { fmtCompact } from '../discover/discover-list.ts';
-import { connectionsKnown } from '../network-filters.ts';
+import { connectionsKnown } from './network-filters.ts';
 import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers.ts';
 import {
-  capitalized, contextText, copyNote, facts, fmtCapTag, formatFact, formatOf, hubLink,
+  capitalized, contextText, copyNote, facts, formatFact, formatOf, hubLink,
   identityFacts, licenseFacts, licenseName, loadedFact, nameFact, networkLicenseText, offerChecks,
   ownPriceFact, placeOf, publicOverrideControl, quantizationFact, quantizationStatable, quantText,
-  servedAsFact, sharingNote, sizeFact, sizeText, sourceFact, torrentLimitControl,
-  torrentSeedingControl, typicalFact,
+  servedAsFact, sharingNote, sizeFact, sizeText, sourceFact, typicalFact,
 } from './model-facts.ts';
+import { fmtCapTag, torrentLimitControl, torrentSeedingControl } from './torrent-limits.ts';
 import { MAGNET_ICO } from './row-menu.ts';
 
 // The row selected in the list: a model, a copy shown under its listing, or a listing of several copies.

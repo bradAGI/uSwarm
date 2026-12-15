@@ -1,3 +1,5 @@
+// The authenticated session over one peer link: the unsigned `hello` that introduces a peer's key,
+// the signed `auth` that proves it, and then every frame signed by its sender and checked on arrival.
 import { createSigner, createVerifier, importPeerKey, newNonce } from './identity.ts';
 import { parseFrame, parseMessage } from './protocol.ts';
 import type { PeerMessage } from './protocol.ts';
