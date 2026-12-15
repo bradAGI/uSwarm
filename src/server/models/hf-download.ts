@@ -14,6 +14,7 @@ import { HUB_URL } from './hf-hub.ts';
 import { isRepoId } from './hf-snapshot.ts';
 import { isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/file-safety.ts';
 import { TransferError } from '../transfer/transfer-error.ts';
+import { USER_AGENT } from '../system/user-agent.ts';
 
 const TREE_TIMEOUT_MS = 15_000;
 const FILE_CONNECT_TIMEOUT_MS = 30_000;
@@ -75,7 +76,7 @@ async function fetchWithSafeRedirects(url, { baseOrigin, allowLoopback, signal, 
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const response = await fetch(current, {
-      headers: { 'User-Agent': 'Sidecar/3.1', ...headers },
+      headers: { 'User-Agent': USER_AGENT, ...headers },
       redirect: 'manual',
       signal: combined,
     });

@@ -8,6 +8,7 @@ import { basename, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { USER_AGENT } from '../system/user-agent.ts';
 
 const HF_ORIGIN = 'https://huggingface.co';
 const TOKENIZER_FILES = [
@@ -109,7 +110,7 @@ export async function hasAllStageShards({ dir, startLayer, endLayer, numLayers, 
 }
 
 async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = null, token = null, expectedBytes = 0, onBytes = null } = {}) {
-  const headers: Record<string, string> = { 'user-agent': 'Sidecar/3.1' };
+  const headers: Record<string, string> = { 'user-agent': USER_AGENT };
   if (token) headers.authorization = `Bearer ${token}`;
   // Deterministic `.part` path so closing/reopening the app resumes seamlessly via HTTP Range!
   const partPath = `${destPath}.part`;
@@ -334,7 +335,7 @@ export async function ensureStageShards({
   const preCredited = new Map();
   // Fast parallel HEAD preflight (~150 ms) + local `.part` scan so total bytes, resumed %, and ETA are exact from second 0!
   if (missingShards.length > 0 && onProgress) {
-    const headers: Record<string, string> = { 'user-agent': 'Sidecar/3.1' };
+    const headers: Record<string, string> = { 'user-agent': USER_AGENT };
     if (token) headers.authorization = `Bearer ${token}`;
     await Promise.all(missingShards.map(async shard => {
       try {

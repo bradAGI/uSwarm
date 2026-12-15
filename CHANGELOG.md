@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Changed
+- **Downloads and update checks name the app as `uSwarm/<version>`** instead of `Sidecar/3.1` and similar fixed strings. License lookups still send only a bare name, which says as little as possible.
 - **`startApp` is typed.** It takes a `NodeShell` (`src/server/system/node-shell.ts`) instead of `any`, and resolves to a `StartedApp`: `{ facade, url, close }`. `sidecar` stays as a deprecated alias of `facade`.
 - **The page talks to the node only through `node-api/client.ts`.** No view passes a route string any more.
 - **Node.js 22.18 or newer is required** (was 22). Node 22.18+ and Electron 45 run TypeScript files by stripping their types, so there is still no build step. `scripts/install.sh` now checks the minor version too.

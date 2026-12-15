@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import yaml from 'js-yaml';
+import { USER_AGENT } from '../../server/system/user-agent.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -141,7 +142,7 @@ async function fetchSafe(url, { baseOrigin, allowLoopback, signal, timeoutMs }) 
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const res = await fetch(current, {
-      headers: { 'User-Agent': 'Sidecar-Updater/3.1' },
+      headers: { 'User-Agent': USER_AGENT },
       redirect: 'manual',
       signal: combined,
     });

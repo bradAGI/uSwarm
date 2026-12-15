@@ -14,6 +14,7 @@ import { access, constants, mkdir, readdir, readFile, rm, unlink, writeFile } fr
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { USER_AGENT } from '../system/user-agent.ts';
 
 const execFileAsync = promisify(execFileCb);
 
@@ -78,7 +79,7 @@ async function fetchSafe(url, { allowLoopback = false, timeoutMs = 30_000, heade
       throw new PipelineEnvError(502, 'Refused uv download redirect to untrusted host');
     }
     const res = await fetch(current, {
-      headers: { 'User-Agent': 'Sidecar-Pipeline-Env/3.1', ...headers },
+      headers: { 'User-Agent': USER_AGENT, ...headers },
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });

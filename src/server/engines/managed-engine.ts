@@ -21,6 +21,7 @@ import { promisify } from 'node:util';
 import { childEnv } from '../system/owned-program.ts';
 import { findBinary } from './starter.ts';
 import { OTHER_ENGINES } from './starter-data.ts';
+import { USER_AGENT } from '../system/user-agent.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -106,7 +107,7 @@ async function fetchSafe(url, { baseOrigin, allowLoopback, timeoutMs, signal, he
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const res = await fetch(current, {
-      headers: { 'User-Agent': 'Sidecar-Engine-Manager/3.1', ...headers },
+      headers: { 'User-Agent': USER_AGENT, ...headers },
       redirect: 'manual',
       signal: combined,
     });
