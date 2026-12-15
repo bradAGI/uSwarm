@@ -1,0 +1,43 @@
+// How the control listener words an error, whichever API the client speaks.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { ChatError } from '../../../src/server/facade/node-facade.ts';
+import { createHttpServer } from '../../../src/server/http/http-server.ts';
+import { PipelineEnvError } from '../../../src/server/pipeline/pipeline-env.ts';
+
+async function withServer(sidecar, run) {
+  const server = createHttpServer({ on() {}, off() {}, ...sidecar });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+}
+const post = (url, body, headers = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+test('a pipeline environment error keeps its own status instead of becoming a 500', async () => {
+  await withServer({ installPipelineEnv: async () => { throw new PipelineEnvError(502, 'Too many redirects while downloading uv'); } }, async base => {
+    const res = await post(`${base}/api/pipeline/env/install`, {});
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).error.message, 'Too many redirects while downloading uv');
+  });
+});
+
+test('Anthropic-style errors carry the same details as OpenAI-style ones', async () => {
+  const details = { code: 'insufficient_credit', retry_max_tokens: 120 };
+  await withServer({ infer: async () => { throw new ChatError(502, 'Every peer refused for lack of credit', details); } }, async base => {
+    const anthropic = await post(`${base}/v1/messages`, { model: 'm', max_tokens: 500, messages: [{ role: 'user', content: 'hi' }] }, { 'anthropic-version': '2023-06-01' });
+    assert.equal(anthropic.status, 502);
+    const { type, error } = await anthropic.json();
+    assert.equal(type, 'error');
+    assert.equal(error.code, 'insufficient_credit');
+    assert.equal(error.retry_max_tokens, 120);
+
+    const openai = await post(`${base}/v1/chat/completions`, { model: 'm', max_tokens: 500, messages: [{ role: 'user', content: 'hi' }] });
+    const body = await openai.json();
+    assert.equal(body.error.code, 'insufficient_credit');
+    assert.equal(body.error.retry_max_tokens, 120);
+  });
+});

@@ -17,6 +17,7 @@ import { PaymentError } from '../payments/payments.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { ChatError } from '../facade/node-facade.ts';
 import { StarterError } from '../engines/starter.ts';
+import { PipelineEnvError } from '../pipeline/pipeline-env.ts';
 
 const APP_ROOT = new URL('../../..', import.meta.url);
 
@@ -657,7 +658,7 @@ export function createKeyServer(sidecar) {
 
 // Answers a request that failed, in its API's own error shape, with the status that says why.
 function answerError(request, response, e) {
-  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError ? (e as { status: number }).status
+  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError || e instanceof PipelineEnvError ? (e as { status: number }).status
     : e instanceof InvalidSettingsError || e instanceof GroupError || e instanceof InvalidRequestError ? 400
       // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
       : e instanceof PaymentError ? 409 : 500;
@@ -671,7 +672,7 @@ function answerError(request, response, e) {
   if (e instanceof ApiKeyError && e.retryAfter !== null) response.setHeader('Retry-After', String(e.retryAfter));
   const pathname = typeof request.url === 'string' && URL.canParse(request.url, 'http://localhost')
     ? new URL(request.url, 'http://localhost').pathname : '';
-  if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
   const details = e instanceof InvalidSettingsError ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
+  if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message, details));
   sendJson(response, status, openai.errorBody(status, message, details));
 }

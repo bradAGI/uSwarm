@@ -567,7 +567,7 @@ paths:
       description: Lists the safe downloadable static files of a repository, with sizes and official LFS SHA-256 digests. Scripts and pickle weights are never listed.
       parameters:
         - { name: repo, in: query, required: true, description: '`org/name` repository id.', schema: { type: string, examples: [Qwen/Qwen3-0.6B] } }
-        - { name: revision, in: query, description: 'Branch, tag or commit.', schema: { type: string, default: main } }
+        - { name: revision, in: query, description: '`main`, or a full 40-hex commit id. Other branches and tags are refused with 400.', schema: { type: string, default: main } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
@@ -590,7 +590,7 @@ paths:
               required: [repo]
               properties:
                 repo: { type: string, description: '`org/name` repository id.' }
-                revision: { type: string, default: main }
+                revision: { type: string, default: main, description: '`main`, or a full 40-hex commit id.' }
                 file: { type: string, description: 'One file to pull, required for multi-quantization GGUF repositories.' }
                 auto_start: { type: boolean, default: false, description: 'Start the managed engine on the model once pulled.' }
                 auto_share: { type: boolean, default: false, description: 'Share the model with peers once pulled.' }

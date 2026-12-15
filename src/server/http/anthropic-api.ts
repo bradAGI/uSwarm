@@ -197,4 +197,5 @@ export function modelList({ engines, network_models: networkModels }) {
   return { data, has_more: false, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null };
 }
 
-export const errorBody = (status, message) => ({ type: 'error', error: { type: ERROR_TYPES[status] ?? 'api_error', message } });
+// `details` are the node's own fields, such as `code` and `retry_max_tokens` when credit ran out.
+export const errorBody = (status, message, details = {}) => ({ type: 'error', error: { type: ERROR_TYPES[status] ?? 'api_error', message, ...details } });

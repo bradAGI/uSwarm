@@ -42,6 +42,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 
 ### Fixed
+- **An empty `SIDECAR_ENGINE_KEYS` no longer stops the node from starting.** It now names no keys, and the saved ones stand.
+- **Every command-line switch works both ways.** `--no-share-new-models`, `--license-lookup`, `--no-peer-images` and `--public-network` undo a saved choice.
+- **Numbers on the command line must be plain decimals.** `0x10`, `1e3`, `" 5"` and an empty value are refused instead of being read as numbers.
+- **Ctrl-C while the node is starting** now waits for start to finish and then shuts down cleanly. Before, it skipped the shutdown. Pressing Ctrl-C twice exits at once.
+- **A failure to set up the pipeline environment keeps its status** (502 and so on) instead of becoming a 500.
+- **Anthropic-style errors carry `code` and `retry_max_tokens`** when credit runs out, as OpenAI-style ones already did.
+- **The CLI's usage line names `src/server/cli.ts`**, and its vLLM example no longer uses the node's own port.
 - The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
 
 ### Security
