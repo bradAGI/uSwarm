@@ -50,6 +50,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 
 ### Fixed
+- **Desktop icons on every platform:**
+  - Windows now knows the app by its id (`io.uswarm.desktop`), so the taskbar and notifications show µSwarm's name and icon instead of Electron's.
+  - Its tray icon is an `.ico` holding 16 to 256 px, sharp at every display scale.
+  - Linux gets a 2x tray icon for high-density screens, and update notifications on Windows and Linux carry the app icon.
+  - The build settings name the app icon for each platform; `npm run icons:tray` remakes the tray icons from it.
 - **Docs that disagreed with the code:**
   - `settings.md` was missing 23 of the 76 settings (seeding, `models_dir`, relay-only privacy and the GPU Pool's `pipeline_*`); it now lists every one, with where to change it.
   - `settings.md` gave wrong defaults for `receipt_credit_cap` (10000), `newcomer_credit_budget` (50000) and `auto_update` (off).

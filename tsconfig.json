@@ -23,5 +23,5 @@
     // src/shared: src/page and src are one URL space.
     "rootDirs": ["src/page", "src"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "tests/**/*.mts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "tests/**/*.mts", "scripts/**/*.ts"]
 }

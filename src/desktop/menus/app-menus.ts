@@ -1,12 +1,11 @@
 // The app outside its window: an icon in the menu bar or tray, and the same commands in the
 // application menu for desktops that show no tray.
-import path from 'node:path';
-
 import { Menu, Tray } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 
 import { SHARING } from '../../server/network/sharing-gate.ts';
 import { UPDATES } from '../updates/app-updates.ts';
+import { TRAY_ICON } from '../lifecycle/environment.ts';
 
 // The name people know the app by. `app.name` is the package name, which also names the profile folder.
 const APP_TITLE = 'µSwarm';
@@ -40,9 +39,8 @@ const peersLabel = count => `${count} ${count === 1 ? 'peer' : 'peers'} connecte
 // Shows the tray icon and keeps both menus in step with the node. `commands` are what the
 // items do: openWindow, toggleSharing, checkForUpdates, restartToUpdate and quit.
 // Returns the tray, which the caller must keep: an icon whose object is collected disappears.
-export function createAppMenus(node, appRoot, commands) {
-  // macOS tints a template image to suit the menu bar; the file name is what marks it as one.
-  const tray = new Tray(path.join(appRoot, process.platform === 'darwin' ? 'build/trayTemplate.png' : 'build/tray.png'));
+export function createAppMenus(node, commands) {
+  const tray = new Tray(TRAY_ICON);
   // Where the icon has no menu on the primary click, that click opens the window.
   tray.on('click', commands.openWindow);
 

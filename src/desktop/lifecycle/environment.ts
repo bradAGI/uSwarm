@@ -5,7 +5,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const APP_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+// The app's icon: the window's and the notifications' where the system asks for one, and the
+// Dock's when run from source. A packaged app also carries it in its bundle or executable.
 export const ICON = path.join(APP_ROOT, 'build/icon.png');
+
+// The tray icon for each platform. macOS tints a template image to suit the menu bar, and the
+// file name's `Template` is what marks it as one. Windows picks the size for the display's scale
+// from an .ico. Elsewhere Electron takes `tray@2x.png` beside `tray.png` on a high-density screen.
+export const TRAY_ICON = path.join(APP_ROOT, { darwin: 'build/trayTemplate.png', win32: 'build/tray.ico' }[process.platform] ?? 'build/tray.png');
+
+// Who the app is to Windows: its taskbar button, its notifications and its pinned shortcut. It
+// must be electron-builder's `appId` in package.json, or notifications name Electron instead.
+export const APP_USER_MODEL_ID = 'io.uswarm.desktop';
 
 // A fixed port keeps the page's origin, and with it the chat history, the same from one
 // launch to the next. SIDECAR_PORT overrides it; 0 picks a free port.

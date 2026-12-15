@@ -43,7 +43,8 @@
     "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",
     "docs:api": "npx -y @redocly/cli@2.92.0 build-docs docs/openapi.yaml -o docs/api-reference.html",
     "typecheck": "tsc -p .",
-    "dist": "electron-builder --publish never"
+    "dist": "electron-builder --publish never",
+    "icons:tray": "electron scripts/make-tray-icons.ts"
   },
   "build": {
     "appId": "io.uswarm.desktop",
@@ -53,7 +54,7 @@
       "src/**",
       "workers/**",
       "build/icon.png",
-      "build/tray*.png"
+      "build/tray*"
     ],
     "asarUnpack": [
       "workers/**"
@@ -84,18 +85,21 @@
       "identity": "-",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist"
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "icon": "build/icon.png"
     },
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "build/icon.png"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
-      "category": "Development"
+      "category": "Development",
+      "icon": "build/icon.png"
     },
     "publish": {
       "provider": "github"

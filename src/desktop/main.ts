@@ -16,7 +16,7 @@
 import { app, powerMonitor, powerSaveBlocker } from 'electron';
 
 import { startApp } from '../server/app.ts';
-import { APP_ROOT, ICON, IN_BACKGROUND, PORT, POWER_EVENTS, startsHidden } from './lifecycle/environment.ts';
+import { APP_USER_MODEL_ID, ICON, IN_BACKGROUND, PORT, POWER_EVENTS, startsHidden } from './lifecycle/environment.ts';
 import { guardBrokenStdio, keepLegacyDataFolder, keepRendererAwake } from './lifecycle/process-setup.ts';
 import { Shutdown } from './lifecycle/shutdown.ts';
 import { createAppMenus } from './menus/app-menus.ts';
@@ -28,6 +28,8 @@ import { MainWindow } from './window/main-window.ts';
 guardBrokenStdio();
 keepRendererAwake(app);
 keepLegacyDataFolder(app);
+// Before any window: Windows groups the taskbar button and names the notifications by it.
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
 
 // Listening from the start: macOS sends the link that launched the app before it is ready.
 const links = new ExternalLinks(process.argv);
@@ -75,7 +77,7 @@ async function run() {
     openWindow();
   });
 
-  tray = createAppMenus(facade, APP_ROOT, {
+  tray = createAppMenus(facade, {
     openWindow,
     toggleSharing: () => facade.toggleSharing(),
     checkForUpdates: () => updates.check(),

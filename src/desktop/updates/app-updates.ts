@@ -19,13 +19,13 @@ import {
   checkAndDownloadMacUpdate,
   isWritableAppBundle,
 } from './mac-updater.ts';
+import { ICON, IN_BACKGROUND } from '../lifecycle/environment.ts';
 
 export const UPDATES = {
   DISABLED: 'disabled', IDLE: 'idle', CHECKING: 'checking', DOWNLOADING: 'downloading', READY: 'ready', FAILED: 'failed',
 };
 
 const PERIODIC_CHECK_MS = 4 * 60 * 60 * 1000;
-const IN_BACKGROUND = process.env.SIDECAR_IN_BACKGROUND === '1';
 
 export class AppUpdates extends EventEmitter {
   #status = app.isPackaged ? UPDATES.IDLE : UPDATES.DISABLED;
@@ -128,6 +128,8 @@ export class AppUpdates extends EventEmitter {
       const note = new Notification({
         title: `µSwarm v${version} is ready`,
         body: 'Verified from GitHub Releases. Click to open µSwarm and restart to update.',
+        // macOS always shows the app's own icon; Windows and Linux show this one.
+        ...(process.platform !== 'darwin' && { icon: ICON }),
       });
       if (this.#onNotifyClick) note.on('click', () => this.#onNotifyClick());
       note.show();
