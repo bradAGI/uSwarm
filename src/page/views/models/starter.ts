@@ -59,7 +59,6 @@ export function starterPanel() {
         <span>No model file yet. Download a verified GGUF, MLX, or LoRA model from the swarm or Hugging Face.</span>
         <div class="panel-empty-actions">
           ${button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), kind: 'primary', id: 'starter-pull-hf' })}
-          ${button({ tip: 'Open the Engines settings', label: 'Manage engines…', id: 'starter-manage-engines' })}
         </div>
       </div>`;
 

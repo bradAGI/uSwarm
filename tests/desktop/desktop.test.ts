@@ -711,7 +711,8 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.cost}"]`).waitFor({ timeout: TIMEOUT_MS });
 
   // The Peers view shows how the provider is reached and its bottom inspector lists the models it offers.
-  const { connection } = (await stateOf(node)).peers[0];
+  // How the peer is reached is known once the connection has chosen a path.
+  const { connection } = (await pushedStateWhen(node, state => state.peers[0]?.connection)).peers[0];
   assert.equal(connection.kind, 'direct');
   await page.locator('#nav [data-view="peers"]').click();
   const peerRow = page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"]`);
