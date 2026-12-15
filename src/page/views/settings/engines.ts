@@ -1,5 +1,6 @@
 // Settings → Engines: the managed engine, the engines chosen from what is running, and their folders.
 import { esc } from '../../shared/ui/html.ts';
+import * as client from '../../node-api/client.ts';
 import { fmtSize, plural } from '../../shared/format.ts';
 import { refreshNode, sendCommand } from '../../store/actions/node.ts';
 import { detectEngines, saveSettings } from '../../store/actions/settings.ts';
@@ -85,16 +86,20 @@ export function renderManagedEngine() {
   </div>`;
 }
 
-export async function managedEngineAction(path, body, button) {
+// What the settings say once each managed-engine command is done.
+const MANAGED_ENGINE_DONE = new Map<unknown, string>([
+  [client.stopManagedEngine, 'Managed engine stopped'],
+  [client.cancelManagedEngine, 'Download canceled'],
+  [client.uninstallManagedEngine, 'Managed llama-server removed'],
+]);
+
+// `endpoint` is one of node-api/client.ts's managed-engine functions.
+export async function managedEngineAction(endpoint, body, button) {
   if (button) button.disabled = true;
   try {
-    await sendCommand(path, body);
+    await sendCommand(endpoint, body);
     if (getState().currentView === 'settings') {
-      const msg = path.endsWith('/stop') ? 'Managed engine stopped'
-        : path.endsWith('/cancel') ? 'Download canceled'
-          : path.endsWith('/uninstall') ? 'Managed llama-server removed'
-            : 'Managed engine ready';
-      showSettingsStatus(msg, 'ok');
+      showSettingsStatus(MANAGED_ENGINE_DONE.get(endpoint) ?? 'Managed engine ready', 'ok');
     }
   } catch (err) {
     if (getState().currentView === 'settings') showSettingsStatus(err.message, 'err');
@@ -199,17 +204,17 @@ async function saveEngineFolders(url, folders) {
 export function mountEngines() {
   $('managed-engine-box').addEventListener('click', e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]')) {
-      managedEngineAction('/api/managed-engine/install', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]'));
+      managedEngineAction(client.installManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]')) {
-      managedEngineAction('/api/managed-engine/cancel', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]'));
+      managedEngineAction(client.cancelManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]')) {
-      managedEngineAction('/api/managed-engine/uninstall', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]'));
+      managedEngineAction(client.uninstallManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-start]') || (e.target as HTMLElement).closest<HTMLElement>('[data-managed-switch]')) {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-managed-start],[data-managed-switch]');
       const modelPath = $<HTMLSelectElement>('managed-model-select')?.value || btn.dataset.managedStart || null;
-      managedEngineAction('/api/managed-engine/start', { model_path: modelPath }, btn);
+      managedEngineAction(client.startManagedEngine, { model_path: modelPath }, btn);
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-stop]')) {
-      managedEngineAction('/api/managed-engine/stop', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-stop]'));
+      managedEngineAction(client.stopManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-stop]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-engine-connect]')) {
       useEngines([...new Set([...chosenEngines().map(eng => eng.url), (e.target as HTMLElement).closest<HTMLElement>('[data-engine-connect]').dataset.engineConnect])]);
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-engine-detect]')) {

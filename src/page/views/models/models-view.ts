@@ -1,5 +1,6 @@
 // The Models view: its alerts, its rows, what selecting one shows, and its controls.
 import { shareState } from '../../shared/models/model-status.ts';
+import * as client from '../../node-api/client.ts';
 import { filteredCatalog, sortedCatalog } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/html.ts';
 import { creditsTyped } from '../../shared/format.ts';
@@ -201,11 +202,11 @@ function typedPrice(fields) {
   const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, creditsTyped(text)]);
   return parts.length ? Object.fromEntries(parts) : undefined;
 }
-export async function modelDownloadAction(path, modelId, button, extra = {}) {
+export async function modelDownloadAction(endpoint, modelId, button, extra = {}) {
   update({ modelsError: '' });
   if (button) button.disabled = true;
   try {
-    await sendCommand(path, { model_id: modelId, ...extra });
+    await sendCommand(endpoint, { model_id: modelId, ...extra });
   } catch (err) {
     update({ modelsError: err.message });
     renderModelsAlert();
@@ -239,11 +240,11 @@ export function mountModelsView() {
       switchView('settings');
       showSettingsSection('engines');
     }
-    else if (e.target.closest<HTMLElement>('[data-managed-install]')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest<HTMLElement>('[data-managed-install]'));
-    else if (e.target.closest<HTMLElement>('[data-managed-cancel]')) managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest<HTMLElement>('[data-managed-cancel]'));
-    else if (e.target.closest<HTMLElement>('[data-managed-uninstall]')) managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest<HTMLElement>('[data-managed-uninstall]'));
-    else if (e.target.closest<HTMLElement>('[data-managed-stop]')) managedEngineAction('/api/managed-engine/stop', {}, e.target.closest<HTMLElement>('[data-managed-stop]'));
-    else if (e.target.closest<HTMLElement>('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest<HTMLElement>('[data-managed-start]').dataset.managedStart || null }, e.target.closest<HTMLElement>('[data-managed-start]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-install]')) managedEngineAction(client.installManagedEngine, {}, e.target.closest<HTMLElement>('[data-managed-install]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-cancel]')) managedEngineAction(client.cancelManagedEngine, {}, e.target.closest<HTMLElement>('[data-managed-cancel]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-uninstall]')) managedEngineAction(client.uninstallManagedEngine, {}, e.target.closest<HTMLElement>('[data-managed-uninstall]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-stop]')) managedEngineAction(client.stopManagedEngine, {}, e.target.closest<HTMLElement>('[data-managed-stop]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-start]')) managedEngineAction(client.startManagedEngine, { model_path: e.target.closest<HTMLElement>('[data-managed-start]').dataset.managedStart || null }, e.target.closest<HTMLElement>('[data-managed-start]'));
     else if (e.target.closest<HTMLElement>('[data-engine-connect]')) useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest<HTMLElement>('[data-engine-connect]').dataset.engineConnect])], undefined);
     else if (e.target.closest<HTMLElement>('[data-engine-add-open]') || e.target.closest<HTMLElement>('#starter-add-engine')) {
       switchView('settings');
@@ -437,13 +438,13 @@ export function mountModelsView() {
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
     const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');
-    if (startManaged) return managedEngineAction('/api/managed-engine/start', { model_path: startManaged.dataset.managedStart }, startManaged);
+    if (startManaged) return managedEngineAction(client.startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
     const startDl = e.target.closest<HTMLElement>('[data-download-model]');
-    if (startDl) return modelDownloadAction('/api/models/download', startDl.dataset.downloadModel, startDl);
+    if (startDl) return modelDownloadAction(client.downloadModel, startDl.dataset.downloadModel, startDl);
     const startHf = e.target.closest<HTMLElement>('[data-download-hf]');
-    if (startHf) return modelDownloadAction('/api/models/download', startHf.dataset.downloadHf, startHf, { allow_hf_fallback: true });
+    if (startHf) return modelDownloadAction(client.downloadModel, startHf.dataset.downloadHf, startHf, { allow_hf_fallback: true });
     const cancelDl = e.target.closest<HTMLElement>('[data-download-cancel]');
-    if (cancelDl) return modelDownloadAction('/api/models/download/cancel', cancelDl.dataset.downloadCancel, cancelDl);
+    if (cancelDl) return modelDownloadAction(client.cancelModelDownload, cancelDl.dataset.downloadCancel, cancelDl);
     const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
     if (dlLimit) {
       return promptTorrentLimits(
@@ -461,7 +462,7 @@ export function mountModelsView() {
       return setModelSeeding(dlSeed, match ?? { name: key }, enable);
     }
     const dismissDl = e.target.closest<HTMLElement>('[data-download-dismiss]');
-    if (dismissDl) return modelDownloadAction('/api/models/download/dismiss', dismissDl.dataset.downloadDismiss, dismissDl);
+    if (dismissDl) return modelDownloadAction(client.dismissModelDownload, dismissDl.dataset.downloadDismiss, dismissDl);
     const setLimit = e.target.closest<HTMLElement>('[data-set-torrent-limit]');
     if (setLimit) {
       const dlBps = parseMbpsToBps(($('torrent-dl-limit') as HTMLInputElement)?.value);

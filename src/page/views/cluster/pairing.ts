@@ -1,5 +1,6 @@
 // Connecting machines: pairing codes, and starting and stopping the cluster and the pipeline.
 import { addPoolModel } from '../../store/actions/pool-models.ts';
+import * as client from '../../node-api/client.ts';
 import { loadPoolModels } from '../../store/pool-models.ts';
 import { getState, update } from '../../store/store.ts';
 import { $ } from '../components/dom.ts';
@@ -42,7 +43,7 @@ async function pairMachine() {
   const peerId = $<HTMLSelectElement>('cluster-pair-peer').value;
   const code = $<HTMLInputElement>('cluster-pair-code').value.trim();
   if (!peerId || !code) return showSwarmsStatus('Choose a connected machine and type the code it shows', 'err');
-  await clusterAction('/api/cluster/pair', { peer_id: peerId, code }, 'Paired');
+  await clusterAction(client.pairCluster, { peer_id: peerId, code }, 'Paired');
   if (getState().node.settings.own_machines.includes(peerId)) {
     $<HTMLInputElement>('cluster-pair-code').value = '';
     update({ pairDrawerOpen: false });
@@ -71,7 +72,7 @@ export function mountPairing() {
   $('cluster-show-code').addEventListener('click', async () => {
     update({ pairDrawerOpen: true });
     update({ pairDismissedCode: null });
-    await clusterAction('/api/cluster/pairing', {});
+    await clusterAction(client.startClusterPairing, {});
     if (getState().node && !getState().node.settings.pipeline_helper) {
       await saveCluster({ pipeline_helper: true });
     }
@@ -82,8 +83,8 @@ export function mountPairing() {
     e.preventDefault();
     pairMachine();
   });
-  $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
-  $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
+  $('cluster-start').addEventListener('click', () => clusterAction(client.startCluster, {}, 'Cluster started'));
+  $('cluster-stop').addEventListener('click', () => clusterAction(client.stopCluster, {}, 'Cluster stopped'));
   $('pipeline-start').addEventListener('click', async () => {
     const repo = getState().selectedPoolRepo;
     if (!repo) return showSwarmsStatus('Add a model first', 'err');
@@ -94,13 +95,13 @@ export function mountPairing() {
     if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
     if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
     if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting') {
-      await clusterAction('/api/pipeline/stop', {});
+      await clusterAction(client.stopPipeline, {});
     }
     if (Object.keys(patch).length) await saveCluster(patch);
-    await clusterAction('/api/pipeline/start', {}, 'GPU Pool started');
+    await clusterAction(client.startPipeline, {}, 'GPU Pool started');
   });
-  $('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'GPU Pool stopped'));
-  $('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
-  $('pipeline-env-retry').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
-  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
+  $('pipeline-stop').addEventListener('click', () => clusterAction(client.stopPipeline, {}, 'GPU Pool stopped'));
+  $('pipeline-env-install').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-retry').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction(client.uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled'));
 }

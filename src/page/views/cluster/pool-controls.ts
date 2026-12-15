@@ -1,5 +1,6 @@
 // The GPU Pool's controls: saving its settings, its row menu, presets and adding models.
 import { sendCommand } from '../../store/actions/node.ts';
+import * as client from '../../node-api/client.ts';
 import { addPoolModel, removePoolModel } from '../../store/actions/pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chatModels } from '../../store/selectors.ts';
@@ -36,9 +37,9 @@ export async function saveCluster(patch, keys = Object.keys(patch)) {
   return ok;
 }
 
-export async function clusterAction(path, body, done?: string) {
+export async function clusterAction(endpoint, body, done?: string) {
   try {
-    await sendCommand(path, body);
+    await sendCommand(endpoint, body);
     if (done) showSwarmsStatus(done, 'ok');
   } catch (err) {
     showSwarmsStatus(err.message, 'err');
@@ -279,12 +280,12 @@ export function mountPoolControls() {
     $('chat-prompt')?.focus();
   });
   $('pool-restart-apply')?.addEventListener('click', async () => {
-    await clusterAction('/api/pipeline/stop', {}, 'Restarting with new privacy settings…');
+    await clusterAction(client.stopPipeline, {}, 'Restarting with new privacy settings…');
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-general-facts')?.addEventListener('click', async e => {
     if (!(e.target as HTMLElement).closest<HTMLElement>('[data-pool-restart]')) return;
-    await clusterAction('/api/pipeline/stop', {}, 'Restarting with new privacy settings…');
+    await clusterAction(client.stopPipeline, {}, 'Restarting with new privacy settings…');
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-add-btn').addEventListener('click', () => {

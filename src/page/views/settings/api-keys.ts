@@ -1,5 +1,6 @@
 // Settings → API keys.
 import { formatCredits, typedCount, typedCredits } from '../../shared/economy/money.ts';
+import * as client from '../../node-api/client.ts';
 import { esc } from '../../shared/ui/html.ts';
 import { plural } from '../../shared/format.ts';
 import { reloadNodeState, sendRequest } from '../../store/actions/node.ts';
@@ -50,9 +51,9 @@ export function renderApiKeys() {
   part('k-list').html = keys.length ? keys.map(keyCard).join('') : '<p class="hint">No keys yet.</p>';
 }
 
-async function keyAction(method, path, body, done) {
+async function keyAction(endpoint, body, done) {
   try {
-    const result = await sendRequest(method, path, body);
+    const result = await sendRequest(endpoint, body);
     showSettingsStatus(done, 'ok');
     return result;
   } catch (err) {
@@ -63,7 +64,7 @@ async function keyAction(method, path, body, done) {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountApiKeys() {
-  $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $<HTMLInputElement>('k-listen').value.trim() }, 'Listening address saved'));
+  $('k-listen-save').addEventListener('click', () => keyAction(client.putSettings, { api_listen: $<HTMLInputElement>('k-listen').value.trim() }, 'Listening address saved'));
   $('k-create').addEventListener('click', async () => {
     const typed = {};
     for (const [limit, { read, invalid }] of Object.entries(KEY_NUMBER_LIMITS)) {
@@ -74,7 +75,7 @@ export function mountApiKeys() {
       if (!typed[limit]) return showSettingsStatus(`${document.querySelector(`label[for="k-${limit}"]`).textContent}: ${invalid}`, 'err');
     }
     const models = lines($<HTMLTextAreaElement>('k-models').value);
-    const made = await keyAction('POST', '/api/keys', { name: $<HTMLInputElement>('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
+    const made = await keyAction(client.createApiKey, { name: $<HTMLInputElement>('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
     $('k-made').hidden = !made;
     $<HTMLInputElement>('k-secret').value = made?.key ?? '';
     if (made) {
@@ -87,7 +88,7 @@ export function mountApiKeys() {
   $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-local-anthropic').value));
   $('k-list').addEventListener('click', e => {
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-key-revoke]')?.dataset.keyRevoke;
-    if (id) keyAction('POST', '/api/keys/revoke', { id }, 'Key revoked: it opens nothing from now on');
+    if (id) keyAction(client.revokeApiKey, { id }, 'Key revoked: it opens nothing from now on');
   });
   // Enter in these fields must not save the rest of the settings form.
   $('settings-form').querySelector<HTMLElement>('[data-section="keys"]').addEventListener('keydown', e => {

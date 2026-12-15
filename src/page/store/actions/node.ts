@@ -29,14 +29,14 @@ export async function reloadNodeState() {
   receiveNodeState(await client.fetchState());
 }
 
-// A command the node answers with its state.
-export async function sendCommand(path, body) {
-  receiveNodeState(await client.request('POST', path, body));
+// A command the node answers with its state: `endpoint` is one of node-api/client.ts's functions.
+export async function sendCommand(endpoint: (body?: unknown) => Promise<any>, body?: unknown) {
+  receiveNodeState(await endpoint(body));
 }
 
 // A request whose answer is the node's state when it carries one, and is returned either way.
-export async function sendRequest(method, path, body) {
-  const result = await client.request(method, path, body);
+export async function sendRequest(endpoint: (body?: unknown) => Promise<any>, body?: unknown) {
+  const result = await endpoint(body);
   if (result.peer_id) receiveNodeState(result);
   return result;
 }

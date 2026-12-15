@@ -1,5 +1,6 @@
 // Swarms: the Public Swarm and private swarms in one table, with their detail pane.
 import { esc } from '../shared/ui/html.ts';
+import * as client from '../node-api/client.ts';
 import { peerName, plural } from '../shared/format.ts';
 import { sendRequest } from '../store/actions/node.ts';
 import { allModels } from '../store/selectors.ts';
@@ -204,9 +205,9 @@ export function renderGroups() {
   renderSwarmDetail();
 }
 
-async function groupAction(method, path, body, done) {
+async function groupAction(endpoint, body, done) {
   try {
-    const result = await sendRequest(method, path, body);
+    const result = await sendRequest(endpoint, body);
     showSwarmsStatus(done, 'ok');
     return result;
   } catch (err) {
@@ -255,7 +256,7 @@ export function mountSwarms() {
   $('swarms-tbody').addEventListener('change', async e => {
     if ((e.target as HTMLInputElement).id !== 'g-public_network') return;
     savingPublic = true;
-    const saved = await groupAction('PUT', '/api/settings', { public_network: (e.target as HTMLInputElement).checked }, (e.target as HTMLInputElement).checked ? 'Joined Public Swarm' : 'Left Public Swarm (private swarms only)');
+    const saved = await groupAction(client.putSettings, { public_network: (e.target as HTMLInputElement).checked }, (e.target as HTMLInputElement).checked ? 'Joined Public Swarm' : 'Left Public Swarm (private swarms only)');
     savingPublic = false;
     if (!saved) (e.target as HTMLInputElement).checked = getState().node.settings.public_network;
   });
@@ -268,7 +269,7 @@ export function mountSwarms() {
   $('s-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
   $('g-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
   $('g-create').addEventListener('click', async () => {
-    const created = await groupAction('POST', '/api/groups', { name: $<HTMLInputElement>('g-new-name').value }, 'Swarm created — click + Invite peer below');
+    const created = await groupAction(client.createGroup, { name: $<HTMLInputElement>('g-new-name').value }, 'Swarm created — click + Invite peer below');
     if (created) {
       $<HTMLInputElement>('g-new-name').value = '';
       $('swarms-create-bar').hidden = true;
@@ -280,7 +281,7 @@ export function mountSwarms() {
   $('g-starter-chips').addEventListener('click', async e => {
     const chip = (e.target as HTMLElement).closest<HTMLElement>('[data-starter-swarm]');
     if (!chip) return;
-    const created = await groupAction('POST', '/api/groups', { name: chip.dataset.starterSwarm }, `${chip.dataset.starterSwarm} swarm created`);
+    const created = await groupAction(client.createGroup, { name: chip.dataset.starterSwarm }, `${chip.dataset.starterSwarm} swarm created`);
     if (created) {
       $('swarms-create-bar').hidden = true;
       const newest = getState().node.groups.at(-1);
@@ -289,7 +290,7 @@ export function mountSwarms() {
     }
   });
   $('g-join').addEventListener('click', async () => {
-    const joined = await groupAction('POST', '/api/groups/join', { invite: $<HTMLInputElement>('g-invite-in').value.trim() }, 'Joined swarm');
+    const joined = await groupAction(client.joinGroup, { invite: $<HTMLInputElement>('g-invite-in').value.trim() }, 'Joined swarm');
     if (joined) {
       $<HTMLInputElement>('g-invite-in').value = '';
       $('swarms-connect-bar').hidden = true;
@@ -324,13 +325,13 @@ export function mountSwarms() {
     const groupId = card.dataset.group;
     const remove = (e.target as HTMLElement).closest<HTMLElement>('[data-group-remove]');
     if (remove) {
-      await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed member');
+      await groupAction(client.removeGroupMember, { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed member');
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-toggle]')) {
       invitingGroup = invitingGroup === groupId ? '' : groupId;
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-make]')) {
       const peerInput = card.querySelector<HTMLInputElement>('[data-group-invite-peer]');
       const peerId = peerInput?.value.trim().toLowerCase() ?? '';
-      const made = await groupAction('POST', '/api/groups/invite', { group_id: groupId, peer_id: peerId }, 'Invite made — copy and send it privately');
+      const made = await groupAction(client.inviteToGroup, { group_id: groupId, peer_id: peerId }, 'Invite made — copy and send it privately');
       if (made?.invite) generatedInvites.set(groupId, made.invite);
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-copy]')) {
       const out = card.querySelector<HTMLInputElement>('[data-group-invite-out]');
@@ -345,7 +346,7 @@ export function mountSwarms() {
       if (invitingGroup === groupId) invitingGroup = '';
       generatedInvites.delete(groupId);
       update({ selectedSwarmId: 'public' });
-      await groupAction('POST', '/api/groups/leave', { group_id: groupId }, 'Left swarm');
+      await groupAction(client.leaveGroup, { group_id: groupId }, 'Left swarm');
     } else return;
     drawnParts.delete('swarms-detail');
     renderGroups();
@@ -354,7 +355,7 @@ export function mountSwarms() {
     const card = (e.target as HTMLElement).closest<HTMLElement>('[data-group]');
     if (!card || !(e.target as HTMLElement).dataset.groupModel) return;
     const names = [...card.querySelectorAll<HTMLInputElement>('[data-group-model]:checked')].map(box => box.dataset.groupModel);
-    await groupAction('PUT', '/api/groups/models', { group_id: card.dataset.group, shared_models: names }, 'Swarm sharing updated');
+    await groupAction(client.putGroupModels, { group_id: card.dataset.group, shared_models: names }, 'Swarm sharing updated');
     drawnParts.delete('swarms-detail');
     renderGroups();
   });
