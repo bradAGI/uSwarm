@@ -100,7 +100,7 @@ The page and the API listen on `127.0.0.1` only and have no authentication: anyo
 ssh -L 8000:localhost:8000 you@server
 ```
 
-Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers, where the runtime publishes the port on loopback; the server still answers only requests addressed to `localhost`. Peers do not use this port: they reach the node over iroh.
+Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers. With it, a request from any other machine, the container runtime's own gateway included, must carry the node's control token: the node makes one at start, keeps it in `control-token` in the data directory and prints `open http://<this machine>:<port>/?token=…` to its log (`docker compose logs`). Opening that address once signs a browser in; a program sends the token as `Authorization: Bearer <token>`. The token opens the wallet, so treat it like the wallet's key. Peers do not use this port: they reach the node over iroh.
 
 ## Letting others use your node
 

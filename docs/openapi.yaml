@@ -17,7 +17,7 @@ info:
 
     | Listener | Address | Authentication | Serves |
     |---|---|---|---|
-    | **Local** | `http://localhost:8000` (CLI) or `http://localhost:47600` (desktop app) | None. Requests must be addressed to `localhost`, `127.0.0.1` or `[::1]`; any other `Host` is refused with 403 | Everything in this document |
+    | **Local** | `http://localhost:8000` (CLI) or `http://localhost:47600` (desktop app) | From this machine: none, but requests must be addressed to `localhost`, `127.0.0.1` or `[::1]`, and any other `Host` is refused with 403. From another machine (only when the node listens beyond loopback, as with `--host 0.0.0.0` in the container image): the node's control token, as `Authorization: Bearer <token>`, `x-api-key: <token>`, or the `uswarm_control` cookie that opening `/?token=<token>` sets; 401 without it | Everything in this document |
     | **Keyed** | The `api_listen` setting, e.g. `127.0.0.1:8090` | An API key: `Authorization: Bearer <key>` or `x-api-key: <key>` | Only the **Inference** routes and `GET /v1/models`. Anything else is 404 with a key, 401 without |
 
     ## Rules every request follows

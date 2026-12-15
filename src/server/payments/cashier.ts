@@ -62,6 +62,13 @@ const refused = (network, errorReason) => ({ success: false, transaction: '', ne
 const settled = entry => ({ success: true, transaction: entry.transaction, network: entry.network, payer: entry.wallet });
 
 // Emits `sold` when a payment a peer made has settled, and `changed` when anything else the page shows about payments has.
+// What a failed chain call may say to the page. viem's full message names the RPC URL, and an
+// RPC URL often carries the provider's key in its path or query, so only its short form is
+// passed on, and any URL in another error is cut down to its host.
+export function publicMessage(e) {
+  if (e instanceof BaseError) return e.shortMessage;
+  return String(e?.message ?? e).replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#"']+[^\s"']*/gi, url => URL.canParse(url) ? `${new URL(url).protocol}//${new URL(url).host}/…` : '…');
+}
 export class Cashier extends EventEmitter {
   #identity;
   #settings;
@@ -291,7 +298,7 @@ export class Cashier extends EventEmitter {
       return result;
     } catch (e) {
       if (e instanceof PaymentError) throw e;
-      throw new PaymentError('withdraw_failed', e.message);
+      throw new PaymentError('withdraw_failed', publicMessage(e));
     }
   }
 

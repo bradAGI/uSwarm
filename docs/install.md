@@ -42,7 +42,7 @@ npm start -- --engine http://localhost:8080/v1    # Headless CLI (UI + API on ht
 docker compose up -d --build                      # UI + API on http://localhost:8001
 ```
 
-Reach an inference engine running on the Docker host via `http://host.docker.internal:<port>/v1`. Pass flags such as `--engine` and `--share` in `docker-compose.yml`'s `command`. Behind Docker NAT, some peers may connect through a relay rather than directly; run natively on the host for lowest latency.
+The page asks for the control token the node printed at start: open the `/?token=…` address from `docker compose logs` once ([Authentication](api.md#authentication)). Reach an inference engine running on the Docker host via `http://host.docker.internal:<port>/v1`. Pass flags such as `--engine` and `--share` in `docker-compose.yml`'s `command`. Behind Docker NAT, some peers may connect through a relay rather than directly; run natively on the host for lowest latency.
 
 For unattended headless servers (`systemd` / `launchd`), see [Server Deployment](server.md).
 

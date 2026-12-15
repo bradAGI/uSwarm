@@ -19,7 +19,8 @@ const USAGE = `Usage: node server/node.js [options]
   --share-new-models       Share each model an engine lists for the first time when its license is known
                            to allow that. Models listed before are left as they are
   --port <n>               Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
-  --host <address>         Interface to listen on (default: 127.0.0.1)
+  --host <address>         Interface to listen on (default: 127.0.0.1). Beyond loopback, other machines
+                           need the control token the node prints at start
   --api-listen <host:port>  Also serve the inference API alone, to holders of this node's API keys, on
                            this address ("" for none). Keys are made in the page, or with
                            POST /api/keys. It does not encrypt: put TLS in front of it

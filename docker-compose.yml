@@ -2,7 +2,8 @@ services:
   sidecar:
     build: .
     ports:
-      # Published on loopback only: the API has no authentication.
+      # Published on loopback only. Requests through Docker's gateway need the control token
+      # that the node prints at start (`docker compose logs`): open the /?token=... address once.
       - "127.0.0.1:${PORT:-8001}:8000"
     volumes:
       # The identity key, settings and ledger outlive the container.

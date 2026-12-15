@@ -45,6 +45,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
 
 ### Security
+- **The control API no longer trusts a request from another machine that claims `Host: localhost`.** With `--host 0.0.0.0`, as in the container image, anyone who could reach the port could take the wallet's recovery key or withdraw. A request from another machine now needs the node's control token (`control-token` in the data directory, printed at start), as a bearer token or through `/?token=<token>`, which signs a browser in with a cookie. Requests from this machine work as before.
+- **A failed withdrawal no longer shows the RPC URL**, which often holds the provider's key. The page gets viem's short message, and URLs in other errors are cut down to their host.
 - **BitTorrent downloads were never checked by SHA-256.** The list of expected digests was created empty and never filled, so any torrent the magnet index pointed at was accepted, despite what the docs said.
 - **A download that names a repository is now checked file by file** against Hugging Face's own digests, at the commit the index pins for that torrent:
   - files kept in LFS by their SHA-256;

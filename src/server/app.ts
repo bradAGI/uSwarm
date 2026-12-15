@@ -12,6 +12,7 @@ import { EngineError, EngineRegistry } from './engines/engine-registry.ts';
 import { Groups } from './network/groups.ts';
 import { HUB_URL } from './models/hf-hub.ts';
 import { createHttpServer, createKeyServer } from './http/http-server.ts';
+import { isLoopbackAddress, loadOrCreateControlToken } from './http/control-access.ts';
 import { KeyListener } from './http/key-listener.ts';
 import { loadOrCreateIdentity } from './network/identity-store.ts';
 import { Ledger } from './economy/ledger.ts';
@@ -223,7 +224,9 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     syncBitTorrentSeeds();
     sidecar.emit('changed');
   };
-  const server = createHttpServer(sidecar);
+  // Beyond loopback, the page and the control API need the token kept in the data directory.
+  const controlToken = isLoopbackAddress(host) ? null : await loadOrCreateControlToken(join(dataDir, 'control-token'));
+  const server = createHttpServer(sidecar, { controlToken });
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);
@@ -253,6 +256,9 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     }
     syncBitTorrentSeeds();
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
+    if (controlToken !== null) {
+      console.error(`[control] listening on ${host}: from another machine, open http://<this machine>:${(server.address() as AddressInfo).port}/?token=${controlToken} once (the token is also in ${join(dataDir, 'control-token')})`);
+    }
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {
       await keyListener.listen(settings.get('api_listen'));

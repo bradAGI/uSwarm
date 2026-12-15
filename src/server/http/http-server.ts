@@ -12,6 +12,7 @@ import { ManagedEngineError } from '../engines/managed-engine.ts';
 import { TransferError } from '../transfer/transfer-error.ts';
 import * as openai from './openai-api.ts';
 import { readPageFile } from './page-files.ts';
+import { admitsControl, controlCookie, isControlToken, isLoopbackAddress } from './control-access.ts';
 import { PaymentError } from '../payments/payments.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { ChatError } from '../facade/node-facade.ts';
@@ -318,7 +319,9 @@ function createStateStream(sidecar) {
 }
 
 // The local server: the page, the OpenAI-compatible API, and the page's own API.
-export function createHttpServer(sidecar) {
+// `controlToken` is null when the node listens on loopback alone, else what a request from
+// another machine must carry (control-access.ts).
+export function createHttpServer(sidecar, { controlToken = null }: { controlToken?: string | null } = {}) {
   const events = createStateStream(sidecar);
   const routes = {
     'GET /api/state': () => sidecar.state(),
@@ -572,9 +575,19 @@ export function createHttpServer(sidecar) {
   };
 
   async function handle(request, response) {
-    assertLocalHost(request);
+    // From this machine, the Host check stops a website that rebinds its name to 127.0.0.1. From
+    // another machine, the control token does that work, and the Host is whatever name it used.
+    const remote = controlToken !== null && !isLoopbackAddress(request.socket.remoteAddress);
+    if (!remote) assertLocalHost(request);
     const url = parseUrl(request);
     const { pathname } = url;
+    // Opening `/?token=<token>` from another machine signs that browser in, and drops the token from the address bar.
+    if (request.method === 'GET' && pathname === '/' && isControlToken(url.searchParams.get('token'), controlToken)) {
+      return response.writeHead(303, { Location: '/', 'Set-Cookie': controlCookie(controlToken), 'Cache-Control': 'no-store', ...SECURITY_HEADERS }).end();
+    }
+    if (!admitsControl(request, controlToken)) {
+      throw new HttpError(401, 'This node takes requests from other machines only with its control token: open /?token=<token> once, or send it as a bearer token');
+    }
     assertOwnPage(request, pathname);
     if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('uswarm-payments.csv')).end(sidecar.paymentsCsv());
     if (request.method === 'GET' && pathname === '/api/activity/export') {
