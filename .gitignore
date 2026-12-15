@@ -9,3 +9,7 @@ __pycache__/
 .DS_Store
 docs/api-reference.html
 .venv/
+
+# Loupe's local design workspace: the brief, its references (third-party screenshots) and runs
+.loupe/
+.claude/loupe.json
