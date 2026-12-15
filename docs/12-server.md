@@ -119,6 +119,10 @@ ssh -L 8000:localhost:8000 you@server
 
 Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers. With it, a request from any other machine, the container runtime's own gateway included, must carry the node's control token: the node makes one at start, keeps it in `control-token` in the data directory and prints `open http://<this machine>:<port>/?token=…` to its log (`docker compose logs`). Opening that address once signs a browser in; a program sends the token as `Authorization: Bearer <token>`. The token opens the wallet, so treat it like the wallet's key. Peers do not use this port: they reach the node over iroh.
 
+## Health checks
+
+`GET /healthz` answers 200 `{"status":"ok"}` whenever the node's process answers: point a liveness check at it. `GET /readyz` answers 200 when the node is ready to serve (it has joined the swarm, alone if every way of finding peers is off, and at least one engine it lists answers; a node that lists no engine is ready, since it serves through peers), and otherwise 503 with a `not_ready` problem whose `checks` say what is not: point a readiness check or a load balancer at it. Both answer without the control token, even from another machine, because they say nothing but ok, not ready and counts (no engine address, peer or setting); from this machine the request must still be addressed to `localhost` or `127.0.0.1`. The container image's `HEALTHCHECK` calls `/healthz` with Node itself (`node -e "fetch(...)"`), since the image has no curl.
+
 ## Letting others use your node
 
 To let friends use your node from elsewhere, give each one an API key instead of opening the port above. Start the node with `--api-listen 127.0.0.1:8090` (or set it in Settings, API keys), make a key in the page or with `curl http://localhost:8000/api/keys -H "Content-Type: application/json" -d '{"name":"alice"}'`, and send the key privately. That listener serves the inference API alone, to requests carrying a key, within each key's limits; never the page, its settings or the wallet ([API keys](06-api.md#api-keys)).

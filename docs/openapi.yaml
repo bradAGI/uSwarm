@@ -101,6 +101,14 @@ tags:
       Answers in OpenAI's shape, or Anthropic's for its SDKs. Call it before choosing a model.
 
   # ── Node ──
+  - name: Health
+    summary: Health & readiness
+    parent: node-api
+    kind: nav
+    description: |
+      Whether the node's process answers (`/healthz`) and whether it is ready to serve (`/readyz`),
+      for a container's health check, a supervisor or a load balancer. Neither needs the control
+      token, and neither names an engine, a peer or a setting.
   - name: State
     summary: State & events
     parent: node-api
@@ -190,7 +198,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
+    tags: [Health, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
 
 # The local listener has no authentication; the keyed listener needs one of the two schemes.
 # Inference routes declare all three alternatives.
@@ -402,6 +410,66 @@ paths:
                   - $ref: '#/components/schemas/AnthropicModelList'
         '401': { $ref: '#/components/responses/OpenAIUnauthorized' }
         '429': { $ref: '#/components/responses/OpenAIRateLimited' }
+
+  # ════════════════════════════ Health ════════════════════════════
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Check that the node answers
+      description: |
+        Answers 200 whenever the node's process answers HTTP, whatever state its engines and the
+        swarm are in: a liveness check. Changes nothing. Needs no control token from another
+        machine; from this one, the request must still be addressed to localhost.
+      responses:
+        '200':
+          summary: Alive
+          description: The process answers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: ok, description: 'Always `ok`.' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /readyz:
+    get:
+      operationId: getReadiness
+      tags: [Health]
+      summary: Check that the node is ready to serve
+      description: |
+        Answers 200 when the node is ready to serve: it listens (it answered), it has joined the
+        swarm (a node with every way of finding peers turned off has joined too, alone by choice),
+        and at least one engine it lists answers. A node that lists no engine is ready: it serves
+        its owner through peers. Otherwise 503 with a `not_ready` problem whose `checks` say what is
+        not. The checks name counts, never an engine's address. Needs no control token from another machine.
+      responses:
+        '200':
+          summary: Ready
+          description: Every check passed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: { const: ready, description: 'Always `ready`.' }
+                  checks: { $ref: '#/components/schemas/ReadinessChecks' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          summary: Not ready
+          description: At least one check failed (`code` `not_ready`); `checks` says which.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    required: [checks]
+                    properties:
+                      checks: { $ref: '#/components/schemas/ReadinessChecks' }
 
   # ════════════════════════════ State ════════════════════════════
   /api/state:
@@ -2283,7 +2351,7 @@ components:
       type: object
       required: [type, title, status, detail, code, error]
       description: |
-        An error from the node's own routes (`/api/*` and the
+        An error from the node's own routes (`/api/*`, `/healthz`, `/readyz` and the
         page), as RFC 9457 Problem Details in `application/problem+json`. Read `code` to act on it,
         `detail` to show it. The error's own details sit beside the standard members as extension
         members (`errors`, `reason`). `error` repeats the message in the OpenAI-style shape these
@@ -2303,6 +2371,20 @@ components:
           properties:
             message: { type: string, description: 'The same text as `detail`.' }
             type: { type: string, enum: [invalid_request_error, server_error], description: '`invalid_request_error` for a status below 500, `server_error` otherwise.' }
+    ReadinessCheck:
+      type: object
+      required: [ok, detail]
+      description: One part of the node's readiness.
+      properties:
+        ok: { type: boolean, description: 'Whether this part is ready.' }
+        detail: { type: string, description: 'What was found, in words, such as `2 of 3 engines answer`.' }
+    ReadinessChecks:
+      type: object
+      required: [network, engines]
+      description: Each part of the node's readiness that `GET /readyz` checks.
+      properties:
+        network: { $ref: '#/components/schemas/ReadinessCheck' }
+        engines: { $ref: '#/components/schemas/ReadinessCheck' }
     ErrorCode:
       type: string
       description: |

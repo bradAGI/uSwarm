@@ -13,6 +13,7 @@ import { speaksAnthropic } from './answer-inference.ts';
 import * as anthropic from './anthropic-api.ts';
 import { ApiKeyError } from './api-keys.ts';
 import { admitsControl, controlCookie, isControlToken } from './control-access.ts';
+import { healthRoutes } from './health-routes.ts';
 import { HttpError } from './http-error.ts';
 import * as openai from './openai-api.ts';
 import { PROBLEM_CONTENT_TYPE, problemBody } from './problem-details.ts';
@@ -82,6 +83,7 @@ async function runRoute(routes: Routes, request: IncomingMessage, response: Serv
 // another machine must carry (control-access.ts).
 export function createHttpServer(facade, { controlToken = null }: { controlToken?: string | null } = {}) {
   const events = createStateStream(facade);
+  const health = healthRoutes(facade);
   const infer = asked => facade.infer(asked);
   const routes: Routes = {
     ...openaiRoutes(infer),
@@ -108,6 +110,8 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     if (!remote) assertLocalHost(request);
     const url = parseUrl(request);
     const { pathname } = url;
+    // The health routes reveal nothing, and a supervisor on another machine holds no token.
+    if (Object.hasOwn(health, `${request.method} ${pathname}`)) return runRoute(health, request, response, url);
     // Opening `/?token=<token>` from another machine signs that browser in, and drops the token from the address bar.
     if (request.method === 'GET' && pathname === '/' && isControlToken(url.searchParams.get('token'), controlToken)) {
       return response.writeHead(303, { Location: '/', 'Set-Cookie': controlCookie(controlToken), 'Cache-Control': 'no-store', ...SECURITY_HEADERS }).end();

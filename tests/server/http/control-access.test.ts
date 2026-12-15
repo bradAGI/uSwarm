@@ -43,7 +43,7 @@ test('loadOrCreateControlToken makes a token once, readable by its owner alone, 
 const lanAddress = Object.values(networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && !i.internal)?.address;
 
 test('a node listening beyond loopback asks other machines for the token', { skip: !lanAddress && 'no network address to call from' }, async () => {
-  const server = createHttpServer({ on() {}, off() {}, state: () => ({ ok: true }) }, { controlToken: TOKEN });
+  const server = createHttpServer({ on() {}, off() {}, state: () => ({ ok: true }), readiness: () => ({ ready: true, checks: {} }) }, { controlToken: TOKEN });
   await new Promise<void>(r => server.listen(0, '0.0.0.0', r));
   try {
     const base = `http://${lanAddress}:${(server.address() as AddressInfo).port}`;
@@ -59,6 +59,9 @@ test('a node listening beyond loopback asks other machines for the token', { ski
     assert.match(cookie, /SameSite=Strict/);
     assert.deepEqual(await (await fetch(`${base}/api/state`, { headers: { cookie: cookie.split(';')[0] } })).json(), { ok: true });
     assert.equal((await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${TOKEN}` } })).status, 200);
+
+    // The health routes reveal nothing, so a supervisor on another machine needs no token for them.
+    assert.deepEqual(await (await fetch(`${base}/healthz`)).json(), { status: 'ok' });
 
     // This machine needs no token, and is still held to the Host check.
     const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

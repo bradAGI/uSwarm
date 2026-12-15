@@ -52,7 +52,7 @@ below adopts it).
 | [Bulkhead](https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead) | `max_concurrent` caps the peer requests served at once | In use |
 | Timeouts on every outside call | Engines, peers, Hugging Face, the chain | In use |
 | Graceful shutdown | SIGINT and SIGTERM close the node, its children and its files | In use |
-| [Health endpoints](https://microservices.io/patterns/observability/health-check-api.html) | `GET /healthz` (alive) and `GET /readyz` (ready to serve) | Planned (B3) |
+| [Health endpoints](https://microservices.io/patterns/observability/health-check-api.html) | `GET /healthz` (alive) and `GET /readyz` (ready to serve) | In use |
 
 ### Security
 
@@ -259,7 +259,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] `http/http-server.ts` under 250 lines; routes in `http/routes/<tag>-routes.ts`, one file per OpenAPI tag
 
 **B3 Health** (confirm first)
-- [ ] `GET /healthz` and `GET /readyz`, in the spec and the contract test; the Docker health check uses `/healthz`
+- [x] `GET /healthz` and `GET /readyz`, in the spec and the contract test; the Docker health check uses `/healthz`
 
 **B4 Logging** (confirm first)
 - [ ] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 today)
@@ -609,8 +609,9 @@ the plan still changes. "Keep" means it already fits.
 | `api-keys.ts` | Driving adapter | Repository + rate limiter (token bucket) | Keep |
 | `control-access.ts` | Driving adapter | Guard (authentication) | Keep |
 | `answer-inference.ts` | Driving adapter | Inference route runner (streamed or whole) | Keep |
+| `health-routes.ts` | Driving adapter | Health endpoints (liveness, readiness) | Keep |
 | `http-error.ts` | Driving adapter | Typed error (the HTTP layer's own refusals) | Keep |
-| `http-server.ts` | Driving adapter | HTTP adapter: guards, router, error mapper | Problem Details for `/api/*` (done, B2); `/healthz`, `/readyz` (B3); request ids (B4) |
+| `http-server.ts` | Driving adapter | HTTP adapter: guards, router, error mapper | Problem Details for `/api/*` (done, B2); `/healthz`, `/readyz` (done, B3); request ids (B4) |
 | `problem-details.ts` | Driving adapter | RFC 9457 Problem Details | Keep |
 | `read-json.ts` | Driving adapter | Guard (JSON bodies only) | Keep |
 | `routes/<tag>-routes.ts` | Driving adapter | Routes of one OpenAPI tag (`route.ts`: their type) | Keep |

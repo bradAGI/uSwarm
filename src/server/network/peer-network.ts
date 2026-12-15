@@ -157,6 +157,12 @@ export class PeerNetwork extends EventEmitter {
     });
   }
 
+  // Whether the node has joined the swarm and not yet left it. A node with every way of finding
+  // peers turned off has joined too: it stays alone by choice.
+  get started() {
+    return this.#swarm !== null;
+  }
+
   async stop() {
     clearInterval(this.#transferTimer);
     this.#transferTimer = null;

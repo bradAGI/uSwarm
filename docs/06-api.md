@@ -80,7 +80,7 @@ A request that fails before any of its reply is answered with an ordinary error 
 
 The inference routes (`/v1/*`) answer errors in their API's own shape: OpenAI's `{ "error": { "message", "type" } }`, or Anthropic's `{ "type": "error", "error": { "type", "message" } }` on `/v1/messages` and for any request with an `anthropic-version` header. Nothing else is added to them.
 
-The node's own routes (`/api/*` and the page) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details, as `application/problem+json`:
+The node's own routes (`/api/*`, `/healthz`, `/readyz` and the page) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details, as `application/problem+json`:
 
 ```json
 {
@@ -184,6 +184,13 @@ These tables list every operation the node answers, grouped as the [OpenAPI spec
 | Route | What it does |
 |---|---|
 | `GET /v1/models` | Lists the models on this device and on the network: OpenAI's list, or Anthropic's when the request has an `anthropic-version` header. Through a key, only the models the key allows. |
+
+### Health
+
+| Route | What it does |
+|---|---|
+| `GET /healthz` | Answers 200 `{ "status": "ok" }` whenever the process answers. No control token needed. |
+| `GET /readyz` | Answers 200 with each check when the node has joined the swarm and an engine it lists answers (or it lists none), else 503 with a `not_ready` problem and its `checks`. No control token needed. |
 
 ### State
 
