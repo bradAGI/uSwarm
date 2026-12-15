@@ -39,8 +39,18 @@ def _probe_scaled_mm(device: torch.device, out_dtype: torch.dtype) -> Optional[d
     if key in _SCALED_MM_CAP:
         return _SCALED_MM_CAP[key]
 
-    # Require Ada/Hopper/Blackwell (sm >= 8.9) or ROCm
-    if not getattr(torch.version, "hip", None):
+    # Require Ada/Hopper/Blackwell (sm >= 8.9) or ROCm CDNA3/4 & RDNA4 (gfx94x/gfx95x/gfx12xx)
+    if getattr(torch.version, "hip", None):
+        try:
+            gcn_arch = str(getattr(torch.cuda.get_device_properties(device), "gcnArchName", "") or "").lower()
+            base_arch = gcn_arch.split(":", 1)[0]
+            if not base_arch.startswith(("gfx94", "gfx95", "gfx12")):
+                _SCALED_MM_CAP[key] = None
+                return None
+        except Exception:
+            _SCALED_MM_CAP[key] = None
+            return None
+    else:
         try:
             major, minor = torch.cuda.get_device_capability(device)
             if major < 8 or (major == 8 and minor < 9):

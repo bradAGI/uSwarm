@@ -39,10 +39,17 @@ export async function describeModelDir(dirPath) {
     } catch {}
   }
   const modelName = repo || basename(real);
-  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, config, rawConfig };
+  const onDiskBits = diskWeightBits(config, rawConfig);
+  const pleVocab = Number(config.ngram_vocab_size_base || 0);
+  const pleDim = Number(config.ple_embed_dim || 0);
+  // Qwen4 / Gemma-style sharded PLE n-gram tables are CPU-offloaded by default (0 GB VRAM).
+  const rawPleBytes = pleVocab > 0 && pleDim > 0 ? Math.round(pleVocab * pleDim * (onDiskBits / 8)) : 0;
+  const offloadedBytes = totalBytes > 0 && rawPleBytes > 0 ? Math.min(rawPleBytes, Math.floor(totalBytes * 0.6)) : 0;
+  const gpuBytes = Math.max(0, totalBytes - offloadedBytes);
+  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, gpuBytes, offloadedBytes, onDiskBits, config, rawConfig };
 }
 
-function diskWeightBits(config, rawConfig) {
+export function diskWeightBits(config, rawConfig) {
   const mlxBits = Number(rawConfig?.quantization?.bits || config?.quantization?.bits);
   if (mlxBits > 0 && mlxBits <= 8) return mlxBits;
   const qcfg = rawConfig?.quantization_config || config?.quantization_config;
@@ -61,14 +68,15 @@ function diskWeightBits(config, rawConfig) {
 }
 
 export function effectiveModelBytes(modelInfo, quantizeBits) {
-  const total = Number(modelInfo?.totalBytes) || 0;
-  if (!total) return 0;
+  // Use GPU-resident weight bytes when available (excludes CPU-offloaded PLE tables that take 0 GB VRAM).
+  const gpuBase = Number(modelInfo?.gpuBytes) > 0 ? Number(modelInfo.gpuBytes) : (Number(modelInfo?.totalBytes) || 0);
+  if (!gpuBase) return 0;
   const onDisk = diskWeightBits(modelInfo.config, modelInfo.rawConfig);
   const target = Number(quantizeBits) || 0;
   if (target > 0 && target < onDisk) {
-    return Math.round(total * (target / onDisk) * 1.08);
+    return Math.round(gpuBase * (target / onDisk) * 1.08);
   }
-  return total;
+  return gpuBase;
 }
 
 // Safely resolves a remote helper's local model directory for `{ repo, revision }`.

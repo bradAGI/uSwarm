@@ -117,13 +117,24 @@ def _detect_torch_device_profile(device: torch.device) -> Tuple[str, int, float]
 
 
 def _resolve_stage_layer_devices(device: torch.device, num_stage_layers: int) -> List[torch.device]:
-    """Shard stage layers evenly across all visible CUDA GPUs on multi-GPU rigs (2x/4x/8x RTX 3090)."""
+    """Shard stage layers evenly across all visible CUDA GPUs on multi-GPU rigs (2x/4x/8x RTX 3090).
+
+    When running under distributed Tensor Parallelism (`WORLD_SIZE > 1` via `torchrun`), pins every
+    layer on this rank to its dedicated local GPU (`cuda:{LOCAL_RANK}`) so ranks shard layers in
+    parallel instead of duplicating across GPUs.
+    """
     if num_stage_layers <= 0:
         return []
-    if device.type == "cuda" and device.index is None:
-        n_gpus = min(torch.cuda.device_count(), num_stage_layers)
-        if n_gpus > 1:
-            return [torch.device(f"cuda:{(i * n_gpus) // num_stage_layers}") for i in range(num_stage_layers)]
+    if device.type == "cuda":
+        world_size = int(os.environ.get("WORLD_SIZE", "1") or "1")
+        if world_size > 1:
+            local_rank = int(os.environ.get("LOCAL_RANK", "0") or "0")
+            if local_rank < torch.cuda.device_count():
+                return [torch.device(f"cuda:{local_rank}")] * num_stage_layers
+        if device.index is None:
+            n_gpus = min(torch.cuda.device_count(), num_stage_layers)
+            if n_gpus > 1:
+                return [torch.device(f"cuda:{(i * n_gpus) // num_stage_layers}") for i in range(num_stage_layers)]
     return [device] * num_stage_layers
 
 
@@ -1196,6 +1207,75 @@ if _HAS_TRITON:
         tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
 
     @triton.jit
+    def _block_fp8_moe_gate_up_silu_kernel(
+        x_ptr,
+        w_ptr,
+        s_ptr,
+        eid_ptr,
+        y_ptr,
+        I_DIM,
+        K,
+        TOP_K,
+        by: tl.constexpr,
+        bx: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_we,
+        stride_wn,
+        stride_wk,
+        stride_se,
+        stride_sn,
+        stride_sk,
+        stride_ym,
+        stride_yn,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        """Fused single-launch block-FP8 MoE gate+up GEMV + SiLU(gate)*up.
+
+        Reads x once per K-tile directly via `pid_m // TOP_K` (zero x_pairs copy), computes both
+        gate & up FP8 dot products with block scales in registers, and fuses SiLU(gate)*up.
+        """
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        tok_id = pid_m // TOP_K
+        e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_u = offs_n + I_DIM
+        offs_k = tl.arange(0, BLOCK_K)
+        n_mask = offs_n < I_DIM
+        sn_g = offs_n // by
+        sn_u = offs_u // by
+        acc_g = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        acc_u = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        w_base = w_ptr + e_id * stride_we
+        s_base = s_ptr + e_id * stride_se
+        x_row = x_ptr + tok_id * stride_xm
+
+        for k0 in range(0, K, BLOCK_K):
+            k_ids = k0 + offs_k
+            k_mask = k_ids < K
+            x = tl.load(x_row + k_ids * stride_xk, mask=k_mask, other=0.0).to(tl.float32)
+            wg = tl.load(
+                w_base + offs_n[:, None] * stride_wn + k_ids[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            wu = tl.load(
+                w_base + offs_u[:, None] * stride_wn + k_ids[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            sk_idx = k0 // bx
+            sg = tl.load(s_base + sn_g * stride_sn + sk_idx * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
+            su = tl.load(s_base + sn_u * stride_sn + sk_idx * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
+            acc_g += tl.sum(wg * x[None, :], axis=1) * sg
+            acc_u += tl.sum(wu * x[None, :], axis=1) * su
+
+        act = (acc_g * tl.sigmoid(acc_g)) * acc_u
+        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, act, mask=n_mask)
+
+    @triton.jit
     def _int4_moe_gemv_kernel(
         x_ptr,
         q_ptr,
@@ -1391,7 +1471,7 @@ def _triton_block_fp8_moe_gemv(
     M_pairs, K = x_pairs.shape
     N = qweight.shape[1]
     y = torch.empty((M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
-    BLOCK_N = 64
+    BLOCK_N = 32 if M_pairs <= 64 else 64
     BLOCK_K = 64
     grid = (M_pairs, triton.cdiv(N, BLOCK_N))
     with torch.cuda.device(x_pairs.device):
@@ -1403,6 +1483,41 @@ def _triton_block_fp8_moe_gemv(
             scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
             y.stride(0), y.stride(1),
             BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+            num_warps=2 if BLOCK_N == 32 else 4,
+        )
+    return y
+
+
+def _triton_block_fp8_moe_gate_up_silu(
+    x: torch.Tensor,
+    qweight: torch.Tensor,
+    scale_inv: torch.Tensor,
+    expert_ids: torch.Tensor,
+    top_k: int,
+    block_size: Tuple[int, int],
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x.is_cuda:
+        return None
+    by, bx = block_size
+    if bx % 64 != 0:
+        return None
+    M_pairs = int(expert_ids.shape[0])
+    I_DIM = qweight.shape[1] // 2
+    K = qweight.shape[2]
+    y = torch.empty((M_pairs, I_DIM), device=x.device, dtype=x.dtype)
+    BLOCK_N = 32 if M_pairs <= 64 else 64
+    BLOCK_K = 64
+    grid = (M_pairs, triton.cdiv(I_DIM, BLOCK_N))
+    with torch.cuda.device(x.device):
+        _block_fp8_moe_gate_up_silu_kernel[grid](
+            x, qweight, scale_inv, expert_ids, y,
+            I_DIM, K, int(top_k), by, bx,
+            x.stride(0), x.stride(1),
+            qweight.stride(0), qweight.stride(1), qweight.stride(2),
+            scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
+            y.stride(0), y.stride(1),
+            BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+            num_warps=2 if BLOCK_N == 32 else 4,
         )
     return y
 
@@ -1593,6 +1708,7 @@ class _BlockFP8FusedExperts(nn.Module):
         self.register_buffer("down_qweight", torch.empty((num_experts, hidden_dim, intermediate_dim), dtype=torch.float8_e4m3fn, device=device))
         self.register_buffer("down_scale_inv", torch.empty((num_experts, math.ceil(hidden_dim / by), math.ceil(intermediate_dim / bx)), dtype=dtype, device=device))
         self._triton_ok = _HAS_TRITON and device.type == "cuda"
+        self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
 
     def forward(
         self,
@@ -1607,11 +1723,18 @@ class _BlockFP8FusedExperts(nn.Module):
             flat_e = top_k_index.reshape(-1)
             if self._triton_ok:
                 try:
-                    x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
-                    gu = _triton_block_fp8_moe_gemv(x_pairs, self.gate_up_qweight, self.gate_up_scale_inv, flat_e, self.block_size)
-                    if gu is not None:
-                        g, u = gu.chunk(2, dim=-1)
-                        act = (self.act_fn(g) * u).contiguous()
+                    act = None
+                    if self._is_silu and T * K <= 2048:
+                        act = _triton_block_fp8_moe_gate_up_silu(
+                            hidden_states.contiguous(), self.gate_up_qweight, self.gate_up_scale_inv, flat_e, K, self.block_size
+                        )
+                    if act is None:
+                        x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
+                        gu = _triton_block_fp8_moe_gemv(x_pairs, self.gate_up_qweight, self.gate_up_scale_inv, flat_e, self.block_size)
+                        if gu is not None:
+                            g, u = gu.chunk(2, dim=-1)
+                            act = (self.act_fn(g) * u).contiguous()
+                    if act is not None:
                         dn = _triton_block_fp8_moe_gemv(act, self.down_qweight, self.down_scale_inv, flat_e, self.block_size)
                         if dn is not None:
                             return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
@@ -1985,6 +2108,170 @@ class _TensorParallelRowLinear(nn.Module):
         return out
 
 
+class _TensorParallelQuantRowLinear(nn.Module):
+    """Wraps any fused quantized Linear (FP8 / Triton INT4 / packed weight-only) with NCCL/RCCL all-reduce."""
+
+    def __init__(self, inner: nn.Module, bias: Optional[torch.Tensor] = None, group: Any = None) -> None:
+        super().__init__()
+        self.inner = inner
+        self.in_features = int(getattr(inner, "in_features", 0))
+        self.out_features = int(getattr(inner, "out_features", 0))
+        self._group = group
+        if bias is not None:
+            self.bias = nn.Parameter(bias.detach().clone(), requires_grad=False)
+        else:
+            self.bias = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = self.inner(x)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=self._group)
+        if self.bias is not None:
+            out = out + self.bias
+        return out
+
+
+class _TensorParallelBlockFP8ColumnLinear(nn.Module):
+    """Column-parallel native block-FP8 Linear (`out_features // tp_size` per rank)."""
+
+    def __init__(self, linear: _BlockFP8Linear, rank: int, world_size: int) -> None:
+        super().__init__()
+        by, bx = linear.block_size
+        out_f, in_f = linear.out_features, linear.in_features
+        if out_f % world_size != 0 or (out_f // world_size) % by != 0:
+            raise ValueError(f"Block-FP8 out_features={out_f} not block-divisible by tp_size={world_size} (by={by})")
+        shard = out_f // world_size
+        s_shard = shard // by
+        start = rank * shard
+        s_start = rank * s_shard
+        bias_s = linear.bias.detach()[start : start + shard].contiguous() if linear.bias is not None else None
+        self.inner = _BlockFP8Linear(
+            linear.qweight[start : start + shard].contiguous(),
+            linear.weight_scale_inv[s_start : s_start + s_shard].contiguous(),
+            bias=bias_s,
+            block_size=(by, bx),
+        )
+        self.in_features = in_f
+        self.out_features = shard
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.inner(x)
+
+
+class _TensorParallelBlockFP8RowLinear(nn.Module):
+    """Row-parallel native block-FP8 Linear (`in_features // tp_size` per rank) with NCCL/RCCL all-reduce."""
+
+    def __init__(self, linear: _BlockFP8Linear, rank: int, world_size: int, group: Any = None) -> None:
+        super().__init__()
+        by, bx = linear.block_size
+        out_f, in_f = linear.out_features, linear.in_features
+        if in_f % world_size != 0 or (in_f // world_size) % bx != 0:
+            raise ValueError(f"Block-FP8 in_features={in_f} not block-divisible by tp_size={world_size} (bx={bx})")
+        shard = in_f // world_size
+        s_shard = shard // bx
+        start = rank * shard
+        s_start = rank * s_shard
+        self._group = group
+        self.inner = _BlockFP8Linear(
+            linear.qweight[:, start : start + shard].contiguous(),
+            linear.weight_scale_inv[:, s_start : s_start + s_shard].contiguous(),
+            bias=None,
+            block_size=(by, bx),
+        )
+        self.in_features = shard
+        self.out_features = out_f
+        self.bias = nn.Parameter(linear.bias.detach().clone(), requires_grad=False) if linear.bias is not None else None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = self.inner(x)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=self._group)
+        if self.bias is not None:
+            out = out + self.bias
+        return out
+
+
+class _ParallelLmHead(nn.Module):
+    """In-process multi-GPU Tensor-Parallel `lm_head` across all local CUDA/ROCm GPUs.
+
+    Splits giant vocabularies (e.g. 248K vocab = 1.0 GB BF16 on Qwen4) evenly across local GPUs,
+    runs all slices concurrently on per-GPU streams, and gathers logits back to `tail_device`
+    (~1.67x faster lm_head on 2x R9700 + balances 500 MB VRAM across both GPUs).
+    """
+
+    def __init__(self, linear: nn.Linear, devices: List[torch.device], tail_device: torch.device) -> None:
+        super().__init__()
+        self.in_features = int(linear.in_features)
+        self.out_features = int(linear.out_features)
+        self.tail_device = tail_device
+        # Keep tail_device first so its chunk never copies across PCIe.
+        ordered = [tail_device] + [d for d in devices if d != tail_device]
+        self.devices = ordered
+        n = len(ordered)
+        w = linear.weight.detach()
+        b = linear.bias.detach() if linear.bias is not None else None
+        base = self.out_features // n
+        rem = self.out_features % n
+        weights: List[nn.Parameter] = []
+        biases: List[Optional[nn.Parameter]] = []
+        self._streams: List[torch.cuda.Stream] = []
+        cursor = 0
+        for idx, dev in enumerate(ordered):
+            sz = base + (1 if idx < rem else 0)
+            weights.append(nn.Parameter(w[cursor : cursor + sz].to(device=dev).contiguous(), requires_grad=False))
+            biases.append(nn.Parameter(b[cursor : cursor + sz].to(device=dev).contiguous(), requires_grad=False) if b is not None else None)
+            self._streams.append(torch.cuda.Stream(device=dev))
+            cursor += sz
+        self.shards = nn.ParameterList(weights)
+        self._biases = biases
+        self._x_bufs: Dict[Tuple[int, Tuple[int, ...], torch.dtype], torch.Tensor] = {}
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.device != self.tail_device:
+            x = x.to(device=self.tail_device, non_blocking=True)
+        orig_stream = torch.cuda.current_stream(self.tail_device)
+        ev_in = torch.cuda.Event()
+        ev_in.record(orig_stream)
+        partials: List[Optional[torch.Tensor]] = [None] * len(self.devices)
+        done_events: List[Optional[torch.cuda.Event]] = [None] * len(self.devices)
+        # Kick off remote GPU slices first so PCIe copy overlaps with local compute.
+        for idx in range(1, len(self.devices)):
+            dev = self.devices[idx]
+            st = self._streams[idx]
+            with torch.cuda.device(dev), torch.cuda.stream(st):
+                st.wait_event(ev_in)
+                if x.numel() <= 32 * self.in_features:
+                    key = (idx, tuple(x.shape), x.dtype)
+                    buf = self._x_bufs.get(key)
+                    if buf is None:
+                        buf = torch.empty_like(x, device=dev)
+                        self._x_bufs[key] = buf
+                    buf.copy_(x, non_blocking=True)
+                    x_d = buf
+                else:
+                    x_d = x.to(device=dev, non_blocking=True)
+                partials[idx] = torch.nn.functional.linear(x_d, self.shards[idx], self._biases[idx])
+                ev = torch.cuda.Event()
+                ev.record(st)
+                done_events[idx] = ev
+        # Compute local tail_device slice concurrently.
+        st0 = self._streams[0]
+        with torch.cuda.device(self.tail_device), torch.cuda.stream(st0):
+            st0.wait_event(ev_in)
+            partials[0] = torch.nn.functional.linear(x, self.shards[0], self._biases[0])
+            gathered: List[torch.Tensor] = [partials[0]]  # type: ignore[list-item]
+            for idx in range(1, len(self.devices)):
+                ev = done_events[idx]
+                if ev is not None:
+                    st0.wait_event(ev)
+                p = partials[idx]
+                assert p is not None
+                gathered.append(p.to(device=self.tail_device, non_blocking=True))
+            out = torch.cat(gathered, dim=-1)
+        orig_stream.wait_stream(st0)
+        return out
+
+
 def _apply_torch_tensor_parallel(
     mod: nn.Module,
     config: Any,
@@ -2032,6 +2319,32 @@ def _apply_torch_tensor_parallel(
         if not layers:
             return 1, "none"
 
+        def _can_col(m: Any) -> bool:
+            if isinstance(m, nn.Linear):
+                return m.out_features % eff_tp == 0
+            if isinstance(m, _BlockFP8Linear):
+                by = m.block_size[0]
+                return m.out_features % eff_tp == 0 and (m.out_features // eff_tp) % by == 0
+            return False
+
+        def _can_row(m: Any) -> bool:
+            if isinstance(m, nn.Linear):
+                return m.in_features % eff_tp == 0
+            if isinstance(m, _BlockFP8Linear):
+                bx = m.block_size[1]
+                return m.in_features % eff_tp == 0 and (m.in_features // eff_tp) % bx == 0
+            return False
+
+        def _wrap_col(m: Any) -> nn.Module:
+            if isinstance(m, _BlockFP8Linear):
+                return _TensorParallelBlockFP8ColumnLinear(m, local_rank, eff_tp)
+            return _TensorParallelColumnLinear(m, local_rank, eff_tp)
+
+        def _wrap_row(m: Any) -> nn.Module:
+            if isinstance(m, _BlockFP8Linear):
+                return _TensorParallelBlockFP8RowLinear(m, local_rank, eff_tp, group=tp_group)
+            return _TensorParallelRowLinear(m, local_rank, eff_tp, group=tp_group)
+
         sharded_layers = 0
         for layer in layers:
             attn = getattr(layer, "self_attn", None) or getattr(layer, "attn", None) or getattr(layer, "attention", None)
@@ -2040,20 +2353,11 @@ def _apply_torch_tensor_parallel(
                 k_p = getattr(attn, "k_proj", None)
                 v_p = getattr(attn, "v_proj", None)
                 o_p = getattr(attn, "o_proj", None)
-                if (
-                    isinstance(q_p, nn.Linear)
-                    and isinstance(k_p, nn.Linear)
-                    and isinstance(v_p, nn.Linear)
-                    and isinstance(o_p, nn.Linear)
-                    and q_p.out_features % eff_tp == 0
-                    and k_p.out_features % eff_tp == 0
-                    and v_p.out_features % eff_tp == 0
-                    and o_p.in_features % eff_tp == 0
-                ):
-                    attn.q_proj = _TensorParallelColumnLinear(q_p, local_rank, eff_tp)
-                    attn.k_proj = _TensorParallelColumnLinear(k_p, local_rank, eff_tp)
-                    attn.v_proj = _TensorParallelColumnLinear(v_p, local_rank, eff_tp)
-                    attn.o_proj = _TensorParallelRowLinear(o_p, local_rank, eff_tp, group=tp_group)
+                if _can_col(q_p) and _can_col(k_p) and _can_col(v_p) and _can_row(o_p):
+                    attn.q_proj = _wrap_col(q_p)
+                    attn.k_proj = _wrap_col(k_p)
+                    attn.v_proj = _wrap_col(v_p)
+                    attn.o_proj = _wrap_row(o_p)
                     for attr_name in ("num_heads", "num_attention_heads"):
                         if hasattr(attn, attr_name) and isinstance(getattr(attn, attr_name), int):
                             setattr(attn, attr_name, getattr(attn, attr_name) // eff_tp)
@@ -2067,17 +2371,10 @@ def _apply_torch_tensor_parallel(
                     g_p = getattr(mlp, g_name, None)
                     u_p = getattr(mlp, u_name, None)
                     d_p = getattr(mlp, d_name, None)
-                    if (
-                        isinstance(g_p, nn.Linear)
-                        and isinstance(u_p, nn.Linear)
-                        and isinstance(d_p, nn.Linear)
-                        and g_p.out_features % eff_tp == 0
-                        and u_p.out_features % eff_tp == 0
-                        and d_p.in_features % eff_tp == 0
-                    ):
-                        setattr(mlp, g_name, _TensorParallelColumnLinear(g_p, local_rank, eff_tp))
-                        setattr(mlp, u_name, _TensorParallelColumnLinear(u_p, local_rank, eff_tp))
-                        setattr(mlp, d_name, _TensorParallelRowLinear(d_p, local_rank, eff_tp, group=tp_group))
+                    if _can_col(g_p) and _can_col(u_p) and _can_row(d_p):
+                        setattr(mlp, g_name, _wrap_col(g_p))
+                        setattr(mlp, u_name, _wrap_col(u_p))
+                        setattr(mlp, d_name, _wrap_row(d_p))
                         break
 
         if sharded_layers == 0:
@@ -2332,16 +2629,28 @@ class _CUDAGraphBlockWrapper(nn.Module):
 _GRAPHABLE_FFN_ATTRS = ("mlp", "block_sparse_moe", "feed_forward", "ffn")
 
 
+def _rocm_supports_hip_graphs(device: torch.device) -> bool:
+    """Return True on AMD CDNA2/3/4 (gfx90a/gfx94x/gfx95x) and RDNA3/4 (gfx11xx/gfx12xx) with HIP Graphs."""
+    if not getattr(torch.version, "hip", None):
+        return True
+    try:
+        gcn_arch = str(getattr(torch.cuda.get_device_properties(device), "gcnArchName", "") or "").lower()
+        base_arch = gcn_arch.split(":", 1)[0]
+        return base_arch.startswith(("gfx90a", "gfx94", "gfx95", "gfx11", "gfx12"))
+    except Exception:
+        return False
+
+
 def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device) -> int:
     """Wrap each layer's FFN/MoE block (`mlp`, `block_sparse_moe`, `feed_forward`, `ffn`) with
-    `_CUDAGraphBlockWrapper` for any CUDA model that skips full-stage CUDA Graphs (Qwen4, Qwen3.5,
-    DeepSeek-V3, Kimi K2.5, Mixtral, Gemma 2/3 sliding-window, Jamba, Llama 4 MoE, etc.).
+    `_CUDAGraphBlockWrapper` for any CUDA/ROCm model that skips full-stage CUDA/HIP Graphs (Qwen4,
+    Qwen3.5, DeepSeek-V3, Kimi K2.5, Mixtral, Gemma 2/3 sliding-window, Jamba, Llama 4 MoE, etc.).
     """
     if default_device.type != "cuda":
         return 0
     if os.environ.get("SIDECAR_HYBRID_MLP_GRAPHS", "1").strip().lower() in ("0", "false", "no", "off"):
         return 0
-    if getattr(torch.version, "hip", None):
+    if not _rocm_supports_hip_graphs(default_device):
         return 0
     layer_devs = getattr(mod, "layer_devices", None)
     attached = 0
@@ -2385,13 +2694,25 @@ def _quantize_stage_module(
         for l_idx, layer in enumerate(getattr(mod, "layers", [])):
             target_dev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else device
             for name, child in list(layer.named_modules()):
-                if isinstance(child, nn.Linear) and child.in_features >= 128 and child.out_features >= 128:
+                is_tp_col = isinstance(child, _TensorParallelColumnLinear)
+                is_tp_row = isinstance(child, _TensorParallelRowLinear)
+                if (isinstance(child, nn.Linear) or is_tp_col or is_tp_row) and child.in_features >= 128 and child.out_features >= 128:
                     if name.rsplit(".", 1)[-1] in _SKIP_DENSE_INT4_LEAVES:
                         continue
-                    child_on_gpu = child.to(target_dev) if child.weight.device != target_dev else child
+                    if is_tp_col or is_tp_row:
+                        tmp_lin = nn.Linear(child.in_features, child.out_features, bias=(is_tp_col and child.bias is not None), device="meta")
+                        tmp_lin.weight = nn.Parameter(child.weight.detach().to(target_dev), requires_grad=False)
+                        if is_tp_col and child.bias is not None:
+                            tmp_lin.bias = nn.Parameter(child.bias.detach().to(target_dev), requires_grad=False)
+                        child_on_gpu = tmp_lin
+                    else:
+                        child_on_gpu = child.to(target_dev) if child.weight.device != target_dev else child
                     res = try_make_fused_linear(child_on_gpu, bits, target_dev, group_size=64)
                     if res is not None:
                         qmod, qtag = res
+                        if is_tp_row:
+                            row_bias = child.bias.detach().to(target_dev) if child.bias is not None else None
+                            qmod = _TensorParallelQuantRowLinear(qmod, bias=row_bias, group=child._group)
                         parts = name.split(".")
                         parent = layer
                         for p in parts[:-1]:
@@ -3135,6 +3456,7 @@ class TorchStageBackend:
             "prefix_cache_entries": len(self._prefix_cache),
             "prefix_cache_exact_only": not self.use_static_cache,
             "supports_tp": self.device.type == "cuda" and torch.cuda.device_count() > 1,
+            "supports_fp8": _cuda_supports_fp8(self.device),
             "cuda_graphs": bool(self._cuda_graphs is not None and self._cuda_graphs.eligible),
             "hybrid_mlp_graphs": self.hybrid_mlp_graphs,
             "triton_int4_linears": self.triton_int4_linears,
@@ -3195,7 +3517,7 @@ class TorchStageBackend:
         quant_backend = mod.prequantized_backend
         applied_bits = mod.prequantized_bits
         applied_tp_size, applied_tp_backend = (1, "none")
-        if int(tp_size) > 1 and quant_backend == "none":
+        if int(tp_size) > 1 and quant_backend in ("none", "checkpoint-fp8-block"):
             applied_tp_size, applied_tp_backend = _apply_torch_tensor_parallel(mod, config, int(tp_size), self.device)
             if applied_tp_size > 1:
                 loaded_bytes = max(1, loaded_bytes // applied_tp_size)
@@ -3252,6 +3574,31 @@ class TorchStageBackend:
         self.quant_backend = quant_backend
         self.tp_size = applied_tp_size
         self.tp_backend = applied_tp_backend
+        # Automatic in-process multi-GPU TP `lm_head` across all local GPUs (1.67x faster giant vocab on 2x R9700
+        # AND speeds up Native MTP draft steps too, while balancing ~500 MB VRAM off the tail GPU!).
+        unique_cuda_devs: List[torch.device] = []
+        for d in self.layer_devices:
+            if d.type == "cuda" and d not in unique_cuda_devs:
+                unique_cuda_devs.append(d)
+        is_tied = bool(
+            getattr(config, "tie_word_embeddings", False)
+            and mod.embed_tokens is not None
+            and mod.lm_head is not None
+            and getattr(mod.lm_head, "weight", None) is getattr(mod.embed_tokens, "weight", None)
+        )
+        if (
+            mod.is_last
+            and self.tp_size == 1
+            and not is_tied
+            and len(unique_cuda_devs) >= 2
+            and isinstance(mod.lm_head, nn.Linear)
+            and mod.lm_head.out_features >= 32768
+            and os.environ.get("SIDECAR_TP_LM_HEAD", "1").strip().lower() not in ("0", "false", "no", "off")
+        ):
+            try:
+                mod.lm_head = _ParallelLmHead(mod.lm_head, unique_cuda_devs, self.tail_device)
+            except Exception:
+                pass
         self.mtp_config = detect_native_mtp_config(model_dir)
         self.eagle3_head = None
         self.mtp_head = None
@@ -3311,7 +3658,12 @@ class TorchStageBackend:
             self._cuda_graphs.on_open()
         if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda" and self.tp_size == 1:
             self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device)
-            if self.mtp_head is not None and hasattr(self.mtp_head, "mtp_layer"):
+            if (
+                self.mtp_head is not None
+                and hasattr(self.mtp_head, "mtp_layer")
+                and os.environ.get("SIDECAR_HYBRID_MLP_GRAPHS", "1").strip().lower() not in ("0", "false", "no", "off")
+                and _rocm_supports_hip_graphs(self.tail_device)
+            ):
                 mtp_mlp = getattr(self.mtp_head.mtp_layer, "mlp", None)
                 if mtp_mlp is not None and not isinstance(mtp_mlp, _CUDAGraphBlockWrapper) and self.tail_device.type == "cuda":
                     self.mtp_head.mtp_layer.mlp = _CUDAGraphBlockWrapper(mtp_mlp, self.tail_device)

@@ -949,8 +949,52 @@ class StageServer:
         raise ValueError(f"Unknown pipeline op: {op}")
 
 
+def _init_distributed_tp(device: str) -> tuple[Any, int, int, str]:
+    """Initialize PyTorch distributed process group when launched under `torchrun` (`WORLD_SIZE > 1`)."""
+    world_size = int(os.environ.get("WORLD_SIZE", "1") or "1")
+    if world_size <= 1:
+        return None, 0, 1, device
+    import torch  # type: ignore
+
+    dist = getattr(torch, "distributed", None)
+    if dist is None or not dist.is_available():
+        return None, 0, 1, device
+    local_rank = int(os.environ.get("LOCAL_RANK", "0") or "0")
+    effective_device = device
+    if torch.cuda.is_available() and (device in ("auto", "cuda") or device.startswith("cuda:")):
+        torch.cuda.set_device(local_rank)
+        effective_device = f"cuda:{local_rank}"
+    if not dist.is_initialized():
+        backend = "nccl" if (torch.cuda.is_available() and dist.is_nccl_available()) else "gloo"
+        dist.init_process_group(backend=backend)
+    return dist, int(dist.get_rank()), int(dist.get_world_size()), effective_device
+
+
 def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Optional[int] = None) -> None:
-    server = StageServer(backend_name=backend_name, device=device)
+    dist, dist_rank, dist_world, effective_device = _init_distributed_tp(device)
+    server = StageServer(backend_name=backend_name, device=effective_device)
+
+    # Worker ranks (rank > 0 under `torchrun`) execute frames broadcast by rank 0 in lockstep.
+    if dist is not None and dist_world > 1 and dist_rank > 0:
+        try:
+            while True:
+                box: list[Any] = [None]
+                dist.broadcast_object_list(box, src=0)
+                cmd = box[0]
+                if cmd is None:
+                    break
+                f_op, f_meta, f_payload = cmd
+                try:
+                    server.handle(f_op, f_meta, f_payload)
+                except Exception:
+                    traceback.print_exc(file=sys.stderr)
+        finally:
+            try:
+                dist.destroy_process_group()
+            except Exception:
+                pass
+        return
+
     ipc_token_hex = os.environ.get("SIDECAR_IPC_TOKEN", "").strip()
     ipc_token = bytes.fromhex(ipc_token_hex) if ipc_token_hex else None
 
@@ -1042,6 +1086,11 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
 
                     def _run_and_emit(seq_id: int, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> None:
                         nonlocal next_write_seq, conn_broken
+                        if dist is not None and dist_world > 1:
+                            try:
+                                dist.broadcast_object_list([(f_op, f_meta, f_payload)], src=0)
+                            except Exception:
+                                pass
                         try:
                             res = server.handle(f_op, f_meta, f_payload)
                         except Exception as exc:
@@ -1076,7 +1125,7 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                                 break
                             cur_seq = seq
                             seq += 1
-                            if op == OP_FORWARD_BATCH and server.direct_next is not None:
+                            if op == OP_FORWARD_BATCH and server.direct_next is not None and dist_world <= 1:
                                 pool.submit(_run_and_emit, cur_seq, op, meta, payload)
                             else:
                                 # Wait for any earlier pipelined batches to flush before running control/single-step ops.
@@ -1090,6 +1139,15 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                 if conn in active_conn:
                     active_conn.remove(conn)
     finally:
+        if dist is not None and dist_world > 1:
+            try:
+                dist.broadcast_object_list([None], src=0)
+            except Exception:
+                pass
+            try:
+                dist.destroy_process_group()
+            except Exception:
+                pass
         try:
             srv.close()
         except OSError:

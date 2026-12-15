@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { connect as connectSocket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -48,10 +49,15 @@ export function buildLocalTpWorkerCommand({
       },
     };
   }
-  // PyTorch local multi-GPU NCCL via `python -m torch.distributed.run` (works across venvs without PATH).
+  // PyTorch local multi-GPU NCCL/RCCL via `python -m torch.distributed.run` (works across venvs without PATH).
+  // On AMD ROCm (especially RDNA 4 / Docker), hipIpcGetMemHandle fails across processes unless NCCL_P2P_DISABLE=1
+  // routes RCCL through fast host SHM (~54 us all-reduce on EPYC DDR5 -> 1.77x TP=2 speedup on 2x R9700).
+  const isRocmHost = process.platform === 'linux' && (
+    existsSync('/dev/kfd') || Boolean(process.env.ROCM_PATH || process.env.HIP_VISIBLE_DEVICES || process.env.ROCR_VISIBLE_DEVICES)
+  );
   return {
     command: [pyBin, '-m', 'torch.distributed.run', '--standalone', `--nproc_per_node=${n}`, ...rest],
-    env: {},
+    env: isRocmHost && process.env.NCCL_P2P_DISABLE === undefined ? { NCCL_P2P_DISABLE: '1' } : {},
   };
 }
 
@@ -64,7 +70,7 @@ const WORKER_ENV_EXACT = new Set([
   'HF_HUB_ENABLE_HF_TRANSFER', 'TOKENIZERS_PARALLELISM', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
   'DYLD_FALLBACK_LIBRARY_PATH', 'CUDA_HOME', 'CUDA_PATH', 'CUDA_VISIBLE_DEVICES',
   'HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES', 'HSA_OVERRIDE_GFX_VERSION',
-  'NCCL_DEBUG', 'NCCL_SOCKET_IFNAME', 'NCCL_IB_DISABLE', 'PYTORCH_CUDA_ALLOC_CONF',
+  'NCCL_DEBUG', 'NCCL_SOCKET_IFNAME', 'NCCL_IB_DISABLE', 'NCCL_P2P_DISABLE', 'NCCL_SHM_DISABLE', 'PYTORCH_CUDA_ALLOC_CONF',
   'PYTORCH_ENABLE_MPS_FALLBACK', 'TRITON_CACHE_DIR', 'PYTHONUNBUFFERED', 'PYTHONUTF8',
   'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'VIRTUAL_ENV', 'CONDA_PREFIX',
 ]);

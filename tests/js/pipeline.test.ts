@@ -38,6 +38,8 @@ import {
 } from '../../server/pipeline/pipeline-tuner.ts';
 import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline/pipeline-shards.ts';
 import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../server/pipeline/pipeline-cluster.ts';
+import { describeModelDir, effectiveModelBytes } from '../../server/pipeline/cluster/model-dir.ts';
+import { planLayers } from '../../server/pipeline/cluster/layer-plan.ts';
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline/pipeline-env.ts';
 import { discoverRunningEngineCandidates } from '../../server/engines/engine-detection.ts';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.ts';
@@ -1759,4 +1761,62 @@ test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stag
   assert.equal(resp.choices[0].message.content, 'Sidecar runs fast across GPUs!');
   assert.ok(resp.usage.completion_tokens > 0);
   assert.equal((await request(local, 'POST', '/api/pipeline/stop', {})).status, 200);
+});
+
+test('describeModelDir excludes CPU-offloaded PLE tables from GPU VRAM so FP8 models stay native FP8 on 64 GB GPUs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-ple-fp8-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'config.json'), JSON.stringify({
+    model_type: 'qwen4_moe',
+    quantization_config: { quant_method: 'fp8' },
+    text_config: {
+      num_hidden_layers: 40,
+      hidden_size: 2048,
+      ngram_vocab_size_base: 10_000_000,
+      ple_embed_dim: 2048,
+      ple_layer_ids: [2],
+    },
+  }));
+  await writeFile(join(dir, 'model.safetensors.index.json'), JSON.stringify({
+    metadata: { total_size: 60_156_564_986 },
+    weight_map: {},
+  }));
+
+  const info = await describeModelDir(dir);
+  assert.equal(info.totalBytes, 60_156_564_986);
+  assert.equal(info.offloadedBytes, 20_480_000_000);
+  assert.equal(info.gpuBytes, 60_156_564_986 - 20_480_000_000);
+  assert.equal(effectiveModelBytes(info, 0), info.gpuBytes);
+
+  // On a 64 GB host (e.g. 2x R9700), 39.68 GB GPU FP8 fits cleanly (< 82% of 64 GB) -> stays native FP8 (0).
+  const plan64 = planLayers({
+    modelInfo: info,
+    headInfo: null,
+    probed: [{ peerId: 'r9700', client: null, info: { backend: 'torch', vram_mb: 65248, bandwidth_gbps: 840, supports_fp8: true }, rttMs: 1 }],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+  });
+  assert.equal(plan64.effectiveQuantizeBits, 0);
+
+  // On a tight 32 GB host, 39.68 GB exceeds 82% of 32 GB -> auto-quantizes to INT4 (4).
+  const plan32 = planLayers({
+    modelInfo: info,
+    headInfo: null,
+    probed: [{ peerId: 'single32', client: null, info: { backend: 'torch', vram_mb: 32624, bandwidth_gbps: 420, supports_fp8: true }, rttMs: 1 }],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+  });
+  assert.equal(plan32.effectiveQuantizeBits, 4);
 });
