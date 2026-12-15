@@ -1,5 +1,5 @@
 import { pickNativePath } from '../../system/path-picker.ts';
-import { ChatError } from '../chat-error.ts';
+import { FeatureUnavailableError } from '../feature-unavailable-error.ts';
 
 // What the desktop app around this node offers (`shell`, null for a node on its own): telling
 // the node that the machine or the updater changed, the updater itself, and the native file
@@ -26,7 +26,7 @@ export class DesktopShellService {
   // Triggers a desktop app update check from the UI or local API.
   checkForUpdates() {
     if (!this.#shell?.checkForUpdates || this.#shell.updates().status === 'disabled') {
-      throw new ChatError(409, 'Auto-updates are only available in the packaged desktop app');
+      throw new FeatureUnavailableError('Auto-updates are only available in the packaged desktop app');
     }
     this.#shell.checkForUpdates();
     return this.#state();
@@ -35,10 +35,10 @@ export class DesktopShellService {
   // Restarts the desktop app to apply a verified, downloaded update.
   installUpdate() {
     if (!this.#shell?.installUpdate) {
-      throw new ChatError(409, 'Auto-updates are only available in the packaged desktop app');
+      throw new FeatureUnavailableError('Auto-updates are only available in the packaged desktop app');
     }
     if (this.#shell.updates().status !== 'ready') {
-      throw new ChatError(409, 'No downloaded update is ready to install');
+      throw new FeatureUnavailableError('No downloaded update is ready to install');
     }
     this.#shell.installUpdate();
     return { ok: true };

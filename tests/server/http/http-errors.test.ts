@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { ChatError } from '../../../src/server/facade/node-facade.ts';
+import { FeatureUnavailableError } from '../../../src/server/facade/feature-unavailable-error.ts';
 import { createHttpServer } from '../../../src/server/http/http-server.ts';
 import { PipelineEnvError } from '../../../src/server/pipeline/pipeline-env.ts';
 
@@ -39,5 +40,13 @@ test('Anthropic-style errors carry the same details as OpenAI-style ones', async
     const body = await openai.json();
     assert.equal(body.error.code, 'insufficient_credit');
     assert.equal(body.error.retry_max_tokens, 120);
+  });
+});
+
+test('a feature this node does not offer is a 409, with its reason', async () => {
+  await withServer({ checkForUpdates: () => { throw new FeatureUnavailableError('Auto-updates are only available in the packaged desktop app'); } }, async base => {
+    const res = await post(`${base}/api/updates/check`, {});
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error.message, 'Auto-updates are only available in the packaged desktop app');
   });
 });

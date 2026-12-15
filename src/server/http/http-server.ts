@@ -18,6 +18,7 @@ import { InvalidSettingsError } from '../config/settings-store.ts';
 import { ChatError } from '../facade/node-facade.ts';
 import { StarterError } from '../engines/starter.ts';
 import { PipelineEnvError } from '../pipeline/pipeline-env.ts';
+import { FeatureUnavailableError } from '../facade/feature-unavailable-error.ts';
 
 const APP_ROOT = new URL('../../..', import.meta.url);
 
@@ -658,7 +659,7 @@ export function createKeyServer(facade) {
 
 // Answers a request that failed, in its API's own error shape, with the status that says why.
 function answerError(request, response, e) {
-  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError || e instanceof PipelineEnvError ? (e as { status: number }).status
+  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError || e instanceof PipelineEnvError || e instanceof FeatureUnavailableError ? (e as { status: number }).status
     : e instanceof InvalidSettingsError || e instanceof GroupError || e instanceof InvalidRequestError ? 400
       // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
       : e instanceof PaymentError ? 409 : 500;

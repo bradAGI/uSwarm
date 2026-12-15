@@ -1,4 +1,4 @@
-import { ChatError } from '../chat-error.ts';
+import { FeatureUnavailableError } from '../feature-unavailable-error.ts';
 
 // The owner's control of models spread across machines: the llama.cpp RPC cluster of their own
 // machines (src/server/cluster/) and the pipeline cluster, which a node may run without. Each step
@@ -39,27 +39,27 @@ export class ClusterService {
   }
 
   async startPipeline(opts = {}) {
-    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
     await this.#pipeline.start(opts);
     await this.#refreshEngines();
     return this.#state();
   }
 
   async stopPipeline() {
-    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
     await this.#pipeline.stop();
     await this.#refreshEngines();
     return this.#state();
   }
 
   async installPipelineEnv() {
-    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
     await this.#pipeline.installEnv();
     return this.#state();
   }
 
   async uninstallPipelineEnv() {
-    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
     await this.#pipeline.uninstallEnv();
     return this.#state();
   }
