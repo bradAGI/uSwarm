@@ -26,7 +26,7 @@ export const OP_ERROR = 0xff;
 
 export const FRAME_HEADER_BYTES = 10; // 1 op + 1 flags + 4 meta_len + 4 payload_len
 export const MAX_META_BYTES = 256 * 1024;
-export const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
 
 // Empirically tuned for @number0/iroh 1.2.0's Array<number> N-API bridge:
 // 64 KB chunks achieve peak 22.6 MB/s while keeping Node.js event-loop stalls at ~2 ms
@@ -74,7 +74,7 @@ export async function writeIrohChunked(send, buf, chunkBytes = IROH_CHUNK_BYTES)
 }
 
 // Reads exactly `length` bytes from an iroh RecvStream in bounded chunks.
-export async function readIrohExact(recv, length, chunkBytes = IROH_CHUNK_BYTES) {
+async function readIrohExact(recv, length, chunkBytes = IROH_CHUNK_BYTES) {
   if (length === 0) return Buffer.alloc(0);
   if (length <= chunkBytes) {
     const arr = await recv.readExact(length);

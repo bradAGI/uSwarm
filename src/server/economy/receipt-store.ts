@@ -16,7 +16,7 @@ import { ServedGraph } from '../../shared/economy/standing.ts';
 //    whatever is flooded in, the receipts about a peer this node deals with are
 //    never cut below an equal share: `foreign` divided by the number of such peers.
 // A receipt is filed once, when it arrives.
-export const DEFAULT_LIMITS = { ownPerCounterparty: 1024, ownTotal: 50_000, foreign: 50_000 };
+const DEFAULT_LIMITS = { ownPerCounterparty: 1024, ownTotal: 50_000, foreign: 50_000 };
 const OWNER_ONLY = 0o600;
 
 // The file is rewritten once it has grown to twice the receipts held, and never for a small one.

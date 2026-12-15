@@ -6,7 +6,7 @@ import { creditLine, leaderboard, standing, unbacked } from '../../shared/econom
 import type { Ledger } from './ledger.ts';
 
 // How long a consumer has to return a receipt offer with its signature.
-export const COUNTERSIGN_TIMEOUT_MS = 30_000;
+const COUNTERSIGN_TIMEOUT_MS = 30_000;
 // A peer that lets this many offers in a row go unsigned is not served again while this node runs.
 // Each unsigned reply is work this node can show to nobody else, so this, plus whatever was
 // in flight when the last one lapsed, is the most one peer can take that way.

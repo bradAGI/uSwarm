@@ -11,7 +11,7 @@ export const BANNER_ART: readonly string[] = [
   " |_|",
 ];
 
-export const TAGLINE = 'µSwarm · peer-to-peer open-weight AI, with OpenAI and Anthropic APIs on your machine';
+const TAGLINE = 'µSwarm · peer-to-peer open-weight AI, with OpenAI and Anthropic APIs on your machine';
 
 export function banner(style: TerminalStyle, version: string): string {
   return [...BANNER_ART.map(line => style.accent(line)), '', `${style.bold(TAGLINE)}  ${style.dim(`v${version}`)}`].join('\n');

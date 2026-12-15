@@ -17,12 +17,11 @@
 
 export const HONEST_AGREEMENT = 0.8;
 export const FAIL_LEVEL = 0.001;
-export const RESTORE_LEVEL = 0.05;
+const RESTORE_LEVEL = 0.05;
 export const MIN_PROBES = 12;
 export const RECENT_PROBES = 50;
 // What a probe asks for: the first word is what is compared, and a small randomized budget
-// prevents providers from fingerprinting probes solely by `max_tokens === 4`.
-export const PROBE_TOKENS = 4;
+// keeps providers from telling probes apart by their `max_tokens`.
 const PROBE_TOKEN_CHOICES = [4, 6, 8, 12, 16];
 
 // `recent` holds whether each recent probe agreed, oldest first; `failed` whether the provider is marked.

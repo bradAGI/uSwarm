@@ -9,7 +9,7 @@ import { OPEN_READ_FLAGS, assertInside } from './disk-access.ts';
 
 const MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024;
 
-export async function validateGgufMagic(path) {
+async function validateGgufMagic(path) {
   const file = await open(path, OPEN_READ_FLAGS);
   try {
     const buf = Buffer.alloc(4);

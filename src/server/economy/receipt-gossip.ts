@@ -5,7 +5,7 @@ import type { PeerMessageSink } from '../network/peer-session.ts';
 // a steady trickle. Checking a receipt costs two signature verifications and sending one
 // costs its bytes, so both directions are metered, each on its own.
 export const RECEIPT_BURST = MAX_RECEIPT_IDS;
-export const RECEIPTS_PER_SECOND = 32;
+const RECEIPTS_PER_SECOND = 32;
 const MAX_TRACKED_ALLOWANCES = 512;
 
 // A budget that refills at a steady rate up to a ceiling.

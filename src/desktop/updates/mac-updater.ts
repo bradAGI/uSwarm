@@ -17,7 +17,7 @@ import { USER_AGENT } from '../../server/system/user-agent.ts';
 
 const execFile = promisify(execFileCb);
 
-export const GITHUB_RELEASE_BASE = 'https://github.com/bradAGI/uswarm/releases/latest/download';
+const GITHUB_RELEASE_BASE = 'https://github.com/bradAGI/uswarm/releases/latest/download';
 export const GITHUB_RELEASES_PAGE = 'https://github.com/bradAGI/uswarm/releases/latest';
 const MAX_FEED_BYTES = 256 * 1024;
 const MAX_REDIRECTS = 6;

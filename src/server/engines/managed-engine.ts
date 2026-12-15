@@ -25,7 +25,7 @@ import { USER_AGENT } from '../system/user-agent.ts';
 
 const execFile = promisify(execFileCb);
 
-export const LLAMA_CPP_RELEASE_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest';
+const LLAMA_CPP_RELEASE_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest';
 const MAX_META_BYTES = 2 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const MAX_REDIRECTS = 6;

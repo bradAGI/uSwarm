@@ -124,7 +124,7 @@ export function aggregateStartProgress(byNode: Record<string, NodeProgress> | nu
 
 // `starting` with its phase, `progress` and `head_progress` worked out again from `progressByNode`
 // (unchanged when no node reported any progress yet).
-export function withAggregatedProgress(starting) {
+function withAggregatedProgress(starting) {
   const agg = aggregateStartProgress(starting.progressByNode);
   if (!agg.phase) return starting;
   return {

@@ -56,7 +56,7 @@ function isAllowedDownloadUrl(targetUrl, baseOrigin, allowLoopback) {
     || host.endsWith('.r2.cloudflarestorage.com');
 }
 
-export function isSafeHfFileName(name) {
+function isSafeHfFileName(name) {
   return isSafeBundleFileName(name) || isSafeGgufPartName(name) || /\.rad$/i.test(name);
 }
 

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Changed
+- **No module exports what nothing else uses.** 39 constants and functions that only their own file used are no longer exported, and `PROBE_TOKENS`, which nothing read since probes pick a random budget, is gone. Exported types stay, since they describe the parameters and results of exported functions. Exports that only tests import stay too: their own module uses them, and the tests check them.
 - **Downloads and update checks name the app as `uSwarm/<version>`** instead of `Sidecar/3.1` and similar fixed strings. License lookups still send only a bare name, which says as little as possible.
 - **`startApp` is typed.** It takes a `NodeShell` (`src/server/system/node-shell.ts`) instead of `any`, and resolves to a `StartedApp`: `{ facade, url, close }`. `sidecar` stays as a deprecated alias of `facade`.
 - **The page talks to the node only through `node-api/client.ts`.** No view passes a route string any more.

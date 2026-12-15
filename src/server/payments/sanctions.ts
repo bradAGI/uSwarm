@@ -69,7 +69,7 @@ export class Denylist {
 const SANCTIONS_FETCH_TIMEOUT_MS = 60_000;
 
 // The EVM addresses in the text of an SDN list, in lower case and without duplicates.
-export function parseOfacAddresses(xml) {
+function parseOfacAddresses(xml) {
   const addresses = new Set();
   for (const [, raw] of xml.matchAll(OFAC_ADDRESS)) {
     const address = raw.trim();

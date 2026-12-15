@@ -12,7 +12,7 @@ import { OP_FORWARD } from '../pipeline-wire.ts';
 
 // Ultra-fast zero-VRAM suffix matcher in JS (<0.02 ms) used to propose 1-3 token continuations
 // for async double-buffered WAN lookahead while the previous speculative frame is still in flight.
-export function proposeLookaheadNgram(history, k = 3, minGram = 2, maxGram = 4) {
+function proposeLookaheadNgram(history, k = 3, minGram = 2, maxGram = 4) {
   const n = history.length;
   if (k <= 0 || n < minGram + 1) return [];
   const winStart = Math.max(0, n - 2048);

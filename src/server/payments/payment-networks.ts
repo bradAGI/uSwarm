@@ -8,7 +8,7 @@
 //    against. They are the ones the x402 reference implementation ships for these two contracts
 //    (`DEFAULT_ASSETS` in @x402/evm); the testnet token really is named differently.
 export const BASE = 'eip155:8453';
-export const BASE_SEPOLIA = 'eip155:84532';
+const BASE_SEPOLIA = 'eip155:84532';
 
 export const PAYMENT_NETWORKS = {
   [BASE]: {

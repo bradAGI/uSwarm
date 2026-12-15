@@ -1,7 +1,7 @@
 // Multi-stage KV prefix caching: which earlier prompts' KV the stages still hold, and the longest
 // one a new prompt can restore instead of prefilling again.
 
-export const PREFIX_CACHE_MAX_ENTRIES = 12;
+const PREFIX_CACHE_MAX_ENTRIES = 12;
 export const PREFIX_CACHE_MIN_TOKENS = 16;
 
 // Finds the longest cached KV prefix matching `promptIds` (strictly shorter than `promptIds.length`

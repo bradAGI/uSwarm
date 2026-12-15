@@ -23,7 +23,7 @@ export async function hubDigestsFor(repo, revision, { hubUrl, fileDigests = list
 
 // A torrent file's path inside the repository: multi-file torrents put every file under a folder
 // named after the torrent.
-export function repoPathOf(torrentPath, torrentName) {
+function repoPathOf(torrentPath, torrentName) {
   const path = String(torrentPath || '').replace(/\\/g, '/');
   const root = `${String(torrentName || '').replace(/\\/g, '/')}/`;
   return root !== '/' && path.startsWith(root) ? path.slice(root.length) : path;

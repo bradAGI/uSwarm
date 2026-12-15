@@ -30,8 +30,8 @@ const SECRET_BYTES = 32;
 const TAG_BYTES = 16;
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
-export const MAX_GROUPS = 16;
-export const MAX_GROUP_NAME_LENGTH = 48;
+const MAX_GROUPS = 16;
+const MAX_GROUP_NAME_LENGTH = 48;
 const OWNER_ONLY = 0o600;
 
 const toBase64 = bytes => Buffer.from(bytes).toString('base64');
@@ -39,7 +39,7 @@ const fromBase64 = text => Buffer.from(text, 'base64');
 const fromSecret = secret => Buffer.from(secret, 'base64url');
 
 // Names the group to its members without saying anything of the secret.
-export const groupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
+const groupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
 
 // Where a group's members announce themselves and how they seal what they announce, as a
 // discovery channel (src/server/network/discovery.ts). Sealing is AES-GCM under a key from the secret,

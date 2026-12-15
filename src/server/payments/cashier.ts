@@ -26,9 +26,9 @@ import { WrongChainError, bindingFor, bindingStatement, loadOrCreateWallet, load
 // A wallet on a sanctions list: the peer is not paid, or taken payment from, again while this node runs.
 export const SANCTIONED_REFUSAL = 'sanctioned_address';
 // The provider holds no record of the payment.
-export const UNKNOWN_PAYMENT = 'unknown_payment';
+const UNKNOWN_PAYMENT = 'unknown_payment';
 // The provider began to settle the payment and does not know yet how that ended.
-export const PENDING_SETTLEMENT = 'settlement_pending';
+const PENDING_SETTLEMENT = 'settlement_pending';
 // The provider was paid and still refused for lack of credit. It is not paid again while this node runs.
 export const UNSERVED_REFUSAL = 'paid_and_not_served';
 
@@ -42,7 +42,7 @@ const LAPSE_GRACE_SECONDS = 60;
 // How long a buyer waits for the chain to show a transaction its provider reported.
 export const CONFIRMATION_TIMEOUT_MS = 30_000;
 // How often the sanctions list is fetched afresh while payments are on. Its publisher adds to it on no schedule.
-export const SANCTIONS_REFRESH_MS = 24 * 60 * 60 * 1000;
+const SANCTIONS_REFRESH_MS = 24 * 60 * 60 * 1000;
 // Payments asked about on one connection; the rest wait for the next.
 const MAX_QUERIES_PER_CONNECTION = 16;
 const RECENT_PAYMENTS = 20;

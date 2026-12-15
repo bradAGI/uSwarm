@@ -47,7 +47,7 @@ const ANNOUNCEMENT_TTL_S = 300;
 const MAX_CLOCK_SKEW_S = 60;
 const MAX_CONTENT_BYTES = 2048;
 const MAX_SEED_CONTENT_BYTES = 8192;
-export const MAX_SEED_MODELS = 24;
+const MAX_SEED_MODELS = 24;
 // Relays and the DHT forget what they are told, so telling them again on a timer is how both protocols work.
 export const REFRESH_MS = 120_000;
 
@@ -58,7 +58,7 @@ export const REFRESH_MS = 120_000;
 // a channel of its own (src/server/network/groups.ts).
 export const PUBLIC_CHANNEL = Object.freeze({ tag: EXTENSION_NAME, seal: async address => address, open: async content => content });
 // Public replaceable NIP-78 tag where nodes optionally list the models they seed for P2P download.
-export const SEED_INDEX_TAG = `${EXTENSION_NAME}:seeds`;
+const SEED_INDEX_TAG = `${EXTENSION_NAME}:seeds`;
 
 const SEED_FORMATS = new Set(['gguf', 'rad', 'safetensors']);
 const HEX_64 = /^[0-9a-f]{64}$/;
@@ -122,7 +122,7 @@ function cleanSeedModel(raw) {
 }
 
 // Verifies and parses another node's public seed-index announcement, or returns null.
-export function parseSeedAnnouncement(event, self) {
+function parseSeedAnnouncement(event, self) {
   if (!validateEvent(event) || event.kind !== ANNOUNCEMENT_KIND || event.pubkey === self) return null;
   if (typeof event.content !== 'string' || event.content.length > MAX_SEED_CONTENT_BYTES) return null;
   const now = nowSeconds();

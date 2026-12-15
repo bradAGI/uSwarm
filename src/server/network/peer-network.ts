@@ -22,7 +22,7 @@ export {
 import type { PeerSession } from './peer-session.ts';
 
 // A peer may stay silent this long: before its first fragment, which a long prompt delays, and between fragments.
-export const REPLY_INACTIVITY_TIMEOUT_MS = 120_000;
+const REPLY_INACTIVITY_TIMEOUT_MS = 120_000;
 
 // How long a peer that is no longer admitted keeps its connection, for the news to reach it before the connection closes.
 const REMOVAL_NOTICE_MS = 5_000;

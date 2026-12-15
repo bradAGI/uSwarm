@@ -6,7 +6,7 @@ import { loadedModels } from './engine-registry.ts';
 // again whenever their models are listed. A model loaded or unloaded meanwhile shows late by up to this much.
 // An engine that answered without saying what is loaded is asked only when models are listed: a request
 // that learns nothing would still keep awake an engine that sleeps when nobody uses it.
-export const LOADED_CHECK_MS = 30_000;
+const LOADED_CHECK_MS = 30_000;
 
 // Whether a model is loaded: true, false, or null when no engine serving it says.
 export type Loaded = boolean | null;

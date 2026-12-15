@@ -4,7 +4,7 @@
 
 const SCHEMES = ['magnet', 'uswarm'];
 
-export const isSupportedProtocolUrl = v => typeof v === 'string' && /^(?:magnet:|uswarm:)/i.test(v.trim());
+const isSupportedProtocolUrl = v => typeof v === 'string' && /^(?:magnet:|uswarm:)/i.test(v.trim());
 export const extractProtocolUrl = argv => (Array.isArray(argv) ? argv.find(isSupportedProtocolUrl) ?? null : null);
 
 export class ExternalLinks {

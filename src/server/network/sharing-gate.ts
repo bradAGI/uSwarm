@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 // The system offers the time since the last input only as a value to read, and Linux reports no
 // change of power source, so while a rule is in force the status shown to the owner is brought
 // up to date this often. Admission never waits for it: every peer request reads the host afresh.
-export const STATUS_CHECK_MS = 15_000;
+const STATUS_CHECK_MS = 15_000;
 const SECONDS_PER_MINUTE = 60;
 
 export const SHARING = {

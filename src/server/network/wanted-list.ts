@@ -9,7 +9,7 @@ export const WANTED_TTL_MS = 24 * 60 * 60 * 1000;
 // A peer's `wanted` arriving sooner than this after the last one taken from it is dropped.
 export const WANTED_MIN_GAP_MS = 5_000;
 // This node tells a peer at most this often, so an honest node is never dropped for its pace.
-export const WANTED_SEND_GAP_MS = 2 * WANTED_MIN_GAP_MS;
+const WANTED_SEND_GAP_MS = 2 * WANTED_MIN_GAP_MS;
 // Models asked for here that are remembered at once; past it the one asked for longest ago goes.
 const MAX_DEMAND_MODELS = 256;
 // Distinct peers remembered per model, and models one peer can put on this node's list.

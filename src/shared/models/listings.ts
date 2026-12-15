@@ -16,7 +16,7 @@ import { meetsQuantizations } from './quantization.ts';
 import { fetchOf } from './standard-copy.ts';
 
 // A listing asked for by the repository its copies declare, as a request's `model` names it.
-export const LISTING_PREFIX = 'hf:';
+const LISTING_PREFIX = 'hf:';
 
 const listingKey = repo => `${LISTING_PREFIX}${repo.toLowerCase()}`;
 

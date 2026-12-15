@@ -17,7 +17,7 @@ export function licenseTermsOf(key) {
 // What most of the peers serving a model say of it, for a model this node does not hold:
 // the middle figure, or the commonest wording, a claim of several parts counted by all of them.
 // Null when none of them says.
-export function commonClaim(claims) {
+function commonClaim(claims) {
   const made = claims.filter(claim => claim !== null);
   if (!made.length) return null;
   if (typeof made[0] === 'number') return median(made);

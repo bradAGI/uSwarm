@@ -4,7 +4,7 @@
 //   simultaneously (up to 3 on >=8 ms WAN links) so Stage 0 computes Micro-Batch B while Stage 1
 //   computes Micro-Batch A — pushing multi-GPU utilization toward ~90-95% on BOTH LAN and WAN!
 
-export const MAX_DECODE_BATCH = 16;
+const MAX_DECODE_BATCH = 16;
 const BATCH_COALESCE_MS = 2;
 
 export class DecodeBatcher {

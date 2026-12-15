@@ -42,7 +42,7 @@ export const MAX_REQUEST_BYTES = 6 * 1024 * 1024;
 export const MAX_IMAGES = 8;
 // Decoded bytes of one image.
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const MAX_TOOLS = 128;
 // Tool calls in one assistant message, and in one reply.
 export const MAX_TOOL_CALLS = 64;
@@ -52,7 +52,7 @@ export const MAX_SCHEMA_DEPTH = 32;
 export const MAX_STOP_SEQUENCES = 16;
 const MAX_STOP_LENGTH = 256;
 export const MAX_EMBEDDING_INPUTS = 256;
-export const MAX_EMBEDDING_DIMENSIONS = 16_384;
+const MAX_EMBEDDING_DIMENSIONS = 16_384;
 // Tool names as OpenAI and Anthropic both accept them.
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,128}$/;
 const MAX_TOOL_CALL_ID_LENGTH = 128;

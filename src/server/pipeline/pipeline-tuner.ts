@@ -19,7 +19,7 @@ const CANDIDATE_KS = [0, 2, 3, 4, 5, 6, 8, 10];
 const MXFP8_THRESHOLD_MS = 0.6;
 
 // Effective memory bandwidth (GB/s) for proportional layer weighting: prefers empirical probe.
-export function effectiveBandwidthGbps(profile) {
+function effectiveBandwidthGbps(profile) {
   const measured = Number(profile?.measured_gbps);
   if (Number.isFinite(measured) && measured > 0) return measured;
   const est = Number(profile?.bandwidth_gbps);
@@ -45,7 +45,7 @@ function ipPrefix16(host) {
 }
 
 // Estimates one-way-scaled RTT between two remote helpers when pairwise ping data isn't available.
-export function estimatePairwiseRttMs(a, b, pairwiseRtt = null) {
+function estimatePairwiseRttMs(a, b, pairwiseRtt = null) {
   if (!a || !b) return 20;
   if (a.peerId && b.peerId && pairwiseRtt) {
     const direct = pairwiseRtt instanceof Map
@@ -280,7 +280,7 @@ export function optimalSpeculativeTree({
 // Expected accepted tokens per speculative verification pass for draft length k and geometric
 // per-token acceptance probability `a`:
 //   E[tokens] = 1 + sum_{i=1..k} a^i = (1 - a^(k+1)) / (1 - a)   (or k + 1 when a == 1)
-export function expectedSpecTokens(k, acceptRate) {
+function expectedSpecTokens(k, acceptRate) {
   if (k <= 0) return 1;
   const a = Math.max(0, Math.min(1, acceptRate));
   if (a >= 0.9999) return k + 1;
