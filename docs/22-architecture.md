@@ -93,7 +93,7 @@ below adopts it).
 | Pattern | Where it applies here | Status |
 |---|---|---|
 | [Testing trophy](https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications) | Most tests run real nodes and engines; fast unit tests for pure functions and components | In use |
-| [Fakes at the boundary](https://martinfowler.com/articles/mocksArentStubs.html) | Real HTTP test engines (`tests/support/engines/`), a real local relay (`tests/support/relay.ts`), a hub replay server | In use |
+| [Fakes at the boundary](https://martinfowler.com/articles/mocksArentStubs.html) | Real HTTP fake engines (`tests/support/engines/`, among them `gguf-engine.ts` standing in for llama-server), a hub replay server, the relay's in-memory store | In use (X-2) |
 | [Fuzz and property testing](https://en.wikipedia.org/wiki/Fuzzing) | `tests/fuzz/` feeds every boundary random and mutated input | In use |
 | Contract tests | `api-contract.test.ts`, `openapi-quality.test.ts`, `protocol-docs.test.ts` | In use |
 
@@ -279,7 +279,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2): `shared/protocol/api-client.ts`, written by `npm run api:client`, held to the spec by `tests/packaging/api-client.test.ts`
 - [x] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3): `shared/protocol/node-state.ts`, whose keys `tests/packaging/node-state.test.ts` holds to the spec's `State`, and the spec's to a real node's in `api-contract.test.ts`
 - [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
-- [ ] `npm test` passes on any machine (X-2): `npm run test:setup` now supplies the pinned `llama-server`; suites that need Python, Hardhat's binary or the relay's `better-sqlite3` still depend on the machine
+- [x] A fake engine and relay so `npm test` passes on any machine (X-2): tests skip what the machine lacks, with the reason (`npm run test:doctor`)
 - [x] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
 - [x] Desktop installers for every platform, with the terms page: NSIS per user or per machine and a portable zip (Windows), DMG and pkg (macOS), AppImage, deb, rpm and tar.gz (Linux), signed when the repository has the certificates
 

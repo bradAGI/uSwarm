@@ -48,6 +48,7 @@ Dockerfile, docker-compose.yml   # Container image and launcher
 
 ```bash
 npm run test:setup     # once: download the pinned llama.cpp build the tests run, into .test-engines/
+npm run test:doctor    # which optional pieces this machine has, and which tests skip without each
 npm test               # the whole suite
 npm run test:coverage  # the same, with coverage in coverage/lcov.info
 npm run test:install   # the installer, in Linux containers and a scratch macOS home (Docker, network)
@@ -59,6 +60,27 @@ node --test tests/server/http/api-contract.test.ts   # one file
 - **No public servers:** tests run a local Nostr relay, a private DHT, iroh with its relays off and an in-process Hardhat chain with a test token (`tests/fixtures/UsdcLikeToken.sol`), and replay saved Hugging Face answers. No test needs funds or reaches a public server.
 - **Apple Silicon:** the MLX tests run `mlx_lm.server` through `uvx` as an engine (`mlx-community/SmolLM-135M-Instruct-4bit`, and `mlx-community/Qwen3-0.6B-4bit` for thinking), downloaded on first run.
 - **The packaged app:** build it with `npm run dist -- --dir`, then `SIDECAR_BUILT_APP=<built executable> npm test` also runs the desktop test against it.
+
+### Optional pieces and skipped tests
+
+`npm test` passes on any machine with Node.js and `npm ci`: a test that needs a piece the machine
+lacks is skipped with the reason (`needs llama-server (run npm run test:setup; see docs/21-development.md)`),
+never failed, so a failure is always yours. `tests/support/requirements.ts` checks each piece once
+per test process, and `npm run test:doctor` prints what is here, what is missing and which files
+skip tests for it. Where a piece is present, its tests run as they always did.
+
+| Piece | Without it | To get it |
+|---|---|---|
+| `llama-server` | Tests of llama-server's own behaviour (routers, relative paths, `/metrics` against real tokens, what it counts itself) are skipped. Tests that only need an engine serving the fixture run against `tests/support/engines/gguf-engine.ts`, a real HTTP server that serves the file as llama-server presents it (`/props`, `/v1/models`, `/metrics`, streamed replies with usage, embeddings with `--embedding`) without running it. | `npm run test:setup`, or llama.cpp on `PATH` |
+| `llama-gguf-split`, `llama-quantize`, `llama-gguf` | Tests of split, quantized and mixture-of-experts files are skipped. | Same as `llama-server` |
+| Python 3 with numpy | The pipeline's Python transport test is skipped. | python.org or a package manager, then `python3 -m pip install numpy` |
+| Hardhat's EDR native module | The payment suites on a local chain are skipped. | `npm ci` on a platform `@nomicfoundation/edr` has a build for |
+| `better-sqlite3` built for this Node.js | Nothing is skipped: the tests' Nostr relay keeps its events in `tests/support/memory-event-repository.ts` instead, the same relay over the same NIP-01 WebSocket protocol. | `npm ci` on a Node.js it has a prebuilt binary for |
+| Playwright's Chromium | Tests that open the page in a headless browser are skipped. | `npx playwright install chromium` |
+| Symbolic links | Tests of links out of a folder and of the Hugging Face cache's links are skipped. | On Windows, Developer Mode or an administrator |
+| A POSIX system | Tests of file modes, of a node process stopped gracefully, of scripts run as programs, and the cluster tests are skipped on Windows. | macOS or Linux |
+
+Real models and services stay opt-in through their variables, below.
 
 ### Real-model tests
 

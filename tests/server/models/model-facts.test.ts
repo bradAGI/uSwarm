@@ -23,7 +23,8 @@ import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '
 import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../../src/server/models/licenses.ts';
 import { ModelFacts, SOURCES } from '../../../src/server/models/model-facts.ts';
 import { readRad } from '../../../src/server/models/rad-header.ts';
-import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, rewrittenGguf, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from '../../support/helpers.ts';
+import { BIG_ENDIAN_MODEL, ENGINES, llamaServerOrStandIn, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, rewrittenGguf, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 import { MOE_RAD, writtenRad } from '../../support/rad-file.ts';
 
 const TIMEOUT_MS = 300_000;
@@ -286,7 +287,7 @@ test('a header is read again only when the file changes size or modification tim
 
 test('a llama-server model is fingerprinted by the hash of its file, kept across restarts until the file changes', { timeout: TIMEOUT_MS }, async t => {
   const path = await scratchModel();
-  const engine = await ENGINES['llama-server'](t, path);
+  const engine = await llamaServerOrStandIn(t, path);
   const store = join(await scratchDir(), 'model-facts.json');
   const facts = await ModelFacts.open(store);
   const names = await namesOf(engine);
@@ -319,7 +320,7 @@ test('a llama-server model is fingerprinted by the hash of its file, kept across
 });
 
 test('the same file served by two engines under two names has one fingerprint and one id, and another file another', { timeout: TIMEOUT_MS }, async t => {
-  const [plain, aliased] = await Promise.all([ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'stories' } as any)]);
+  const [plain, aliased] = await Promise.all([llamaServerOrStandIn(t), llamaServerOrStandIn(t, MODEL, { alias: 'stories' } as any)]);
   const facts = await openFacts();
   const [byPath, byAlias] = [
     (await whenFingerprinted(facts, plain, [plain.model])).get(plain.model),
@@ -335,7 +336,7 @@ test('the same file served by two engines under two names has one fingerprint an
   assert.match(modelIdOf(MODEL_FINGERPRINT), /^[0-9a-f]{64}$/);
 });
 
-test('a model llama-server was given by a relative path has no fingerprint, and still gives what the engine counted', { timeout: TIMEOUT_MS }, async t => {
+test('a model llama-server was given by a relative path has no fingerprint, and still gives what the engine counted', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
   // The file exists under this process's working directory too, and still must not be taken for the engine's.
   const engine = await ENGINES['llama-server'](t, relative(process.cwd(), MODEL));
   const facts = await describedBy(await openFacts(), engine, engine.model);
@@ -345,7 +346,7 @@ test('a model llama-server was given by a relative path has no fingerprint, and 
   assertWellFormed(facts);
 });
 
-test('each model of a llama-server router is fingerprinted from its own file', { timeout: TIMEOUT_MS }, async t => {
+test('each model of a llama-server router is fingerprinted from its own file', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
   const path = await scratchModel();
   const port = await freePort();
   await startUntil(t, 'llama-server', ['--models-dir', dirname(path), '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
@@ -355,7 +356,7 @@ test('each model of a llama-server router is fingerprinted from its own file', {
   assert.deepEqual((await whenFingerprinted(await openFacts(), engine, names)).get(names[0]).fingerprint, MODEL_FINGERPRINT);
 });
 
-test('a split model is fingerprinted from all of its parts', { timeout: TIMEOUT_MS }, async t => {
+test('a split model is fingerprinted from all of its parts', { timeout: TIMEOUT_MS, skip: await absent('llama-gguf-split', 'llama-server') }, async t => {
   const dir = await scratchDir();
   await run('llama-gguf-split', ['--split-max-tensors', '20', MODEL, join(dir, 'tiny')]);
   const parts = (await readdir(dir)).sort().map(name => join(dir, name));
@@ -371,7 +372,7 @@ test('a split model is fingerprinted from all of its parts', { timeout: TIMEOUT_
   assert.equal((await whenFingerprinted(await openFacts(), engine, [engine.model])).get(engine.model).fingerprint, null);
 });
 
-test('a model served from a content-addressed store is fingerprinted by the SHA-256 the store states', { timeout: TIMEOUT_MS }, async t => {
+test('a model served from a content-addressed store is fingerprinted by the SHA-256 the store states', { timeout: TIMEOUT_MS, skip: await absent('symlinks', 'llama-server') }, async t => {
   const store = await scratchDir();
   await mkdir(join(store, 'blobs'));
   await mkdir(join(store, 'snapshots', COMMIT), { recursive: true });
@@ -491,7 +492,7 @@ test('weights in the Hugging Face cache are the quantization their config states
   assert.equal((await facts.ofCachedRepo('someone/card-only')).quantization, null);
 });
 
-test('a GGUF file is the quantization its header states, or else the one llama.cpp takes its tensors for, also where an earlier version remembered its header without them', async () => {
+test('a GGUF file is the quantization its header states, or else the one llama.cpp takes its tensors for, also where an earlier version remembered its header without them', { skip: await absent('llama-quantize') }, async () => {
   const dir = await scratchDir();
   const store = join(dir, 'model-facts.json');
   const quantized = join(dir, 'q8.gguf');
@@ -563,7 +564,7 @@ test('an MLX model is fingerprinted by the repository and the revision the Huggi
   assert.equal((await describedBy(facts, { url: `${node.url}/v1` }, MLX_MODEL)).source, null);
 });
 
-test('an owner states the size of a model whose weights this node cannot read, and never overrides a size it read', { timeout: TIMEOUT_MS }, async t => {
+test('an owner states the size of a model whose weights this node cannot read, and never overrides a size it read', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
   const [engine, silent] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', 'remote-model')]);
   const facts = await openFacts({ hubCache: await scratchDir() });
   const statedSizes = { [engine.model]: 66e9, [silent.model]: 66e9 };
@@ -586,7 +587,7 @@ test('an owner states the size of a model whose weights this node cannot read, a
 });
 
 test('an owner states the quantization of a model whose weights this node cannot read, from a fixed list, and never overrides one it read', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, silent] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', 'remote-model')]);
+  const [engine, silent] = await Promise.all([llamaServerOrStandIn(t), startKeyedEngine(t, '', 'remote-model')]);
   const facts = await openFacts({ hubCache: await scratchDir() });
   const quantizationOf = async (url, name, quantizations?) => {
     const described = await describedBy(facts, { url, stated: { quantizations } }, name);
@@ -604,7 +605,7 @@ test('an owner states the quantization of a model whose weights this node cannot
 
 test('an owner states the repository a model\'s weights were converted from, which is taken only where nothing read one and never lends the model a license', { timeout: TIMEOUT_MS }, async t => {
   const declaring = await rewrittenGguf(MODEL, join(await scratchDir(), 'declaring.gguf'), { 'general.source.repo_url': 'https://huggingface.co/Karpathy/TinyLlamas' });
-  const [engine, silent] = await Promise.all([ENGINES['llama-server'](t, declaring), startKeyedEngine(t, '', 'flashnext')]);
+  const [engine, silent] = await Promise.all([llamaServerOrStandIn(t, declaring), startKeyedEngine(t, '', 'flashnext')]);
   // The engine of custom weights runs on another machine, as far as this node can tell.
   const remote = silent.url.replace('127.0.0.1', '0.0.0.0');
   const hubCache = await scratchDir();
@@ -733,7 +734,7 @@ test('an engine of several models in one process names at /props the file of onl
   for (const name of ['flashnext', 'tinfield']) assertNothingRead(await describedBy(facts, fleet, name), 'not-hugging-face');
 });
 
-test('an engine with nothing to tell a model by, an unreachable one and one on another machine all yield no fingerprint', { timeout: TIMEOUT_MS }, async t => {
+test('an engine with nothing to tell a model by, an unreachable one and one on another machine all yield no fingerprint', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
   const engine = await ENGINES['llama-server'](t);
   // A Sidecar node answers the OpenAI API and nothing an engine would be recognized by.
   const node = await startNode(t, { ...ALONE, engines: [engine.url] });

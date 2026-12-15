@@ -556,6 +556,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `scripts/generate-api-client.ts` | Writes `src/shared/protocol/api-client.ts` from `docs/openapi.yaml` (`npm run api:client`) |
 | `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an old `sidecar` install, and uninstalls by its manifest |
 | `scripts/make-tray-icons.ts` | Makes the Windows and Linux tray icons from `build/icon.png` (`npm run icons:tray`) |
+| `scripts/test-doctor.ts` | Prints which optional test pieces this machine has (llama.cpp, Python, Hardhat, Chromium, links) and which test files skip without each (`npm run test:doctor`) |
 | `skills/uswarm/SKILL.md` | The agent skill: how a coding agent uses a running node's APIs and pools |
 
 ## build: icons and installer resources
@@ -614,6 +615,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/cluster/stand-ins/llama-server.ts` | Stands in front of the real `llama-server` on builds without RPC, checking each `--rpc` address echoes |
 | `tests/support/cluster/stand-ins/rpc-server.ts` | Stands where `rpc-server` would on builds without RPC: listens and echoes every byte |
 | `tests/support/engines/chatless-engine.ts` | A real engine whose model refuses every chat |
+| `tests/support/engines/gguf-engine.ts` | A real HTTP engine that serves the fixture as llama-server presents it (`/props`, `/v1/models`, `/metrics`, streamed replies with usage), standing in where llama-server is not installed |
 | `tests/support/engines/keyed-engine.ts` | A real engine that requires a bearer key, reports the headers it got, and can name a file or root for its model |
 | `tests/support/engines/one-at-a-time-engine.ts` | A real engine that answers one request at a time and drops others, like a short listen backlog |
 | `tests/support/engines/unsteady-engine.ts` | A real engine that fails its first requests, like one still loading |
@@ -626,7 +628,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/protocol-fixtures.ts` | Sample requests, replies and prices, and the peer parser as tests probe it |
 | `tests/support/rad-file.ts` | Writes real `.rad` containers laid out as radiance reads them |
 | `tests/support/receipt-fixtures.ts` | Real identities and fully signed receipts |
-| `tests/support/relay.ts` | A local in-memory Nostr relay |
+| `tests/support/relay.ts` | A local Nostr relay over a real WebSocket, for discovery tests |
+| `tests/support/memory-event-repository.ts` | An in-memory event store for the test relay, used when `better-sqlite3` has no build for this Node.js |
+| `tests/support/requirements.ts` | Checks once per process which optional pieces the machine has, so a test that needs a missing one is skipped with its reason |
 | `tests/support/schema-check.ts` | Checks a value against a schema of the OpenAPI spec |
 | `tests/support/test-engines.ts` | Puts the llama.cpp build `npm run test:setup` downloaded first on PATH |
 
@@ -704,6 +708,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/models/rad-header.test.ts` | The `.rad` reader against real, damaged and hostile containers |
 | `tests/server/network/groups.test.ts` | Private groups, alone and between real nodes |
 | `tests/server/network/network-memory.test.ts` | What a node remembers of peers and demand, bounded and saved |
+| `tests/server/network/dht.test.ts` | A node whose identity-derived DHT port cannot be bound takes another one |
 | `tests/server/network/routes.test.ts` | Routes between real nodes: sorts, named peers, price limits, fallback models |
 | `tests/server/network/sharing-gate.test.ts` | The idle and power rules for serving peers |
 | `tests/server/network/swarm.test.ts` | Connections over real QUIC endpoints, a local relay and a private DHT |

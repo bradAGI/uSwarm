@@ -18,6 +18,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The payments disclosure changed** (version `2026-12-14.1`): an owner who accepted the earlier text accepts it again before payments can be switched on.
 
 ### Added
+- **`npm test` passes on any machine, and `npm run test:doctor` says what it skips.** A test that needs a piece the machine lacks (llama.cpp's programs, Python with numpy, Hardhat's EDR binary, Playwright's Chromium, symbolic links, a POSIX system) is skipped with the reason instead of failing (`tests/support/requirements.ts`). Tests that only need an engine serving the fixture run against `tests/support/engines/gguf-engine.ts` where `llama-server` is missing, and the tests' Nostr relay keeps its events in memory where `better-sqlite3` has no build. Tests that assumed POSIX paths, `sh`, or the developer's own LM Studio folder now run on Windows too ([Development](docs/21-development.md#optional-pieces-and-skipped-tests)).
 - **Desktop installers for every platform**, each showing the MIT license and terms of use first ([Getting Started](docs/03-install.md#desktop-app-recommended)):
   - Windows x64 and arm64: an assisted installer, for you alone or (with an administrator) for everyone, with a choice of folder and µSwarm shortcuts; and a portable `.zip`. Uninstalling keeps your data folder.
   - macOS (Apple Silicon): a `.dmg` and a `.pkg`.
@@ -54,6 +55,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Large downloads no longer leak listeners** when the disk falls behind.
 - **The pairing controls name the code's real format** (8 characters, `XXXX-XXXX`), not "6-digit".
 - **Docs that disagreed with the code**, including 23 settings missing from the settings page and three wrong defaults, routes missing from the API page, the agent skill's routing order, and the spec's types for the disclosure version and discover sorts.
+- **A node whose DHT port Windows keeps for itself starts.** A node's DHT port is derived from its identity, and one that fell in a range Windows reserves (`netsh int ipv4 show excludedportrange protocol=udp`) stopped the node with `bind EACCES`; it now takes another port, as it already did for a port in use.
 
 ### Security
 - **The control API needs a token from other machines.** With `--host 0.0.0.0`, as in the container image, anyone who reached the port could claim `Host: localhost` and take the wallet's recovery key or withdraw. A request from another machine now needs the control token (`control-token` in the data directory, printed at start), as a bearer token or through `/?token=<token>`; requests from this machine work as before.

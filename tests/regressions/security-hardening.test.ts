@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import test from 'node:test';
 
 import { verifyReleaseManifestSignature } from '../../src/desktop/updates/mac-updater.ts';
@@ -40,7 +40,8 @@ test('helper shard path blocks directory traversal in repo and revision', () => 
   const ok = validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', 'main');
   assert.equal(ok.cleanRepo, 'Qwen/Qwen3-0.6B');
   assert.equal(ok.cleanRev, 'main');
-  assert.ok(ok.targetDir.startsWith('/tmp/uswarm-shards/'));
+  // Under the base as this platform resolves it (`C:\\tmp\\uswarm-shards\\` on Windows).
+  assert.ok(ok.targetDir.startsWith(`${resolve(base)}${sep}`), ok.targetDir);
   assert.throws(() => validateRemoteShardPath(base, '../etc/passwd', 'main'), /Invalid repository id/);
   assert.throws(() => validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', '../../.ssh'), /Invalid|revision/i);
   assert.throws(() => validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', 'a/b'), /Invalid|revision/i);

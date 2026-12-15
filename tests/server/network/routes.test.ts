@@ -12,9 +12,10 @@ import { postedPrice } from '../../../src/shared/economy/pricing.ts';
 import { RECENT_REQUESTS } from '../../../src/shared/economy/provider-score.ts';
 import { modelIdOf } from '../../../src/server/engines/engine-registry.ts';
 import {
-  ALONE, CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_MAX_PRICE, TOKEN_PRICE, idOf, offering, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  ALONE, CHAT, llamaServerOrStandIn, MODEL, MODEL_ID, TOKEN_MAX_PRICE, TOKEN_PRICE, idOf, offering, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startNodeProcess, startRelay, startUsagelessEngine, stateWhen,
 } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 const TIMEOUT_MS = 300_000;
 // How long the engine that is slow to start waits before its first token, and how long the
@@ -31,10 +32,10 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   // Three engines that hold the same file: llama-server, and two that name it but are slow,
   // one to start and one to write. The fast one asks twice the others' price.
   const [fastEngine, startEngine, writerEngine, untriedEngine] = await Promise.all([
-    ENGINES['llama-server'](t),
+    llamaServerOrStandIn(t),
     startKeyedEngine(t, '', 'slow-start', MODEL, { firstPauseMs: SLOW_START_MS }),
     startKeyedEngine(t, '', 'slow-writer', MODEL, { piecePauseMs: SLOW_PIECE_MS }),
-    ENGINES['llama-server'](t),
+    llamaServerOrStandIn(t),
   ]);
   const serving = (engine, nickname, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_base_prices: { [engine.model]: price }, nickname });
   const [fast, slowStart, slowWriter, untried] = await Promise.all([
@@ -103,7 +104,7 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   assert.equal((await request(consumer, 'GET', '/api/state')).body.totals.used, before);
 });
 
-test('copies that declare the same source are one listing, which routes across them within a least bits per weight while each file is billed as itself', { timeout: TIMEOUT_MS }, async t => {
+test('copies that declare the same source are one listing, which routes across them within a least bits per weight while each file is billed as itself', { timeout: TIMEOUT_MS, skip: await absent('llama-quantize') }, async t => {
   const dir = await scratchDir();
   // Two copies of the fixture's weights that say where they were converted from, as llama.cpp's
   // converter writes it: one at full precision, one quantized to eight bits. The fixture itself says nothing.
@@ -113,7 +114,7 @@ test('copies that declare the same source are one listing, which routes across t
     rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
   ]);
   const [fullEngine, q8Engine, bareEngine, relay] = await Promise.all([
-    ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), ENGINES['llama-server'](t), startRelay(t),
+    llamaServerOrStandIn(t, fullCopy, { alias: 'full' }), llamaServerOrStandIn(t, q8Copy, { alias: 'q8' }), llamaServerOrStandIn(t), startRelay(t),
   ]);
   const serving = (engine, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_base_prices: { [engine.model]: price } });
   const [full, q8, bare] = await Promise.all([serving(fullEngine, postedPrice(TOKEN_PRICE, 2)), serving(q8Engine), serving(bareEngine)]);
@@ -162,7 +163,7 @@ test('copies that declare the same source are one listing, which routes across t
   assert.deepEqual(receipts.map(receipt => receipt.model_id).sort(), [q8Id, fullId, q8Id, fullId].sort());
 });
 
-test('a request takes only the copies in the quantization levels it names, by what each copy\'s file states or its owner says of weights nothing can read', { timeout: TIMEOUT_MS }, async t => {
+test('a request takes only the copies in the quantization levels it names, by what each copy\'s file states or its owner says of weights nothing can read', { timeout: TIMEOUT_MS, skip: await absent('llama-quantize') }, async t => {
   const dir = await scratchDir();
   const source = { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` };
   await run('llama-quantize', [MODEL, join(dir, 'q8-bare.gguf'), 'Q8_0']);
@@ -170,7 +171,7 @@ test('a request takes only the copies in the quantization levels it names, by wh
     rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
   ]);
   const [fullEngine, q8Engine, custom, relay] = await Promise.all([
-    ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), startKeyedEngine(t, '', 'flashnext'), startRelay(t),
+    llamaServerOrStandIn(t, fullCopy, { alias: 'full' }), llamaServerOrStandIn(t, q8Copy, { alias: 'q8' }), startKeyedEngine(t, '', 'flashnext'), startRelay(t),
   ]);
   const serving = (engine, settings?) => startNode(t, { ...pinned(relay), ...sharing(engine), ...settings });
   // The full-precision copy asks twice the eight-bit one's price, so a route by price takes the eight-bit one when it may.
@@ -218,7 +219,7 @@ test('a request takes only the copies in the quantization levels it names, by wh
 test('weights nothing can be read of join the listing of the source their owner states, which peers are told and a restart keeps, and are still billed as their own model', { timeout: TIMEOUT_MS }, async t => {
   // An engine of custom weights that reports only a name, beside a file that declares the source itself.
   const declaring = await rewrittenGguf(MODEL, join(await scratchDir(), 'declaring.gguf'), { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` });
-  const [custom, declared, relay] = await Promise.all([startKeyedEngine(t, '', 'flashnext'), ENGINES['llama-server'](t, declaring, { alias: 'declared' }), startRelay(t)]);
+  const [custom, declared, relay] = await Promise.all([startKeyedEngine(t, '', 'flashnext'), llamaServerOrStandIn(t, declaring, { alias: 'declared' }), startRelay(t)]);
   const ownerDir = await scratchDir();
   const owner = await startNode(t, { ...pinned(relay), ...sharing(custom), model_sources: { flashnext: SOURCE_REPO } }, ownerDir);
   const other = await startNode(t, { ...pinned(relay), ...sharing(declared) });
@@ -256,7 +257,7 @@ test('weights nothing can be read of join the listing of the source their owner 
 test('a request falls back on the models it lists, in order, when one finds no provider that answers, and never once a reply has begun', { timeout: TIMEOUT_MS }, async t => {
   const otherFile = await rewrittenGguf(MODEL, join(await scratchDir(), 'other.gguf'), { 'general.description': 'The same tensors under another header' });
   const [storiesEngine, otherEngine, unmeteredUrl, relay] = await Promise.all([
-    ENGINES['llama-server'](t), ENGINES['llama-server'](t, otherFile, { alias: 'other' }), startUsagelessEngine(t), startRelay(t),
+    llamaServerOrStandIn(t), llamaServerOrStandIn(t, otherFile, { alias: 'other' }), startUsagelessEngine(t), startRelay(t),
   ]);
   const [stories, busy, unmetered] = await Promise.all([
     startNode(t, { ...pinned(relay), ...sharing(storiesEngine) }),
@@ -289,7 +290,8 @@ test('a request falls back on the models it lists, in order, when one finds no p
   assert.equal((await ask({ models: [otherId, 'nobody-serves-this'] })).status, 404);
 });
 
-test('what a provider answered is kept per model: each offer has its own speed and first token, a model never asked has none, and the fastest is chosen per model across a restart', { timeout: TIMEOUT_MS }, async t => {
+// Read after a graceful stop, which a process on Windows cannot be given.
+test('what a provider answered is kept per model: each offer has its own speed and first token, a model never asked has none, and the fastest is chosen per model across a restart', { timeout: TIMEOUT_MS , skip: await absent('posix') }, async t => {
   const dir = await scratchDir();
   // A second model: the fixture's tensors under other metadata, a different file that still loads.
   const other = await rewrittenGguf(MODEL, join(dir, 'other.gguf'), { 'general.name': 'other' });
@@ -298,10 +300,10 @@ test('what a provider answered is kept per model: each offer has its own speed a
   // from the other provider, so that one figure per provider would put the same one first for both.
   const [relay, fastFixture, slowOther, slowFixture, fastOther] = await Promise.all([
     startRelay(t),
-    ENGINES['llama-server'](t),
+    llamaServerOrStandIn(t),
     startKeyedEngine(t, '', 'slow-other', other, { piecePauseMs: SLOW_PIECE_MS }),
     startKeyedEngine(t, '', 'slow-fixture', MODEL, { piecePauseMs: SLOW_PIECE_MS }),
-    ENGINES['llama-server'](t, other, { alias: 'other' }),
+    llamaServerOrStandIn(t, other, { alias: 'other' }),
   ]);
   const serving = (nickname, ...engines) => startNode(t, {
     ...pinned(relay), nickname, engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model), public_override: engines.map(engine => engine.model),

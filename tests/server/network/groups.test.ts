@@ -1,14 +1,17 @@
 // Private groups: the group record on its own, then real nodes that keep to their groups.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
+import { setTimeout as pause } from 'node:timers/promises';
 import { join } from 'node:path';
 
 import { parseMessage as parsePeerMessage } from '../../../src/shared/protocol/protocol.ts';
 import { PUBLIC_CHANNEL } from '../../../src/server/network/discovery.ts';
 import { GroupError, Groups, groupChannel } from '../../../src/server/network/groups.ts';
-import { ENGINES, MODEL_ID, joinAsPeer, promptTokensRead, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from '../../support/helpers.ts';
+import { llamaServerOrStandIn, MODEL_ID, joinAsPeer, promptTokensRead, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from '../../support/helpers.ts';
 import { newIdentity } from '../../support/receipt-fixtures.ts';
+import { requirement } from '../../support/requirements.ts';
 // The parser as these tests probe it: any input, and its fields read back whatever its type,
 // so typed loosely on purpose. The node itself works with the typed PeerMessage.
 const parseMessage = (json: string): any => parsePeerMessage(json);
@@ -93,7 +96,8 @@ test('groups survive a restart in a file only the owner can read, and leaving on
   const groups = await openGroups(identity, dir);
   const groupId = await groups.create('Family');
   await groups.share(groupId, ['llama3']);
-  assert.equal((await stat(join(dir, 'groups.json'))).mode & 0o777, OWNER_ONLY);
+  // Windows keeps no POSIX modes, so there is none to check.
+  if (await requirement('posix')) assert.equal((await stat(join(dir, 'groups.json'))).mode & 0o777, OWNER_ONLY);
   const again = await openGroups(identity, dir);
   assert.deepEqual(again.list(), groups.list());
   assert.deepEqual(again.list()[0].shared_models, ['llama3']);
@@ -154,7 +158,7 @@ async function groupOfTwo(t, swarm, engine, ownerSettings: Record<string, unknow
 }
 
 test('two members find each other only through their group and trade credit as any peers do; a stranger on the same relay and DHT never meets them and is refused at a known address', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const [engine, relay, dht] = await Promise.all([llamaServerOrStandIn(t), startRelay(t), startDht(t)]);
   const swarm = network(relay, dht);
   const stranger = await startNode(t, { ...swarm, nickname: 'stranger' });
   const strangerSaw = everListed(stranger);
@@ -175,7 +179,10 @@ test('two members find each other only through their group and trade credit as a
   ]);
 
   // A node that dials the owner where the friend reached it is let go as soon as it has said who it is.
-  const [remembered]: any[] = Object.values(JSON.parse(await readFile(join(friendDir, 'peers.json'), 'utf8')));
+  // The friend writes what it remembers a moment after it connects, through a rename.
+  const rememberedFile = join(friendDir, 'peers.json');
+  while (!existsSync(rememberedFile)) await pause(20);
+  const [remembered]: any[] = Object.values(JSON.parse(await readFile(rememberedFile, 'utf8')));
   assert.equal(remembered.peer_id, idOf(owner));
   const dialingDir = await scratchDir();
   await writeFile(join(dialingDir, 'peers.json'), JSON.stringify({ owner: { ...remembered, seen: Date.now() } }));
@@ -190,7 +197,7 @@ test('two members find each other only through their group and trade credit as a
 });
 
 test('an invite holder joins and meets the members; a member the owner removes is served nothing more at once and learns it was removed', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const [engine, relay, dht] = await Promise.all([llamaServerOrStandIn(t), startRelay(t), startDht(t)]);
   const swarm = network(relay, dht);
   const { owner, friend, groupId } = await groupOfTwo(t, swarm, engine);
   const late = await startNode(t, { ...swarm, ...PRIVATE, nickname: 'late' });
@@ -219,7 +226,7 @@ test('an invite holder joins and meets the members; a member the owner removes i
 });
 
 test('a node in both the public network and a group serves its group-only model to members and never to a public peer', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const [engine, relay, dht] = await Promise.all([llamaServerOrStandIn(t), startRelay(t), startDht(t)]);
   const swarm = network(relay, dht);
   const { owner, friend } = await groupOfTwo(t, swarm, engine, { public_network: true });
   const outsider = await joinAsPeer(t, relay.url);
@@ -243,7 +250,7 @@ test('a node in both the public network and a group serves its group-only model 
 });
 
 test('a model whose license is not known reaches a group member and no stranger on the public network, until its owner overrides that', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const [engine, relay, dht] = await Promise.all([llamaServerOrStandIn(t), startRelay(t), startDht(t)]);
   const swarm = network(relay, dht);
   // The fixture declares no license. Its owner shares it publicly as well as with the group.
   const { owner, friend } = await groupOfTwo(t, swarm, engine, { public_network: true, shared_models: [engine.model] });

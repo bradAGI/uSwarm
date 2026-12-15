@@ -40,6 +40,7 @@ import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, s
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../../src/server/pipeline/pipeline-env.ts';
 import { discoverRunningEngineCandidates } from '../../../src/server/engines/engine-detection.ts';
 import { ALONE, request, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
+import { absent, requirement } from '../../support/requirements.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -785,11 +786,12 @@ test('windows-compat: loopback TCP IPC authenticates valid worker client and dro
   }
 });
 
-test('windows-compat: zero-dep ephemeral TLS cert runs direct_transport.py TLS 1.3 with no openssl on PATH', async () => {
+test('windows-compat: zero-dep ephemeral TLS cert runs direct_transport.py TLS 1.3 with no openssl on PATH', { skip: await absent('python') }, async () => {
   const { certPem, keyPem, certSha256 } = generateEphemeralTlsCert('sidecar-tensor');
   assert.match(certSha256, /^[0-9a-f]{64}$/);
 
-  const pyBin = process.platform === 'win32' ? 'python' : '/usr/bin/python3';
+  // By its full path: with PATH empty, nothing could be found by name.
+  const pyBin = await requirement('python') as string;
   const script = `
 import sys, json
 sys.path.insert(0, ${JSON.stringify(join(ROOT, 'workers/pipeline'))})

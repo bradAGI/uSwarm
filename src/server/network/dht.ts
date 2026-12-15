@@ -44,7 +44,10 @@ function parseJson(text) {
   }
 }
 
-// Listens on `port` when it is free, so a node keeps its place from one run to the next, else on any port.
+// Listens on `port` when it is free, so a node keeps its place from one run to the next, else on any
+// port: also when this user may not bind it, as with a port Windows keeps for itself (`netsh int ipv4
+// show excludedportrange protocol=udp`) or one below 1024 elsewhere.
+const PORT_NOT_OURS = ['EADDRINUSE', 'EACCES'];
 async function openDht(bootstrap, port) {
   const rpc = krpc({ bootstrap });
   const dht = new DHT({ krpc: rpc, maxAge: ANNOUNCED_PEER_MAX_AGE_MS });
@@ -53,7 +56,7 @@ async function openDht(bootstrap, port) {
     await once(dht, 'listening');
   } catch (e) {
     await destroyed(dht);
-    if (e.code !== 'EADDRINUSE' || port === 0) throw e;
+    if (!PORT_NOT_OURS.includes(e.code) || port === 0) throw e;
     return openDht(bootstrap, 0);
   }
   return { rpc, dht };

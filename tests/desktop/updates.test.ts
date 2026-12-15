@@ -17,6 +17,7 @@ import {
   parseMacFeed,
 } from '../../src/desktop/updates/mac-updater.ts';
 import { ALONE, scratchDir, startNode } from '../support/helpers.ts';
+import { absent } from '../support/requirements.ts';
 
 const sha512Base64 = buf => createHash('sha512').update(buf).digest('base64');
 
@@ -263,7 +264,7 @@ test('POST /api/updates/check and /api/updates/install validate shell state and 
   assert.equal(checked, before + 1);
 });
 
-test('UI prominently surfaces ready updates via top banner, toolbar CTA, and status bar', async t => {
+test('UI prominently surfaces ready updates via top banner, toolbar CTA, and status bar', { skip: await absent('chromium') }, async t => {
   let installed = 0;
   const shell = {
     version: '3.1.0',
@@ -305,7 +306,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   assert.equal(installed, 1);
 });
 
-test('4-screen onboarding steps through Welcome, How Sidecar Works, Engine & First Model, and Preferences & Privacy', async t => {
+test('4-screen onboarding steps through Welcome, How Sidecar Works, Engine & First Model, and Preferences & Privacy', { skip: await absent('chromium') }, async t => {
   const shell = {
     version: '3.1.0',
     canStartAtLogin: true,

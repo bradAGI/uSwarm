@@ -13,6 +13,7 @@ import {
   ALONE, MODEL, MODEL_FINGERPRINT, MODEL_ID,
   pinned, publicly, scratchDir, sha256OfFile, startDht, startKeyedEngine, startNode, startRelay, stateWhen, writtenGguf,
 } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 const TIMEOUT_MS = 120_000;
 
@@ -272,7 +273,7 @@ function makeSafetensors(tensorBytes = 4096) {
   return Buffer.concat([len, header, randomBytes(tensorBytes)]);
 }
 
-test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC and excludes unsafe files', { timeout: TIMEOUT_MS }, async t => {
+test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC and excludes unsafe files', { timeout: TIMEOUT_MS, skip: await absent('symlinks') }, async t => {
   const repoId = 'mlx-community/SmolTest-4bit';
   const commit = '0123456789abcdef0123456789abcdef01234567';
   const hubCache = await scratchDir();

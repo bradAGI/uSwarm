@@ -2,11 +2,9 @@
 // what the page offers. The paths that need a running Ollama are in tests/docker/starter/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
@@ -16,6 +14,7 @@ import { offeredModels } from '../../../src/server/engines/starter.ts';
 import { findBinary } from '../../../src/server/system/find-binary.ts';
 import { startApp } from '../../../src/server/app.ts';
 import { ROOT, freePort, request, scratchDir } from '../../support/helpers.ts';
+import { requirement } from '../../support/requirements.ts';
 
 const TIMEOUT_MS = 120_000;
 const ALONE = { nostr_relays: [], iroh_relays: [] };
@@ -60,9 +59,9 @@ test('with no Ollama answering, the node says what is installed and refuses what
   });
   assert.equal(body.pull, null);
   assert.deepEqual(body.models.map(model => [model.name, model.size_bytes, model.pulled]), STARTER_MODELS.map(model => [model.name, model.size_bytes, false]));
-  // The test suite itself needs llama-server on PATH, so the starter must have seen it.
-  const { stdout } = await promisify(execFile)('sh', ['-c', 'command -v llama-server']);
-  assert.equal(body.other_engines.find(engine => engine.name === 'llama-server').path, stdout.trim());
+  // The starter sees llama-server where it is on PATH, and lists it only then.
+  const llamaServer = await requirement('llama-server');
+  assert.equal(body.other_engines.find(engine => engine.name === 'llama-server')?.path ?? null, llamaServer);
 
   const refused = async (path, payload, headers?) => {
     const reply = await request(node, 'POST', path, payload, headers);

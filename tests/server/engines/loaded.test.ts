@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import { Engine } from '../../../src/server/engines/engine.ts';
 import { loadedModels } from '../../../src/server/engines/engine-registry.ts';
 import { ALONE, CHAT, ENGINES, MODEL, MODEL_ID, chatRequest, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
@@ -28,7 +29,7 @@ const run = promisify(execFile);
 const loadedHere = state => state.engines[0].models[0].loaded;
 const offersOf = state => state.network_models.find(model => model.model_id === MODEL_ID)?.offers ?? [];
 
-test('llama-server reports its model loaded, a router reports a model it unloaded, and an asker picks the warm one of two equal providers', { timeout: TIMEOUT_MS }, async t => {
+test('llama-server reports its model loaded, a router reports a model it unloaded, and an asker picks the warm one of two equal providers', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
   const relay = await startRelay(t);
   // Prices pinned, so the two providers ask the same and only being loaded tells them apart.
   const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };

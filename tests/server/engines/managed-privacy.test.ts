@@ -15,6 +15,7 @@ import { ManagedEngine, pickLlamaCppAsset, pickLlamaCppRelease } from '../../../
 import { InvalidSettingsError, SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { stripDirectFromAddr } from '../../../src/server/network/swarm.ts';
 import { ALONE, scratchDir, startNode } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -47,7 +48,7 @@ test('pickLlamaCppRelease takes the newest release with a build for the machine,
   assert.equal(pickLlamaCppRelease('not a list', 'linux', 'x64'), null);
 });
 
-test('ManagedEngine installs verified archive, validates models_dir containment, and runs/stops llama-server', async t => {
+test('ManagedEngine installs verified archive, validates models_dir containment, and runs/stops llama-server', { skip: await absent('posix') }, async t => {
   const work = await scratchDir();
   const stage = join(work, 'stage');
   await mkdir(stage, { recursive: true });

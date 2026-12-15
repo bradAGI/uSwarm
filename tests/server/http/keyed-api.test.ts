@@ -14,7 +14,7 @@ import OpenAI from 'openai';
 import { billedRequest } from '../../../src/shared/economy/credits.ts';
 import { Reply } from '../../../src/shared/protocol/protocol.ts';
 import { inferenceRequest } from '../../../src/shared/protocol/inference-request.ts';
-import { CHAT, ENGINES, MODEL_ID, freePort, pinned, promptTokensRead, request, scratchDir, sharing, startNode, startNodeProcess, startRelay, stateWhen, TOKEN_PRICE, ALONE } from '../../support/helpers.ts';
+import { CHAT, llamaServerOrStandIn, MODEL_ID, freePort, pinned, promptTokensRead, request, scratchDir, sharing, startNode, startNodeProcess, startRelay, stateWhen, TOKEN_PRICE, ALONE } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 300_000;
 // A PNG of one pixel.
@@ -25,7 +25,7 @@ const NOTHING = { requests: 0, prompt_tokens: 0, completion_tokens: 0, credits: 
 
 // A node whose engine serves the test model, its keyed API on a free port of this machine. Resolves to the node and that API's address.
 async function keyedNode(t, settings = {}, dataDir = undefined) {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const node = await startNode(t, { ...ALONE, engines: [engine.url], api_listen: `127.0.0.1:${await freePort()}`, ...settings }, dataDir);
   const { url } = node.sidecar.state().api_keys.listener;
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -183,7 +183,7 @@ test('the keyed listener follows its setting: it moves, stops, and an address th
 });
 
 test('a node whose keyed address is taken at start runs without it, says why, takes other settings meanwhile, and listens once the address is named again and free', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const taken = createServer().listen(0, '127.0.0.1');
   await once(taken, 'listening');
   t.after(() => taken.listening && taken.close());
@@ -203,7 +203,7 @@ test('a node whose keyed address is taken at start runs without it, says why, ta
 });
 
 test('a key\'s request goes to a peer as the owner\'s would, its credit is counted against the key, and a peer above the key\'s price limit is never asked', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const provider = await startNode(t, { ...pinned(relay), ...sharing(engine) });
   const consumer = await startNode(t, { ...pinned(relay), api_listen: `127.0.0.1:${await freePort()}` });
   await stateWhen(consumer, state => state.network_models.length > 0);
@@ -226,7 +226,7 @@ test('a key\'s request goes to a peer as the owner\'s would, its credit is count
 });
 
 test('a node started from the command line with --api-listen answers key holders there from the start', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const address = `127.0.0.1:${await freePort()}`;
   const node = await startNodeProcess(t, await scratchDir(), ['--engine', engine.url, '--api-listen', address, '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup']);
   const { key } = await newKey(node, 'friend');

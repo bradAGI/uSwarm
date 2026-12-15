@@ -16,6 +16,7 @@ import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../../src/server/cluster/clust
 import { findProgram } from '../../../src/server/cluster/cluster-programs.ts';
 import { InvalidSettingsError, SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { CHAT, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, startNodeProcess, startRelay } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 // The parser as these tests probe it: any input, and its fields read back whatever its type,
 // so typed loosely on purpose. The node itself works with the typed PeerMessage.
 const parseMessage = (json: string): any => parsePeerMessage(json);
@@ -150,7 +151,7 @@ function alive(pid) {
   }
 }
 
-test('two of the owner\'s machines pair by code, run one model across both, answer a chat through it, and leave no process behind', { timeout: TIMEOUT_MS }, async t => {
+test('two of the owner\'s machines pair by code, run one model across both, answer a chat through it, and leave no process behind', { timeout: TIMEOUT_MS, skip: await absent('llama-server', 'posix') }, async t => {
   t.diagnostic(REAL_RPC ? 'with llama.cpp\'s own rpc-server' : 'llama.cpp here was built without RPC: the stand-ins in tests/support/cluster/bin take its place');
   const relay = await startRelay(t);
   const [helper, main] = [await startMachine(t, relay), await startMachine(t, relay)];
@@ -213,7 +214,7 @@ async function pairedMachines(t, mainEnv) {
   return { helper, main };
 }
 
-test('a cluster stopped while llama-server is still loading gives up at once, and releases its helper', { timeout: TIMEOUT_MS }, async t => {
+test('a cluster stopped while llama-server is still loading gives up at once, and releases its helper', { timeout: TIMEOUT_MS, skip: await absent('llama-server', 'posix') }, async t => {
   // A real program by llama-server's name that never says it is ready, as one loading a very large model would not for a long time.
   const slow = await scratchDir();
   await writeFile(join(slow, 'llama-server'), '#!/bin/sh\nexec sleep 600\n');
@@ -279,7 +280,7 @@ async function answered(page, path, action) {
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === path), action]);
 }
 
-test('the owner pairs two machines, lends one, and starts and stops the cluster from the page', { timeout: TIMEOUT_MS }, async t => {
+test('the owner pairs two machines, lends one, and starts and stops the cluster from the page', { timeout: TIMEOUT_MS, skip: await absent('llama-server', 'posix') }, async t => {
   const relay = await startRelay(t);
   const [helper, main] = [await startMachine(t, relay), await startMachine(t, relay)];
   await Promise.all([meets(main, helper), meets(helper, main)]);

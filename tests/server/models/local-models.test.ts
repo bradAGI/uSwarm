@@ -25,6 +25,15 @@ test('discoverLocalModels finds HF .safetensors snapshots (including VLM text_co
   await mkdir(modelsDir, { recursive: true });
   await writeFile(join(modelsDir, 'Qwen3-4B-Q4_K_M.gguf'), Buffer.alloc(128));
 
+  // LM Studio's folders are looked for in the home folder: an empty one here, not the machine's own.
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') });
   const found = await discoverLocalModels({ modelsDir, hfCacheDir: hfCache });
   assert.equal(found.snapshots.length, 2);
   assert.equal(found.snapshots[0].repo, 'Qwen/Qwen3-32B');

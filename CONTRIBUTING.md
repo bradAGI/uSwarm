@@ -5,7 +5,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 ## Before you start
 
 - [AGENTS.md](AGENTS.md) is the one guide for every contributor, person or agent: the commands, what to keep in step with each change, the structure and naming rules, and the codebase notes for the part you are changing. `CLAUDE.md` and `GEMINI.md` only load it.
-- [Development](docs/21-development.md) has the layout and how to run each test suite. `npm test` needs Node.js 22.18 or newer; `npm run test:setup` fetches the llama.cpp programs the tests use. Some suites also need Python (the GPU Pool), the relay's `better-sqlite3` and Hardhat; without them they fail the same way on `main`, so compare with `main` before calling a failure yours.
+- [Development](docs/21-development.md) has the project layout and how to run each test suite. `npm test` needs Node.js 22.18 or newer; tests that need more (llama.cpp's programs, which `npm run test:setup` downloads, Python, Hardhat's binary...) are skipped with the reason where it is missing, and `npm run test:doctor` lists what is.
 - For anything larger than a fix, open an issue first, so we can agree on the approach.
 
 ## What a change needs

@@ -19,6 +19,7 @@ import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../src/ser
 import { TOKEN_DECIMALS } from '../../src/shared/economy/money.ts';
 import { InvalidSettingsError, MAX_SHARED_MODELS, SettingsStore } from '../../src/server/config/settings-store.ts';
 import { request, startNode } from '../support/helpers.ts';
+import { absent } from '../support/requirements.ts';
 import { generator } from '../support/receipt-fixtures.ts';
 // The parser as these tests probe it: any input, and its fields read back whatever its type,
 // so typed loosely on purpose. The node itself works with the typed PeerMessage.
@@ -286,10 +287,12 @@ test('an engine\'s folders belong to that engine: a mapping names only engines i
   const settings = await SettingsStore.open(path);
   const [a, b] = ['http://127.0.0.1:8000/v1', 'http://127.0.0.1:9/v1'];
   assert.deepEqual(settings.get('engine_paths'), {});
-  const folders = { [a]: { '/models': '/data/models/rad' } };
+  // A folder on this machine, written as this platform writes one.
+  const here = (path: string) => (process.platform === 'win32' ? `C:${path.replaceAll('/', '\\')}` : path);
+  const folders = { [a]: { '/models': here('/data/models/rad') } };
   await settings.update({ engines: [a, b], engine_paths: folders });
   assert.deepEqual((await SettingsStore.open(path)).get('engine_paths'), folders);
-  for (const bad of [{ 'http://127.0.0.1:7/v1': { '/models': '/data' } }, { [a]: { '/models': 'relative' } }, { [a]: { '/models/../etc': '/data' } }, []]) {
+  for (const bad of [{ 'http://127.0.0.1:7/v1': { '/models': here('/data') } }, { [a]: { '/models': 'relative' } }, { [a]: { '/models/../etc': here('/data') } }, []]) {
     await assert.rejects(settings.update({ engine_paths: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'engine_paths', JSON.stringify(bad));
   }
   assert.deepEqual(settings.get('engine_paths'), folders);
@@ -543,7 +546,7 @@ test('a malformed HTTP request URL returns 400 without crashing the node', async
   assert.equal((await request(node, 'GET', '/v1/models')).status, 200);
 });
 
-test('POST /api/models/delete removes models strictly inside models_dir and refuses outside paths or symlinks', async t => {
+test('POST /api/models/delete removes models strictly inside models_dir and refuses outside paths or symlinks', { skip: await absent('symlinks') }, async t => {
   const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
   const initialState = (await request(node, 'GET', '/api/state')).body;
   const modelsDir = initialState.models_dir;
