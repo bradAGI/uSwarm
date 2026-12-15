@@ -12,7 +12,7 @@ import { access, mkdir, readdir, rename, rm, stat, unlink } from 'node:fs/promis
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
-import yaml from 'js-yaml';
+import { JSON_SCHEMA, load as loadYaml } from 'js-yaml';
 
 const execFile = promisify(execFileCb);
 
@@ -111,7 +111,7 @@ export async function isWritableAppBundle(appPath) {
 
 // Parses `electron-builder`'s `latest-mac.yml` and picks the `.zip` asset matching `arch`.
 export function parseMacFeed(yamlText, arch: string = process.arch) {
-  const doc = yaml.load(yamlText, { schema: yaml.JSON_SCHEMA });
+  const doc = loadYaml(yamlText, { schema: JSON_SCHEMA });
   if (!doc || typeof doc !== 'object' || typeof doc.version !== 'string') {
     throw new Error('Invalid latest-mac.yml feed');
   }

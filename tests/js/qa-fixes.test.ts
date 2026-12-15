@@ -279,23 +279,29 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.evaluate(async () => {
     const storeUrl = '/store/store.ts';
     const renderUrl = '/views/cluster/render-cluster.ts';
-    const { getState } = await import(storeUrl);
+    const { getState, subscribe } = await import(storeUrl);
     const { renderCluster } = await import(renderUrl);
-    const st = getState();
-    st.node.peers = [
-      ...(st.node.peers || []),
-      {
-        peer_id: 'peer-warm-smol',
-        nickname: 'Warm Peer',
-        gpu_pool: {
-          public: true,
-          private: false,
-          vram_mb: 65536,
-          label: 'AMD ROCm (R9700)',
-          cached_models: ['HuggingFaceTB/SmolLM2-135M-Instruct'],
-        },
+    const warmPeer = {
+      peer_id: 'peer-warm-smol',
+      nickname: 'Warm Peer',
+      gpu_pool: {
+        public: true,
+        private: false,
+        vram_mb: 65536,
+        label: 'AMD ROCm (R9700)',
+        cached_models: ['HuggingFaceTB/SmolLM2-135M-Instruct'],
       },
-    ];
+    };
+    const attachPeer = (node: any) => {
+      if (!node) return;
+      if (!Array.isArray(node.peers)) node.peers = [];
+      if (!node.peers.some((p: any) => p.peer_id === warmPeer.peer_id)) node.peers.push(warmPeer);
+    };
+    // Preserve the synthetic warm peer if a real SSE node push arrives during the test.
+    (window as any).__unsubWarmPeerTest = subscribe((st: any, patch: any) => {
+      if (patch.node) attachPeer(st.node);
+    });
+    attachPeer(getState().node);
     renderCluster();
   });
   const smolRow = page.locator('#pool-tbody tr[data-pool-repo="HuggingFaceTB/SmolLM2-135M-Instruct"]');
@@ -321,6 +327,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.locator('#pool-remove-model').waitFor({ state: 'visible' });
   await page.locator('#pool-remove-model').click();
   await smolRow.waitFor({ state: 'detached' });
+  await page.evaluate(() => { (window as any).__unsubWarmPeerTest?.(); });
 
   assert.deepEqual(pageErrors, [], `unexpected pageerrors: ${pageErrors.join('; ')}`);
 });

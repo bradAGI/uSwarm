@@ -8,6 +8,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # @types/node must track the minimum Node major in package.json engines (>=22.18).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # solc 0.9+ breaks pragma solidity ^0.8.20 in tests/fixtures/UsdcLikeToken.sol.
+      - dependency-name: "solc"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
