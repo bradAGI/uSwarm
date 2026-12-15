@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **`npm test` passes on any machine, and `npm run test:doctor` says what it skips.** A test that needs a piece the machine lacks (llama.cpp's programs, Python with numpy, Hardhat's EDR binary, Playwright's Chromium, symbolic links, a POSIX system) is skipped with the reason instead of failing (`tests/support/requirements.ts`). Tests that only need an engine serving the fixture run against `tests/support/engines/gguf-engine.ts` where `llama-server` is missing, and the tests' Nostr relay keeps its events in memory where `better-sqlite3` has no build. Tests that assumed POSIX paths, `sh`, or the developer's own LM Studio folder now run on Windows too ([Development](docs/20-development.md#optional-pieces-and-skipped-tests)).
 - **`npm run test:setup`** downloads the llama.cpp build the tests run, pinned by release and SHA-256 in `tests/engines/llama-cpp.json`, into `.test-engines/`; the tests find it without `llama-server` being installed ([docs/20-development.md](docs/20-development.md#running-tests)).
 - **Desktop installers for every platform, with a terms page** ([Getting Started](docs/03-install.md#desktop-app-recommended)). Each installer first shows the MIT license and short terms of use (`build/installer/license.txt`).
   - Windows x64 and arm64: an assisted installer that installs for you alone (no administrator) or for everyone on the computer (with an administrator's approval), lets you choose the folder, adds desktop and Start Menu shortcuts named µSwarm, and says on uninstall that your data folder is kept; and a portable `.zip`.
@@ -80,6 +81,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 
 ### Fixed
+- **A node whose DHT port Windows keeps for itself starts.** A node's DHT port is derived from its identity, and one that fell in a range Windows reserves (`netsh int ipv4 show excludedportrange protocol=udp`) stopped the node with `bind EACCES`; it now takes another port, as it already did for a port in use.
 - **Installing llama-server from the app works again.** llama.cpp's release GitHub calls "latest" (`v1.1.1`) carries no binaries; its builds are numbered prereleases (`b13304`...). The managed engine now lists the newest releases and takes the first with a build for this machine, still checked against the SHA-256 GitHub publishes.
 - **Large downloads no longer leak listeners.** A GitHub release download added an error listener each time the disk fell behind and never removed it.
 - **Docs and messages that disagreed with the code:** the app is `uSwarm.app` and `uSwarm-*.AppImage` in the install and development pages; Ollama is in the engines table and the vLLM row gives the port its command uses; the CI list names the `typecheck` job, and CONTRIBUTING asks for 0 type errors as CI does; `npm run test:coverage` runs on Windows; the installer's messages, the GPU workers' docstrings and their User-Agent say µSwarm, and the workers' docstrings point at `pipeline-wire.ts`.

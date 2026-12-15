@@ -19,15 +19,19 @@ and other agents read it directly. Change the guidance here, never in those two 
 | Build the API reference page | `npm run docs:api` (writes `docs/api-reference.html`, not committed) |
 | Regenerate the typed API client from the spec | `npm run api:client` (writes `src/shared/protocol/api-client.ts`, committed) |
 | Download the `llama-server` the tests run (once) | `npm run test:setup` (pinned in `tests/engines/llama-cpp.json`, into `.test-engines/`) |
+| Which optional test pieces are here, and what is skipped without them | `npm run test:doctor` |
 | Docker suites (installer, starter) | `npm run test:install`, `npm run test:starter` |
 | Desktop installers (the current platform's, into `dist/`) | `npm run dist` |
 | Remake the tray icons from `build/icon.png` | `npm run icons:tray` |
 
 A package that runs a script at install time must be approved by name and version in `allowScripts` in `package.json` (`npm install-scripts approve <pkg>`); `ip-set`'s, which only enforces pnpm for its own maintainers, is denied. An upgrade of an approved package needs its approval again.
 
-Many suites need real engines and services: `llama-server`, Python for the pipeline, the relay's
-`better-sqlite3`, Hardhat's binary. Without them those tests fail the same way on `main`; compare
-with `main` before calling a failure yours.
+Some tests need pieces beyond `npm ci`: llama.cpp's programs, Python with numpy, Hardhat's EDR
+binary, Playwright's Chromium, symbolic links, a POSIX system. Where one is missing, its tests are
+skipped with the reason, never failed (`tests/support/requirements.ts`; `npm run test:doctor` lists
+what is here), so a failure is yours. A new test that needs such a piece takes
+`skip: await absent('<piece>')`; one that only needs an engine serving the fixture uses
+`llamaServerOrStandIn(t)`, which falls back to `tests/support/engines/gguf-engine.ts`.
 
 ## Keep everything in step with the code, in the same change
 
