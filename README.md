@@ -28,7 +28,7 @@
 
 The full guide is [Getting Started](docs/03-install.md). The shortest ways to run a node:
 
-- **Desktop app:** download it for macOS (Apple Silicon), Windows (x64, arm64) or Linux (AppImage, x64 and arm64) from [GitHub Releases](https://github.com/bradAGI/uswarm/releases). The macOS build is ad-hoc signed; see [Getting Started](docs/03-install.md#desktop-app-recommended) if Gatekeeper blocks it. The app's page and API are on port 47600.
+- **Desktop app:** download the installer from [GitHub Releases](https://github.com/bradAGI/uswarm/releases): a `.exe` (or portable `.zip`) for Windows x64 and arm64, a `.dmg` or `.pkg` for macOS on Apple Silicon, and an `.AppImage`, `.deb`, `.rpm` or `.tar.gz` for Linux x64 and arm64. Unless a release says it is signed, Windows SmartScreen and macOS Gatekeeper warn the first time; [Getting Started](docs/03-install.md#desktop-app-recommended) says how to proceed, what each installer asks and how to uninstall. The app's page and API are on port 47600.
 - **From source** (Node.js 22.18 or newer): the page and API are on http://localhost:8000.
 
   ```bash

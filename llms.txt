@@ -14,7 +14,7 @@ Key facts for working with this repository:
 - [README](https://github.com/bradAGI/uswarm/blob/main/README.md): what µSwarm is, quickstart, capabilities and benchmarks
 - [How it works](https://github.com/bradAGI/uswarm/blob/main/docs/01-how-it-works.md): model identity by exact weights, listings, routing, billing
 - [API reference](https://github.com/bradAGI/uswarm/blob/main/docs/06-api.md): the OpenAI and Anthropic routes, routing fields, errors, API keys, the node's own `/api/*` routes
-- [Install](https://github.com/bradAGI/uswarm/blob/main/docs/03-install.md): desktop app and running from source
+- [Install](https://github.com/bradAGI/uswarm/blob/main/docs/03-install.md): desktop installers for each platform (what they ask, unsigned-build warnings, uninstalling), and running from source
 - [Engines](https://github.com/bradAGI/uswarm/blob/main/docs/04-engines.md): supported inference engines and formats
 - [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/16-settings.md): every setting, its flag and default
 - [Peer protocol](https://github.com/bradAGI/uswarm/blob/main/docs/17-protocol.md): the frames and the 23 message types nodes exchange over iroh, their fields and what each says
