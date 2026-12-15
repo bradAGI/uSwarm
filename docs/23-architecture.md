@@ -141,6 +141,7 @@ The page phases end with one short check in the running app.
 
 | Phase | What | Done when |
 |---|---|---|
+| F0 | Page and shared cleanup from the review: the payments export link into `node-api/`; every `localStorage` key through `storage.ts`; one `compareValues`; torrent limits out of `models/model-facts.ts` (ends two import cycles); `protocol.ts` split into the wire contract and `inference-request.ts`; `ephemeral-tls.ts` to the server; `network-filters.ts` into `views/models/`; stale headers and comments | No route string in a view; no `localStorage` outside `storage.ts`; no import cycle in `src/page` |
 | F1 | This page; the binding rules in AGENTS.md (a new widget starts from a component; every value is escaped; no inline styles, no hard-coded colors) | `tests/packaging/docs.test.ts` passes with page 23 listed |
 | F2 | Styles out of `index.html` into `styles/`, with layers and tokens; `--warn` and `.badge` defined; the 13 selectors nothing uses removed (`disclosure-row`, `group-invite-drawer`, `group-member`, `managed-actions`, `managed-card`, `managed-head`, `managed-head-title`, `mode-badge`, `mode-badges`, `privacy-facts`, `quickstart-foot`, `tab-badge`, `w-pulse`) | No `<style>` in `index.html`; no hex color outside `tokens.css`; the page looks the same |
 | F3 | The components above, each with tests of its markup and roles; numbers and labels escaped | Every component has a test file; the five context menus, two table headers and two download strips are one each |
@@ -219,7 +220,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `app-updates.ts` | Desktop: adapter | Adapter (auto-update) | Keep |
-| `mac-updater.ts` | Desktop: adapter | Adapter (macOS updates) + verifier | Keep |
+| `mac-updater.ts` | Desktop: adapter | Adapter (macOS updates) + verifier | Example path and log tag still name the old app (F0) |
 
 ### `src/desktop/window/`
 
@@ -233,7 +234,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `README.md` | Page | Documentation | Lists the components and their patterns (F1) |
-| `app.ts` | Page | Composition root | Keep |
+| `app.ts` | Page | Composition root | Header says "Sidecar" and "api/" (F0) |
 | `boot.ts` | Page | Bootstrap | Keep |
 | `icon.svg` | Page: assets | Static asset (the mark) | Keep |
 | `index.html` | Page | Page shell | Styles move to `src/page/styles/`; inline styles become classes; `#modal` gets `aria-labelledby` (F2, F5) |
@@ -257,11 +258,11 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `conversations.ts` | Page: store | Repository (localStorage) | Keep |
-| `pool-models.ts` | Page: store | Repository (localStorage) | Keep |
+| `conversations.ts` | Page: store | Repository (localStorage) | Goes through `storage` instead of `localStorage` (F0) |
+| `pool-models.ts` | Page: store | Repository (localStorage) | Goes through `storage` instead of `localStorage` (F0) |
 | `selectors.ts` | Page: store | Selectors (derived state) | Keep |
-| `storage.ts` | Page: store | Repository (localStorage) | Keep |
-| `store.ts` | Page: store | Flux store | Keep |
+| `storage.ts` | Page: store | Repository (localStorage) | Owns every key, the five pane keys included (F0) |
+| `store.ts` | Page: store | Flux store | Comment points at a file that does not exist (F0) |
 
 ### `src/page/store/actions/`
 
@@ -279,10 +280,10 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `activity.ts` | Page: views | Feature view | Inline styles to classes; first candidate for a framework trial |
+| `activity.ts` | Page: views | Feature view | `usd` moves to `page/shared/format.ts`; inline styles to classes; first framework trial candidate (F0, F2) |
 | `dialogs.ts` | Page: views | Dialog (modal) | Becomes `components/dialog.ts` + `confirm-dialog.ts` (APG Dialog); `aria-labelledby` |
 | `first-run.ts` | Page: views | Feature view (onboarding) | Welcome palette moves into the tokens (F2) |
-| `network-filters.ts` | Page: views | Feature view | Use `context-menu` |
+| `network-filters.ts` | Page: views | Feature view | Moves to `views/models/`; use `context-menu` (F0, F4) |
 | `page.ts` | Page: views | Page renderer (composes the views) | Keep |
 | `peers.ts` | Page: views | Feature view | Use `data-table` sort header, `context-menu`, `state-chip`, `alert-strip`; escape all numbers |
 | `sidebar.ts` | Page: views | Navigation landmark | Escape nav labels |
@@ -312,7 +313,7 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `clipboard.ts` | Page: components | Copy button | Becomes `components/copy-button.ts` |
+| `clipboard.ts` | Page: components | Copy button | Stops importing the status bar view; becomes `components/copy-button.ts` (F3) |
 | `controls.ts` | Page: components | Tabs + Window splitter (APG) | Splits into `components/tabs.ts` and `components/splitter.ts`; every tab panel gets `role=tabpanel` |
 | `dom.ts` | Page: components | Render helpers (`$`, `part`) | Moves to `components/dom.ts` |
 | `resizable-tables.ts` | Page: components | Table column resize | Part of `data-table`; resizable from the keyboard |
@@ -330,9 +331,9 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `model-facts.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `model-facts.ts` | Page: views | Feature view | Seeding and torrent limits (lines 342-430) move to `models/torrent-limits.ts`, ending two import cycles (F0) |
 | `model-pane.ts` | Page: views | Feature view | Use `download-strip`, `tabs` |
-| `model-table.ts` | Page: views | Feature view | Use the `data-table` sort header (drop its copy), `context-menu` for columns; escape labels and numbers |
+| `model-table.ts` | Page: views | Feature view | Drop its copy of `compareValues` (use `shared/ui/table-sort.ts`); `data-table` sort header, `context-menu` for columns; escape labels and numbers (F0, F4) |
 | `models-view.ts` | Page: views | Feature view | Use `alert-strip`; split it (largest after `render-cluster`) |
 | `row-menu.ts` | Page: views | Feature view | Use `context-menu`; replace `confirm()` with `confirm-dialog` |
 | `starter.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
@@ -346,7 +347,7 @@ the plan still changes. "Keep" means it already fits.
 | `desktop.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `engines.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `path-pickers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
-| `payments.ts` | Page: views | Feature view | Use `confirm-dialog`; define `--warn` in the tokens |
+| `payments.ts` | Page: views | Feature view | The export link moves into `node-api/client.ts`; use `confirm-dialog`; `--warn` in the tokens (F0, F3) |
 | `setting-readers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `settings-form.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 
@@ -602,7 +603,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `activity.ts` | Shared domain | Functional core (pure functions) | Keep |
-| `credits.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `credits.ts` | Shared domain | Functional core (billing) | Add its header (F0) |
 | `money.ts` | Shared domain | Functional core (pure functions) | Keep |
 | `pricing.ts` | Shared domain | Functional core (pure functions) | Keep |
 | `provider-score.ts` | Shared domain | Functional core (pure functions) | Keep |
@@ -624,11 +625,11 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `ephemeral-tls.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
+| `ephemeral-tls.ts` | Driven adapter | TLS for GPU workers | Server-only: moves to `src/server/pipeline/` (F0) |
 | `identity.ts` | Shared contract | Cryptographic identity | Keep |
 | `payment-wire.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
-| `peer-wire.ts` | Shared contract | Session protocol (signed frames) | Keep |
-| `protocol.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
+| `peer-wire.ts` | Shared contract | Session protocol (signed frames) | Rename after `WireSession`; add its header (F0) |
+| `protocol.ts` | Shared contract | Wire contract: DTOs + validators | Split: the inference request and routing (lines ~256-600) move to `inference-request.ts` (F0) |
 | `sse.ts` | Shared contract | Stream parser | Keep |
 
 ### `src/shared/ui/`
@@ -637,7 +638,7 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `conversations.ts` | Shared presentation | Pure view helpers | Keep |
 | `explore.ts` | Shared presentation | Pure view helpers | Keep |
-| `html.ts` | Shared presentation | Output encoding (escaping) | Becomes the Trusted Types policy (F6) |
+| `html.ts` | Shared presentation | Output encoding (escaping) | Add its header; becomes the Trusted Types policy (F0, F6) |
 | `markdown.ts` | Shared presentation | Sanitizing renderer | Keep |
 | `model-view.ts` | Shared presentation | Pure view helpers | Keep |
 | `table-sort.ts` | Shared presentation | Pure view helpers | Keep |
