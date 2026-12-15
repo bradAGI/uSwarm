@@ -2,7 +2,7 @@
 
 Status: **complete.** This page is the record of the migration: what the checker found, the decisions taken and the order the work was done in. The rules it produced are in [AGENTS.md](../AGENTS.md), under "Structure and naming".
 
-Every file of the repository is TypeScript (346 `.ts` and `.mts` files in `src/`, `tests/` and `scripts/` on 2026-12-14), except the Python workers in `workers/`, `scripts/install.sh`, and the two three-line launchers in `tests/support/cluster/bin/` (a program found by name on PATH must have no extension, and Node strips types only from `.ts`; their code is in `tests/support/cluster/stand-ins/`). There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/read-page-file.ts`).
+Every file of the repository is TypeScript (423 `.ts` and `.mts` files in `src/`, `tests/` and `scripts/` on 2026-12-15), except the Python workers in `workers/`, `scripts/install.sh`, and the two three-line launchers in `tests/support/cluster/bin/` (a program found by name on PATH must have no extension, and Node strips types only from `.ts`; their code is in `tests/support/cluster/stand-ins/`). There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/read-page-file.ts`).
 
 `npm run typecheck` runs `tsc -p .` (TypeScript 7.0, see [24-typescript-version.md](24-typescript-version.md)) over `src/`, `tests/` and `scripts/`, emitting nothing. It reports zero errors, and CI's `typecheck` job (`.github/workflows/test.yml`) fails on any error. `allowJs` and `checkJs` are no longer set: there is no JavaScript left for them to check.
 
@@ -26,7 +26,7 @@ Folder names in sections 0 to 2 are those of the time. `server/`, `lib/`, `deskt
 
 Batch 1 had no errors of its own, so the count holds; it adds types other modules can now import (`EngineFolders`, `SecretBox`, `PeerAddress`, `PaymentNetwork`, `ClusterError`...). `key-listener` now refuses an address that is none with a plain error rather than failing to destructure `null` (settings refuse such an address first, so this is never reached).
 
-**Test baseline on Windows.** Some tests fail on `main` too and are not caused by the migration: `engine-paths` (4, symlinks need privileges), `server` (2), `security-hardening` (1) and `moderation` (1). Compare a test's failures with `main`'s before blaming a conversion.
+**Test baseline on Windows,** as recorded during the migration and not re-checked since: some tests failed on `main` too and were not caused by it: `engine-paths` (4, symlinks need privileges), `node` (2, then `server`; now `tests/server/node.test.ts`), `security-hardening` (1) and `moderation` (1). Compare a test's failures with `main`'s before blaming a conversion.
 
 The count rose when the files became TypeScript: a `.ts` file must declare the fields a class assigns and the shape of an object built up property by property, which JavaScript checking let pass. Most of the 404 are those two kinds (TS2339).
 
@@ -63,7 +63,7 @@ Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), the payment
 
 ## 2. Names
 
-The product has been renamed from **Sidecar** to **µSwarm**, but the code still mostly says Sidecar. Occurrences in `server/ lib/ desktop/ public/`:
+The product has been renamed from **Sidecar** to **µSwarm**, and at the start of the migration the code still mostly said Sidecar. Occurrences in `server/ lib/ desktop/ public/` then:
 
 | Name | In code | In docs, README and skills | Files |
 |---|---|---|---|
@@ -76,12 +76,12 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
 1. **Cryptographic domain separators and wire identifiers. Never rename in place.** `'sidecar iroh key'`, `'sidecar nostr key'`, `'sidecar iroh port'`, `'sidecar dht port'`, `'sidecar group tag'`, `'sidecar group announcement key'`, `'sidecar-receipt-v3'`, `'sidecar-wallet-binding-v1'`, `'sidecar-group-roster-v1'`, `'sidecar-wire-v3'`, `'sidecar_v9'`, `'sidecar_announcement'`, `'sidecar-pipeline'`, `'sidecar-tensor'`.
    - The iroh key, Nostr key and UDP ports are **derived from these strings**. Changing one gives every node a new network identity and new ports, invalidates every remembered address and every signed receipt, and splits the network.
    - They can only change together with a protocol version bump, as `sidecar_v9` → `v10` would.
-   - Recommendation: keep them, and gather them into one `src/shared/domains.ts` with a comment that says why.
+   - They are kept. Gathering them into one `src/shared/domains.ts` was recommended and not done; AGENTS.md states the rule that they never change with a rename.
 2. **Public API contract. Keep, or alias with deprecation.**
    - The `sidecar` object on every inference response.
    - The `sidecar` routing field (`sidecar.min_bits_per_weight`).
-   - The `SIDECAR_*` environment variables: 32 distinct, against 1 `USWARM_*`.
-   - Clients and scripts depend on all of these. Add `uswarm` and `USWARM_*` aliases first, and remove the old names only in a major version.
+   - The `SIDECAR_*` environment variables: 32 distinct at the start, against 1 `USWARM_*`. Today `src/` and `scripts/` read 17 `SIDECAR_` names; the installer's launcher also reads each one spelled `USWARM_` (which wins where both are set), and `USWARM_CONTROL_TOKEN` and `USWARM_RELEASE_PUBLIC_KEY_PEM` exist only under the new name.
+   - Clients and scripts depend on all of these. Aliases come first, and an old name is removed only in a major version.
 3. **Stored user data. Rename only with a migration.**
    - 11 `localStorage` keys (`sidecar_conversations`, `sidecar_theme`, ...). Renaming them silently loses every conversation.
    - `ledger.json`'s `unit: "microdollar"` is already handled this way.
@@ -90,7 +90,7 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
    - The facade class `Sidecar` is now `NodeFacade` (`src/server/facade/node-facade.ts`), and `startSidecar` is `startApp` (`src/server/app.ts`).
    - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
    - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `src/desktop/lifecycle/process-setup.ts`).
-   - Product text that still says Sidecar (user agents, messages, the payment disclosure) is left for a branding change: the disclosure is versioned, and changing its text asks every owner to accept it again.
+   - Product text that said Sidecar was changed in phase B0: downloads and update checks name the app `uSwarm/<version>`, messages say µSwarm, and the payment disclosure says µSwarm at version `2026-12-14.1`, which asks every owner who accepted the earlier text to accept it again.
 
 Other naming observations:
 - The stale `skills/sidecar/` copy is removed; `skills/uswarm/SKILL.md` is the agent skill.
@@ -105,7 +105,7 @@ Other naming observations:
 3. **Classes are named for what they are**, not for a brand or a role suffix: `NodeFacade`, `ClusterLending`, `PipelineTuner`.
 4. **Every error class ends in `Error`**: `InvalidSettingsError`, `PeerUnavailableError`, `WrongChainError`.
 5. **Exports are named**, never default.
-6. **A test file is named after the module it tests** (`tests/server/network/sharing-gate.test.ts`). Fake engines are in `tests/support/engines/`, other test servers in `tests/support/`.
+6. **A test file is named after the module it tests** (`tests/server/network/sharing-gate.test.ts`). Test engines are in `tests/support/engines/`, other test servers in `tests/support/`.
 7. **Strings that cross the wire or derive keys never change with a rename** (section 2, kind 1).
 
 ### Layout (done)
@@ -117,20 +117,20 @@ src/
     cli/             the uswarm commands (commands/: models, config, keys, doctor), their options, banner and node client
     config/          settings-store, secret-box
     core/            uswarm-error, error-codes, logger, request-id
-    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), node-events, chat-error, model-id-pattern
+    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), node-events, chat-error, feature-unavailable-error, model-id-pattern
     http/            http-server, read-page-file, control-access, openai-api, anthropic-api, api-keys, key-listener, static-files, problem-details, health-routes, http-error, read-json, send-json, answer-inference, state-stream, node-metrics, routes/ (one per tag)
     engines/         engine, engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
-    models/          model-facts, model-library, local-models, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
+    models/          model-facts, model-library, local-models, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, is-unseeded, licenses, license-terms
     network/         swarm, discovery, dht, peer-network (+ peer-server, peer-asker, model-offers...), groups, sharing-gate
     economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
-    payments/        wallet, payment-provider, payment-buyer, payment-journal, chain, cashier, denylist (+ ofac-snapshot.txt), payment-disclosure, payment-networks
+    payments/        wallet, payment-provider, payment-buyer, payment-journal, chain, cashier, denylist (+ ofac-snapshot.txt), payment-disclosure, payment-error, payment-networks, payment-requirements
     safety/          moderation, moderation-terms
     transfer/        model-transfers (+ peer/), torrent/ (torrent-index and its parts), file-safety, transfer-error
     cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs, cluster-error
     pipeline/        pipeline-cluster (+ cluster/), pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire, ephemeral-tls
     system/          app-version, node-shell, owned-program, pick-native-path, user-agent, is-loopback-address, release-download, find-binary
   shared/            used by the node and, where STATIC_FILES lists a file, the page (served at /shared/...)
-    protocol/        protocol, inference-request, wire-session, payment-wire, identity, sse-events*
+    protocol/        protocol, inference-request, wire-session, payment-wire, identity, sse-events*, api-client*, node-state*
     economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
     models/          listings*, quantization*, model-name*, standard-copy*, model-status*
     ui/              conversations*, explore*, escape-html*, markdown*, model-view*, table-sort*
@@ -142,9 +142,10 @@ tests/               mirrors src/
   desktop/           the desktop app through Playwright, its environment and updates
   regressions/       audit-fixes, qa-fixes, security-hardening
   fuzz/              everything a stranger can send
-  packaging/         the docs, the OpenAPI spec, the agent guides, the protocol page and the installer
+  packaging/         the docs, the OpenAPI spec and generated client, the node state's keys, the agent guides, the protocol page, the repository guide, file names, the page's modules and styles, the installer and its license
   docker/            install/, starter/ (npm run test:install, test:starter)
-  support/           helpers, fixture writers, a Nostr relay, a test chain, a hub replay, engines/ (fake engines), cluster/ (bin/, stand-ins/)
+  support/           helpers, fixture writers, a Nostr relay, a test chain, a hub replay, a fake node, test-engines.ts, engines/ (test engines), cluster/ (bin/, stand-ins/)
+  engines/           fetch-engines.ts, llama-cpp.json (the pinned llama.cpp build, npm run test:setup)
   models/            fetch-models.ts, models.json (pinned real models)
   fixtures/
 workers/pipeline/    Python GPU stage workers
@@ -155,7 +156,7 @@ workers/pipeline/    Python GPU stage workers
 
 These were the files too large to work in. Each kept its name and its exports, and handed its parts to the folder beside it. Line counts are from before and after the split (2026-12-14).
 
-| File | Lines before | Lines now | Where the rest went |
+| File | Lines before | Lines after | Where the rest went |
 |---|---|---|---|
 | `src/page/app.js` → `src/page/app.ts` | 8,735 | 84 | `src/page/node-api/`, `store/` and `views/` (one file or folder per screen: chat, models, discover, cluster, settings, peers, activity, swarms...) |
 | `src/server/pipeline/pipeline-cluster.ts` | 4,031 | 701 | `src/server/pipeline/cluster/` (helper host, head coordinator, layer plan, decode loop, speculative decoding, failover...); `ThinkingStreamParser` is in `cluster/thinking-stream-parser.ts` |

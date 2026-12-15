@@ -4,8 +4,9 @@ This page names the patterns µSwarm follows, so that each part of the code can 
 against a well-known description. It also gives the plan that brings the code the rest of the
 way, maps the page's screens, and maps every file under `src/` to its layer, its pattern and the
 change it still needs.
-IDs such as SDK-2 or API-8 refer to the gap report of December 2026; F1 to B5 are the phases
-below.
+IDs such as SDK-2 or API-8 are the labels of a gap report of December 2026 that is not in the
+repository; they are kept only so that the commits that cite them can be found. F0 to B5 are the
+phases below.
 
 ## Pattern catalogue
 
@@ -92,7 +93,7 @@ below adopts it).
 | Pattern | Where it applies here | Status |
 |---|---|---|
 | [Testing trophy](https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications) | Most tests run real nodes and engines; fast unit tests for pure functions and components | In use |
-| [Fakes at the boundary](https://martinfowler.com/articles/mocksArentStubs.html) | Real HTTP fake engines (`tests/support/engines/`), a hub replay server | In use; a fake relay is planned (X-2) |
+| [Fakes at the boundary](https://martinfowler.com/articles/mocksArentStubs.html) | Real HTTP test engines (`tests/support/engines/`), a real local relay (`tests/support/relay.ts`), a hub replay server | In use |
 | [Fuzz and property testing](https://en.wikipedia.org/wiki/Fuzzing) | `tests/fuzz/` feeds every boundary random and mutated input | In use |
 | Contract tests | `api-contract.test.ts`, `openapi-quality.test.ts`, `protocol-docs.test.ts` | In use |
 
@@ -105,7 +106,7 @@ writes, and has its own stylesheet and tests.
 
 | Component | Pattern | Replaces |
 |---|---|---|
-| `button.ts` | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) | 143 hand-written `.btn` uses in 18 views |
+| `button.ts` | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) | Hand-written `.btn` markup across the views |
 | `dialog.ts`, `confirm-dialog.ts` | [Dialog (modal)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/), [Alert dialog](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/) | `views/shell/dialogs.ts`, `confirm()` in `row-menu.ts`, the confirmation in `settings/payments.ts` |
 | `context-menu.ts` | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) | 5 copies of menu positioning: `row-menu.ts`, `pool-controls.ts`, `model-table.ts`, `peers-view.ts`, `models/network-filters.ts` |
 | `tabs.ts` | [Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) | The tab half of `components/controls.ts`; 7 tab lists, 3 without `tabpanel` roles |
@@ -113,7 +114,7 @@ writes, and has its own stylesheet and tests.
 | `data-table.ts` | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) | `components/tables.ts`, `resizable-tables.ts`, and the header copies in `model-table.ts` and `peers-view.ts` |
 | `switch.ts` | [Switch](https://www.w3.org/WAI/ARIA/apg/patterns/switch/) | On/off settings written as checkboxes |
 | `disclosure.ts` | [Disclosure](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) | The styled `<details>` blocks in `index.html` |
-| `state-chip.ts`, `badge.ts` | Status chip, badge | 62 inline `.state[data-tone]` chips; `.badge`, which has no CSS today |
+| `state-chip.ts`, `badge.ts` | Status chip, badge | Inline `.state[data-tone]` chips; `.badge` markup (styled in `styles/components/chips.css`) |
 | `alert-strip.ts`, `toast.ts` | [Alert](https://www.w3.org/WAI/ARIA/apg/patterns/alert/) | The alert strips of `models-view.ts`, `discover-list.ts`, `peers-view.ts`; status messages |
 | `empty-state.ts` | Empty state | 23 `<p class="empty">` blocks |
 | `download-strip.ts` | Progress (`role=progressbar`) | The copies in `discover-detail.ts` and `model-pane.ts` |
@@ -126,7 +127,7 @@ writes, and has its own stylesheet and tests.
 
 | File | Holds |
 |---|---|
-| `tokens.css` | Every color (light and dark, with `light-dark()`), a spacing scale and a type scale; the missing `--warn` |
+| `tokens.css` | Every color (light and dark, with `light-dark()`), a spacing scale and a type scale, `--warn` included |
 | `base.css` | Element defaults, layout, the page shell |
 | `components/<name>.css` | One stylesheet per component, in `@layer components` |
 | `views/<name>.css` | What a single view still needs, in `@layer views`; `layout.css` last, for the narrow window |
@@ -140,17 +141,17 @@ in `style-src` until F6 sets those through the CSSOM.
 ## Target structure for the server
 
 The server keeps its folders by domain (package by feature), each holding its own adapters and
-rules. What changes is what every domain shares, and the HTTP adapter, which today holds all 54
-routes of the control listener in one 679-line file.
+rules. What changed is what every domain shares, and the HTTP adapter, which held all 54 routes of
+the control listener in one 679-line file. Every row below is now in place.
 
 | Where | Holds | Phase |
 |---|---|---|
-| `src/server/core/uswarm-error.ts` | The base error: `status`, a stable `code`, `details`; every error class extends it (23 today, in mixed shapes) | B2 |
+| `src/server/core/uswarm-error.ts` | The base error: `status`, a stable `code`, `details`; every error class extends it (32 in `src/server`) | B2 |
 | `src/server/core/error-codes.ts` | Every stable error code, in one list that `openapi.yaml` mirrors | B2 |
-| `src/server/core/logger.ts` | An injectable logger with levels and JSON lines, replacing 113 bare `console` calls | B4 |
+| `src/server/core/logger.ts` | An injectable logger with levels and JSON lines, which replaced 113 bare `console` calls | B4 |
 | `src/server/core/request-id.ts` | `x-request-id`, accepted or made, returned and logged | B4 |
 | `src/server/http/http-server.ts` | The server, its guards and the error mapper only (under 250 lines) | B2 |
-| `src/server/http/routes/<tag>-routes.ts` | One file of routes per OpenAPI tag: state, settings, downloads, BitTorrent, starter, engines, clusters, groups, keys, payments, activity, desktop | B2 |
+| `src/server/http/routes/<tag>-routes.ts` | One file of routes per OpenAPI tag: activity, anthropic, api-keys, bittorrent, clusters, desktop, downloads, groups, managed-engine, metrics, models, openai, payments, settings, starter, state | B2 |
 | `src/server/http/health-routes.ts` | `GET /healthz` (alive) and `GET /readyz` (listening, swarm started, an engine answering) | B3 |
 | `src/server/http/problem-details.ts` | RFC 9457 bodies for `/api/*`; `/v1/*` keeps OpenAI's and Anthropic's error shapes | B2 |
 | `src/server/system/release-download.ts` | One GitHub release download with its SHA-256 check, for the managed engine and the GPU runtime | B0 |
@@ -167,7 +168,7 @@ The page phases end with one short check in the running app.
 | Phase | What | Done when |
 |---|---|---|
 | F0 | Page and shared cleanup from the review: the payments export link into `node-api/`; every `localStorage` key through `storage.ts`; one `compareValues`; torrent limits out of `models/model-facts.ts` (ends two import cycles); `protocol.ts` split into the wire contract and `inference-request.ts`; `ephemeral-tls.ts` to the server; `network-filters.ts` into `views/models/`; stale headers and comments | No route string in a view; no `localStorage` outside `storage.ts`; no import cycle in `src/page` |
-| F1 | This page; the binding rules in AGENTS.md (a new widget starts from a component; every value is escaped; no inline styles, no hard-coded colors) | `tests/packaging/docs.test.ts` passes with page 23 listed |
+| F1 | This page; the binding rules in AGENTS.md (a new widget starts from a component; every value is escaped; no inline styles, no hard-coded colors) | `tests/packaging/docs.test.ts` passes with this page listed |
 | F2 | Styles out of `index.html` into `styles/`, with layers and tokens; `--warn` and `.badge` defined; the 13 selectors nothing uses removed (`disclosure-row`, `group-invite-drawer`, `group-member`, `managed-actions`, `managed-card`, `managed-head`, `managed-head-title`, `mode-badge`, `mode-badges`, `privacy-facts`, `quickstart-foot`, `tab-badge`, `w-pulse`) | No `<style>` in `index.html`; no hex color outside `tokens.css`; the page looks the same |
 | F3 | The components above, each with tests of its markup and roles; numbers and labels escaped | Every component has a test file; the five context menus, two table headers and two download strips are one each |
 | F4 | Views use the components; event delegation per view root; `gpu-pool-view.ts` and `models-view.ts` split by pane | No view writes `.btn`, `.state` or a menu by hand |
@@ -178,7 +179,7 @@ The page phases end with one short check in the running app.
 | B2 | `UswarmError`, and RFC 9457 Problem Details for `/api/*` errors with stable codes (API-8, SDK-7) | Every `/api/*` error has a `code` listed in `openapi.yaml` |
 | B3 | `/healthz` and `/readyz` (API-1); the Docker health check uses `/healthz` | Both in the spec and the contract test |
 | B4 | An injectable logger with levels and JSON output, and request ids (CLI-6, SDK-5, API-7) | No bare `console` call outside the logger |
-| B5 | Typed events, `/metrics` named by OpenTelemetry's conventions (API-2, API-5, SDK-4) | The page no longer needs the full-state stream |
+| B5 | Typed events, `/metrics` named by OpenTelemetry's conventions (API-2, API-5, SDK-4) | The page no longer needs the full-state stream (not yet met: the page still reads every state push) |
 
 ## Checklists
 
@@ -272,12 +273,13 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 **B5 Events and metrics**
 - [x] Typed facade events (peer, engine, download, request served) and typed events on `/api/events` (`facade/node-events.ts`)
 - [x] `GET /metrics` named by OpenTelemetry's conventions (`http/node-metrics.ts`)
+- [ ] The page follows the named events instead of the whole state (`src/page/node-api/events.ts` still reads every state push from `/api/events`)
 
 **Also from the gap report**
 - [x] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2): `shared/protocol/api-client.ts`, written by `npm run api:client`, held to the spec by `tests/packaging/api-client.test.ts`
 - [x] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3): `shared/protocol/node-state.ts`, whose keys `tests/packaging/node-state.test.ts` holds to the spec's `State`, and the spec's to a real node's in `api-contract.test.ts`
 - [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
-- [ ] A fake engine and relay so `npm test` passes on any machine (X-2)
+- [ ] `npm test` passes on any machine (X-2): `npm run test:setup` now supplies the pinned `llama-server`; suites that need Python, Hardhat's binary or the relay's `better-sqlite3` still depend on the machine
 - [x] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
 - [x] Desktop installers for every platform, with the terms page: NSIS per user or per machine and a portable zip (Windows), DMG and pkg (macOS), AppImage, deb, rpm and tar.gz (Linux), signed when the repository has the certificates
 
@@ -291,10 +293,10 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] AGENTS.md as the one guide, loaded by CLAUDE.md and GEMINI.md
 - [x] Old name, app file names, Ollama, the vLLM port, the CI job list and the contributor type-check rule fixed
 
-**Still to do**
-- [x] Bring `23-typescript-migration.md` up to date: lines 5, 99-100, 126, 147 and the out-of-date "Still to split" table (149-175)
-- [x] Bring `24-typescript-version.md` up to date: lines 38 and 46
-- [x] README: trim the marketing language and the tables that cannot be checked (lines 73-129); point the quickstart at `03-install.md` instead of repeating it
+**Follow-ups**
+- [x] Bring `23-typescript-migration.md` up to date, with its "Still to split" table
+- [x] Bring `24-typescript-version.md` up to date
+- [x] README: trim the marketing language and the tables that cannot be checked; point the quickstart at `03-install.md` instead of repeating it
 - [x] Decide the copyright holder in `LICENSE` ("Sidecar Contributors" against "µSwarm Contributors" in `package.json`)
 - [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
 - [x] A "Build on µSwarm" guide (X-4), and the API reference published with the docs: [`07-build-on-uswarm.md`](07-build-on-uswarm.md), and `.github/workflows/docs.yml` publishing `npm run docs:api` to GitHub Pages
@@ -312,12 +314,12 @@ screens, what each holds, the files that draw it, and the components the plan gi
 | Screen (sidebar label) | Root element | Parts | View files | Components it will use |
 |---|---|---|---|---|
 | Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
-| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Ratio cost, Providers, Spot checks, Exchanges, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
+| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
 | Get Models | `#view-discover` | Search and filters, results list, detail pane, downloads | `views/discover/discover-controls.ts`, `discover-list.ts`, `discover-detail.ts` | `data-table`, `badge`, `download-strip`, `alert-strip` |
 | GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
 | Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/groups/groups-view.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
-| Peers | `#view-peers` | Peers table with connection, credit and speed; column menu | `views/peers/peers-view.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
-| Activity | `#view-credits` | Totals, Activity tab (periods, export), Wallet tab (payments, withdrawal) | `views/activity/activity-view.ts`, `views/settings/payments.ts` | `tabs`, `data-table`, `confirm-dialog`, `form-field` |
+| Peers | `#view-peers` | Connected peers and Leaderboard tabs; peers table with connection, credit and speed; column menu; peer pane with tabs (General, Models offered, Spot checks, Exchanges) | `views/peers/peers-view.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
+| Activity | `#view-credits` | Totals, Swarm Activity tab (periods, export), USDC Settlement (optional) tab (payments, withdrawal) | `views/activity/activity-view.ts`, `views/settings/payments.ts` | `tabs`, `data-table`, `confirm-dialog`, `form-field` |
 | Settings | `#view-settings` | General, Engines, Network & sharing, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
 
 Around every screen (the window frame, in `views/shell/`, and the welcome screen):
@@ -382,7 +384,7 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `README.md` | Page | Documentation | Lists the components and their patterns (F1) |
+| `README.md` | Page | Documentation | Lists the components and their patterns (F3) |
 | `app.ts` | Page | Composition root | Keep |
 | `boot.ts` | Page | Bootstrap | Keep |
 | `icon.svg` | Page: assets | Static asset (the mark) | Keep |
@@ -395,7 +397,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `client.ts` | Page: gateway | Gateway (API client) | Calls through the shared typed client, `shared/protocol/api-client.ts` (done, SDK-2) |
-| `events.ts` | Page: gateway | Subscription (server-sent events) | Typed events (API-2) |
+| `events.ts` | Page: gateway | Subscription (server-sent events) | Follow the typed events (API-2, B5); still reads every state push |
 
 ### `src/page/components/`
 
@@ -618,6 +620,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `chat-error.ts` | Application layer | Typed error | Extends `UswarmError` (done, B2) |
 | `feature-unavailable-error.ts` | Application layer | Typed error | Extends `UswarmError` (done, B2) |
 | `model-id-pattern.ts` | Application layer | Value object helper | Keep |
+| `node-events.ts` | Application layer | Typed events (observer) | The facade's named events, passed on by `/api/events` and counted by `/metrics` (done, B5) |
 | `node-facade.ts` | Application layer | Facade (the core's one door) | Errors extend a shared `UswarmError` (done, B2); typed parameters, and `state()` is `NodeState` (done, SDK-3) |
 
 ### `src/server/facade/services/`
@@ -655,7 +658,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `routes/<tag>-routes.ts` | Driving adapter | Routes of one OpenAPI tag (`route.ts`: their type) | Keep |
 | `send-json.ts` | Driving adapter | Response writer | Keep |
 | `state-stream.ts` | Driving adapter | Observer (SSE broadcaster) | Passes the typed events on by name (done, B5) |
-| `node-metrics.ts` | Driving adapter | Metrics exposition | Prometheus text, OpenTelemetry names (B5) |
+| `node-metrics.ts` | Driving adapter | Metrics exposition | Prometheus text, OpenTelemetry names (done, B5) |
 | `static-files.ts` | Driving adapter | Static file server (`STATIC_FILES`) | Keep |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |

@@ -6,9 +6,9 @@ Status: **adopted.** The decision record for the TypeScript migration ([23-types
 
 | What | Choice | Why |
 |---|---|---|
-| Compiler | **TypeScript 7.0** (`typescript@~7.0.2`, the `latest` tag on npm) | First stable release of the native (Go) compiler, out since 2026-07-08. About twice as fast on this repository, with the same findings (below) |
-| Version range | `~7.0.2` (patch updates only) | 7.1 is at release candidate (`7.1.1-rc`). Move to it deliberately once it is stable, not through a caret range |
-| Node types | `@types/node@22` | `engines.node` is `>=22.18`, and the types should not offer APIs the oldest supported Node lacks. Electron 45 runs Node 24.22, a superset |
+| Compiler | **TypeScript 7.0** (`typescript@~7.0.2`, the `latest` tag on npm on 2026-12-14) | First stable release of the native (Go) compiler, out since 2026-07-08. About twice as fast on this repository, with the same findings (below) |
+| Version range | `~7.0.2` (patch updates only) | 7.1 was at release candidate (`7.1.1-rc`) on 2026-12-14. Move to it deliberately once it is stable, not through a caret range |
+| Node types | `@types/node@22` | `engines.node` is `>=22.18`, and the types should not offer APIs the oldest supported Node lacks. Electron 45 runs Node 24, a superset |
 | Fallback | `@typescript/typescript6` | The compatibility package Microsoft publishes for tools that need the old JavaScript API. Only if a tool we adopt cannot use 7.0 |
 
 **Not chosen:**
@@ -35,8 +35,8 @@ What changed between the two:
 
 | Runtime | Node | Runs `.ts` by type stripping? |
 |---|---|---|
-| CLI node (`engines.node: >=22.18`) | 22.18 and up (development machine: 26.15) | Yes from Node **22.18**, by default; earlier 22.x needs a flag |
-| Desktop app (Electron 45; `^45.7.0` in `package.json`) | 24.22.3 in Electron 45.4.1 (checked with `ELECTRON_RUN_AS_NODE`) | Yes (`process.features.typescript` is `strip`) |
+| CLI node (`engines.node: >=22.18`) | 22.18 and up | Yes from Node **22.18**, by default; earlier 22.x needs a flag |
+| Desktop app (Electron 45; `^45.7.0` in `package.json`) | 24.23.0 in Electron 45.7.0 (checked with `ELECTRON_RUN_AS_NODE` on 2026-12-15) | Yes (`process.features.typescript` is `strip`) |
 
 So `.ts` files run with **no build step** in both. To allow that, the project:
 - requires Node 22.18 or newer (`engines.node: >=22.18`);
