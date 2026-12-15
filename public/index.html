@@ -646,6 +646,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .banner .state { flex: none; font-weight: 600; color: var(--text-primary); }
 /* Save and its outcome, under the form and always in view. */
 .form-actions { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg-surface); border-top: 1px solid var(--border); }
+.tabs .status-msg { max-width: min(360px, 42vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .form-actions .status-msg { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .status-msg.ok { color: var(--green); }
 .status-msg.err { color: var(--red); }
