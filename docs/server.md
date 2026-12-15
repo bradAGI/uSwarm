@@ -20,7 +20,7 @@ Run an engine. [Ollama](https://ollama.com/download/linux) installs as a service
 Install the node as a service, as described below, then tell it which engine to use and which models to share:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/v3.0.0/scripts/install.sh
+curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/v3.2.0/scripts/install.sh
 sudo sh install.sh
 sudoedit /etc/sidecar/sidecar.env
 #   SIDECAR_ENGINES="http://localhost:11434/v1"
@@ -45,7 +45,7 @@ The page is reached through an SSH tunnel; see [Reaching a node on a server](#re
 Download it, read it, then run it:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/v3.0.0/scripts/install.sh
+curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/v3.2.0/scripts/install.sh
 less install.sh
 sudo sh install.sh        # the whole machine; without sudo, only your own account
 ```
@@ -53,12 +53,12 @@ sudo sh install.sh        # the whole machine; without sudo, only your own accou
 The one-line form does the same without the reading:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bradAGI/uswarm/v3.0.0/scripts/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/bradAGI/uswarm/v3.2.0/scripts/install.sh | sudo sh
 ```
 
 **What you are trusting.** Piping a script from the network into a shell runs whatever the server sends, as the user you run it as; nothing checks the script first. Beyond that, the installer fetches the release with git and installs its dependencies from the npm registry:
 
-- A tag or branch (`--version v3.0.0`, the default, or `--ref <name>`) is whatever the repository host says it is. The installer checks that the commit it fetched is the one the host names for that tag and prints the commit id, which you can compare with the release page. That catches a mix-up, not a host that lies.
+- A tag or branch (`--version v3.2.0`, the default, or `--ref <name>`) is whatever the repository host says it is. The installer checks that the commit it fetched is the one the host names for that tag and prints the commit id, which you can compare with the release page. That catches a mix-up, not a host that lies.
 - A full commit id (`--ref <40 hex digits>`) pins the content: git checks every object against it.
 - Dependencies are the versions in `package-lock.json`, each checked by npm against the hash recorded there. Their install scripts are not run.
 
@@ -117,11 +117,11 @@ Clients then use `https://api.example.com/v1` (or the tunnel's address) with the
 
 ## Windows
 
-There is no installer script for Windows; none has been tested. Install [Node.js](https://nodejs.org) 22 or newer and git, then in PowerShell:
+There is no installer script for Windows; none has been tested. Install [Node.js](https://nodejs.org) 22.18 or newer and git, then in PowerShell:
 
 ```powershell
-git clone --branch v3.0.0 https://github.com/bradAGI/uswarm.git
-cd sidecar
+git clone https://github.com/bradAGI/uswarm.git
+cd uswarm
 npm ci --omit=dev
 node src/server/cli.ts
 ```

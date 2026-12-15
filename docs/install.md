@@ -25,7 +25,7 @@ Because releases are currently unsigned (ad-hoc signed on macOS), the first laun
 
 ```bash
 git clone https://github.com/bradAGI/uswarm.git
-cd sidecar
+cd uswarm
 npm install
 ```
 

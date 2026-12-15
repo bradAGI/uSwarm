@@ -42,6 +42,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 
 ### Fixed
+- **Docs that disagreed with the code:**
+  - `settings.md` gave wrong defaults for `receipt_credit_cap` (10000), `newcomer_credit_budget` (50000) and `auto_update` (off).
+  - The spec typed the disclosure `version` as an integer (it is a string), left `seeders` and `leechers` out of the discover sort, and said `revision` takes any branch or tag (it takes `main` or a commit id).
+  - The source instructions said `cd sidecar`, and the release they named was v3.0.0.
+  - `SKILL.md` described the wrong routing order, found vLLM as a node on port 8000, and started Claude Code without naming a model the node serves.
+- **The container image includes `workers/`**, which the GPU pipeline needs.
+- **The installer's default release is v3.2.0.**
 - **An empty `SIDECAR_ENGINE_KEYS` no longer stops the node from starting.** It now names no keys, and the saved ones stand.
 - **Every command-line switch works both ways.** `--no-share-new-models`, `--license-lookup`, `--no-peer-images` and `--public-network` undo a saved choice.
 - **Numbers on the command line must be plain decimals.** `0x10`, `1e3`, `" 5"` and an empty value are refused instead of being read as numbers.

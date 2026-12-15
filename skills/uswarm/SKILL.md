@@ -5,16 +5,16 @@ description: Run local, peer-to-peer, and multi-GPU pooled LLM inference (OpenAI
 
 # µSwarm — Local & P2P Swarm LLM Inference
 
-**µSwarm** exposes both **OpenAI-compatible** (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`) and **Anthropic-compatible** (`/v1/messages`) endpoints on localhost. Requests route to models on this machine first, then to Private Swarms / paired devices, then to peers on the Public Swarm.
+**µSwarm** exposes both **OpenAI-compatible** (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`) and **Anthropic-compatible** (`/v1/messages`) endpoints on localhost. A request is answered by an engine on this machine when it has the model (in the default `"auto"` mode), otherwise by the best peer that serves it: a member of your private groups, or, unless the node is out of the public network, any peer.
 
 ## 1. Detect a Running µSwarm Node
 
-Desktop app defaults to `http://127.0.0.1:47600`; CLI node (`npm start`) defaults to `http://127.0.0.1:8000`.
+Desktop app defaults to `http://127.0.0.1:47600`; CLI node (`npm start`) defaults to `http://127.0.0.1:8000`. Probe `/api/state`, which only a µSwarm node answers with its `peer_id`: other servers (vLLM also defaults to port 8000) answer `/v1/models` too.
 
 ```bash
 USWARM_URL=""
 for port in 47600 8000; do
-  if curl -sf "http://127.0.0.1:${port}/v1/models" >/dev/null 2>&1; then
+  if curl -sf "http://127.0.0.1:${port}/api/state" 2>/dev/null | grep -q '"peer_id"'; then
     USWARM_URL="http://127.0.0.1:${port}"
     break
   fi
@@ -38,8 +38,8 @@ curl -s "${USWARM_URL}/api/state" | jq '{
 ```
 
 **Model naming rules:**
-- Omit `model` to use the first local model automatically.
-- Pass an exact `model_id` (from `/v1/models`) to target one exact weights file.
+- Omit `model` to use a model on this machine; with none there, the request is refused.
+- Pass a model's name (`id` in `/v1/models`) or its exact `model_id` (`sidecar.model_id` there) to target one exact set of weights.
 - Pass a listing ID (`hf:org/repo`, e.g. `hf:Qwen/Qwen3-32B`) to route across any peer serving that model.
 
 ## 3. Run Inference
@@ -72,8 +72,10 @@ print(resp.choices[0].message.content)
 ### Anthropic Messages API (works with Claude Code & Anthropic SDKs)
 
 ```bash
-# Point Claude Code at µSwarm directly:
-ANTHROPIC_BASE_URL="${USWARM_URL}" ANTHROPIC_API_KEY="uswarm" claude
+# Point Claude Code at µSwarm. It asks for Claude models by name, which no node serves, so name
+# one the node does serve for every request:
+ANTHROPIC_BASE_URL="${USWARM_URL}" ANTHROPIC_API_KEY="uswarm" \
+  ANTHROPIC_MODEL="hf:Qwen/Qwen3-32B" ANTHROPIC_SMALL_FAST_MODEL="hf:Qwen/Qwen3-32B" claude
 
 # Or call /v1/messages directly:
 curl -s "${USWARM_URL}/v1/messages" \

@@ -550,8 +550,8 @@ paths:
           schema: { type: string, enum: [all, gguf, mlx, safetensors, lora], default: all }
         - name: sort
           in: query
-          description: Sort key.
-          schema: { type: string, enum: [downloads, likes, lastModified], default: downloads }
+          description: Sort key. `seeders` and `leechers` sort the BitTorrent index by its live DHT counts.
+          schema: { type: string, enum: [downloads, likes, lastModified, seeders, leechers], default: downloads }
         - { name: dir, in: query, description: Sort direction, schema: { type: string, enum: [asc, desc], default: desc } }
         - { name: limit, in: query, description: 'Page size (default 50, or 100 for the BitTorrent index).', schema: { type: integer, minimum: 1, maximum: 200 } }
         - { name: offset, in: query, description: Items to skip, schema: { type: integer, minimum: 0, default: 0 } }
@@ -752,7 +752,7 @@ paths:
               type: object
               required: [model]
               properties:
-                model: { type: string, description: 'A starter model''s Ollama tag., examples: [''smollm2:135m'']' }
+                model: { type: string, description: 'A starter model''s Ollama tag.', examples: ['smollm2:135m'] }
                 share: { type: boolean, default: false, description: 'Offer the model to peers once it is there.' }
       responses:
         '200':
@@ -1118,7 +1118,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [version], properties: { version: { type: integer } } }
+            schema: { type: object, required: [version], properties: { version: { type: string, description: 'The version of the disclosure accepted, as `GET /api/payments` shows it.', examples: ['2026-12-02.3'] } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '409': { $ref: '#/components/responses/Error' }
