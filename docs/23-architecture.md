@@ -133,6 +133,25 @@ writes, and has its own stylesheet and tests.
 The `<style>` block in `index.html` (lines 13 to 832) and its 43 inline `style` attributes, plus
 42 more in the views, move into these files. Each stylesheet gets its line in `STATIC_FILES`.
 
+## Target structure for the server
+
+The server keeps its folders by domain (package by feature), each holding its own adapters and
+rules. What changes is what every domain shares, and the HTTP adapter, which today holds all 54
+routes of the control listener in one 679-line file.
+
+| Where | Holds | Phase |
+|---|---|---|
+| `src/server/core/uswarm-error.ts` | The base error: `status`, a stable `code`, `details`; every error class extends it (23 today, in mixed shapes) | B2 |
+| `src/server/core/error-codes.ts` | Every stable error code, in one list that `openapi.yaml` mirrors | B2 |
+| `src/server/core/logger.ts` | An injectable logger with levels and JSON lines, replacing 113 bare `console` calls | B4 |
+| `src/server/core/request-id.ts` | `x-request-id`, accepted or made, returned and logged | B4 |
+| `src/server/http/http-server.ts` | The server, its guards and the error mapper only (under 250 lines) | B2 |
+| `src/server/http/routes/<tag>-routes.ts` | One file of routes per OpenAPI tag: state, settings, downloads, BitTorrent, starter, engines, clusters, groups, keys, payments, activity, desktop | B2 |
+| `src/server/http/health-routes.ts` | `GET /healthz` (alive) and `GET /readyz` (listening, swarm started, an engine answering) | B3 |
+| `src/server/http/problem-details.ts` | RFC 9457 bodies for `/api/*`; `/v1/*` keeps OpenAI's and Anthropic's error shapes | B2 |
+| `src/server/system/release-download.ts` | One GitHub release download with its SHA-256 check, for the managed engine and the GPU runtime | B0 |
+| `src/server/facade/node-facade.ts` | Typed events (peer, engine, download, request served) beside `changed`; typed parameters and `NodeState` | B5, SDK-3 |
+
 ## The plan
 
 Each phase is its own commit, or a few. Every phase ends with the type check at 0 errors, its
