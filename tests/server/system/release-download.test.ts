@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 import {
-  downloadReleaseAsset, fetchRelease, isAllowedReleaseUrl, ReleaseDownloadError,
+  downloadReleaseAsset, fetchRelease, fetchReleases, isAllowedReleaseUrl, ReleaseDownloadError,
 } from '../../../src/server/system/release-download.ts';
 import { scratchDir } from '../../support/helpers.ts';
 
@@ -22,6 +22,8 @@ async function githubStandIn(t) {
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     if (req.url === '/releases/latest') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ tag_name: 'v1', assets: [] }));
+    } else if (req.url === '/releases?per_page=10') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify([{ tag_name: 'v2', assets: [] }, 'not a release', { tag_name: 'v1', assets: [] }]));
     } else if (req.url === '/releases/huge') {
       res.writeHead(200).end(`{"pad":"${'x'.repeat(3 * 1024 * 1024)}"}`);
     } else if (req.url === '/asset') {
@@ -116,4 +118,11 @@ test('downloadReleaseAsset keeps a file only when its SHA-256 matches', async t 
     downloadReleaseAsset({ name: 'a', browser_download_url: `${origin}/asset`, digest: DIGEST }, canceled, { releaseApiUrl, maxBytes: 1024 * 1024, signal: AbortSignal.abort() }),
   );
   assert.equal(await exists(canceled), false);
+});
+
+test('fetchReleases reads a list of releases, newest first, and a single release as a list of one', async t => {
+  const origin = await githubStandIn(t);
+  assert.deepEqual((await fetchReleases(`${origin}/releases?per_page=10`)).map(r => r.tag_name), ['v2', 'v1']);
+  assert.deepEqual((await fetchReleases(`${origin}/releases/latest`)).map(r => r.tag_name), ['v1']);
+  await assert.rejects(fetchRelease(`${origin}/releases?per_page=10`), ReleaseDownloadError);
 });

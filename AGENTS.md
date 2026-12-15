@@ -18,6 +18,7 @@ and other agents read it directly. Change the guidance here, never in those two 
 | Lint the OpenAPI spec | `npm run docs:api:lint` |
 | Build the API reference page | `npm run docs:api` (writes `docs/api-reference.html`, not committed) |
 | Regenerate the typed API client from the spec | `npm run api:client` (writes `src/shared/protocol/api-client.ts`, committed) |
+| Download the `llama-server` the tests run (once) | `npm run test:setup` (pinned in `tests/engines/llama-cpp.json`, into `.test-engines/`) |
 | Docker suites (installer, starter) | `npm run test:install`, `npm run test:starter` |
 | Desktop installers (the current platform's, into `dist/`) | `npm run dist` |
 | Remake the tray icons from `build/icon.png` | `npm run icons:tray` |

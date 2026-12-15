@@ -43,6 +43,7 @@ docker-compose.yml  # One-command container launcher
 ## Running Tests
 
 ```bash
+npm run test:setup     # Once: download the pinned llama-server the tests run (into .test-engines/)
 npm test               # Full suite: unit tests, real-engine P2P tests, Hardhat payment tests, Electron E2E
 npm run test:coverage  # Same with Node coverage summary + coverage/lcov.info
 npm run test:install   # Real installer test inside Linux containers + scratch macOS home
@@ -50,7 +51,7 @@ npm run test:starter   # Starter flow inside containers
 ```
 
 ### Requirements & Local Behavior
-- **Inference engine:** `llama-server` and `llama-gguf-split` on `PATH` (from `llama.cpp`).
+- **Inference engine:** `npm run test:setup` downloads the llama.cpp build pinned in `tests/engines/llama-cpp.json` (a CPU build for this machine, checked against its SHA-256) into `.test-engines/`, and the tests put it first on `PATH` (`tests/support/test-engines.ts`). Without it they use a `llama-server` already on `PATH`. To move to a newer build, change the tag and every asset's digest in that file.
 - **Zero external network:** Tests spin up a local Nostr relay, local DHT, and in-process Hardhat EVM chain (`tests/fixtures/UsdcLikeToken.sol`) with zero public servers or funds needed.
 - **Apple Silicon:** Also exercises MLX stages via `uvx` (downloads a 135M fixture model on first run).
 - **Built desktop smoke test:** Build with `npm run dist -- --dir` and pass `SIDECAR_BUILT_APP=dist/mac-arm64/uSwarm.app/Contents/MacOS/uSwarm npm test`.

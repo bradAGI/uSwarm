@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 
 import { EndpointAddr, EndpointId } from '@number0/iroh';
 
-import { ManagedEngine, pickLlamaCppAsset } from '../../../src/server/engines/managed-engine.ts';
+import { ManagedEngine, pickLlamaCppAsset, pickLlamaCppRelease } from '../../../src/server/engines/managed-engine.ts';
 import { InvalidSettingsError, SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { stripDirectFromAddr } from '../../../src/server/network/swarm.ts';
 import { ALONE, scratchDir, startNode } from '../../support/helpers.ts';
@@ -31,6 +31,20 @@ test('pickLlamaCppAsset matches official llama.cpp release assets per platform/a
   assert.equal(pickLlamaCppAsset(assets, 'linux', 'x64')?.name, 'llama-b5000-bin-ubuntu-x64.tar.gz');
   assert.equal(pickLlamaCppAsset(assets, 'win32', 'x64')?.name, 'llama-b5000-bin-win-vulkan-x64.zip');
   assert.equal(pickLlamaCppAsset(assets, 'win32', 'arm64')?.name, 'llama-b5000-bin-win-cpu-arm64.zip');
+});
+
+test('pickLlamaCppRelease takes the newest release with a build for the machine, skipping ones without binaries', () => {
+  const asset = (tag, name) => ({ name: `llama-${tag}-bin-${name}`, browser_download_url: `https://github.com/ggml-org/llama.cpp/releases/download/${tag}/llama-${tag}-bin-${name}` });
+  const releases = [
+    { tag_name: 'v1.1.1', assets: [{ name: 'nightly-tag.txt', browser_download_url: 'https://github.com/x' }] },
+    { tag_name: 'b13304', assets: [asset('b13304', 'macos-arm64.tar.gz'), asset('b13304', 'win-cpu-x64.zip')] },
+    { tag_name: 'b13171', assets: [asset('b13171', 'macos-x64.tar.gz'), asset('b13171', 'ubuntu-x64.tar.gz')] },
+  ];
+  assert.equal(pickLlamaCppRelease(releases, 'darwin', 'arm64')?.release.tag_name, 'b13304');
+  assert.equal(pickLlamaCppRelease(releases, 'darwin', 'x64')?.release.tag_name, 'b13171');
+  assert.equal(pickLlamaCppRelease(releases, 'linux', 'x64')?.asset.name, 'llama-b13171-bin-ubuntu-x64.tar.gz');
+  assert.equal(pickLlamaCppRelease(releases, 'linux', 'arm64'), null);
+  assert.equal(pickLlamaCppRelease('not a list', 'linux', 'x64'), null);
 });
 
 test('ManagedEngine installs verified archive, validates models_dir containment, and runs/stops llama-server', async t => {

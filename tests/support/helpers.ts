@@ -24,6 +24,7 @@ import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';
 import { DEFAULT_SETTINGS } from '../../src/server/config/settings-store.ts';
 import { joinSwarm } from '../../src/server/network/swarm.ts';
 import { perToken } from './receipt-fixtures.ts';
+import './test-engines.ts';
 
 // The repository's root, without a trailing separator: Windows would read a trailing backslash
 // before a closing quote as an escaped quote, and run the next argument into this one.

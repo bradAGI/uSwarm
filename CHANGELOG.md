@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **`npm run test:setup`** downloads the llama.cpp build the tests run, pinned by release and SHA-256 in `tests/engines/llama-cpp.json`, into `.test-engines/`; the tests find it without `llama-server` being installed ([docs/20-development.md](docs/20-development.md#running-tests)).
 - **Desktop installers for every platform, with a terms page** ([Getting Started](docs/03-install.md#desktop-app-recommended)). Each installer first shows the MIT license and short terms of use (`build/installer/license.txt`).
   - Windows x64 and arm64: an assisted installer that installs for you alone (no administrator) or for everyone on the computer (with an administrator's approval), lets you choose the folder, adds desktop and Start Menu shortcuts named µSwarm, and says on uninstall that your data folder is kept; and a portable `.zip`.
   - macOS (Apple Silicon): the `.dmg` shows the terms before the drag-to-Applications window, and a new `.pkg` installs into `/Applications` after your password.
@@ -79,6 +80,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 
 ### Fixed
+- **Installing llama-server from the app works again.** llama.cpp's release GitHub calls "latest" (`v1.1.1`) carries no binaries; its builds are numbered prereleases (`b13304`...). The managed engine now lists the newest releases and takes the first with a build for this machine, still checked against the SHA-256 GitHub publishes.
+- **Large downloads no longer leak listeners.** A GitHub release download added an error listener each time the disk fell behind and never removed it.
 - **Docs and messages that disagreed with the code:** the app is `uSwarm.app` and `uSwarm-*.AppImage` in the install and development pages; Ollama is in the engines table and the vLLM row gives the port its command uses; the CI list names the `typecheck` job, and CONTRIBUTING asks for 0 type errors as CI does; `npm run test:coverage` runs on Windows; the installer's messages, the GPU workers' docstrings and their User-Agent say µSwarm, and the workers' docstrings point at `pipeline-wire.ts`.
 - **Desktop icons on every platform:**
   - Windows now knows the app by its id (`io.uswarm.desktop`), so the taskbar and notifications show µSwarm's name and icon instead of Electron's.

@@ -20,12 +20,15 @@ import { promisify } from 'node:util';
 import { findBinary } from '../system/find-binary.ts';
 import { childEnv } from '../system/owned-program.ts';
 import { OTHER_ENGINES } from './starter-data.ts';
-import { downloadReleaseAsset, fetchRelease, ReleaseDownloadError } from '../system/release-download.ts';
+import { downloadReleaseAsset, fetchReleases, ReleaseDownloadError } from '../system/release-download.ts';
 import { UswarmError } from '../core/uswarm-error.ts';
 
 const execFile = promisify(execFileCb);
 
-const LLAMA_CPP_RELEASE_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest';
+// llama.cpp publishes its builds as numbered prereleases (b13304...), while the release GitHub calls
+// "latest" may carry no binaries at all, so the newest few are listed and the first with a build
+// for this machine is taken.
+const LLAMA_CPP_RELEASE_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10';
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const HEALTH_POLL_MS = 350;
 const START_TIMEOUT_MS = 60_000;
@@ -69,6 +72,15 @@ export function pickLlamaCppAsset(assets, platform = process.platform, arch = pr
     return match(/bin-win-vulkan-x64\.zip$/i)
       ?? match(/bin-win-cpu-x64\.zip$/i)
       ?? null;
+  }
+  return null;
+}
+
+// The newest of `releases` (listed newest first) with a build for `platform` and `arch`, and that build.
+export function pickLlamaCppRelease(releases, platform = process.platform, arch = process.arch) {
+  for (const release of Array.isArray(releases) ? releases : []) {
+    const asset = pickLlamaCppAsset(release?.assets, platform, arch);
+    if (asset) return { release, asset };
   }
   return null;
 }
@@ -317,11 +329,11 @@ export class ManagedEngine extends EventEmitter {
     this.emit('changed');
 
     try {
-      const release = await fetchRelease(this.#releaseApiUrl, { signal });
-      const asset = pickLlamaCppAsset(release.assets, this.#platform, this.#arch);
-      if (!asset) {
+      const picked = pickLlamaCppRelease(await fetchReleases(this.#releaseApiUrl, { signal }), this.#platform, this.#arch);
+      if (!picked) {
         throw new ManagedEngineError(404, `No official llama-server binary found for ${this.#platform}/${this.#arch}`);
       }
+      const { release, asset } = picked;
 
       await mkdir(this.#installDir, { recursive: true, mode: 0o700 });
       const archivePath = join(this.#installDir, `download-${Date.now()}-${basename(asset.name)}`);

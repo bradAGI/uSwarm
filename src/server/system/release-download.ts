@@ -3,6 +3,7 @@
 // in for the release API), bounds every read, and keeps a file only when its SHA-256 matches the
 // digest GitHub publishes for the asset: a release without one is refused.
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import type { WriteStream } from 'node:fs';
 import { unlink } from 'node:fs/promises';
@@ -83,7 +84,8 @@ async function fetchAllowed(url: string, releaseApiUrl: string, { timeoutMs, sig
 }
 
 // The release `releaseApiUrl` describes (GitHub's `/releases/latest` answer), read up to 2 MB.
-export async function fetchRelease(releaseApiUrl: string, { signal }: { signal?: AbortSignal } = {}): Promise<Release> {
+// Reads a release API answer: JSON, bounded, from GitHub (or a loopback stand-in).
+async function fetchReleaseJson(releaseApiUrl: string, signal?: AbortSignal): Promise<unknown> {
   const res = await fetchAllowed(releaseApiUrl, releaseApiUrl, {
     timeoutMs: RELEASE_TIMEOUT_MS, signal, headers: { Accept: 'application/vnd.github+json' },
   });
@@ -106,10 +108,25 @@ export async function fetchRelease(releaseApiUrl: string, { signal }: { signal?:
     reader.cancel().catch(() => {});
   }
   try {
-    const release = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (release && typeof release === 'object') return release;
-  } catch {}
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new ReleaseDownloadError(502, 'Release metadata was not JSON');
+  }
+}
+
+// One release, from an API URL that names one (`/releases/latest`, `/releases/tags/<tag>`).
+export async function fetchRelease(releaseApiUrl: string, { signal }: { signal?: AbortSignal } = {}): Promise<Release> {
+  const release = await fetchReleaseJson(releaseApiUrl, signal);
+  if (release && typeof release === 'object' && !Array.isArray(release)) return release as Release;
   throw new ReleaseDownloadError(502, 'Release metadata was not a JSON object');
+}
+
+// The releases an API URL lists (`/releases?per_page=N`, newest first); a URL that names one
+// release gives a list of that one.
+export async function fetchReleases(releaseApiUrl: string, { signal }: { signal?: AbortSignal } = {}): Promise<Release[]> {
+  const answer = await fetchReleaseJson(releaseApiUrl, signal);
+  const list = Array.isArray(answer) ? answer : [answer];
+  return list.filter((release): release is Release => Boolean(release) && typeof release === 'object' && !Array.isArray(release));
 }
 
 // Removes what a download wrote so far. The stream opens its file in the background, so it is
@@ -156,12 +173,8 @@ export async function downloadReleaseAsset(asset: ReleaseAsset, path: string, {
       received += chunk.length;
       if (received > maxBytes) throw new ReleaseDownloadError(502, 'The release asset exceeded its size limit');
       hash.update(chunk);
-      if (!out.write(chunk)) {
-        await new Promise<void>((resolve, reject) => {
-          out.once('drain', resolve);
-          out.once('error', reject);
-        });
-      }
+      // once() rejects on 'error' and removes both listeners, so none pile up over a large file.
+      if (!out.write(chunk)) await once(out, 'drain');
       if (total > 0) onProgress?.(Math.min(1, received / total));
     }
     // Closed, not only flushed, so that the file can be removed on any system.
