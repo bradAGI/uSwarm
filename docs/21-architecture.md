@@ -271,7 +271,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [ ] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3)
 - [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
 - [ ] A fake engine and relay so `npm test` passes on any machine (X-2)
-- [ ] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
+- [x] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
 
 ### Docs
 

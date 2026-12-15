@@ -33,10 +33,12 @@ carries only what must not appear on a command line, or what other programs set.
 | `VIRTUAL_ENV`, `CONDA_PREFIX` | the GPU Pool | Python environments it checks, with the system's `python3`, for a PyTorch or MLX install to reuse before it downloads a runtime of its own. `pipeline_python` names one outright. |
 | `NO_COLOR`, `TERM` | the command line | A non-empty `NO_COLOR`, or `TERM=dumb`, turns colour off. |
 
-The installer's options file (`/etc/sidecar/sidecar.env`, or `~/.config/sidecar/sidecar.env`)
+The installer's options file (`/etc/uswarm/uswarm.env`, or `~/.config/uswarm/uswarm.env`)
 sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
 `SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each
-of these into the matching option ([Server](12-server.md)).
+of these into the matching option ([Server](12-server.md)). It also takes each of them spelled
+`USWARM_` (`USWARM_ENGINES`, `USWARM_PORT`, ...), from the file or its environment; where both
+spellings are set, the `USWARM_` one wins. The node itself reads only the `SIDECAR_` names.
 
 GPU Pool workers get only an allowlist of the node's environment: the Hugging Face cache and
 download variables, the library paths, and the CUDA, ROCm and NCCL variables
