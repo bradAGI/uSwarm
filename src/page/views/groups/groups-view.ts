@@ -125,7 +125,7 @@ function renderSwarmDetail() {
     part('swarms-detail').html = `<div class="strip">
         <strong>Public network</strong>
         ${stateChip(pubOn ? `Connected · ${plural(getState().node.peers.length, 'peer')}` : 'Private groups only', pubOn ? 'ok' : '')}
-        <span class="muted">Toggle <strong>Joined</strong> above for invite-only · set model sharing in Library</span>
+        <span class="muted">Untick <strong>Joined</strong> in its row for invite-only · set model sharing in Library</span>
         <span class="spacer"></span>
         ${button({ tip: 'Pool GPUs with peers on the public network', label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: 'public' } })}
       </div>
@@ -211,7 +211,7 @@ export function renderGroups() {
         <td class="fit num">${getState().node.peers.length}</td>
         <td class="fit num">${pubSharedCount + (getState().node.network_models?.length ?? 0)}</td>
         <td class="fit">${stateChip(pubOn ? 'Connected' : 'Paused', pubOn ? 'ok' : '')}</td>
-        <td class="fit"><span class="muted">—</span></td>
+        <td class="fit" data-empty><span class="muted">—</span></td>
       </tr>`,
     },
     {
@@ -221,7 +221,7 @@ export function renderGroups() {
       html: `<tr data-swarm-id="devices" aria-selected="${getState().selectedSwarmId === 'devices'}">
         <td title="My Devices">My Devices</td>
         <td class="fit">8-character pairing code</td>
-        <td class="fit"><span class="muted">—</span></td>
+        <td class="fit" data-empty><span class="muted">—</span></td>
         <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
         <td class="fit num">All</td>
         <td class="fit">${stateChip(pairedOnline ? `${pairedOnline} online` : 'Ready', 'ok')}</td>
@@ -237,11 +237,11 @@ export function renderGroups() {
         html: `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${getState().selectedSwarmId === group.group_id}">
           <td title="${esc(group.name)}">${esc(group.name)}</td>
           <td class="fit">Private invite</td>
-          <td class="fit"><span class="muted">—</span></td>
+          <td class="fit" data-empty><span class="muted">—</span></td>
           <td class="fit num">${online} / ${group.members.length}</td>
           <td class="fit num">${group.shared_models.length}</td>
           <td class="fit">${stateChip('Connected', 'ok')}</td>
-          <td class="fit">${group.owner ? button({ tip: 'Invite a peer to this group', label: 'Invite', small: true, data: { swarmInviteRow: group.group_id } }) : '<span class="muted">—</span>'}</td>
+          <td class="fit"${group.owner ? '' : ' data-empty'}>${group.owner ? button({ tip: 'Invite a peer to this group', label: 'Invite', small: true, data: { swarmInviteRow: group.group_id } }) : '<span class="muted">—</span>'}</td>
         </tr>`,
       };
     }),

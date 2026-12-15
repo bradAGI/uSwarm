@@ -18,4 +18,14 @@
     .tabs { flex-wrap: wrap; overflow: visible; }
     .tabs button[role="tab"] { flex: 1 1 auto; padding: 0 10px; border-bottom: 1px solid var(--border); }
   }
+  @media (max-width: 599px) {
+    .tabs button[role="tab"] { height: 36px; font-size: var(--text-13); }
+    /* A phone's sheet: one row of finger-sized tabs that scrolls, Back held at its start. */
+    .pane > .tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-height: 44px; scroll-snap-type: none; }
+    .pane > .tabs button[role="tab"] { flex: 1 0 auto; height: 44px; padding: 0 var(--space-7); border-bottom: 0; font-size: var(--text-13); }
+    .pane > .tabs .pane-toggle { position: sticky; left: 0; z-index: 1; order: -1; height: 44px; margin: 0; padding: 0 var(--space-7) 0 var(--space-6); border-right: 1px solid var(--border); border-radius: 0; color: var(--accent); font-size: var(--text-13); font-weight: 600; }
+    .pane > .tabs .pane-toggle:hover { color: var(--accent-hover); }
+    /* A tab brought into view stops beside Back, never under it. */
+    .pane[data-collapsed="false"] > .tabs { scroll-padding-left: 96px; }
+  }
 }

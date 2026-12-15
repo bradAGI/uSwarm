@@ -112,4 +112,12 @@
   .welcome-skip:hover { color: var(--text-primary); }
   @media (prefers-reduced-motion: reduce) { .welcome-step { animation: none; } .welcome-cta, .welcome-toggle input, .welcome-toggle input::after { transition: none; } }
   @media (max-height: 640px) { .welcome-art { width: min(440px, 100%); } .welcome-title { font-size: var(--text-36); } }
+  /* A phone: a headline that fits in two lines, and the checklist as a card of rows like the
+     preferences under it. */
+  @media (max-width: 599px) {
+    .welcome-title { font-size: var(--text-36); }
+    .welcome-checks { gap: 0; padding: var(--space-2) var(--space-7); background: var(--welcome-card-bg); border: 1px solid var(--border); border-radius: 10px; }
+    .welcome-check { padding: var(--space-4) 0; }
+    .welcome-check + .welcome-check { border-top: 1px solid var(--border); }
+  }
 }

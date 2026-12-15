@@ -83,6 +83,16 @@ of its own: it reads the header's buttons and `aria-sort`, and a choice presses 
 (`sortPresses`), so the view's own listener keeps and draws the sort, and the header and the control
 always show the same one. Every table with an id has resizable columns, widths kept under `sidecar_col_widths`.
 
+**Phones.** Under 600 px (`PHONE_QUERY` in `components/splitter.ts`, `@media (max-width: 599px)` in
+the stylesheets) the page is laid out for a phone, and 600 px and up are left as they are. A view's
+detail pane is a sheet: closed until a row is chosen (or one of its tabs, for the panes whose tabs
+need no row, Get Models' and the GPU Pool's, which stay along the bottom), then the whole view, its
+toggle a Back button at the start of its tabs; the phone never stores the pane's open state. Settings
+picks its section from a list (`#settings-section-select`) instead of the tabs, dialogs and a list's
+menu rise from the bottom edge, and the top bar shows the view's name where no search takes the row.
+Controls are at least 32 px tall there, text at least 12 px, and fields 16 px so that the page does
+not zoom on focus.
+
 **Trusted Types.** The page's Content Security Policy is `require-trusted-types-for 'script';
 trusted-types uswarm`: the browser refuses any string written into `innerHTML` that did not pass the
 one policy `dom.ts` creates, so every write goes through `setHtml` (or `into(element).html`, or

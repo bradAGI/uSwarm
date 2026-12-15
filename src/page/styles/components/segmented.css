@@ -24,4 +24,8 @@
   .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
   #toolbar .segmented { height: 28px; border-color: var(--border-active); }
   #toolbar .segmented button { height: 26px; padding: 0 10px; font-size: var(--text-12); }
+  /* A phone: a list card's share choice is big enough to tap. */
+  @media (max-width: 599px) {
+    td .share-seg button { height: 32px; padding: 0 var(--space-6); font-size: var(--text-13); }
+  }
 }

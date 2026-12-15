@@ -154,7 +154,7 @@ export function renderEngineChoices() {
     { key: 'address', label: 'Address', sort: row => textSort(row.url) },
     { key: 'status', label: 'Status', head: 'fit', sort: row => [STATUS_ORDER[row.tone] ?? 1, row.status] },
   ];
-  part('engine-choices').html = rows.length ? sortableTable({ id: 'engine-choices-table', columns, rows, row: row => `<tr>
+  part('engine-choices').html = rows.length ? sortableTable({ id: 'engine-choices-table', className: 'table--stack', columns, rows, row: row => `<tr>
       <td class="fit">${checkbox({ ariaLabel: `Use ${labelFor(row.url)} at ${row.url}`, tip: row.on ? 'Stop using this engine' : 'Use this engine', checked: row.on, data: { engineUrl: row.url } })}</td>
       <td><strong>${esc(labelFor(row.url))}</strong></td>
       <td class="mono" title="${esc(row.url)}">${esc(row.url)}</td>

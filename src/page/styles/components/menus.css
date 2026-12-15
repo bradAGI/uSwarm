@@ -20,4 +20,13 @@
   .filter-pop-menu input[type="range"] { width: 180px; accent-color: var(--accent); }
   /* A menu item that is a link looks like the others. */
   .context-menu a.ctx-item { text-decoration: none; color: inherit; }
+  /* A phone: a list's menu (a long press on a row) rises from the bottom edge as a sheet of rows to
+     tap, over wherever the script placed it; the filter popovers keep their place with bigger rows. */
+  @media (max-width: 599px) {
+    .context-menu { inset: auto 0 0 0 !important; max-height: 70vh; padding: var(--space-4) var(--space-4) var(--space-6); overflow-y: auto; border-width: 1px 0 0; border-radius: 14px 14px 0 0; }
+    .context-menu .ctx-item, .context-menu label { height: 48px; padding: 0 var(--space-7); font-size: var(--text-15); }
+    .context-menu .ctx-kbd { display: none; }
+    .filter-pop-menu { max-width: calc(100vw - 2 * var(--space-5)); }
+    .filter-pop-menu label { min-height: 40px; font-size: var(--text-14); white-space: normal; }
+  }
 }

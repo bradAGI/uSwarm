@@ -11,5 +11,33 @@
   .swarm-invite__peer { flex: 1; max-width: 300px; }
   .swarm-invite__code { flex: 1; max-width: 260px; }
   /* The switch that joins the public swarm, in the swarms table. */
-  .public-toggle { gap: var(--space-2); font-size: var(--text-12); }
+  /* The label is the box's tap target, 24 px tall at every width. */
+  .public-toggle { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 24px; padding: 0 var(--space-2); font-size: var(--text-12); cursor: pointer; }
+  .public-toggle input { width: 16px; height: 16px; }
+  /* A phone: making a group and connecting are short forms, one field to a row and the buttons
+     whole-width, so nothing pushes the page wider than the window. */
+  @media (max-width: 599px) {
+    #swarms-create-bar:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); padding: var(--space-6); }
+    #swarms-create-bar > .spacer { display: none; }
+    #g-new-name, #swarms-create-bar .starter-chips { grid-column: 1 / -1; width: auto; }
+    #g-new-name, #cluster-pair-code, #g-invite-in, #cluster-pair-peer { height: 44px; font-size: var(--text-16); }
+    #swarms-create-bar .starter-chips { margin: 0; }
+    #swarms-create-bar .starter-chips .btn { height: 32px; padding: 0 var(--space-6); font-size: var(--text-13); }
+    #swarms-create-close { order: 1; }
+    #g-create { order: 2; }
+    :is(#swarms-create-bar, #swarms-connect-bar) > .btn { height: 40px; justify-content: center; font-size: var(--text-14); }
+    #cluster-pair-drawer .btn, #swarms-join-bar .btn { height: 44px; justify-content: center; font-size: var(--text-14); }
+    #g-own-id-wrap .btn { height: 32px; }
+    #swarms-connect-bar:not([hidden]) { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--space-5); padding: var(--space-6); }
+    #swarms-connect-mode { display: flex; }
+    #swarms-connect-mode button { flex: 1 1 0; height: 36px; font-size: var(--text-13); }
+    #cluster-pair-drawer:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); }
+    #cluster-pair-drawer .toolbar-sep { display: none; }
+    #cluster-pair-peer { grid-column: 1 / -1; max-width: none; }
+    #cluster-pair-code { width: auto; min-width: 0; }
+    #swarms-join-bar:not([hidden]) { display: flex; gap: var(--space-4); }
+    #g-invite-in { min-width: 0; max-width: none; }
+    #g-own-id-wrap { min-width: 0; margin: 0; font-size: var(--text-13); }
+    #g-own-id-wrap code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  }
 }

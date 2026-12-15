@@ -28,4 +28,9 @@
     #statusbar > :is(#ratio, #engine-count, #payments-state, #live-transfers) { display: none; }
     #statusbar > #sharing-state { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
   }
+  /* On a phone the bar's text is 12px and its cells a touch taller, over the home indicator's edge. */
+  @media (max-width: 599px) {
+    #statusbar { height: 32px; font-size: var(--text-12); }
+    #statusbar > span, #statusbar > button { padding: 0 var(--space-4); }
+  }
 }

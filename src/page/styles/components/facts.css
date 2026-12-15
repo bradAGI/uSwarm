@@ -24,4 +24,14 @@
   .fact-band .facts { grid-template-columns: max-content minmax(0, 1fr); padding: var(--space-4) var(--space-7) 0; }
   .saved-pill { color: var(--green); font-size: var(--text-12); font-weight: 500; }
   .inline-err { display: block; margin-top: 4px; color: var(--red); font-size: var(--text-12); }
+  /* A phone's details read like a settings list: label and value on one row, 14px, a hairline
+     between rows, room to tap the controls inside. */
+  @media (max-width: 599px) {
+    .pane .facts { gap: 0 var(--space-8); padding: var(--space-2) var(--space-8) var(--space-10); font-size: var(--text-14); }
+    .pane .facts > :is(dt, dd) { padding: var(--space-5) 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+    .pane .facts > :is(dt, dd):nth-child(-n + 2) { border-top: 0; }
+    .pane .fact-band .facts { padding: var(--space-2) var(--space-8) 0; }
+    .pane .fact-band > h3 { margin: var(--space-8) var(--space-8) 0; }
+    .pane .facts .btn { height: 32px; }
+  }
 }

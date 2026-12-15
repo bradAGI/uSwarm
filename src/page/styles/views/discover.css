@@ -18,6 +18,12 @@
     .discover-sort span { flex: none; color: var(--text-secondary); font-size: var(--text-12); }
     #discover-count { grid-row: 2; grid-column: 2 / -1; justify-self: end; font-size: var(--text-12); white-space: nowrap; }
   }
+  @media (max-width: 599px) {
+    /* The sort choice names itself (its first option, and its label for assistive technology), so
+       the words beside it give their room to it. */
+    .discover-sort span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    #discover-pf-sync, #discover-paste-magnet { height: 32px; }
+  }
   #discover-detail td .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
   #discover-detail td .btn-primary:hover { background: var(--select); border-color: var(--select); color: var(--on-accent); }
 }

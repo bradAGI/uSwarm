@@ -138,8 +138,10 @@ export function drawReply(article, message) {
   }
 }
 
+// The end of the conversation stays in view as text arrives; the quick start of an empty one is
+// read from its top.
 export function followNewText() {
-  if (getState().pinnedToEnd) $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+  if (getState().pinnedToEnd && currentChat().messages.length) $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 }
 
 // The models of this device, one per name: sharing is chosen by name.

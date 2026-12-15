@@ -24,4 +24,16 @@
   .key span { color: var(--text-muted); }
   /* A period with no activity, in place of the chart. */
   #activity-chart > .hint { padding: var(--space-5) 0; }
+  /* A phone: the totals share their row evenly, with labels no smaller than 12px. */
+  @media (max-width: 599px) {
+    .kpi-strip .kpi { flex: 1 1 0; min-width: 0; padding: var(--space-5) var(--space-8); }
+    .kpi-strip .kpi:last-child { border-right: 0; }
+    .kpi-strip .kpi small, .tiles .tile span { font-size: var(--text-12); }
+    .tile { padding: var(--space-5) var(--space-8); }
+    .chart { padding: var(--space-6) var(--space-8) var(--space-3); }
+    #credits-activity-panel > .strip { padding: var(--space-4) var(--space-5); }
+    #activity-periods { height: 36px; }
+    #activity-periods button { height: 34px; padding: 0 var(--space-6); font-size: var(--text-13); }
+    #activity-export { height: 36px; }
+  }
 }

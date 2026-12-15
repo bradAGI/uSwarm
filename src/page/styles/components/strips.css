@@ -25,4 +25,16 @@
     .filter-bar--open .filter-bar__filters { display: flex; flex-wrap: wrap; gap: var(--space-3); flex-basis: 100%; order: 10; }
   }
   .strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  /* A phone's filter bars: one height for every pill, choice and button, big enough to tap. */
+  @media (max-width: 599px) {
+    .filter-bar { gap: var(--space-4); padding: var(--space-4) var(--space-5); }
+    .filter-bar :is(.filter-pill, .btn, .select-sm) { height: 32px; font-size: var(--text-13); }
+    .filter-bar .filter-pill, .filter-bar .btn { padding: 0 var(--space-5); }
+    .filter-bar .segmented { height: 32px; }
+    .filter-bar .segmented button { height: 30px; padding: 0 var(--space-5); font-size: var(--text-13); }
+    .filter-bar .field { font-size: var(--text-12); }
+    .filter-bar .field select { height: 32px; font-size: var(--text-13); }
+    .filter-bar .muted { font-size: var(--text-12); }
+    .node-offline > span:not([data-icon]) { font-weight: 400; color: var(--text-primary); }
+  }
 }

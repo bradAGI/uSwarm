@@ -50,6 +50,11 @@ test('every control on every view and tab fits, shows, is big enough and says wh
       await page.evaluate(nav => (document.querySelector(`[data-nav="${nav}"]`) as HTMLElement).click(), view);
       await page.waitForTimeout(300);
       for (const problem of await page.evaluate(controlProblems)) problems.add(`view ${view}: ${problem}`);
+      // On a phone a list's details are a sheet its row opens: judge that sheet too.
+      if (width < 600 && await page.evaluate(() => { const row = document.querySelector<HTMLElement>('#main > .view:not([hidden]) table tbody tr'); row?.click(); return Boolean(row); })) {
+        await page.waitForTimeout(300);
+        for (const problem of await page.evaluate(controlProblems)) problems.add(`view ${view} sheet: ${problem}`);
+      }
       const tabs = await page.$$eval('#main > .view:not([hidden]) [role=tab]', found => found.filter(tab => (tab as HTMLElement).offsetParent).length);
       for (let index = 0; index < tabs; index++) {
         await page.evaluate(i => ([...document.querySelectorAll('#main > .view:not([hidden]) [role=tab]')].filter(tab => (tab as HTMLElement).offsetParent)[i] as HTMLElement)?.click(), index);

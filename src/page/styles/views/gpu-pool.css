@@ -65,4 +65,21 @@
   #pool-lending-summary { align-self: center; font-size: var(--text-12-5); }
   #pool-gpu-list > .empty { padding: var(--space-8); }
   #pool-general-facts > .empty { padding: var(--space-9); }
+  /* A phone: the toolbar's buttons on the first row and the two pool choices sharing the second,
+     the add bar one field to a line, and the quick picks a list of whole-width rows. */
+  @media (max-width: 599px) {
+    #toolbar:has(> .pool-lend-wrap:not([hidden])) > .spacer { order: 9; flex: 1 1 100%; height: 0; }
+    #toolbar:has(> .pool-lend-wrap:not([hidden])) > .toolbar-item:has(#toggle-sharing) { margin-left: auto; }
+    #toolbar > .pool-lend-wrap { order: 10; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+    #toolbar > .pool-lend-wrap > .pool-lend-pill { flex: 1 1 100%; height: 36px; font-size: var(--text-14); }
+    #pool-add-bar { flex-direction: column; align-items: stretch; gap: var(--space-4); padding: var(--space-6); }
+    #pool-add-bar > * { max-width: none; min-width: 0; }
+    #pool-add-bar :is(select, input) { height: 40px; font-size: var(--text-16); }
+    #pool-add-bar .btn { height: 40px; justify-content: center; }
+    #pool-empty { padding: var(--space-11) var(--space-8); }
+    #pool-empty p { font-size: var(--text-14); line-height: 1.5; }
+    #pool-empty .starter-chips { flex-direction: column; align-items: stretch; gap: var(--space-4); margin-top: var(--space-10); }
+    #pool-empty .starter-chips > .muted { font-size: var(--text-12); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    #pool-empty .starter-chips .btn { justify-content: flex-start; gap: var(--space-4); height: 44px; padding: 0 var(--space-7); font-size: var(--text-14); }
+  }
 }

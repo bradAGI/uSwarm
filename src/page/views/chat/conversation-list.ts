@@ -121,6 +121,10 @@ export function mountConversationList() {
     showConversationList(false);
     $('chat-prompt').focus();
   });
+  // The list open over a narrow chat closes at a tap beside it, as the sections' drawer does.
+  $('view-chat').addEventListener('click', e => {
+    if ($('chat-list').classList.contains('open') && !(e.target as HTMLElement).closest('#chat-list, #chat-list-toggle')) showConversationList(false);
+  });
   $('chat-list-toggle').addEventListener('click', () => {
     if (matchMedia('(max-width: 1023px)').matches) showConversationList(!$('chat-list').classList.contains('open'));
     else {

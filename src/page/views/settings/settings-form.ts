@@ -79,6 +79,7 @@ export function showSettingsSection(section) {
   if (!SETTINGS_SECTIONS.includes(section)) section = 'general';
   update({ settingsSection: section });
   selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${section}"]`));
+  ($('settings-section-select') as HTMLSelectElement).value = section;
   for (const panel of $('view-settings').querySelectorAll<HTMLElement>('.settings__section')) panel.hidden = panel.dataset.section !== section;
   // Settings save themselves as they change; the advanced payment settings are saved with their own button.
   $('settings-form').hidden = section === 'payments';
@@ -147,6 +148,8 @@ export function mountSettingsForm() {
     if (tab) showSettingsSection(tab.dataset.section);
   });
   wireVerticalTablistKeys($('settings-tabs'), tab => showSettingsSection(tab.dataset.section));
+  // A phone picks the section from a list instead of the tabs (styles/views/settings.css).
+  $('settings-section-select').addEventListener('change', e => showSettingsSection((e.target as HTMLSelectElement).value));
   showSettingsSection('general');
 
   $('settings-form').addEventListener('click', async e => {

@@ -62,8 +62,12 @@
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td { display: block; flex: none; width: auto !important; height: auto; max-width: none; overflow: visible; padding: 0; border: 0 !important; font-size: var(--text-12); color: var(--text-secondary); }
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:first-child { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-13); color: var(--text-primary); }
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:last-child { margin-left: auto; }
+    /* Engines lead with their Use box: the box and the engine's name share the first line, and a long address wraps. */
+    #engine-choices-table tbody tr td:first-child { flex: none; }
+    #engine-choices-table tbody tr td:nth-child(2) { flex: 1 1 auto; min-width: 0; font-size: var(--text-13); color: var(--text-primary); }
+    #engine-choices-table tbody tr td.mono { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
     /* A card's values keep their column's name. */
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-label]:not(:first-child)::before { content: attr(data-label); margin-right: var(--space-2); color: var(--text-muted); font-size: var(--text-11); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-label]:not(:first-child)::before { content: attr(data-label); margin-right: var(--space-3); color: var(--text-muted); font-size: var(--text-11); }
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td.col-gear { display: none; }
     /* A cell that holds only a dash says nothing once the headers are gone. */
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-empty] { display: none; }
@@ -80,5 +84,15 @@
     .table-sort .table-sort__field select { flex: 1 1 auto; min-width: 0; }
     .table-sort .table-sort__direction { flex: none; justify-content: center; width: 28px; height: 28px; padding: 0; }
     .table-sort .table-sort__direction .icon { width: 14px; height: 14px; }
+  }
+  /* A phone's list cards: room to tap, the name to read first, and every value at least 12px. */
+  @media (max-width: 599px) {
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr { gap: var(--space-2) var(--space-6); min-height: 56px; padding: var(--space-5) var(--space-8); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td { font-size: var(--text-13); line-height: 1.5; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:first-child { font-size: var(--text-15); font-weight: 600; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-label]:not(:first-child)::before { font-size: var(--text-12); }
+    .table-sort:has(+ :is(#models-table, #swarms-table, #peers-table, #pool-table, .table--stack)) { padding: var(--space-4) var(--space-5); }
+    .table-sort .table-sort__field select { height: 36px; font-size: var(--text-14); }
+    .table-sort .table-sort__direction { width: 36px; height: 36px; }
   }
 }

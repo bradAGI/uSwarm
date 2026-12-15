@@ -123,4 +123,39 @@
     .chat-list.open { display: flex; }
     .chat-bubble.user { max-width: 92%; }
   }
+  /* A phone: the conversations open over a dimmed chat, with rows to tap and their actions in view;
+     the composer's controls and the quick prompts get finger-sized. */
+  @media (max-width: 599px) {
+    #view-chat:has(> .chat-list.open)::after { content: ''; position: absolute; inset: 0; z-index: 14; background: var(--scrim); }
+    .chat-list { width: min(320px, 88%); }
+    .chat-list-head { height: 52px; padding: 0 var(--space-5) 0 var(--space-8); }
+    .chat-list-head .btn { height: 36px; }
+    .chat-list ul { padding: var(--space-4); }
+    .conversation { height: 44px; }
+    .conversation-open { font-size: var(--text-14); }
+    .conversation .chat-icon { width: 36px; height: 36px; opacity: 1; }
+    .chat-main > .strip { padding: var(--space-4) var(--space-5); }
+    .chat-main > .strip .btn { height: 36px; padding: 0 var(--space-6); }
+    .chat-messages { padding: var(--space-8); }
+    .chat-welcome { gap: var(--space-6); }
+    .chat-welcome h2 { font-size: var(--text-24); }
+    .sample-prompts { gap: var(--space-4); }
+    .sample-prompt { min-height: 64px; padding: var(--space-5) var(--space-6); border-radius: 6px; font-size: var(--text-13); line-height: 1.4; }
+    .composer { margin: 0 var(--space-4) var(--space-4); padding: var(--space-4) var(--space-5); border-radius: 12px; }
+    .composer textarea { font-size: var(--text-16); }
+    .composer__bar { gap: var(--space-4) var(--space-3); }
+    .picker-button, .composer__chip { height: 32px; font-size: var(--text-13); }
+    #chat-send, #chat-stop { height: 36px; padding: 0 var(--space-8); margin-left: auto; }
+    .composer-pop { padding: var(--space-6) var(--space-7); }
+    .composer-pop label { min-height: 36px; font-size: var(--text-14); }
+    .composer-pop input[type="number"] { height: 32px; font-size: var(--text-16); }
+    .composer-pop__hint { font-size: var(--text-12); }
+    .picker-option { padding: var(--space-5) var(--space-6); }
+    .chat-system textarea { font-size: var(--text-16); }
+    /* The model list and the options open across the composer, not from beside their buttons. */
+    .composer { position: relative; }
+    .picker, .composer-opt-wrap { position: static; }
+    .picker-menu, .composer-pop { left: 0; right: 0; width: auto; min-width: 0; max-width: none; }
+    .chat-meta .chat-action { min-height: 32px; font-size: var(--text-13); }
+  }
 }

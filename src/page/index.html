@@ -69,7 +69,7 @@
 
 <header id="toolbar">
   <span class="toolbar-item nav-toggle"><button type="button" class="btn" id="nav-toggle" aria-label="Sections" aria-expanded="false" aria-controls="sidebar" data-tip="Show or hide the sections"><span data-icon="menu"></span></button></span>
-  <h1 class="visually-hidden" id="view-title">Chat</h1>
+  <h1 class="toolbar-title" id="view-title">Chat</h1>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="models-get-btn" aria-label="Get Models" data-tip="Find and download models"><span data-icon="download"></span><span class="btn__label">Get Models</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn btn-primary" id="swarms-tb-create" aria-label="New private group" data-tip="Make a new private group"><span data-icon="plus"></span><span class="btn__label">New private group</span></button></span>
@@ -603,6 +603,18 @@
         <button type="button" role="tab" data-section="payments" id="settings-tab-payments" aria-controls="wallet-form" data-tip="Buying and selling credit with USDC"><span data-icon="link"></span><span>Payments (optional)</span></button>
       </div>
       <div class="settings__main">
+        <label class="settings__picker"><span class="visually-hidden">Settings section</span>
+          <select id="settings-section-select" data-tip="Choose which settings to show">
+            <option value="general">General</option>
+            <option value="engines">Engines</option>
+            <option value="sharing">Sharing &amp; seeding</option>
+            <option value="privacy">Privacy</option>
+            <option value="limits">Limits &amp; prices</option>
+            <option value="discovery">Discovery</option>
+            <option value="keys">API</option>
+            <option value="payments">Payments (optional)</option>
+          </select>
+        </label>
         <form id="settings-form" class="settings__form scroll" novalidate>
           <div class="settings__section" data-section="general" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
             <h2 class="settings__title">General</h2>
