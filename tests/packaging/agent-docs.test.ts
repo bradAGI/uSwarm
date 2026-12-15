@@ -12,6 +12,8 @@ const read = file => readFileSync(join(ROOT, file), 'utf8').replace(/\r\n/g, '\n
 const AGENTS = read('AGENTS.md');
 // Paths in other repositories that the notes cite on purpose (llama.cpp, radiance).
 const ELSEWHERE = new Set(['src/llama-arch.cpp', 'src/abi/rad_format.h']);
+// Files a command makes and git ignores, which a fresh checkout does not have.
+const GENERATED = new Set(['docs/api-reference.html']);
 
 test('CLAUDE.md and GEMINI.md say the same thing, each in its own name, and load AGENTS.md', () => {
   const claude = read('CLAUDE.md');
@@ -36,7 +38,7 @@ test('every file AGENTS.md, CLAUDE.md and GEMINI.md name exists', () => {
     for (const [, path] of read(file).matchAll(/`((?:src|tests|docs|scripts|workers|build|skills|\.github)\/[^`\s]+?)`/g)) {
       const clean = path.replace(/[),.:;]+$/, '').replace(/\/$/, '');
       // A pattern (`<domain>`, `{a,b}`, `*`) names no single file.
-      if (/[<{*]/.test(clean) || ELSEWHERE.has(clean)) continue;
+      if (/[<{*]/.test(clean) || ELSEWHERE.has(clean) || GENERATED.has(clean)) continue;
       if (!existsSync(join(ROOT, clean))) missing.push(`${file}: ${clean}`);
     }
   }
