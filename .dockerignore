@@ -1,11 +1,12 @@
+# The Dockerfile copies only the paths it names, so this file only keeps the build context small
+# and keeps local state out of it.
+.git
 node_modules
-tests
-docs
 dist
 coverage
-src/desktop
-scripts
-build
-.claude
-.git
 .venv
+.test-engines
+.loupe
+.claude
+tests
+docs

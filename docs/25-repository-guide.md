@@ -42,7 +42,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `.dockerignore` | Keeps tests, docs, the desktop app and local build output out of the Docker image's build context |
+| `.dockerignore` | Keeps git history, packages, tests, docs and local build output (`.test-engines/`, `.loupe/`) out of the Docker image's build context |
 | `.editorconfig` | One indentation, charset and line-ending style for every editor |
 | `.gitattributes` | Stores and checks out every text file with LF endings, so scripts and byte-comparing tests behave the same on Windows |
 | `.gitignore` | Leaves out `node_modules`, build output, coverage, the downloaded test engines and local agent folders |
@@ -775,7 +775,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `.github/ISSUE_TEMPLATE/config.yml` | Turns off blank issues and points security reports to private reporting |
 | `.github/ISSUE_TEMPLATE/feature_request.yml` | The feature request form |
 | `.github/PULL_REQUEST_TEMPLATE.md` | What a pull request description says |
-| `.github/actions/setup/action.yml` | Shared CI setup: Node.js, packages, llama.cpp's Linux build and Electron's sandbox |
+| `.github/actions/setup/action.yml` | Shared CI setup: Node.js, packages, the pinned llama.cpp build (`npm run test:setup`) and Electron's sandbox |
 | `.github/dependabot.yml` | Weekly dependency updates, minor ones grouped and major ones alone |
 | `.github/workflows/docs.yml` | Builds the API reference from `docs/openapi.yaml` on `main` and publishes it to GitHub Pages |
 | `.github/workflows/live-hub.yml` | Weekly run of the one test that asks huggingface.co itself |
