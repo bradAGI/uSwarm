@@ -16,7 +16,7 @@ import { Groups } from './network/groups.ts';
 import { HUB_URL } from './models/hf-hub.ts';
 import { createHttpServer, createKeyServer } from './http/http-server.ts';
 import { loadOrCreateControlToken } from './http/control-access.ts';
-import { isLoopbackAddress } from './system/loopback.ts';
+import { isLoopbackAddress } from './system/is-loopback-address.ts';
 import { KeyListener } from './http/key-listener.ts';
 import { loadOrCreateIdentity } from './network/load-or-create-identity.ts';
 import { Ledger } from './economy/ledger.ts';

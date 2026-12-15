@@ -1,11 +1,11 @@
 // The GPU Pool: its tabs, its list of models and the models on this machine that can join it.
-import { esc } from '../../shared/ui/html.ts';
-import { fmtSize, peerName } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize, peerName } from '../../lib/format.ts';
 import { fetchLocalModels } from '../../store/actions/models.ts';
 import { getState } from '../../store/store.ts';
-import { POOL_PANE_KEY, SWARMS_PANE_KEY } from '../../store/storage.ts';
-import { wirePaneSplitter, wireTablistKeys } from '../components/controls.ts';
-import { $, part } from '../components/dom.ts';
+import { POOL_PANE_KEY, GROUPS_PANE_KEY } from '../../store/storage.ts';
+import { wirePaneSplitter, wireTablistKeys } from '../../components/controls.ts';
+import { $, part } from '../../components/dom.ts';
 
 export const ENGINE_STATES = { stopped: ['', 'Stopped'], waiting: ['kept', 'Waiting for GPUs'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };
 export const MEBIBYTE = 1024 * 1024;
@@ -18,7 +18,7 @@ let localModelsCache = { snapshots: [], ggufs: [] };
 let loadingLocalModels = false;
 
 export const poolPaneControl = wirePaneSplitter('pool-splitter', 'pool-pane', 'pool-pane-toggle', POOL_PANE_KEY);
-export const swarmsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', SWARMS_PANE_KEY);
+export const groupsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', GROUPS_PANE_KEY);
 
 function showPoolTab(tab) {
   poolTab = ['general', 'details', 'memory', 'advanced', 'logger'].includes(tab) ? tab : 'general';

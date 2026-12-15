@@ -1,9 +1,9 @@
 // Drawing the GPU Pool view: one model across the owner's own machines.
-import { esc } from '../../shared/ui/html.ts';
-import { fmtSize, peerName, plural } from '../../shared/format.ts';
-import { loadPoolModels } from '../../store/pool-models.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize, peerName, plural } from '../../lib/format.ts';
+import { loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../components/dom.ts';
+import { $, part } from '../../components/dom.ts';
 import { facts } from '../models/model-facts.ts';
 import {
   ENGINE_STATES, estimateModelGb, machineName, MEBIBYTE, poolModelDisplayName,
@@ -13,7 +13,7 @@ import {
 // TODO(framework): one function draws the whole GPU Pool view and reads part of the DOM back as it
 // goes (fields being edited are left alone); splitting it into components means deciding which of
 // those reads become state, which this restructuring does not change.
-export function renderCluster() {
+export function renderGpuPool() {
   const { cluster, settings, pipeline } = getState().node;
 
   // Pairing bar

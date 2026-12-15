@@ -1,7 +1,7 @@
 // Data derived from the store's state. Each selector takes the state (the store's own by
 // default) and draws nothing. The models and rows are worked out once per state the node
 // pushes (src/page/store/actions/node.ts); the rest is read from them on demand.
-import { plural } from '../shared/format.ts';
+import { plural } from '../lib/format.ts';
 import { getState } from './store.ts';
 
 // One row per exact model, local ones first. Cached per state push so repeated reads stay cheap.

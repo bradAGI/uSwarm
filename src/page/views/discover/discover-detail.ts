@@ -1,10 +1,10 @@
 // Discover: the selected repository's files, downloads and transfers.
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { FILES_COLUMNS, FORMAT_LABELS, sortedBy } from '../../shared/ui/table-sort.ts';
-import { fmtSize, plural } from '../../shared/format.ts';
+import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
-import { $, part } from '../components/dom.ts';
-import { headerCells } from '../components/tables.ts';
+import { $, part } from '../../components/dom.ts';
+import { headerCells } from '../../components/tables.ts';
 import { facts } from '../models/model-facts.ts';
 import { isActiveDownload, transfersPanel } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';

@@ -8,9 +8,9 @@ import { join } from 'node:path';
 
 import { promptTokenBound } from '../../src/shared/economy/credits.ts';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../src/shared/protocol/identity.ts';
-import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
+import { WireSession } from '../../src/shared/protocol/wire-session.ts';
 import { Reply, parseFrame, parseMessage as parsePeerMessage } from '../../src/shared/protocol/protocol.ts';
-import { sseEvents } from '../../src/shared/protocol/sse.ts';
+import { sseEvents } from '../../src/shared/protocol/sse-events.ts';
 import { Accounting } from '../../src/server/economy/accounting.ts';
 import { ApiKeys, ApiKeyError } from '../../src/server/http/api-keys.ts';
 import { Pairing, pairProof } from '../../src/server/cluster/cluster.ts';

@@ -1,14 +1,14 @@
 // Payments: the wallet, its settings and the disclosure that comes before them.
 import { formatTokenAmount, fromBaseUnits, toBaseUnits, TOKEN_DECIMALS } from '../../shared/economy/money.ts';
-import { esc } from '../../shared/ui/html.ts';
-import { plural, usd } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { plural, usd } from '../../lib/format.ts';
 import { paymentsExportUrl } from '../../node-api/client.ts';
 import { acceptPaymentDisclosure, fetchBindingStatement, fetchRecoveryKey, fetchWallet, withdraw } from '../../store/actions/payments.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState } from '../../store/store.ts';
-import { copyText } from '../components/clipboard.ts';
-import { $, part } from '../components/dom.ts';
-import { closeModal, openModal } from '../dialogs.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { $, part } from '../../components/dom.ts';
+import { closeModal, openModal } from '../shell/dialogs.ts';
 import { clearRefusal, explainRefusal, nameOf } from './settings-form.ts';
 
 // Amounts of the payment token, real money: shown in whole tokens and kept by the node in its base units (src/shared/economy/money.ts).

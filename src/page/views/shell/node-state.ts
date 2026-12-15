@@ -1,24 +1,24 @@
 // What the page draws whenever the node pushes its state, and what it shows while the node is gone.
-import { getState, update } from '../store/store.ts';
-import { renderActivity } from './activity.ts';
-import { renderSetup } from './chat/messages.ts';
-import { renderModelPicker, selectChatModel } from './chat/model-picker.ts';
-import { findPooledChatModel } from './cluster/pool-controls.ts';
-import { renderCluster } from './cluster/render-cluster.ts';
-import { $ } from './components/dom.ts';
+import { getState, update } from '../../store/store.ts';
+import { renderActivity } from '../activity/activity-view.ts';
+import { renderSetup } from '../chat/messages.ts';
+import { renderModelPicker, selectChatModel } from '../chat/model-picker.ts';
+import { findPooledChatModel } from '../gpu-pool/pool-controls.ts';
+import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
+import { $ } from '../../components/dom.ts';
 import { handlePendingLink } from './dialogs.ts';
-import { renderDiscover } from './discover/discover-list.ts';
-import { fillWelcomeToggles, renderWelcomeEngine } from './first-run.ts';
-import { renderModels } from './models/models-view.ts';
-import { renderLeaderboard, renderModeration, renderPeers } from './peers.ts';
-import { renderApiKeys } from './settings/api-keys.ts';
-import { renderDesktopSettings } from './settings/desktop.ts';
-import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi } from './settings/engines.ts';
-import { fillPayments, renderPayments, renderPaymentsStatus } from './settings/payments.ts';
-import { fillSettings } from './settings/settings-form.ts';
+import { renderDiscover } from '../discover/discover-list.ts';
+import { fillWelcomeToggles, renderWelcomeEngine } from '../welcome/welcome-screen.ts';
+import { renderModels } from '../models/models-view.ts';
+import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers-view.ts';
+import { renderApiKeys } from '../settings/api-keys.ts';
+import { renderDesktopSettings } from '../settings/desktop.ts';
+import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi } from '../settings/engines.ts';
+import { fillPayments, renderPayments, renderPaymentsStatus } from '../settings/payments.ts';
+import { fillSettings } from '../settings/settings-form.ts';
 import { renderCreditsKpi, renderNav } from './sidebar.ts';
 import { renderSharingControl, renderStatusBar } from './status-bar.ts';
-import { renderGroups } from './swarms.ts';
+import { renderGroups } from '../groups/groups-view.ts';
 
 // Draws what the node pushed (src/page/store/actions/node.ts), `first` the first time.
 export function renderNodeState(first) {
@@ -49,7 +49,7 @@ export function renderNodeState(first) {
   } else if (getState().currentView === 'swarms') {
     renderGroups();
   } else if (getState().currentView === 'pool') {
-    renderCluster();
+    renderGpuPool();
   } else if (getState().currentView === 'peers') {
     renderPeers();
     renderModeration();

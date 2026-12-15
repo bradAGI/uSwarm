@@ -2,8 +2,8 @@
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { checkForUpdates, installUpdate, writeSettings } from '../../store/actions/settings.ts';
 import { getState } from '../../store/store.ts';
-import { $ } from '../components/dom.ts';
-import { switchView } from '../sidebar.ts';
+import { $ } from '../../components/dom.ts';
+import { switchView } from '../shell/sidebar.ts';
 import { showSettingsSection, showSettingsStatus } from './settings-form.ts';
 
 // Only the desktop app can do these, so a node run on its own shows none of them.

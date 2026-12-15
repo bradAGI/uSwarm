@@ -1,17 +1,17 @@
 // Activity: what the node earned and spent, added up in the page from the rows the node keeps (src/shared/economy/activity.ts).
-import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from '../shared/economy/activity.ts';
-import * as client from '../node-api/client.ts';
-import { formatCredits } from '../shared/economy/money.ts';
-import { modelName } from '../shared/models/model-name.ts';
-import { esc } from '../shared/ui/html.ts';
-import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from '../shared/ui/table-sort.ts';
-import { creditsText, peerName, usd } from '../shared/format.ts';
-import { allModels } from '../store/selectors.ts';
-import { getState } from '../store/store.ts';
-import { wireTablistKeys } from './components/controls.ts';
-import { $, part } from './components/dom.ts';
-import { headerCells } from './components/tables.ts';
-import { nameText } from './models/model-table.ts';
+import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from '../../shared/economy/activity.ts';
+import * as client from '../../node-api/client.ts';
+import { formatCredits } from '../../shared/economy/money.ts';
+import { modelName } from '../../shared/models/model-name.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from '../../shared/ui/table-sort.ts';
+import { creditsText, peerName, usd } from '../../lib/format.ts';
+import { allModels } from '../../store/selectors.ts';
+import { getState } from '../../store/store.ts';
+import { wireTablistKeys } from '../../components/controls.ts';
+import { $, part } from '../../components/dom.ts';
+import { headerCells } from '../../components/tables.ts';
+import { nameText } from '../models/model-table.ts';
 
 let activityDays = DEFAULT_PERIOD;
 let activityGroup = 'model';

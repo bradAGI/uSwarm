@@ -126,7 +126,7 @@ async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
     assert.deepEqual([state.settings.nostr_relays, state.settings.iroh_relays], [[], []]);
     assert.deepEqual(state.settings.shared_models.toSorted(), shared);
     assert.equal(state.settings.nickname, nickname);
-    for (const path of ['/', '/icon.svg', '/shared/ui/html.ts', '/shared/protocol/sse.ts']) assert.equal((await fetch(ready.url + path)).status, 200, path);
+    for (const path of ['/', '/icon.svg', '/shared/ui/escape-html.ts', '/shared/protocol/sse-events.ts']) assert.equal((await fetch(ready.url + path)).status, 200, path);
     await assertLoopbackOnly(port);
   } finally {
     await stop(child);

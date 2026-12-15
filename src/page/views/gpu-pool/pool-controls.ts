@@ -1,18 +1,19 @@
-// The GPU Pool's controls: saving its settings, its row menu, presets and adding models.
+// The GPU Pool's controls: saving its settings, starting and stopping it, its row menu, presets and adding models.
 import { sendCommand } from '../../store/actions/node.ts';
 import * as client from '../../node-api/client.ts';
-import { addPoolModel, removePoolModel } from '../../store/actions/pool-models.ts';
+import { addPoolModel, removePoolModel } from '../../store/actions/gpu-pool-models.ts';
+import { loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chatModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
-import { $, drawnParts } from '../components/dom.ts';
+import { $, drawnParts } from '../../components/dom.ts';
 import { closeAllMenus } from '../models/model-table.ts';
-import { switchView } from '../sidebar.ts';
+import { switchView } from '../shell/sidebar.ts';
 import { savingCluster } from './pool-models.ts';
-import { renderCluster } from './render-cluster.ts';
+import { renderGpuPool } from './gpu-pool-view.ts';
 
-export function showSwarmsStatus(message, tone) {
+export function showStatusMessage(message, tone) {
   const targetId = getState().currentView === 'pool' ? 'pool-status' : 'swarms-status';
   const el = $(targetId);
   if (!el) return;
@@ -25,14 +26,14 @@ export async function saveCluster(patch, keys = Object.keys(patch)) {
   let ok = false;
   try {
     await saveSettings(patch);
-    showSwarmsStatus('Saved', 'ok');
+    showStatusMessage('Saved', 'ok');
     ok = true;
   } catch (err) {
-    showSwarmsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+    showStatusMessage(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   } finally {
     for (const key of keys) savingCluster.delete(key);
     for (const id of ['cluster-helpers', 'pool-tbody']) drawnParts.delete(id);
-    renderCluster();
+    renderGpuPool();
   }
   return ok;
 }
@@ -40,9 +41,9 @@ export async function saveCluster(patch, keys = Object.keys(patch)) {
 export async function clusterAction(endpoint, body, done?: string) {
   try {
     await sendCommand(endpoint, body);
-    if (done) showSwarmsStatus(done, 'ok');
+    if (done) showStatusMessage(done, 'ok');
   } catch (err) {
-    showSwarmsStatus(err.message, 'err');
+    showStatusMessage(err.message, 'err');
   }
 }
 export function hidePoolRowMenu(restoreFocus = false) {
@@ -92,7 +93,7 @@ async function removeSelectedPoolModel(repo) {
   if (getState().node?.settings?.pipeline_model_dir === repo && (!getState().node.pipeline || getState().node.pipeline.status === 'stopped' || getState().node.pipeline.status === 'failed')) {
     await saveCluster({ pipeline_model_dir: '' });
   } else {
-    renderCluster();
+    renderGpuPool();
   }
 }
 function isValidPoolModelRef(v) {
@@ -101,9 +102,9 @@ function isValidPoolModelRef(v) {
 }
 async function confirmAddPoolModel() {
   const raw = ($<HTMLInputElement>('pool-inline-repo').value.trim() || $<HTMLSelectElement>('c-pipeline_model_select').value.trim());
-  if (!raw) return showSwarmsStatus('Choose a model or paste a Hugging Face repo like Qwen/Qwen4-35B-A3B-FP8', 'err');
+  if (!raw) return showStatusMessage('Choose a model or paste a Hugging Face repo like Qwen/Qwen4-35B-A3B-FP8', 'err');
   if (!isValidPoolModelRef(raw)) {
-    return showSwarmsStatus('Must be an absolute model snapshot folder path or a Hugging Face repo id (org/model)', 'err');
+    return showStatusMessage('Must be an absolute model snapshot folder path or a Hugging Face repo id (org/model)', 'err');
   }
   const swarm = $<HTMLSelectElement>('pool-add-swarm').value || 'auto';
   const active = getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting';
@@ -115,11 +116,30 @@ async function confirmAddPoolModel() {
   $<HTMLInputElement>('pool-inline-repo').value = '';
   $<HTMLSelectElement>('c-pipeline_model_select').value = '';
   $('pool-add-bar').hidden = true;
-  renderCluster();
+  renderGpuPool();
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountPoolControls() {
+  $('pipeline-start').addEventListener('click', async () => {
+    const repo = getState().selectedPoolRepo;
+    if (!repo) return showStatusMessage('Add a model first', 'err');
+    const saved = loadPoolModels().find(m => m.repo === repo);
+    const swarm = saved?.swarm || getState().node?.settings?.pipeline_swarm || 'auto';
+    addPoolModel(repo, swarm);
+    const patch: Record<string, unknown> = {};
+    if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
+    if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
+    if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting') {
+      await clusterAction(client.stopPipeline, {});
+    }
+    if (Object.keys(patch).length) await saveCluster(patch);
+    await clusterAction(client.startPipeline, {}, 'GPU Pool started');
+  });
+  $('pipeline-stop').addEventListener('click', () => clusterAction(client.stopPipeline, {}, 'GPU Pool stopped'));
+  $('pipeline-env-install').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-retry').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction(client.uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled'));
   $('view-pool').addEventListener('change', e => {
     const field = e.target as HTMLInputElement;
     const key = field.dataset.clusterSetting;
@@ -148,13 +168,13 @@ export function mountPoolControls() {
     const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-pool-repo]');
     if (!row) return;
     update({ selectedPoolRepo: row.dataset.poolRepo });
-    renderCluster();
+    renderGpuPool();
   });
   $('pool-tbody').addEventListener('dblclick', e => {
     const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-pool-repo]');
     if (!row) return;
     update({ selectedPoolRepo: row.dataset.poolRepo });
-    renderCluster();
+    renderGpuPool();
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
 
@@ -163,7 +183,7 @@ export function mountPoolControls() {
     if (!tr) return;
     e.preventDefault();
     update({ selectedPoolRepo: tr.dataset.poolRepo });
-    renderCluster();
+    renderGpuPool();
     showPoolRowMenu(e.clientX, e.clientY, getState().selectedPoolRepo);
   });
 
@@ -175,7 +195,7 @@ export function mountPoolControls() {
     const act = btn.dataset.poolAct;
     if (act === 'chat') {
       update({ selectedPoolRepo: repo });
-      renderCluster();
+      renderGpuPool();
       const existing = findPooledChatModel(repo);
       if (existing) {
         update({ pendingChatPoolRepo: '' });
@@ -192,13 +212,13 @@ export function mountPoolControls() {
       }
     } else if (act === 'start') {
       update({ selectedPoolRepo: repo });
-      renderCluster();
+      renderGpuPool();
       if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
     } else if (act === 'stop') {
       if (!$<HTMLButtonElement>('pipeline-stop').disabled) $('pipeline-stop').click();
     } else if (act === 'copy') {
       navigator.clipboard?.writeText(repo).catch(() => {});
-      showSwarmsStatus('Copied model ID', 'ok');
+      showStatusMessage('Copied model ID', 'ok');
     } else if (act === 'remove') {
       await removeSelectedPoolModel(repo);
     }
@@ -226,7 +246,7 @@ export function mountPoolControls() {
     const idx = Math.max(0, rows.findIndex(r => r.dataset.poolRepo === getState().selectedPoolRepo));
     const next = e.key === 'ArrowDown' ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
     update({ selectedPoolRepo: rows[next].dataset.poolRepo });
-    renderCluster();
+    renderGpuPool();
   });
   $('pool-gpu-list').addEventListener('click', e => {
     const peerId = (e.target as HTMLElement).closest<HTMLElement>('[data-forget]')?.dataset.forget;
@@ -244,7 +264,7 @@ export function mountPoolControls() {
     addPoolModel(repo, swarm);
     const active = getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting';
     if (!active) await saveCluster({ pipeline_model_dir: repo, pipeline_swarm: swarm });
-    else renderCluster();
+    else renderGpuPool();
   });
   $('pool-mem-presets').addEventListener('click', e => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-mem-cap]');

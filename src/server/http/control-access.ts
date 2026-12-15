@@ -13,7 +13,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 
-import { isLoopbackAddress } from '../system/loopback.ts';
+import { isLoopbackAddress } from '../system/is-loopback-address.ts';
 
 export const CONTROL_COOKIE = 'uswarm_control';
 

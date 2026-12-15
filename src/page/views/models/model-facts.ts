@@ -3,8 +3,8 @@ import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { engineHost, servesNothing, shareState } from '../../shared/models/model-status.ts';
 import { STATED_QUANTIZATIONS } from '../../shared/models/quantization.ts';
-import { esc } from '../../shared/ui/html.ts';
-import { creditsText, fmtSize, plural, priceText } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { creditsText, fmtSize, plural, priceText } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
 
 // Where a model runs, as { tone, text }: here, or at peers.

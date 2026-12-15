@@ -2,7 +2,7 @@
 // Every character of the reply reaches the output through `esc`, and the only markup is the
 // fixed set of tags written in this file, so a reply cannot add an element or an attribute.
 // Links are kept only when they are absolute http or https URLs; images are never loaded.
-import { esc } from './html.ts';
+import { esc } from './escape-html.ts';
 
 // Quotes, lists and emphasis nested deeper than this are shown as plain text, which keeps a
 // hostile reply from overflowing the stack.

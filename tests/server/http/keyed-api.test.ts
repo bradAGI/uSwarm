@@ -79,7 +79,7 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
 
   // With the key, the page, its API, the wallet and the payments are not there at all.
   const bearer = { Authorization: `Bearer ${key}` };
-  for (const path of ['/', '/index.html', '/api/state', '/api/events', '/api/wallet', '/api/payments', '/api/payments/export', '/shared/protocol/sse.ts']) {
+  for (const path of ['/', '/index.html', '/api/state', '/api/events', '/api/wallet', '/api/payments', '/api/payments/export', '/shared/protocol/sse-events.ts']) {
     assert.equal((await fetched(path, bearer)).status, 404, path);
   }
   for (const [method, path] of [['PUT', '/api/settings'], ['POST', '/api/keys'], ['POST', '/api/wallet/recovery-key'], ['POST', '/api/refresh']]) {

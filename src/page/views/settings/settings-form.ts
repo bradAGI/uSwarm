@@ -1,10 +1,10 @@
 // Settings: its sections, the fields of the settings form, and saving them.
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState, update } from '../../store/store.ts';
-import { setFolderPill } from '../cluster/pool-models.ts';
-import { wireTablistKeys } from '../components/controls.ts';
-import { $ } from '../components/dom.ts';
-import { renderNav, switchView } from '../sidebar.ts';
+import { setFolderPill } from '../gpu-pool/pool-models.ts';
+import { wireTablistKeys } from '../../components/controls.ts';
+import { $ } from '../../components/dom.ts';
+import { renderNav, switchView } from '../shell/sidebar.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
 
 // A field of the settings form that holds a setting's text.

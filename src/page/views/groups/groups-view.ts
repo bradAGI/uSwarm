@@ -1,31 +1,31 @@
-// Swarms: the Public Swarm and private swarms in one table, with their detail pane.
-import { esc } from '../shared/ui/html.ts';
-import * as client from '../node-api/client.ts';
-import { peerName, plural } from '../shared/format.ts';
-import { sendRequest } from '../store/actions/node.ts';
-import { allModels } from '../store/selectors.ts';
-import { getState, update } from '../store/store.ts';
-import { openSwarmsConnect } from './cluster/pairing.ts';
-import { saveCluster, showSwarmsStatus } from './cluster/pool-controls.ts';
-import { machineName, swarmsPaneControl } from './cluster/pool-models.ts';
-import { renderCluster } from './cluster/render-cluster.ts';
-import { copyText } from './components/clipboard.ts';
-import { wireTablistKeys } from './components/controls.ts';
-import { $, drawnParts, part } from './components/dom.ts';
-import { nameHtml, shownName } from './models/model-table.ts';
-import { fmtSigned } from './peers.ts';
-import { switchView } from './sidebar.ts';
+// Friends & Devices: the Public Swarm and private groups (shown as swarms) in one table, with their detail pane.
+import { esc } from '../../shared/ui/escape-html.ts';
+import * as client from '../../node-api/client.ts';
+import { peerName, plural } from '../../lib/format.ts';
+import { sendRequest } from '../../store/actions/node.ts';
+import { allModels } from '../../store/selectors.ts';
+import { getState, update } from '../../store/store.ts';
+import { openGroupsConnect } from '../cluster/pairing.ts';
+import { saveCluster, showStatusMessage } from '../gpu-pool/pool-controls.ts';
+import { machineName, groupsPaneControl } from '../gpu-pool/pool-models.ts';
+import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { wireTablistKeys } from '../../components/controls.ts';
+import { $, drawnParts, part } from '../../components/dom.ts';
+import { nameHtml, shownName } from '../models/model-table.ts';
+import { fmtSigned } from '../peers/peers-view.ts';
+import { switchView } from '../shell/sidebar.ts';
 
-let swarmsPaneTab = 'overview';
+let groupsPaneTab = 'overview';
 let leavingGroup = '';
 let invitingGroup = '';
 const generatedInvites = new Map();
 let savingPublic = false;
 
-function showSwarmsPaneTab(tab) {
-  swarmsPaneTab = tab === 'models' ? 'models' : 'overview';
+function showGroupsPaneTab(tab) {
+  groupsPaneTab = tab === 'models' ? 'models' : 'overview';
   for (const btn of $('swarms-pane-tabs').querySelectorAll<HTMLElement>('[data-swarms-pane]')) {
-    const active = btn.dataset.swarmsPane === swarmsPaneTab;
+    const active = btn.dataset.swarmsPane === groupsPaneTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
   }
@@ -69,7 +69,7 @@ function renderSwarmDetail() {
 
   if (isPublic) {
     const pubOn = Boolean(getState().node.settings.public_network);
-    if (swarmsPaneTab === 'models') {
+    if (groupsPaneTab === 'models') {
       const pubModels = allModels().filter(m => m.local && m.shared_publicly);
       part('swarms-detail').html = `<div class="strip">
           <span class="muted">Choose which local models are shared publicly in <strong>Library</strong> (Sharing column).</span>
@@ -100,7 +100,7 @@ function renderSwarmDetail() {
 
   // Selected private swarm
   const shareable = getState().node.engines.flatMap(engine => engine.models).filter(model => model.shareable);
-  if (swarmsPaneTab === 'models') {
+  if (groupsPaneTab === 'models') {
     const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(shownName(model).full)}</strong></span></label>`).join('');
     part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
       <div class="strip"><span class="muted">Models checked below are shared with <strong>${esc(group.name)}</strong> members even if kept off the public swarm.</span></div>
@@ -208,16 +208,16 @@ export function renderGroups() {
 async function groupAction(endpoint, body, done) {
   try {
     const result = await sendRequest(endpoint, body);
-    showSwarmsStatus(done, 'ok');
+    showStatusMessage(done, 'ok');
     return result;
   } catch (err) {
-    showSwarmsStatus(err.message, 'err');
+    showStatusMessage(err.message, 'err');
     return null;
   }
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
-export function mountSwarms() {
+export function mountGroups() {
   $('swarms-tb-create').addEventListener('click', () => {
     $('swarms-connect-bar').hidden = true;
     update({ pairDrawerOpen: false });
@@ -235,14 +235,14 @@ export function mountSwarms() {
       return;
     }
     if ((e.target as HTMLElement).closest<HTMLElement>('[data-devices-pair-open]')) {
-      openSwarmsConnect('pair', false);
+      openGroupsConnect('pair', false);
       return;
     }
     const inviteRow = (e.target as HTMLElement).closest<HTMLElement>('[data-swarm-invite-row]')?.dataset.swarmInviteRow;
     if (inviteRow) {
       update({ selectedSwarmId: inviteRow });
       invitingGroup = inviteRow;
-      swarmsPaneControl.expand();
+      groupsPaneControl.expand();
       renderGroups();
       return;
     }
@@ -250,7 +250,7 @@ export function mountSwarms() {
     if (!tr) return;
     update({ selectedSwarmId: tr.dataset.swarmId });
     for (const row of $('swarms-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.swarmId === getState().selectedSwarmId));
-    swarmsPaneControl.expand();
+    groupsPaneControl.expand();
     renderSwarmDetail();
   });
   $('swarms-tbody').addEventListener('change', async e => {
@@ -262,9 +262,9 @@ export function mountSwarms() {
   });
   $('swarms-pane-tabs').addEventListener('click', e => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-swarms-pane]');
-    if (btn) { showSwarmsPaneTab(btn.dataset.swarmsPane); swarmsPaneControl.expand(); }
+    if (btn) { showGroupsPaneTab(btn.dataset.swarmsPane); groupsPaneControl.expand(); }
   });
-  wireTablistKeys($('swarms-pane-tabs'), btn => { showSwarmsPaneTab(btn.dataset.swarmsPane); swarmsPaneControl.expand(); });
+  wireTablistKeys($('swarms-pane-tabs'), btn => { showGroupsPaneTab(btn.dataset.swarmsPane); groupsPaneControl.expand(); });
 
   $('s-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
   $('g-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
@@ -309,7 +309,7 @@ export function mountSwarms() {
     }
     if ((e.target as HTMLElement).closest<HTMLElement>('[data-devices-pair-open]')) {
       update({ pairDrawerOpen: true });
-      renderCluster();
+      renderGpuPool();
       $('cluster-pair-code')?.focus();
       return;
     }

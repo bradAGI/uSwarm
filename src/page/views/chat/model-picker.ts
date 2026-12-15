@@ -2,21 +2,21 @@
 import { isListingId } from '../../shared/models/listings.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { conversationModel } from '../../shared/ui/conversations.ts';
-import { esc } from '../../shared/ui/html.ts';
-import { fmtSize, plural, priceText } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize, plural, priceText } from '../../lib/format.ts';
 import { currentChat, saveChats } from '../../store/conversations.ts';
 import { allModels, chatListings, chatModels, chatTargets } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { hidePoolRowMenu } from '../cluster/pool-controls.ts';
-import { poolPaneControl, swarmsPaneControl } from '../cluster/pool-models.ts';
-import { $, part } from '../components/dom.ts';
+import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
+import { poolPaneControl, groupsPaneControl } from '../gpu-pool/pool-models.ts';
+import { $, part } from '../../components/dom.ts';
 import { formatOf, placeOf } from '../models/model-facts.ts';
 import { leastBits } from '../models/model-pane.ts';
 import { hideColumnMenu, isFsPath, nameHtml, nameText, shownName } from '../models/model-table.ts';
 import { hideRowMenu } from '../models/row-menu.ts';
 import { closeFilterPopovers } from '../models/network-filters.ts';
-import { hidePeerColumnMenu } from '../peers.ts';
-import { discoverPaneControl, modelsPaneControl, peersPaneControl } from '../sidebar.ts';
+import { hidePeerColumnMenu } from '../peers/peers-view.ts';
+import { discoverPaneControl, modelsPaneControl, peersPaneControl } from '../shell/sidebar.ts';
 import { NO_MODEL_NOTICE, showConversationList } from './conversation-list.ts';
 
 // --- The model ---
@@ -157,7 +157,7 @@ export function mountModelPicker() {
     }
     if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') && ['models', 'peers', 'discover', 'swarms', 'pool'].includes(getState().currentView)) {
       e.preventDefault();
-      ({ models: modelsPaneControl, discover: discoverPaneControl, peers: peersPaneControl, swarms: swarmsPaneControl, pool: poolPaneControl })[getState().currentView].toggle();
+      ({ models: modelsPaneControl, discover: discoverPaneControl, peers: peersPaneControl, swarms: groupsPaneControl, pool: poolPaneControl })[getState().currentView].toggle();
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n' && getState().currentView === 'chat') {
       e.preventDefault();

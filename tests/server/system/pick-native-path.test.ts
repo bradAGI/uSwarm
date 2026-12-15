@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { pickNativePath } from '../../../src/server/system/path-picker.ts';
+import { pickNativePath } from '../../../src/server/system/pick-native-path.ts';
 import { ALONE, ROOT, request, startNode, stateWhen } from '../../support/helpers.ts';
 
 type PickExec = Parameters<typeof pickNativePath>[0]['exec'];

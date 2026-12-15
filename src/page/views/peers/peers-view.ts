@@ -1,23 +1,23 @@
 // Peers and leaderboard.
-import { formatCredits } from '../shared/economy/money.ts';
-import { modelName } from '../shared/models/model-name.ts';
-import { esc } from '../shared/ui/html.ts';
-import { restoredColumns } from '../shared/ui/model-view.ts';
-import { compareValues, LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST, nextSort, sortedBy } from '../shared/ui/table-sort.ts';
-import { creditsText, peerName, plural } from '../shared/format.ts';
-import { PEER_VIEW_KEY, storage } from '../store/storage.ts';
-import { getState, update } from '../store/store.ts';
-import { modelLabel } from './activity.ts';
-import { renderCluster } from './cluster/render-cluster.ts';
-import { copyText } from './components/clipboard.ts';
-import { wireTablistKeys } from './components/controls.ts';
-import { $, part } from './components/dom.ts';
-import { headerCells } from './components/tables.ts';
-import { checkedText, facts, offerChecks, quantText } from './models/model-facts.ts';
-import { closeAllMenus, nameHtml, nameText } from './models/model-table.ts';
-import { chatWith } from './models/models-view.ts';
-import { showSettingsSection } from './settings/settings-form.ts';
-import { peersPaneControl, switchView } from './sidebar.ts';
+import { formatCredits } from '../../shared/economy/money.ts';
+import { modelName } from '../../shared/models/model-name.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { restoredColumns } from '../../shared/ui/model-view.ts';
+import { compareValues, LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST, nextSort, sortedBy } from '../../shared/ui/table-sort.ts';
+import { creditsText, peerName, plural } from '../../lib/format.ts';
+import { PEER_VIEW_KEY, storage } from '../../store/storage.ts';
+import { getState, update } from '../../store/store.ts';
+import { modelLabel } from '../activity/activity-view.ts';
+import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
+import { copyText } from '../../components/clipboard.ts';
+import { wireTablistKeys } from '../../components/controls.ts';
+import { $, part } from '../../components/dom.ts';
+import { headerCells } from '../../components/tables.ts';
+import { checkedText, facts, offerChecks, quantText } from '../models/model-facts.ts';
+import { closeAllMenus, nameHtml, nameText } from '../models/model-table.ts';
+import { chatWith } from '../models/models-view.ts';
+import { showSettingsSection } from '../settings/settings-form.ts';
+import { peersPaneControl, switchView } from '../shell/sidebar.ts';
 
 // Both are null until this node has asked the peer for something.
 export const fmtRate = rate => (rate === null ? '—' : `${Math.round(rate * 100)}%`);
@@ -410,7 +410,7 @@ export function mountPeers() {
     if (poolPeer) {
       update({ pairDrawerOpen: true });
       switchView('pool');
-      renderCluster();
+      renderGpuPool();
       const sel = $<HTMLSelectElement>('cluster-pair-peer');
       if (sel) sel.value = poolPeer.dataset.poolPeer;
       $('cluster-pair-code')?.focus();

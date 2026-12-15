@@ -13,7 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { JSON_SCHEMA, load } from 'js-yaml';
-import { isLoopbackAddress } from '../../server/system/loopback.ts';
+import { isLoopbackAddress } from '../../server/system/is-loopback-address.ts';
 import { USER_AGENT } from '../../server/system/user-agent.ts';
 
 const execFile = promisify(execFileCb);

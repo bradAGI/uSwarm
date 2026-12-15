@@ -1,5 +1,5 @@
 // Keyboard handling for tab lists, and panes resized by dragging a splitter.
-import { storage } from '../../store/storage.ts';
+import { storage } from '../store/storage.ts';
 import { $ } from './dom.ts';
 
 // Wire arrow-key navigation onto any horizontal ARIA tablist (`role="tablist"`).

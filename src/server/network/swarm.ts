@@ -5,10 +5,10 @@ import { hkdfSync } from 'node:crypto';
 import { Endpoint, EndpointAddr, EndpointTicket, presetMinimal, RelayMode } from '@number0/iroh';
 import { getPublicKey } from 'nostr-tools/pure';
 
-import { WireSession } from '../../shared/protocol/peer-wire.ts';
+import { WireSession } from '../../shared/protocol/wire-session.ts';
 import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../../shared/protocol/protocol.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
-import { isLoopbackAddress } from '../system/loopback.ts';
+import { isLoopbackAddress } from '../system/is-loopback-address.ts';
 import { joinDht } from './dht.ts';
 import { PUBLIC_CHANNEL, announcer, joinBulletin, modelTopicKey, seedAnnouncer } from './discovery.ts';
 

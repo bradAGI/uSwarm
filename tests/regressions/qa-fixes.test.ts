@@ -231,7 +231,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.waitForFunction(() => (document.getElementById('cluster-code')?.textContent || '').trim().length > 0);
   await page.locator('#cluster-pair-close').click();
   await page.waitForFunction(() => document.getElementById('swarms-connect-bar')?.hidden === true);
-  // Trigger a state refresh and ensure renderCluster does NOT reopen the dismissed bar.
+  // Trigger a state refresh and ensure renderGpuPool does NOT reopen the dismissed bar.
   await request(node, 'PUT', '/api/settings', { nickname: 'QA-Node' });
   // The status bar is drawn in the same pass as the view, so the new name there means the view was drawn again.
   await page.waitForFunction(() => document.getElementById('self-id').textContent.includes('QA-Node'));

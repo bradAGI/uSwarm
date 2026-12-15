@@ -2,9 +2,9 @@
 import { compactCredits } from '../../shared/economy/money.ts';
 import { UNKNOWN_LEVEL } from '../../shared/models/quantization.ts';
 import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../../shared/ui/explore.ts';
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../components/dom.ts';
+import { $, part } from '../../components/dom.ts';
 import { BYTES_PER_GB } from './model-facts.ts';
 import { changeModelView, closeAllMenus } from './model-table.ts';
 import { renderModels } from './models-view.ts';

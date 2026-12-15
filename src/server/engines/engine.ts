@@ -1,7 +1,7 @@
 // Client for one OpenAI-compatible inference server (vLLM, Ollama, llama-server, LM Studio,
 // MLX, radiance): lists its models, asks a model what it can do, and streams a reply.
 import { FINISH_REASONS, UNMETERED_REFUSAL } from '../../shared/protocol/protocol.ts';
-import { sseEvents } from '../../shared/protocol/sse.ts';
+import { sseEvents } from '../../shared/protocol/sse-events.ts';
 
 // How long a model may take to answer a probe: an engine may have to load the model first.
 const PROBE_TIMEOUT_MS = 300_000;

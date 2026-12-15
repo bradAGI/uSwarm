@@ -8,7 +8,7 @@ import { isRepoId } from '../../models/hf-snapshot.ts';
 import { allowsSharing } from '../../models/licenses.ts';
 import { TransferError } from '../../transfer/model-transfers.ts';
 import { discoverLocalModels } from '../../models/local-models.ts';
-import { MODEL_ID } from '../model-id.ts';
+import { MODEL_ID_PATTERN } from '../model-id-pattern.ts';
 import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
 
 // The model files this node holds and fetches: P2P downloads from peers over iroh QUIC, Hugging
@@ -61,7 +61,7 @@ export class ModelLibraryService {
   // pulling the Hugging Face repository directly over HTTPS and seeding it to the swarm.
   async downloadModel(modelId, { allowHfFallback = false } = {}) {
     if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
-    if (typeof modelId !== 'string' || !MODEL_ID.test(modelId)) {
+    if (typeof modelId !== 'string' || !MODEL_ID_PATTERN.test(modelId)) {
       throw new TransferError(400, 'model_id must be a 64-character hexadecimal model id');
     }
     let model = this.#network.models().find(candidate => candidate.model_id === modelId);

@@ -1,6 +1,6 @@
 // The light, dark or system theme.
-import { storage, THEME_KEY } from '../store/storage.ts';
-import { $ } from './components/dom.ts';
+import { storage, THEME_KEY } from '../../store/storage.ts';
+import { $ } from '../../components/dom.ts';
 
 const THEMES = { system: 'System', light: 'Light', dark: 'Dark' };
 

@@ -2,7 +2,7 @@
 // it finds. It asks only the node at --url (its port and its HTTP API), never a public server.
 import { connect } from 'node:net';
 
-import { isLoopbackAddress } from '../../system/loopback.ts';
+import { isLoopbackAddress } from '../../system/is-loopback-address.ts';
 import { APP_VERSION } from '../../system/app-version.ts';
 import { clientFor, NODE_OPTIONS, NODE_OPTIONS_USAGE, parseOptions, println, styleOf } from '../cli-command.ts';
 import type { CliCommand, CliIo } from '../cli-command.ts';

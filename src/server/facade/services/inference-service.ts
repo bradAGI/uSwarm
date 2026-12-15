@@ -11,7 +11,7 @@ import {
   PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError,
 } from '../../network/peer-errors.ts';
 import { ChatError } from '../chat-error.ts';
-import { MODEL_ID } from '../model-id.ts';
+import { MODEL_ID_PATTERN } from '../model-id-pattern.ts';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -105,7 +105,7 @@ export class InferenceService {
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
       if (!remotes.length) {
         // A listing is not a model anyone could serve as such, so nobody is told it was wanted.
-        if (MODEL_ID.test(model)) this.#network.wantedHere(model);
+        if (MODEL_ID_PATTERN.test(model)) this.#network.wantedHere(model);
         else if (!isListingId(model)) this.#network.wantedHere(modelIdOf(null, model), model);
         throw new ChatError(404, `No engine or peer serves "${model}"`);
       }

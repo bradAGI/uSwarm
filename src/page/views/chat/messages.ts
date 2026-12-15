@@ -1,16 +1,16 @@
 // Chat: the messages of a conversation, the replies as they arrive, and the setup steps of an empty chat.
 import { modelName } from '../../shared/models/model-name.ts';
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { markdownBlocks } from '../../shared/ui/markdown.ts';
-import { creditsText, fmtSize, peerName, plural, priceText } from '../../shared/format.ts';
+import { creditsText, fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
 import { allModels, chatModels } from '../../store/selectors.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
 import { getState } from '../../store/store.ts';
-import { poolModelDisplayName } from '../cluster/pool-models.ts';
-import { $, drawnParts, part } from '../components/dom.ts';
+import { poolModelDisplayName } from '../gpu-pool/pool-models.ts';
+import { $, drawnParts, part } from '../../components/dom.ts';
 import { placeOf } from '../models/model-facts.ts';
-import { fmtSeconds, fmtSpeed } from '../peers.ts';
+import { fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import { inFlight, renderConversations, SAMPLE_PROMPTS } from './conversation-list.ts';
 import { renderModelPicker } from './model-picker.ts';
 

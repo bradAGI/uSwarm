@@ -1,5 +1,5 @@
 // Sortable table headers.
-import { esc } from '../../shared/ui/html.ts';
+import { esc } from '../shared/ui/escape-html.ts';
 
 export function headerCells(columns, view, attr = 'data-sort') {
   return columns.map(column => {

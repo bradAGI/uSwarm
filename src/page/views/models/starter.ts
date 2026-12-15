@@ -1,10 +1,10 @@
 // A first model through Ollama, for a device with none, and the engines the owner can install.
-import { esc } from '../../shared/ui/html.ts';
-import { fmtSize } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize } from '../../lib/format.ts';
 import { fetchStarter, starterPullEvents } from '../../store/actions/models.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { MODEL_FILTERS } from '../sidebar.ts';
+import { MODEL_FILTERS } from '../shell/sidebar.ts';
 import { renderModels } from './models-view.ts';
 
 // A device with no model of its own is offered a first one through Ollama. `starter` is

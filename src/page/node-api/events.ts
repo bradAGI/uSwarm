@@ -1,6 +1,6 @@
 // The streams the page reads from the node: the state it pushes (/api/events), a starter model's
 // download (/api/starter/pull) and a chat reply (/v1/chat/completions). No DOM.
-import { sseEvents } from '../shared/protocol/sse.ts';
+import { sseEvents } from '../shared/protocol/sse-events.ts';
 
 // Every state the node pushes goes to `onState`. The browser reconnects on its own; until then
 // `onError` is called.

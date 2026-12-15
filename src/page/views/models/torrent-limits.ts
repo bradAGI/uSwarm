@@ -1,11 +1,11 @@
 // Seeding a model's files over BitTorrent and P2P, and the speed caps of its torrents: the controls
 // in the Models view's details pane and the dialog that sets the caps.
-import { esc } from '../../shared/ui/html.ts';
-import { fmtSize, plural } from '../../shared/format.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { fmtSize, plural } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { $ } from '../components/dom.ts';
-import { closeModal, openModal } from '../dialogs.ts';
+import { $ } from '../../components/dom.ts';
+import { closeModal, openModal } from '../shell/dialogs.ts';
 import { saveSharing } from './models-view.ts';
 
 // Per-model BitTorrent & P2P file seeding toggle (`unseeded_models` opt-out list).
