@@ -375,7 +375,7 @@ export function renderDiscover() {
       : pf.count > 0
         ? `${fmtCompact(pf.count)} magnets`
         : 'Sync magnets';
-    into(pfBtn).html = `${MAGNET_ICO} <span>${esc(pfText)}</span>`;
+    into(pfBtn).html = `${icon('refresh')} <span class="filter-pill__label">${esc(pfText)}</span>`;
     pfBtn.dataset.tip = pf.count > 0
       ? `BitTorrent magnet index (${pf.count.toLocaleString()} magnets · ${(pf.dht_indexed_count || 0).toLocaleString()} P2P DHT swarms indexed · build ${pf.build || 'cached'}). Click to refresh.`
       : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync BitTorrent magnet index over Mainline DHT');

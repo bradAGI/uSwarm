@@ -107,6 +107,10 @@
   .quickstart-card strong { font-size: var(--text-14); }
   .quickstart-card p { margin: 0; font-size: var(--text-12-5); color: var(--text-secondary); line-height: 1.45; flex: 1; }
   .quickstart-card .quickstart-tag { font-size: var(--text-11); color: var(--text-muted); }
+  /* Each card ends with its actions, full width; two actions share the row equally and never leave the card. */
+  .quickstart-card > .btn { justify-content: center; width: 100%; }
+  .quickstart-card > .inline { display: flex; flex-wrap: wrap; gap: var(--space-3); min-width: 0; }
+  .quickstart-card > .inline > .btn { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
   .quickstart-live { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg-surface); }
   .quickstart-live-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .quickstart-live-main strong { font-size: var(--text-14); }

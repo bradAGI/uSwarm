@@ -253,11 +253,11 @@
         <option value="lora">LoRA</option>
       </select>
       <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" hidden data-tip="Models you or your peers asked for that nobody serves yet">Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
-      <button type="button" class="filter-pill" id="discover-pf-sync" data-tip="Fetch the latest BitTorrent magnet index over the DHT"><span data-icon="refresh"></span><span>Sync magnets</span></button>
-      <button type="button" class="filter-pill" id="discover-paste-magnet" data-tip="Download a model from a magnet link you paste"><span data-icon="magnet"></span>Paste magnet</button>
+      <button type="button" class="filter-pill" id="discover-pf-sync" data-tip="Fetch the latest BitTorrent magnet index over the DHT"><span data-icon="refresh"></span><span class="filter-pill__label">Sync magnets</span></button>
+      <button type="button" class="filter-pill" id="discover-paste-magnet" data-tip="Download a model from a magnet link you paste"><span data-icon="magnet"></span><span class="filter-pill__label">Paste magnet</span></button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
-      <label class="field discover-sort"><span>Sort</span>
+      <label class="field discover-sort"><span>Sort by</span>
         <select id="discover-sort" class="select-sm" aria-label="Sort results">
           <option value="downloads">Downloads</option>
           <option value="seeders">Seeds</option>

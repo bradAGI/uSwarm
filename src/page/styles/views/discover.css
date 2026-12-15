@@ -5,7 +5,19 @@
   #discover-table th.col-action, #discover-table td.col-action { width: 1%; }
   /* The sort select stands in for the column headers only where they are hidden (a phone-sized window). */
   .discover-sort { display: none; }
-  @media (max-width: 600px) { .discover-sort { display: inline-flex; } }
+  @media (max-width: 600px) {
+    /* On a phone the bar is two tidy rows: source and format with the two magnet actions as icon
+       buttons, then the sort and the result count. */
+    #view-discover > .filter-bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px 32px; gap: var(--space-3); align-items: center; }
+    #view-discover > .filter-bar select { width: 100%; min-width: 0; }
+    #view-discover > .filter-bar .spacer { display: none; }
+    #discover-pf-sync, #discover-paste-magnet { justify-content: center; width: 32px; min-width: 32px; height: 28px; padding: 0; }
+    #discover-pf-sync .filter-pill__label, #discover-paste-magnet .filter-pill__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    #discover-wanted-toggle:not([hidden]) { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
+    .discover-sort { display: flex; align-items: center; gap: var(--space-3); grid-row: 2; grid-column: 1 / 2; min-width: 0; }
+    .discover-sort span { flex: none; color: var(--text-secondary); font-size: var(--text-12); }
+    #discover-count { grid-row: 2; grid-column: 2 / -1; justify-self: end; font-size: var(--text-12); white-space: nowrap; }
+  }
   #discover-detail td .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
   #discover-detail td .btn-primary:hover { background: var(--select); border-color: var(--select); color: var(--on-accent); }
 }

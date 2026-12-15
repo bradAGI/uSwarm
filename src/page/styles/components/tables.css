@@ -69,4 +69,14 @@
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr[aria-selected="true"] td { color: var(--on-accent); }
     table.cols-resized { table-layout: auto; }
   }
+  /* The sort control above a table (data-table.ts `sortControl`): shown only where that table's
+     header makes way, so its columns still sort; a "Sort by" select and a direction button. */
+  .table-sort { display: none; }
+  @media (max-width: 600px) {
+    .table-sort:has(+ :is(#models-table, #swarms-table, #peers-table, #pool-table, .table--stack)) { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+    .table-sort .table-sort__field { display: flex; flex: 1 1 auto; min-width: 0; }
+    .table-sort .table-sort__field select { flex: 1 1 auto; min-width: 0; }
+    .table-sort .table-sort__direction { flex: none; justify-content: center; width: 28px; height: 28px; padding: 0; }
+    .table-sort .table-sort__direction .icon { width: 14px; height: 14px; }
+  }
 }

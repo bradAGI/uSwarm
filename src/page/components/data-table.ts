@@ -9,12 +9,16 @@
 // listener a view root needs for all its tables. Then the gear cell and menu that choose the
 // columns to show, and column widths: each header's edge is a vertical separator that a drag, or
 // the arrow keys once it has the keyboard, makes wider or narrower, on every table with an id,
-// kept per table in localStorage. Looks: styles/components/tables.css.
+// kept per table in localStorage. Where a table's header row is hidden (a phone-sized window), the
+// sort control above it (`sortControl`, `mountSortControls`) sorts it instead.
+// Looks: styles/components/tables.css.
 import { esc } from '../shared/ui/escape-html.ts';
 import { nextSort, restoredSort, sortColumn, sortedBy } from '../shared/ui/table-sort.ts';
 import { COL_WIDTHS_KEY, storage, TABLE_SORTS_KEY } from '../store/storage.ts';
+import { button } from './button.ts';
 import { menuCheckbox, menuSeparator } from './context-menu.ts';
-import { attrs } from './dom.ts';
+import { attrs, setHtml } from './dom.ts';
+import { selectInput } from './form-field.ts';
 import { icon } from './icon.ts';
 import { tipAttr } from './tooltip.ts';
 
@@ -55,7 +59,7 @@ export function headerCells(columns: TableColumn[], view: SortView, attribute = 
   return columns.map(column => {
     if (column.plain) return plainHeaderCells([column]);
     const order = sortOrder(view, column.key);
-    return `<th${attrs({ class: column.head || null, 'aria-sort': order })}><button type="button" class="sort"${attrs({ [attribute]: column.key, 'data-sort-table': table })}${tipAttr(sortTip(column))}><span class="sort__label">${esc(column.label)}</span>${sortArrow(order)}</button></th>`;
+    return `<th${attrs({ class: column.head || null, 'aria-sort': order })}><button type="button" class="sort"${attrs({ [attribute]: column.key, 'data-sort-table': table, 'data-sort-name': column.name })}${tipAttr(sortTip(column))}><span class="sort__label">${esc(column.label)}</span>${sortArrow(order)}</button></th>`;
   }).join('');
 }
 
@@ -135,6 +139,136 @@ export function wireTableSorts(root: HTMLElement, redraw: (table: string) => voi
     cycleTableSort(table, key);
     redraw(table);
     if (focused) root.querySelector<HTMLElement>(`[data-sort-table="${CSS.escape(table)}"][data-table-sort="${CSS.escape(key)}"]`)?.focus();
+  });
+}
+
+// The sort control of a narrow window. Below 600 px the main lists and the `table--stack` tables
+// hide their header row (each row becomes a card), so a control right above such a table stands in
+// for it: a "Sort by" select of the same columns, "Default order" (the natural order) first, and a
+// button that turns the direction. It keeps no sort of its own: it reads the header's buttons and
+// their aria-sort, and a choice in it presses those buttons (`sortPresses`), so the view's own
+// listener steps, keeps and draws the sort exactly as a press on the header does, and whatever
+// one shows the other shows too. tables.css shows it only where its table's header is hidden.
+export interface SortChoice {
+  key: string;
+  label: string;
+}
+
+// The header presses that take a table from the sort `view` to `target`, in order: at most two,
+// since every column cycles ascending, descending, natural.
+export function sortPresses(view: SortView, target: SortView): string[] {
+  const key = target.sort ?? view.sort;
+  const presses: string[] = [];
+  let now: SortView = { sort: view.sort ?? null, descending: view.descending === true };
+  while (key && presses.length < 3 && (now.sort !== target.sort || (target.sort && now.descending !== target.descending))) {
+    presses.push(key);
+    now = nextSort(now, key);
+  }
+  return presses;
+}
+
+// The control for the table `table`, whose sortable columns are `choices` and whose sort is
+// `view`; nothing for a table with no column that sorts.
+export function sortControl(table: string, choices: SortChoice[], view: SortView) {
+  if (!choices.length) return '';
+  const sorted = choices.some(choice => choice.key === view.sort);
+  const descending = sorted && view.descending;
+  const select = selectInput({
+    options: [{ value: '', label: 'Default order', selected: !sorted }, ...choices.map(choice => ({ value: choice.key, label: choice.label, selected: choice.key === view.sort }))],
+    data: { sortChoice: table, tip: 'Choose the column this list sorts by; Default order is the order it comes in' },
+  });
+  const direction = button({
+    small: true,
+    className: 'table-sort__direction',
+    html: icon(descending ? 'arrowDown' : 'arrowUp'),
+    ariaLabel: 'Descending',
+    pressed: descending,
+    disabled: !sorted,
+    tip: !sorted ? 'Choose a column to sort by first' : descending ? 'Sort ascending instead' : 'Sort descending instead',
+    data: { sortDirection: table },
+  });
+  return `<div class="table-sort" role="group" aria-label="Sort the list"${attrs({ 'data-sort-control': table })}><label class="field table-sort__field"><span>Sort by</span>${select}</label>${direction}</div>`;
+}
+
+// A header button's column, whichever attribute its view names it by.
+const sortKeyOf = (control: HTMLElement) => control.dataset.tableSort ?? control.dataset.sort ?? control.dataset.peerSort ?? control.dataset.discoverSort;
+const sortButtonsOf = (table: HTMLTableElement) => [...table.querySelectorAll<HTMLElement>(':scope > thead button.sort')].filter(control => sortKeyOf(control));
+
+// What a table's header says: its sortable columns, and the sort its aria-sort shows.
+function headerSort(table: HTMLTableElement): { choices: SortChoice[]; view: SortView } {
+  const buttons = sortButtonsOf(table);
+  const choices = buttons.map(control => ({ key: sortKeyOf(control), label: control.dataset.sortName || control.querySelector('.sort__label')?.textContent.trim() || sortKeyOf(control) }));
+  const active = buttons.find(control => /^(a|de)scending$/.test(control.closest('th')?.getAttribute('aria-sort') ?? ''));
+  return { choices, view: active ? { sort: sortKeyOf(active), descending: active.closest('th').getAttribute('aria-sort') === 'descending' } : { sort: null, descending: false } };
+}
+
+const drawnControls = new WeakMap<Element, string>();
+
+// Gives every table with an id its control, drawn again only when its header changed, and takes
+// away a control whose table is gone or no longer sorts. The keyboard stays where it was.
+function syncSortControls() {
+  for (const control of document.querySelectorAll<HTMLElement>('.table-sort[data-sort-control]')) {
+    const table = control.nextElementSibling;
+    if (!(table instanceof HTMLTableElement) || table.id !== control.dataset.sortControl) control.remove();
+  }
+  for (const table of document.querySelectorAll<HTMLTableElement>('table[id]')) {
+    const before = table.previousElementSibling;
+    const existing = before?.matches('.table-sort') ? before as HTMLElement : null;
+    const { choices, view } = headerSort(table);
+    const html = sortControl(table.id, choices, view);
+    if (!html) {
+      existing?.remove();
+      continue;
+    }
+    if (existing && drawnControls.get(existing) === html) continue;
+    const holder = document.createElement('div');
+    setHtml(holder, html);
+    const control = holder.firstElementChild as HTMLElement;
+    drawnControls.set(control, html);
+    const focused = existing?.contains(document.activeElement) ? (document.activeElement.matches('[data-sort-choice]') ? '[data-sort-choice]' : '[data-sort-direction]') : null;
+    if (existing) existing.replaceWith(control);
+    else table.before(control);
+    if (focused) control.querySelector<HTMLElement>(focused)?.focus();
+  }
+}
+
+// Takes the table `id` to the sort `target` by pressing its header, then gives the keyboard back
+// to the part of its control (`focus`) that had it, which the redraw may have replaced.
+function applySort(id: string, target: SortView, focus: string) {
+  const table = document.getElementById(id);
+  if (!(table instanceof HTMLTableElement)) return;
+  for (const key of sortPresses(headerSort(table).view, target)) {
+    const current = document.getElementById(id);
+    if (!(current instanceof HTMLTableElement)) break;
+    sortButtonsOf(current).find(control => sortKeyOf(control) === key)?.click();
+  }
+  syncSortControls();
+  document.querySelector<HTMLElement>(`.table-sort[data-sort-control="${CSS.escape(id)}"] ${focus}`)?.focus();
+}
+
+// Draws the sort controls of every table with an id, now and whenever a view draws one, and wires
+// them: app.ts calls it once.
+export function mountSortControls() {
+  syncSortControls();
+  let queued = false;
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      syncSortControls();
+    });
+  }).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('change', e => {
+    const select = (e.target as HTMLElement).closest?.<HTMLSelectElement>('select[data-sort-choice]');
+    if (select) applySort(select.dataset.sortChoice, { sort: select.value || null, descending: false }, '[data-sort-choice]');
+  });
+  document.addEventListener('click', e => {
+    const toggle = (e.target as HTMLElement).closest?.<HTMLElement>('[data-sort-direction]');
+    const table = toggle && document.getElementById(toggle.dataset.sortDirection);
+    if (!(table instanceof HTMLTableElement)) return;
+    const { view } = headerSort(table);
+    if (view.sort) applySort(table.id, { sort: view.sort, descending: !view.descending }, '[data-sort-direction]');
   });
 }
 

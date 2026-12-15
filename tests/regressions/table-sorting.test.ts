@@ -1,6 +1,7 @@
 // Every grid in the page sorts the same way (src/page/components/data-table.ts): a press on a data
 // column's header sorts ascending, a second descending, a third back to the table's natural
-// order, with aria-sort on the header that sorts. A real node with two engines, two groups and
+// order, with aria-sort on the header that sorts; in a phone-sized window, where those headers are
+// hidden, the sort control above each table does the same. A real node with two engines, two groups and
 // two models in the GPU pool, its page in a headless Chromium.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -117,6 +118,107 @@ test('every data column of every grid sorts ascending, descending, then back to 
   assert.equal(await page.locator('#swarms-table th[aria-sort="descending"] button[data-table-sort="name"]').count(), 1, 'the sort is remembered');
   assert.deepEqual(await rowsOf(page, 'swarms-table'), sorted);
   assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('sidecar_tables_view')))['swarms-table'], { sort: 'name', descending: true });
+
+  // A phone-sized window hides the header row of the main lists and the stacked tables, so the
+  // control above each sorts it instead, through the same stored sort as the header.
+  await page.evaluate(() => localStorage.removeItem('sidecar_tables_view'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator('#sidebar [data-nav]').first().waitFor({ state: 'attached' });
+  const openNarrow = (label: string) => page.locator('#sidebar [data-nav]').filter({ hasText: label }).first().evaluate(nav => (nav as HTMLElement).click());
+  const narrowTried = new Set<string>();
+  let narrowOrdered = 0;
+  for (const view of VIEWS) {
+    await openNarrow(view.nav);
+    for (const selector of view.then ?? []) {
+      const control = page.locator(selector).first();
+      if (await control.count() && await control.isVisible()) await control.click();
+    }
+    const tables = await page.$$eval('#main > .view:not([hidden]) table[id]', found => found
+      .filter(table => (table as HTMLElement).offsetParent !== null && table.querySelector('thead button.sort'))
+      .map(table => ({ id: table.id, headless: getComputedStyle((table as HTMLTableElement).tHead).display === 'none' })));
+    for (const { id: table, headless } of tables) {
+      const control = page.locator(`.table-sort[data-sort-control="${table}"]`);
+      if (!headless) {
+        assert.equal(await control.isVisible(), false, `#${table} shows its header, so no sort control`);
+        continue;
+      }
+      if (narrowTried.has(table)) continue;
+      narrowTried.add(table);
+      const select = control.locator('select[data-sort-choice]');
+      const toggle = control.locator('button[data-sort-direction]');
+      assert.ok(await select.isVisible(), `#${table}: the sort control shows above the table`);
+      assert.match(await select.getAttribute('data-tip'), /column this list sorts by/);
+      assert.match(await toggle.getAttribute('data-tip'), /sort/i);
+      for (const part of [select, toggle]) {
+        const box = await part.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.height >= 24 && box.width >= 24, `#${table}: a whole target of 24 px or more, inside the window`);
+      }
+      const keys = await page.$$eval(`#${table} > thead button.sort`, buttons => buttons.map(button => {
+        const data = (button as HTMLElement).dataset;
+        return data.tableSort ?? data.sort ?? data.peerSort ?? data.discoverSort;
+      }));
+      assert.deepEqual(await select.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), ['', ...keys], `#${table}: Default order, then every column that sorts`);
+      const natural = await rowsOf(page, table);
+      const cellOf = (key: string) => page.locator(`#${table} > thead th:has(> button.sort[data-table-sort="${key}"], > button.sort[data-sort="${key}"], > button.sort[data-peer-sort="${key}"])`);
+      for (const key of keys) {
+        const where = `narrow #${table}, column ${key}`;
+        await select.selectOption(key);
+        assert.equal(await cellOf(key).getAttribute('aria-sort'), 'ascending', `${where}: choosing a column sorts it ascending`);
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+        const ascending = await rowsOf(page, table);
+        await toggle.click();
+        assert.equal(await cellOf(key).getAttribute('aria-sort'), 'descending', `${where}: the direction button turns it descending`);
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+        assert.equal(await select.inputValue(), key, `${where}: the select still names the column`);
+        const descending = await rowsOf(page, table);
+        assert.deepEqual([...descending].sort(), [...ascending].sort(), `${where}: sorting keeps every row`);
+        const column = await cellOf(key).evaluate(th => [...th.parentElement.children].indexOf(th));
+        const distinct = new Set((await cellsOf(page, table, column)).filter(text => text && text !== '—')).size;
+        if (distinct >= 2) {
+          assert.notDeepEqual(descending, ascending, `${where}: ${distinct} distinct values change places`);
+          narrowOrdered++;
+        }
+        await toggle.click();
+        assert.equal(await cellOf(key).getAttribute('aria-sort'), 'ascending', `${where}: and back to ascending`);
+        assert.deepEqual(await rowsOf(page, table), ascending);
+      }
+      // From the keyboard: an arrow key in the select chooses, Space on the button turns the
+      // direction, and the keyboard stays on the control the redraw replaced.
+      await select.selectOption('');
+      await select.focus();
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await cellOf(keys[0]).getAttribute('aria-sort'), 'ascending', `narrow #${table}: an arrow key chooses the first column`);
+      assert.ok(await select.evaluate(element => element === document.activeElement), `narrow #${table}: the select keeps the keyboard`);
+      await page.keyboard.press('Tab');
+      assert.ok(await toggle.evaluate(element => element === document.activeElement), `narrow #${table}: Tab reaches the direction button`);
+      await page.keyboard.press('Space');
+      assert.equal(await cellOf(keys[0]).getAttribute('aria-sort'), 'descending', `narrow #${table}: Space turns the direction`);
+      assert.ok(await toggle.evaluate(element => element === document.activeElement), `narrow #${table}: the button keeps the keyboard`);
+      await select.selectOption('');
+      assert.equal(await page.locator(`#${table} > thead th[aria-sort="ascending"], #${table} > thead th[aria-sort="descending"]`).count(), 0, `narrow #${table}: Default order sorts by no column`);
+      assert.ok(await toggle.isDisabled(), `narrow #${table}: no direction to turn in the natural order`);
+      assert.deepEqual(await rowsOf(page, table), natural, `narrow #${table}: the natural order is back`);
+
+      // The control and the header are one sort: what the narrow window chose, the wide one shows.
+      const last = keys.at(-1);
+      await select.selectOption(last);
+      await toggle.click();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      assert.ok(await page.locator(`#${table} > thead`).isVisible(), `#${table}: the header is back in a wide window`);
+      assert.equal(await control.isVisible(), false, `#${table}: the control makes way for the header`);
+      assert.equal(await cellOf(last).getAttribute('aria-sort'), 'descending', `#${table}: the header shows the sort chosen in the control`);
+      await cellOf(last).locator('button.sort').click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal(await select.inputValue(), '', `#${table}: a press on the header shows in the control`);
+      assert.deepEqual(await rowsOf(page, table), natural);
+    }
+  }
+  for (const table of ['models-table', 'swarms-table', 'pool-table', 'pool-gpus-table', 'peers-table', 'leaderboard-table']) {
+    assert.ok(narrowTried.has(table), `narrow #${table} was found and tried; tried ${[...narrowTried].join(', ')}`);
+  }
+  t.diagnostic(`narrow grids tried: ${[...narrowTried].join(', ')}; columns seen to reorder: ${narrowOrdered}`);
+  assert.ok(narrowOrdered >= 5, `narrow columns whose order was seen to change: ${narrowOrdered}`);
 
   assert.deepEqual(errors, [], 'no console errors');
 });

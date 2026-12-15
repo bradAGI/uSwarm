@@ -20,7 +20,7 @@ import { watchComputedStyles } from './components/computed-styles.ts';
 import { hydrateIcons } from './components/icon.ts';
 import { mountTooltips } from './components/tooltip.ts';
 import { linkPageTabs } from './views/shell/page-tabs.ts';
-import { initResizableTables } from './components/data-table.ts';
+import { initResizableTables, mountSortControls } from './components/data-table.ts';
 import { mountDialogs } from './views/shell/dialogs.ts';
 import { mountDiscoverControls } from './views/discover/discover-controls.ts';
 import { mountWelcomeScreen, showDisclaimer } from './views/welcome/welcome-screen.ts';
@@ -88,6 +88,7 @@ mountWelcomeScreen();
 connectNodeEvents({ onState: receiveNodeState, onError: showNodeOffline });
 
 initResizableTables();
+mountSortControls();
 switchView('chat');
 renderChat();
 showDisclaimer();

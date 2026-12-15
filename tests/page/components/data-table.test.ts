@@ -14,6 +14,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 const {
   dataTable, plainHeaderCells, headerCells, columnsGearCell, columnMenuHtml, sortOrder, sortTip, clampColumnWidth, keyedColumnWidth,
   MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH, COLUMN_STEP, tableSort, cycleTableSort, sortableHead, sortedRows, sortableTable,
+  sortControl, sortPresses,
 } = await pageModule('components/data-table.ts');
 const { TABLE_SORTS_KEY } = await pageModule('store/storage.ts');
 const { ICONS } = await pageModule('components/icon.ts');
@@ -114,4 +115,45 @@ test('sortableTable draws the sorted rows under sortable headers, with the id it
   cycleTableSort('peers-x', 'peer');
   assert.match(draw(), /<td>Amy<\/td>.*<td>zed<\/td>/);
   assert.match(draw(), /aria-sort="ascending"/);
+});
+
+test('the narrow sort control: "Sort by" Default order then every sortable column, and a direction button, each with a tooltip', () => {
+  const choices = [{ key: 'name', label: 'Name' }, { key: 'size', label: '"><img src=x onerror=alert(1)>' }];
+  const natural = sortControl('files-table', choices, { sort: null, descending: false });
+  assert.match(natural, /^<div class="table-sort" role="group" aria-label="Sort the list" data-sort-control="files-table"><label class="field table-sort__field"><span>Sort by<\/span><select data-sort-choice="files-table" data-tip="[^"]+">/);
+  assert.match(natural, /<option value="" selected>Default order<\/option><option value="name">Name<\/option><option value="size">/);
+  assert.doesNotMatch(natural, /<img/);
+  assert.match(natural, /<button type="button" class="btn btn-sm table-sort__direction" aria-label="Descending" data-tip="Choose a column to sort by first" data-sort-direction="files-table" disabled aria-pressed="false">/);
+  assert.ok(natural.includes(ICONS.arrowUp));
+
+  const ascending = sortControl('files-table', choices, { sort: 'name', descending: false });
+  assert.match(ascending, /<option value="">Default order<\/option><option value="name" selected>Name<\/option>/);
+  assert.match(ascending, /data-tip="Sort descending instead"[^>]*aria-pressed="false">/);
+  assert.doesNotMatch(ascending, / disabled/);
+
+  const descending = sortControl('files-table', choices, { sort: 'name', descending: true });
+  assert.match(descending, /data-tip="Sort ascending instead"[^>]*aria-pressed="true">/);
+  assert.ok(descending.includes(ICONS.arrowDown));
+
+  // A sort naming a column the control does not list is the natural order.
+  assert.equal(sortControl('files-table', choices, { sort: 'gone', descending: true }), natural);
+  assert.equal(sortControl('plain-table', [], { sort: null, descending: false }), '', 'no control for a table with no column that sorts');
+});
+
+test('the control reaches any sort by pressing the header: a column ascending, the other direction, or the natural order', () => {
+  const none = { sort: null, descending: false };
+  assert.deepEqual(sortPresses(none, { sort: 'size', descending: false }), ['size']);
+  assert.deepEqual(sortPresses(none, { sort: 'size', descending: true }), ['size', 'size']);
+  assert.deepEqual(sortPresses({ sort: 'size', descending: false }, { sort: 'size', descending: true }), ['size']);
+  assert.deepEqual(sortPresses({ sort: 'size', descending: true }, { sort: 'size', descending: false }), ['size', 'size']);
+  assert.deepEqual(sortPresses({ sort: 'size', descending: true }, { sort: 'name', descending: false }), ['name']);
+  assert.deepEqual(sortPresses({ sort: 'size', descending: false }, none), ['size', 'size']);
+  assert.deepEqual(sortPresses({ sort: 'size', descending: true }, none), ['size']);
+  assert.deepEqual(sortPresses(none, none), []);
+  assert.deepEqual(sortPresses({ sort: 'name', descending: false }, { sort: 'name', descending: false }), []);
+});
+
+test('a header button names its column for the control where its label is a sign', () => {
+  assert.match(headerCells([{ key: 'rank', label: '#', name: 'Rank' }], { sort: null, descending: false }, 'data-table-sort', 'board'), /data-sort-table="board" data-sort-name="Rank"/);
+  assert.doesNotMatch(headerCells([{ key: 'name', label: 'Name' }], { sort: null, descending: false }), /data-sort-name/);
 });

@@ -26,7 +26,11 @@
   /* Library filter strip at the top of the Library view. */
   .strip.model-filters { display: flex; align-items: center; gap: 8px; background: var(--bg-raised); padding: 5px 10px; }
   @media (max-width: 700px) {
-    .strip.model-filters { display: flex; }
+    .strip.model-filters { display: flex; flex-wrap: wrap; row-gap: var(--space-2); }
+    /* On a phone the filters keep their whole labels and counts on one row that scrolls sideways,
+       and the hint beside them drops below. */
+    .strip.model-filters .segmented { display: flex; flex: 1 1 100%; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .strip.model-filters .segmented button { flex: 1 0 auto; min-height: 28px; white-space: nowrap; }
   }
   /* The torrent speed caps in a model's details, and their dialog. */
   #torrent-dl-limit, #torrent-ul-limit { width: 88px; }

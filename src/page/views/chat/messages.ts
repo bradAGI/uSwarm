@@ -255,11 +255,11 @@ function emptyChat() {
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">BitTorrent &amp; Hugging Face</span>
-        <strong>Browse or Open Magnet</strong>
+        <strong>Browse or paste a magnet</strong>
         <p>Search 139,000+ open-weight models or paste any <code>magnet:?</code> link to download verified weights P2P.</p>
         <div class="inline">
-          ${button({ tip: 'Open Get Models to find a model', label: 'Browse models', small: true, data: { setup: 'setup-discover' } })}
-          ${button({ tip: 'Download a model from a magnet link', label: 'Paste magnet…', small: true, data: { quickMagnet: '1' } })}
+          ${button({ tip: 'Open Get Models to find a model', label: 'Browse', html: icon('search'), small: true, data: { setup: 'setup-discover' } })}
+          ${button({ tip: 'Download a model from a magnet link', label: 'Paste magnet…', html: icon('magnet'), small: true, data: { quickMagnet: '1' } })}
         </div>
       </div>
     </div>

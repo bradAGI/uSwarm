@@ -75,7 +75,13 @@ steps the sort and redraws; the sort is kept by the table's id under `sidecar_ta
 localStorage, so it survives the node's state pushes and a reload, and the selected row stays
 selected since rows are selected by id. The Library, Peers and Get Models lists keep their own
 views (`sidecar_models_view_v2`, `sidecar_peers_view`, `sidecar_discover_view`) and cycle the
-same way. Every table with an id has resizable columns, widths kept under `sidecar_col_widths`.
+same way. Below 600 px the main lists and the `table--stack` tables hide their header row, so
+`mountSortControls` draws a control right above each table with an id that has a sortable column
+(`sortControl`): a "Sort by" select of the same columns, "Default order" first, and a direction
+button with the arrow icon, shown by `tables.css` only where the header is hidden. It keeps no sort
+of its own: it reads the header's buttons and `aria-sort`, and a choice presses those buttons
+(`sortPresses`), so the view's own listener keeps and draws the sort, and the header and the control
+always show the same one. Every table with an id has resizable columns, widths kept under `sidecar_col_widths`.
 
 **Trusted Types.** The page's Content Security Policy is `require-trusted-types-for 'script';
 trusted-types uswarm`: the browser refuses any string written into `innerHTML` that did not pass the
