@@ -6,7 +6,7 @@
 src/                  # All TypeScript, no build step (Node and Electron strip types)
   server/             # The node
     app.ts  cli.ts    #   wiring (startApp) and the uswarm command's entry point
-    cli/              #   the uswarm commands (start, status, chat...; commands/: models, config, keys, doctor), banner, node client
+    cli/              #   the uswarm commands (start, status, chat...; commands/: models, config, keys, doctor), banner, node client (over the typed API client)
     config/           #   settings store, OS-keychain secrets
     core/             #   what every domain shares: UswarmError, error codes, the logger, request ids
     facade/           #   NodeFacade, what the HTTP layer calls, its feature services and typed events
@@ -22,11 +22,13 @@ src/                  # All TypeScript, no build step (Node and Electron strip t
     pipeline/         #   pipeline-parallel GPU swarms
     system/           #   child programs, native file picker, loopback check, release downloads, program lookup
   shared/             # Pure logic shared by the node and the page: protocol/, economy/, models/, ui/
+    protocol/         #   wire contract, inference request, NodeState (node-state.ts), and api-client.ts, the typed HTTP client generated from docs/openapi.yaml
   page/               # The page: index.html, app.ts, lib/, node-api/, store/, components/, views/ (a folder per screen), styles/ (see its README.md)
   desktop/            # Electron shell: lifecycle/, window/, system/, menus/, updates/
 workers/pipeline/     # Python MLX & PyTorch stage workers + pinned TLS 1.3 direct tensor transport
 scripts/install.sh    # Headless Linux/macOS server installer & systemd/launchd setup
 scripts/make-tray-icons.ts  # npm run icons:tray: the Windows and Linux tray icons, made from build/icon.png
+scripts/generate-api-client.ts  # npm run api:client: writes src/shared/protocol/api-client.ts from docs/openapi.yaml
 build/                # App icon (icon.png, 1024 px) and tray icons; see AGENTS.md
 docs/                 # Pages numbered in reading order (NN-name.md), the index in README.md, openapi.yaml
 skills/uswarm/        # The agent skill (SKILL.md) for using a running node

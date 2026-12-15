@@ -7,8 +7,9 @@ import { DEFAULT_FILTERS, EXPLORE_SORTS } from '../shared/ui/explore.ts';
 import { DISCOVER_COLUMNS } from '../shared/ui/table-sort.ts';
 import { DISCOVER_VIEW_KEY, storage } from './storage.ts';
 
-// The state the node pushes on /api/events (`NodeFacade.state()` in src/server/facade/node-facade.ts). It is the node's JSON, read
-// field by field all over the page, so it is typed loosely.
+// The state the node pushes on /api/events, whose shape is `NodeState` in
+// src/shared/protocol/node-state.ts. The views read it field by field, some more loosely than that
+// type says, so the store holds it loosely until they are typed against it.
 export interface NodeState {
   [key: string]: any;
 }

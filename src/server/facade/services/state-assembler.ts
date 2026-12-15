@@ -8,11 +8,13 @@ import { ROUTE_SORTS } from '../../../shared/economy/provider-score.ts';
 import { betterSupportedCopy, fetchOf } from '../../../shared/models/standard-copy.ts';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../economy/accounting.ts';
 import { maySell, mayShare } from '../../models/licenses.ts';
+import type { LocalModelState, NodeState } from '../../../shared/protocol/node-state.ts';
+import type { EngineModel } from '../../engines/engine-registry.ts';
 
 const APP_VERSION = JSON.parse(readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8')).version;
 
 // What a copy of a model calls itself, for telling the owner about another copy of that name.
-const labelOf = ({ declared_name, name }) => declared_name ?? name;
+const labelOf = ({ declared_name, name }: { declared_name?: string | null; name: string | null }) => declared_name ?? name;
 // An RPC URL as the page may see it: enough to recognize, never the path, the query or the
 // front of the host name, any of which can be an API key.
 function maskedUrl(url) {
@@ -80,7 +82,7 @@ export class StateAssembler {
     this.#links = links;
   }
 
-  state() {
+  state(): NodeState {
     const local = new Set(this.#registry.models().map(model => model.model_id));
     const { engine_keys: keys, ...settings } = this.#settings.all();
     const onNetwork = this.#network.models();
@@ -185,7 +187,7 @@ export class StateAssembler {
   // `shared_publicly` is whether strangers on the public network are, which also needs a license
   // known to allow sharing or the owner's `public_override`.
   // `sellable` says whether the model may be served for payment.
-  #localModel({ former_id, ...model }, onNetwork) {
+  #localModel({ former_id, ...model }: EngineModel, onNetwork): LocalModelState {
     const license = this.#licenses(model);
     const price = this.#network.price(model);
     const served = onNetwork.find(other => other.model_id === model.model_id);

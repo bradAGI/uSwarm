@@ -99,6 +99,26 @@ Every answer, error or not, on every route and on the keyed listener, carries an
 
 `code` is the one to act on: a stable word that never changes once given out, from the list in the spec's `ErrorCode` (`src/server/core/error-codes.ts` holds the same list). `type` is the code as a URI, `https://uswarm.dev/problems/<code>`: an identifier, not a page to fetch. `title` names the kind of problem, `detail` says what went wrong this time, `instance` is the path asked. An error's own details sit beside them: `errors` for a refused settings change, `reason` for a refused payment. The `error` object is the OpenAI-style one these routes answered with before, with the same message and fields, so a client that reads `error.message` or `error.errors` keeps working. A failure inside the node is `internal_error`, 500, with nothing of what went wrong; the log has the rest.
 
+## Typed client
+
+`src/shared/protocol/api-client.ts` is one typed client for every route in the spec, generated from [openapi.yaml](openapi.yaml) by `scripts/generate-api-client.ts` (`npm run api:client`) and committed beside it, so the two cannot drift (`tests/packaging/api-client.test.ts`). The command line and the page both call the node through it. Each operation is a method named by its `operationId`, typed with the spec's request body, query and answer; `getState()` and every route that answers with the state resolve to `NodeState` (`src/shared/protocol/node-state.ts`), the same type the node builds the state as. It is plain TypeScript with no dependency, so Node 22.18+ runs it as it is:
+
+```ts
+import { ApiClient, ApiError } from './src/shared/protocol/api-client.ts';
+
+const api = new ApiClient({ baseUrl: 'http://localhost:8000' }); // headers: { Authorization: 'Bearer <control token>' } from another machine
+const state = await api.getState();
+console.log(state.peer_id, state.engines.length);
+try {
+  await api.updateSettings({ nickname: 'x'.repeat(40) });
+} catch (e) {
+  if (e instanceof ApiError) console.log(e.status, e.code, e.message, e.errors); // 400 invalid_settings ... { nickname: '...' }
+}
+const reply = await api.send('createChatCompletion', { body: { model: 'qwen2.5:0.5b', messages: [{ role: 'user', content: 'Hi' }], stream: true } });
+```
+
+A refusal throws `ApiError`, whose message is the node's own (`detail`, which `error.message` repeats), with `status`, `code` and, for a refused settings change, `errors`. A route that streams or answers with a file (`/api/events`, `/metrics`, the CSV exports, a streamed chat) resolves to the `Response`, as `send(operationId, { query, body })` does for any route; `url(operationId, query)` gives a route's URL for a link.
+
 ## Authentication
 
 The server listens on loopback only, and a request from this machine needs no authentication, only to be addressed to `localhost`. When it listens beyond loopback (`--host 0.0.0.0`, as the container image does), a request from any other machine must carry the node's **control token**, which is made at the first such start, kept in `control-token` in the data directory, and printed to the log. Send it as `Authorization: Bearer <token>` or `x-api-key: <token>` (an SDK's API key), or open `http://<host>:<port>/?token=<token>` once in a browser, which sets an `HttpOnly`, `SameSite=Strict` cookie and goes to the page. Without it the answer is 401. The command line's `status`, `models` and `chat` send it from `USWARM_CONTROL_TOKEN` ([The command line](05-cli.md)). The token opens everything, the wallet included: keep it as you would the wallet's key, and use [API keys](#api-keys) to share inference.

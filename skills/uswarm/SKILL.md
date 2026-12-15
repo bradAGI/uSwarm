@@ -26,6 +26,8 @@ echo "uSwarm: ${USWARM_URL:-not running}"
 
 A copy of µSwarm has the same checks as commands (`npm start -- <command>` in the repository, `uswarm <command>` once linked or where the installer put it): `status` for engines, peers and credit, `models` for the names a request can use, and `chat "question"` for one answer streamed with who served it; `doctor` checks a node and says what to fix, and `config`, `keys` and `models share|unshare|pull|delete` change it. Add `--url` for a node on another port and `--json` for machine-readable output ([docs/05-cli.md](https://github.com/bradAGI/uswarm/blob/main/docs/05-cli.md)).
 
+From TypeScript in a copy of the repository, `ApiClient` in `src/shared/protocol/api-client.ts` (generated from the OpenAPI spec) calls every route typed, with the state as `NodeState` ([Typed client](https://github.com/bradAGI/uswarm/blob/main/docs/06-api.md#typed-client)).
+
 ## 2. Discover Available Models (Local, Pooled & Network)
 
 ```bash
