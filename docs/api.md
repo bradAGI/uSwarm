@@ -114,7 +114,7 @@ A node can transfer verified model files directly between peers over secondary e
 | `POST /api/models/download/cancel` | `{ "model_id": "..." }`. Cancels an active download and cleans up partial files. |
 | `POST /api/models/download/dismiss` | `{ "model_id": "..." }`. Removes a completed, canceled, or failed download from `state.downloads`. |
 | `POST /api/models/find` | `{ "query": "<model_id or org/repo>" }`. Queries the Mainline DHT and dials known Nostr swarm seeders for matching models. |
-| `GET /api/models/discover?q=&source=all&format=all&sort=downloads` | Browses & searches available models across both the live µSwarm P2P swarm and Hugging Face (`source`: `all`, `swarm`, `hf`; `format`: `all`, `gguf`, `mlx`, `safetensors`, `lora`; `sort`: `downloads`, `likes`, `lastModified`), automatically probing Mainline DHT / Nostr seeders in the background and returning live P2P seeder availability beside each model. |
+| `GET /api/models/discover?q=&source=all&format=all&sort=downloads` | Browses & searches available models across the live µSwarm P2P swarm, Hugging Face and the BitTorrent index (`source`: `all`, `swarm`, `hf`, `pirateface` (or `bt_index`); `format`: `all`, `gguf`, `mlx`, `safetensors`, `lora`; `sort`: `downloads`, `likes`, `lastModified`, `seeders`, `leechers`; `dir`: `desc` or `asc`; `limit` up to 200, 50 by default and 100 for `pirateface`; `offset`), automatically probing Mainline DHT / Nostr seeders in the background and returning live P2P seeder availability beside each model. |
 | `GET /api/models/hf-files?repo=<org/name>&revision=main` | Lists safe downloadable static files, sizes, and official LFS SHA-256 digests in a Hugging Face repository. |
 | `POST /api/models/pull-hf` | `{ "repo": "<org/name>", "revision": "main", "file": "<optional filename>" }`. Swarm-first pull: downloads over iroh QUIC if a µSwarm peer already seeds the repository, otherwise pulls verified files over HTTPS from Hugging Face into `models_dir` and automatically seeds them to the P2P swarm. Multi-quant GGUF repositories require `file` (otherwise returns 409). |
 
@@ -139,3 +139,148 @@ In the packaged desktop app, `state.shell.updates` reports `{ status, version }`
 | `POST /api/managed-engine/start` | `{ "model_path": "<optional .gguf inside models_dir>" }`. Starts managed `llama-server` on loopback (`127.0.0.1`), waits for `/health`, and attaches it automatically to µSwarm's engines. |
 | `POST /api/managed-engine/stop` | Stops the managed `llama-server` cleanly. |
 | `settings.privacy_relay_only` | When `true`, strips direct IP addresses from peer announcements and outbound dials (routing traffic through configured iroh relays), disables Mainline DHT IP announcements, and hides your nickname from peers. Requires at least one `iroh_relays` URL. |
+
+## Every route
+
+These tables list every operation the node answers, grouped as the [OpenAPI spec](openapi.yaml) groups them; the spec gives each one's request and response fields (`npm run docs:api` builds a browsable copy). The keyed listener serves only the OpenAI, Anthropic and Models routes ([API keys](#api-keys)); the rest are on the local listener alone. Each answer is JSON unless the row says otherwise, and every `POST` and `PUT` takes a JSON object sent as `application/json`, even where the route reads nothing from it (415 otherwise). Besides these, `GET /` and the files it loads serve the page.
+
+### OpenAI
+
+| Route | What it does |
+|---|---|
+| `POST /v1/chat/completions` | Answers a chat in OpenAI's Chat Completions shape, from an engine on this device or a peer, streamed with `stream: true`. |
+| `POST /v1/completions` | Completes one `prompt` in OpenAI's legacy Completions shape. |
+| `POST /v1/embeddings` | Embeds a text or a list of up to 256 texts. Never streamed. |
+
+### Anthropic
+
+| Route | What it does |
+|---|---|
+| `POST /v1/messages` | Answers in Anthropic's Messages shape, routed, billed and checked like an OpenAI request. Errors come in Anthropic's shape. |
+
+### Models
+
+| Route | What it does |
+|---|---|
+| `GET /v1/models` | Lists the models on this device and on the network: OpenAI's list, or Anthropic's when the request has an `anthropic-version` header. Through a key, only the models the key allows. |
+
+### State
+
+| Route | What it does |
+|---|---|
+| `GET /api/state` | Returns everything the page draws, as one object. |
+| `GET /api/events` | Streams the state as server-sent events: the whole state first, then again after every change, with bursts merged. 503 when 32 streams are already open. |
+
+### Settings
+
+| Route | What it does |
+|---|---|
+| `PUT /api/settings` | Changes the settings named in the body and returns the state. An unknown setting or a bad value is refused with 400 and an `errors` list ([Settings](settings.md)). |
+| `GET /api/engines` | Looks for inference servers running at their default addresses on this machine, and the models each serves. |
+| `POST /api/refresh` | Asks every engine again which models it serves, then returns the state. |
+| `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |
+
+### Downloads
+
+| Route | What it does |
+|---|---|
+| `POST /api/models/download` | Starts a verified download of one model (`model_id`, 64 hexadecimal digits) from peers, with `allow_hf_fallback: true` to pull it from Hugging Face when no peer has it. 404 when no peer advertises it; 409 while it is already downloading. |
+| `POST /api/models/download/cancel` | Cancels a download (`model_id`) and removes its partial files. |
+| `POST /api/models/download/dismiss` | Removes a finished, canceled or failed download from `state.downloads`. 409 for one still running. |
+| `POST /api/models/find` | Looks up seeders of a model id or a Hugging Face repository (`query`) on the Mainline DHT and Nostr. |
+| `GET /api/models/discover` | Searches models on the swarm, on Hugging Face and in the BitTorrent index, with seeders beside each. |
+| `GET /api/models/hf-files` | Lists the files of a Hugging Face repository (`repo`, `revision`) that can be downloaded, with sizes and SHA-256 digests. |
+| `POST /api/models/pull-hf` | Pulls a Hugging Face repository, from peers when one seeds it, else over HTTPS, into `models_dir`. 409 for a repository of several GGUF files when `file` names none. |
+| `POST /api/models/delete` | Deletes a model's files from `models_dir`, named by `model_id` or `path`. 403 for a path outside it, 404 when nothing is there. |
+| `GET /api/local-models` | Lists the model files in `models_dir`, whether or not an engine serves them. |
+
+### BitTorrent
+
+| Route | What it does |
+|---|---|
+| `POST /api/bt-index/sync` | Syncs the magnet index; `force: false` keeps a recent copy. 409 when the BitTorrent engine is off. |
+| `POST /api/bt-index/download` | Downloads a model by `repo` or `magnet` (and optional `filename`) over BitTorrent, with Hugging Face as a web seed, into `models_dir`. 409 when the BitTorrent engine is off. |
+| `POST /api/pirateface/sync` | The same as `POST /api/bt-index/sync`, under its older name. |
+| `POST /api/pirateface/download` | The same as `POST /api/bt-index/download`, under its older name. |
+
+### Starter
+
+| Route | What it does |
+|---|---|
+| `GET /api/starter` | Says whether Ollama is installed and running, and which starter models are offered. |
+| `POST /api/starter/start` | Starts `ollama serve`, which the node stops when it closes. 409 when Ollama already runs or is not installed. |
+| `POST /api/starter/cancel` | Cancels the starter model's download. 409 when none is downloading. |
+| `POST /api/starter/pull` | Downloads a starter `model` through Ollama and streams its progress as server-sent events, ending with `{ "outcome" }` or `{ "error" }`. `share: true` offers it to peers once it is there. |
+
+### Managed engine
+
+Each of these answers 409 on a node started without the managed engine.
+
+| Route | What it does |
+|---|---|
+| `POST /api/managed-engine/install` | Uses an installed `llama-server`, or downloads the official release and checks its published SHA-256 digest. |
+| `POST /api/managed-engine/start` | Starts the managed `llama-server` on a `.gguf` in `models_dir` (`model_path`, or the first one found there), installing it first if needed, and adds it to the engines. 400 for a path outside `models_dir`. |
+| `POST /api/managed-engine/stop` | Stops the managed `llama-server`. |
+| `POST /api/managed-engine/cancel` | Cancels the `llama-server` download and removes partial files. |
+| `POST /api/managed-engine/uninstall` | Removes a `llama-server` µSwarm downloaded. 409 for one it did not. |
+
+### Clusters
+
+| Route | What it does |
+|---|---|
+| `POST /api/cluster/pairing` | Shows a pairing code, valid for 5 minutes, to type on another of your machines. |
+| `POST /api/cluster/pair` | Pairs with a connected machine (`peer_id`) by the `code` it shows. 403 when the code is wrong. |
+| `POST /api/cluster/start` | Starts the llama.cpp RPC cluster: `llama-server` here, with your other machines' memory. 409 until it has a model, helpers and your word that the network is trusted. |
+| `POST /api/cluster/stop` | Stops the llama.cpp RPC cluster. |
+| `POST /api/pipeline/start` | Starts a GPU pipeline that splits a model's layers across helpers. 409 on a node without the pipeline cluster, as for the three below. |
+| `POST /api/pipeline/stop` | Stops the GPU pipeline. |
+| `POST /api/pipeline/env/install` | Installs the Python environment the pipeline's workers run in. |
+| `POST /api/pipeline/env/uninstall` | Removes that Python environment. |
+
+### Groups
+
+A request the group rules refuse is answered with 400 and says why.
+
+| Route | What it does |
+|---|---|
+| `POST /api/groups` | Creates a private group (`name`). |
+| `POST /api/groups/invite` | Adds a peer to a group you own and returns an invite only that peer can use. It holds the group's secret. |
+| `POST /api/groups/remove` | Removes a peer from a group you own. |
+| `POST /api/groups/join` | Joins a group with an `invite`. |
+| `POST /api/groups/leave` | Leaves a group (`group_id`). |
+| `PUT /api/groups/models` | Replaces the list of models shared with one group (`shared_models`). |
+
+### API keys
+
+| Route | What it does |
+|---|---|
+| `POST /api/keys` | Creates a key for the keyed listener and returns it, the one time it is shown. 409 when 64 keys are kept and none is revoked. |
+| `POST /api/keys/revoke` | Revokes a key (`id`) and returns the state. |
+
+### Payments
+
+| Route | What it does |
+|---|---|
+| `GET /api/wallet` | Returns the wallet's address, balance and totals. |
+| `GET /api/payments` | Returns the payment journal. |
+| `GET /api/wallet/binding-statement` | Returns the text a wallet at `address` signs to be paid in place of the node's own wallet. 400 for an address that is not `0x` and 40 hexadecimal digits. |
+| `POST /api/payments/disclosure` | Accepts the payment disclosure at its `version`. 409 for a version that is not in force. |
+| `POST /api/wallet/recovery-key` | Returns the wallet's private key, only with `confirm: true`; `null` when there is no wallet. |
+| `POST /api/wallet/withdraw` | Sends `amount` (USDC base units) from the node's wallet `to` an address, only with `confirm: true`. 409 with no wallet, no RPC server, or when the send fails. |
+
+### Activity
+
+| Route | What it does |
+|---|---|
+| `GET /api/activity/export` | Downloads the activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model. |
+| `GET /api/payments/export` | Downloads every payment as CSV. |
+
+### Desktop
+
+| Route | What it does |
+|---|---|
+| `POST /api/updates/check` | Checks for an update now and downloads it in the background. 409 outside the packaged desktop app. |
+| `POST /api/updates/install` | Closes the node, applies the downloaded update and relaunches. 409 when no update is ready. |
+| `POST /api/dialog/pick` | Opens a native picker for a `directory` or a `file` and returns `{ path, canceled }`. |
+| `POST /api/external-link` | Holds a `magnet:` or `uswarm://model/` link for the page, as the desktop app does when the system opens one. 400 for any other link. |
+| `DELETE /api/external-link` | Drops the held link (`?id=`, or whichever is held) and returns the state. |

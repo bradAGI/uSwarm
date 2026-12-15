@@ -501,6 +501,8 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/models/download/dismiss:
     post:
@@ -512,6 +514,8 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/models/find:
     post:
@@ -616,6 +620,9 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/local-models:
     get:
@@ -644,6 +651,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/bt-index/download:
     post:
@@ -666,6 +674,8 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/pirateface/sync:
     post:
@@ -681,6 +691,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/pirateface/download:
     post:
@@ -702,6 +713,8 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   # ════════════════════════════ Starter ════════════════════════════
   /api/starter:
@@ -734,6 +747,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /api/starter/pull:
     post:
@@ -769,6 +783,7 @@ paths:
                     contentMediaType: application/json
                     description: 'A progress object, then `{ "outcome": … }` or `{ "error": { "message" } }`, then `[DONE]`.'
         '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   # ════════════════════════════ Managed engine ════════════════════════════
   /api/managed-engine/install:
@@ -807,6 +822,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/State' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
   /api/managed-engine/cancel:
     post:
       operationId: cancelManagedEngineInstall
@@ -817,6 +833,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/State' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
   /api/managed-engine/uninstall:
     post:
       operationId: uninstallManagedEngine
@@ -837,7 +854,7 @@ paths:
       description: Opens pairing on this machine and returns a code to type on your other machine.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
-        '200': { $ref: '#/components/responses/Ok' }
+        '200': { $ref: '#/components/responses/State' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/cluster/pair:
     post:
@@ -856,8 +873,9 @@ paths:
                 peer_id: { $ref: '#/components/schemas/PeerId' }
                 code: { type: string, description: 'The pairing code the other machine shows.' }
       responses:
-        '200': { $ref: '#/components/responses/Ok' }
+        '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /api/cluster/start:
     post:
       operationId: startClusterEngine
@@ -866,7 +884,7 @@ paths:
       description: Runs `llama-server --rpc` on this machine with the helpers' memory reached through authenticated tunnels. Its engine is listed beside `engines` while it runs.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
-        '200': { $ref: '#/components/responses/Ok' }
+        '200': { $ref: '#/components/responses/State' }
         '409': { $ref: '#/components/responses/Error' }
   /api/cluster/stop:
     post:
@@ -875,7 +893,7 @@ paths:
       summary: Stop the llama.cpp RPC cluster
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
-        '200': { $ref: '#/components/responses/Ok' }
+        '200': { $ref: '#/components/responses/State' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/pipeline/start:
     post:
@@ -1059,6 +1077,7 @@ paths:
                   id: { type: string }
                   key: { type: string, examples: [sk-uswarm-…] }
         '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /api/keys/revoke:
     post:
       operationId: revokeApiKey
@@ -1180,6 +1199,7 @@ paths:
       operationId: exportPayments
       tags: [Activity]
       summary: Export payments as CSV
+      description: 'Every payment this node made or received, one row each, as a CSV file to keep (`uswarm-payments.csv`).'
       responses:
         '200': { $ref: '#/components/responses/Csv' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1210,6 +1230,7 @@ paths:
       operationId: pickPath
       tags: [Desktop]
       summary: Open a native file picker
+      description: 'Asks the owner for a file or folder in a native dialog: the desktop app''s own, or for a node run on its own, the operating system''s picker where it has one. Answers `{ path, canceled }`; `path` is null when the owner canceled.'
       requestBody:
         required: true
         content:
