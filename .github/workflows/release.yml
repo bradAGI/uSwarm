@@ -4,7 +4,8 @@ name: Release
 # and update file to a draft release for the tag. Each build runs on its own architecture because
 # the iroh native module is installed only for the machine npm runs on.
 #
-# Signing is optional. Without the secrets below the builds are unsigned (the Mac app ad-hoc
+# Signing is optional. The secrets live in the protected `release` environment, so a build can
+# read them only once a maintainer approves it. Without them the builds are unsigned (the Mac app ad-hoc
 # signed), as every release so far has been; see docs/20-development.md.
 #   Windows: WIN_CSC_LINK (a base64 .pfx or its https URL), WIN_CSC_KEY_PASSWORD
 #   macOS:   MAC_CSC_LINK (a base64 Developer ID Application .p12), MAC_CSC_KEY_PASSWORD,
@@ -29,6 +30,7 @@ jobs:
           - { runner: ubuntu-22.04, arch: x64 }
           - { runner: ubuntu-22.04-arm, arch: arm64 }
     runs-on: ${{ matrix.runner }}
+    environment: release
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

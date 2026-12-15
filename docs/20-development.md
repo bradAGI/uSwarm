@@ -89,7 +89,7 @@ electron-builder makes every installer from `build` in `package.json`; the terms
 
 **Release:** set `version` in `package.json`, add the release to `CHANGELOG.md`, and push the tag `v<version>`. The workflow refuses a tag that does not match `package.json`, builds each platform on its own runner (the iroh native module installs only for the machine npm runs on), and creates a draft release with every installer, `.blockmap`, `latest*.yml` and `SHA256SUMS.txt`. Check the draft and publish it by hand.
 
-**Signing (optional):** without these repository secrets the builds are unsigned and the Mac app is ad-hoc signed (`mac.identity: "-"`), which Apple Silicon needs to run it at all; the Windows SmartScreen and macOS Gatekeeper warnings in [Getting Started](03-install.md#desktop-app-recommended) then apply.
+**Signing (optional):** the secrets below belong to the `release` environment (Settings → Environments → `release`, with required reviewers), so only an approved release build can read them. Without them the builds are unsigned and the Mac app is ad-hoc signed (`mac.identity: "-"`), which Apple Silicon needs to run it at all; the Windows SmartScreen and macOS Gatekeeper warnings in [Getting Started](03-install.md#desktop-app-recommended) then apply.
 
 | Secret | Used for |
 |---|---|
