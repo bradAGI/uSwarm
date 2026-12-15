@@ -317,7 +317,7 @@ export function renderPayments() {
   for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $<HTMLInputElement>(`p-${key}`).checked = payments[on];
   part('payments-banner').html = doing.length
     ? `${stateChip('On', 'ok')}<span>${esc(doing.join(' · '))}.</span>`
-    : `${stateChip('Optional')}<span><strong>µSwarm runs on free swarm ratio by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>`;
+    : `${stateChip('Optional')}<span><strong>µSwarm counts work in credits by default</strong> — no wallet or crypto needed. Turn on USDC below only to sell credit to peers that run out, or to buy credit when you do.</span>`;
   const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
   $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
     + (error ? ` The last fetch failed: ${error}` : '');

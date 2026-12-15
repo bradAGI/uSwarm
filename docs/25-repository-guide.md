@@ -792,6 +792,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
+| `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
 | `tests/regressions/table-sorting.test.ts` | Every data column of every grid sorts ascending, descending, then back to its natural order, with aria-sort and a remembered sort, on a real node with two engines, two groups and a GPU pool (headless Chromium) |

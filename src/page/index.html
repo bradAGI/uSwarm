@@ -717,7 +717,7 @@
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-share_new_models" aria-describedby="s-share_new_models-hint" data-tip="Offer each new model whose license allows it to peers"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-idle_seeding">Serve public peers freely while idle</label><p class="setting-row__hint" id="s-idle_seeding-hint">Allows unlimited requests while your GPU is idle; enforces swarm ratio and credit limits when busy.</p></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-idle_seeding">Serve peers past their credit while idle</label><p class="setting-row__hint" id="s-idle_seeding-hint">While nothing else is being served, peers out of credit are still answered; peers that share models or lend a GPU always are. Each answer is still billed.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-idle_seeding" aria-describedby="s-idle_seeding-hint" data-tip="Seed model files only while the computer is idle"></div>
               </div>
               <div class="setting-row">
@@ -909,7 +909,7 @@
           <div class="settings-card">
             <h3 class="settings-card__title">USDC settlement</h3>
             <div class="setting-row">
-              <div class="setting-row__text"><label class="setting-row__label" for="p-accept_payments">Accept USDC for credit tabs</label><p class="setting-row__hint" id="p-accept_payments-hint">Sell credit to peers that run out, for models whose license allows paid serving. On Base Sepolia (testnet) the x402.org facilitator settles payments; on Base Mainnet this node settles them itself over Base RPC unless you name a facilitator under Advanced.</p></div>
+              <div class="setting-row__text"><label class="setting-row__label" for="p-accept_payments">Sell credit for USDC</label><p class="setting-row__hint" id="p-accept_payments-hint">Sell credit to peers that run out, for models whose license allows paid serving. On Base Sepolia (testnet) the x402.org facilitator settles payments; on Base Mainnet this node settles them itself over Base RPC unless you name a facilitator under Advanced.</p></div>
               <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="p-accept_payments" aria-describedby="p-accept_payments-hint" data-tip="Let peers buy credit from you with USDC"></div>
             </div>
             <div class="setting-row">

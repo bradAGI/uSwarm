@@ -18,12 +18,12 @@ const STATUS_ORDER = rankSort(['running', 'starting', 'waiting', 'seeding', 'rea
 interface PoolRow { html: string; name: string; network: string; ready: number; status: string; gpus: number; speed: number | null; eta: number | null }
 const POOL_COLUMNS = [
   { key: 'model', label: 'Model', sort: (row: PoolRow) => textSort(row.name) },
-  { key: 'network', label: 'Network', head: 'fit pool-col-network', sort: (row: PoolRow) => textSort(row.network) },
+  { key: 'network', label: 'Network', head: 'fit wide pool-col-network', sort: (row: PoolRow) => textSort(row.network) },
   { key: 'vram', label: 'VRAM ready', head: 'pool-col-vram', title: 'How much of the model the GPUs at hand can hold', sort: (row: PoolRow) => row.ready },
   { key: 'status', label: 'Status', head: 'fit pool-col-status', sort: (row: PoolRow) => STATUS_ORDER(row.status) },
-  { key: 'gpus', label: 'GPUs', head: 'fit num pool-col-gpus', sort: (row: PoolRow) => row.gpus },
+  { key: 'gpus', label: 'GPUs', head: 'fit num wide pool-col-gpus', sort: (row: PoolRow) => row.gpus },
   { key: 'speed', label: 'Speed', head: 'fit num pool-col-speed', title: 'Tokens per second while running, bytes per second while downloading', sort: (row: PoolRow) => numberSort(row.speed) },
-  { key: 'eta', label: 'Time left', head: 'fit num pool-col-eta', sort: (row: PoolRow) => numberSort(row.eta) },
+  { key: 'eta', label: 'Time left', head: 'fit num wide pool-col-eta', sort: (row: PoolRow) => numberSort(row.eta) },
 ];
 
 export function renderPoolTable(view: PoolSnapshot) {
@@ -137,12 +137,12 @@ export function renderPoolTable(view: PoolSnapshot) {
 
     const html = `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
       <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}</td>
-      <td class="fit">${esc(swarmDisplayName(entry.swarm))}</td>
+      <td class="fit wide">${esc(swarmDisplayName(entry.swarm))}</td>
       <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i data-fill="${esc(percent(Math.max(4, barPct)))}"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
       <td class="fit">${stateChip(statusLabel, statusTone)}</td>
-      <td class="fit num">${esc(plural(gpuCount, 'GPU'))}</td>
+      <td class="fit num wide">${esc(plural(gpuCount, 'GPU'))}</td>
       <td class="fit num mono">${esc(speedText)}</td>
-      <td class="fit num mono" data-col="eta">${esc(timeLeftText)}</td>
+      <td class="fit num mono wide" data-col="eta">${esc(timeLeftText)}</td>
     </tr>`;
     return {
       html, name: poolModelDisplayName(entry.repo), network: swarmDisplayName(entry.swarm),

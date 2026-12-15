@@ -8,7 +8,7 @@ Payments are optional and off by default. Credit earned by serving stays the mai
 
 The controls are in Settings → **Payments (optional)**. There are two independent switches:
 
-- **Accept USDC for credit tabs** (`accept_payments`): sell credit to peers that ran out of it, for models whose license allows paid serving.
+- **Sell credit for USDC** (`accept_payments`): sell credit to peers that ran out of it, for models whose license allows paid serving.
 - **Auto-top-up when out of credits** (`pay_automatically`): buy credit when no other provider would serve you.
 
 Neither works until you accept the disclosure the page shows, at its current version; a changed text asks again. The first switch you turn on creates a hot wallet, `wallet.json` in the data directory, readable only by you.

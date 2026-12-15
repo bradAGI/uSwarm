@@ -1122,20 +1122,20 @@ test('payments are switched on in the page only through the disclosure, the page
   // Switching on shows the disclosure. Until it is accepted nothing is switched on, no wallet
   // exists, and the switch still shows off; canceling leaves everything as it was.
   await payingSwitch.click();
-  await page.locator('#payment-disclosure-accept').waitFor();
+  await page.locator('#modal [data-confirm="yes"]').waitFor();
   const before = await stateOf(node);
   assert.deepEqual([before.settings.pay_automatically, before.payments.paying, before.payments.wallet, before.payments.disclosure.accepted], [false, false, null, null]);
   await assert.rejects(readFile(join(profile, 'wallet.json')), { code: 'ENOENT' });
   assert.equal(await payingSwitch.isChecked(), false);
-  await page.locator('#payment-disclosure-cancel').click();
-  await page.locator('#payment-disclosure-accept').waitFor({ state: 'detached' });
+  await page.locator('#modal [data-confirm="no"]').click();
+  await page.locator('#modal [data-confirm="yes"]').waitFor({ state: 'detached' });
   assert.equal(await payingSwitch.isChecked(), false);
   assert.equal((await stateOf(node)).settings.pay_automatically, false);
   await payingSwitch.click();
-  await page.locator('#payment-disclosure-accept').waitFor();
+  await page.locator('#modal [data-confirm="yes"]').waitFor();
   const frames = await stopSampling();
   assert.ok(frames.length > 0 && frames.every(checked => !checked), JSON.stringify(frames));
-  await answered(page, page.locator('#payment-disclosure-accept').click());
+  await answered(page, page.locator('#modal [data-confirm="yes"]').click());
   const on = await stateOf(node);
   assert.deepEqual([on.settings.pay_automatically, on.settings.payment_max_per_payment, on.payments.paying, on.payments.disclosure.accepted.version], [true, 50_000, true, on.payments.disclosure.version]);
   // Once the node reports it on, the switch shows on.
