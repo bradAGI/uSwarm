@@ -36,6 +36,8 @@ import { HelperHost } from './cluster/helper-host.ts';
 import { effectiveModelBytes } from './cluster/model-dir.ts';
 import { startOpenAiBridge } from './cluster/openai-bridge.ts';
 import { loadPoolModel, resolveStartOptions } from './cluster/start-options.ts';
+import { withHelperProgress } from './cluster/start-progress.ts';
+import type { PipelineProgressMessage } from './cluster/start-progress.ts';
 import { DEFAULT_STAGE_SERVER } from './cluster/stage-worker.ts';
 import { collectAutoHelpers } from './cluster/swarm-helpers.ts';
 import { listCachedShardRepos } from './pipeline-shards.ts';
@@ -46,6 +48,7 @@ export { findBestPrefixMatch } from './cluster/prefix-cache.ts';
 export { bucketPromptWithDecoys, privacyShieldProfile } from './cluster/privacy-shield.ts';
 export { validateRemoteShardOrigin, validateRemoteShardPath } from './cluster/remote-shard-paths.ts';
 export { buildLocalTpWorkerCommand, DEFAULT_STAGE_SERVER, sanitizedWorkerEnv, spawnStageWorker } from './cluster/stage-worker.ts';
+export { aggregateStartProgress } from './cluster/start-progress.ts';
 export { ThinkingStreamParser } from './cluster/thinking-stream-parser.ts';
 
 // What a caller asks `start` for: the API body or the CLI options, read field by field
@@ -73,10 +76,12 @@ export class PipelineCluster extends EventEmitter {
   #startAbort = null; // AbortController for canceling in-flight shard downloads on stop()
   #events = []; // [{ ts, text, tone }] — live status timeline for GPU Pool UI
   #promoting = false;
+  #promoteTimer = null;
   #promoteBlockedUntil = 0;
+  #recentlyReleased = new Map<string, number>(); // peerId -> ts (wait briefly for busy->false catalog republish on fast model switch)
   #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
-  #helping = new Map(); // peerId -> { worker, start_layer, end_layer, model, backend, device }
+  #helping = new Map(); // peerId -> { worker, abort, donePromise, reportPeer, attemptId, start_layer, end_layer, model, backend, device }
   #queue = Promise.resolve();
   #helperHost;
   #head;
@@ -139,9 +144,30 @@ export class PipelineCluster extends EventEmitter {
 
     network.handleStream(PIPELINE_MAGIC, (peerId, stream) => this.handleStream(peerId, stream));
     network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
+    network.handle?.('pipeline_progress', (peerId, msg) => this.#onHelperProgress(peerId, msg));
+    network.handle?.('pipeline_cancel', (peerId, msg) => this.#onHelperCancel(peerId, msg));
     network.on('gone', peerId => this.#peerGone(peerId));
     network.on('changed', () => this.#maybePromoteWaiting());
     this.#refreshCachedModels().catch(() => {});
+  }
+
+  // A pool head stopped or switched models: abort whatever this machine is loading or serving for it.
+  #onHelperCancel(fromPeerId: string, msg: { attempt_id?: string }) {
+    const targetAttempt = typeof msg?.attempt_id === 'string' ? msg.attempt_id : '';
+    for (const [keyPeer, entry] of this.#helping.entries()) {
+      const matchesPeer = keyPeer === fromPeerId || entry.reportPeer === fromPeerId;
+      const matchesAttempt = Boolean(targetAttempt && entry.attemptId && entry.attemptId === targetAttempt);
+      if (matchesPeer || matchesAttempt) {
+        entry.abort?.abort(new Error('Canceled by pool head'));
+      }
+    }
+  }
+
+  // A helper of the start under way reported its shard download / load progress.
+  #onHelperProgress(peerId: string, msg: PipelineProgressMessage) {
+    if (!this.#starting || this.#starting.attemptId !== msg?.attempt_id) return;
+    this.#starting = withHelperProgress(this.#starting, peerId, msg);
+    this.emit('changed');
   }
 
   #maxShardCacheBytes() {
@@ -286,10 +312,16 @@ export class PipelineCluster extends EventEmitter {
         local_gb: Math.max(1, Math.round((this.#advertisedVramMb() || 16384) / 1024)),
       } : null,
       starting: this.#starting ? {
-        ...this.#starting,
+        model: this.#starting.model,
+        repo: this.#starting.repo,
+        helpers: this.#starting.helpers,
+        phase: this.#starting.phase,
+        attemptId: this.#starting.attemptId,
+        num_layers: this.#starting.num_layers,
         helperStates: this.#starting.helperStates ? { ...this.#starting.helperStates } : {},
         planned_stages: Array.isArray(this.#starting.planned_stages) ? this.#starting.planned_stages.map(s => ({ ...s })) : [],
         progress: this.#starting.progress ? { ...this.#starting.progress } : null,
+        head_progress: this.#starting.head_progress ? { ...this.#starting.head_progress } : null,
       } : null,
       events: this.#events.slice(-25),
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
@@ -366,6 +398,16 @@ export class PipelineCluster extends EventEmitter {
   }
 
   stop() {
+    const cancelTargets = new Set<string>([
+      ...(this.#starting?.helpers ?? []),
+      ...(this.#run?.helpers ?? []),
+    ]);
+    const cancelAttempt = this.#starting?.attemptId || '';
+    const now = Date.now();
+    for (const peerId of cancelTargets) {
+      this.#recentlyReleased.set(peerId, now);
+      this.#network.sendTo?.(peerId, { type: 'pipeline_cancel', attempt_id: cancelAttempt });
+    }
     this.#startAbort?.abort(new Error('Stopped by user'));
     return this.#serially(() => this.#stopNow(null));
   }
@@ -438,6 +480,37 @@ export class PipelineCluster extends EventEmitter {
   #maybePromoteWaiting() {
     if (!this.#waiting || this.#promoting || this.#run) return;
     if (Date.now() < this.#promoteBlockedUntil) return;
+    const w0 = this.#waiting;
+    const found = collectAutoHelpers({ settings: this.#settings, network: this.#network, swarmScope: w0.swarm, targetRepo: w0.modelInfo?.repo ?? w0.modelInfo?.modelName });
+    if (!found.length) return;
+    // When multiple cloud GPUs connect in the same discovery burst, wait briefly (~2s) if
+    // the first GPU alone doesn't cover the model's VRAM yet so sibling GPUs can join the split.
+    const helperVramGb = found.reduce((sum, peerId) => {
+      const info = this.#network.gpuPoolInfoOf?.(peerId)
+        ?? (this.#network.publicGpuPoolPeers?.() ?? []).find(p => p.peer_id === peerId)?.gpu_pool;
+      return sum + Math.round((Number(info?.vram_mb) || 24576) / 1024);
+    }, 0);
+    const availGb = w0.startOpts?.allCloud ? helperVramGb : ((w0.localGb || 0) + helperVramGb);
+    const minFitGb = Math.max(1, Math.ceil((w0.neededGb || 0) * 0.55));
+    if (availGb < minFitGb && !this.#promoteTimer) {
+      this.#promoteTimer = setTimeout(() => {
+        this.#promoteTimer = null;
+        this.#runPromoteWaiting();
+      }, 2000);
+      this.#promoteTimer.unref?.();
+      return;
+    }
+    if (availGb >= minFitGb && this.#promoteTimer) {
+      clearTimeout(this.#promoteTimer);
+      this.#promoteTimer = null;
+    }
+    if (this.#promoteTimer) return;
+    this.#runPromoteWaiting();
+  }
+
+  #runPromoteWaiting() {
+    if (!this.#waiting || this.#promoting || this.#run) return;
+    if (Date.now() < this.#promoteBlockedUntil) return;
     const found = collectAutoHelpers({ settings: this.#settings, network: this.#network, swarmScope: this.#waiting.swarm, targetRepo: this.#waiting.modelInfo?.repo ?? this.#waiting.modelInfo?.modelName });
     if (!found.length) return;
     this.#promoting = true;
@@ -458,6 +531,7 @@ export class PipelineCluster extends EventEmitter {
         const shielded = allCloud ? false : (hasPublicHelper ? true : w.startOpts.shielded);
         this.#waiting = null;
         this.#starting = { model: w.modelInfo.modelName, repo: w.modelInfo.repo ?? null, helpers: [...helpers], phase: 'probing', progress: null };
+        this.#startAbort = new AbortController();
         this.#status = STATUS.starting;
         this.#error = null;
         this.emit('changed');
@@ -471,13 +545,23 @@ export class PipelineCluster extends EventEmitter {
             startOpts: { ...w.startOpts, shielded },
           });
         } catch (err) {
-          // Helper dropped mid-handshake: keep the swarm open in waiting state with short backoff.
-          this.#promoteBlockedUntil = Date.now() + 2500;
+          const aborted = this.#startAbort?.signal?.aborted;
           this.#starting = null;
-          this.#waiting = w;
-          this.#status = STATUS.waiting;
-          this.#error = null;
+          if (aborted) {
+            this.#waiting = null;
+            this.#status = STATUS.stopped;
+            this.#error = null;
+            this.#pushEvent('Start canceled.', 'info', false);
+          } else {
+            // Helper dropped mid-handshake: keep the swarm open in waiting state with short backoff.
+            this.#promoteBlockedUntil = Date.now() + 2500;
+            this.#waiting = w;
+            this.#status = STATUS.waiting;
+            this.#error = null;
+          }
           this.emit('changed');
+        } finally {
+          this.#startAbort = null;
         }
       } finally {
         this.#promoting = false;
@@ -525,10 +609,11 @@ export class PipelineCluster extends EventEmitter {
 
   async #start(opts: StartRequest = {}) {
     if (this.#run || this.#waiting) throw new ClusterError(409, 'Pipeline cluster is already running');
-    const { modelDir, swarmScope, isGroupScope, helpers, standbyHelpers, hasPublicHelper, shardOrigin, startOpts } = resolveStartOptions({
+    const { modelDir, swarmScope, isGroupScope, helpers, standbyHelpers, hasPublicHelper, shardOrigin, startOpts } = await resolveStartOptions({
       opts,
       settings: this.#settings,
       network: this.#network,
+      recentlyReleased: this.#recentlyReleased,
     });
     const modelInfo = await loadPoolModel({ modelDir, revision: opts.revision, modelsDir: this.#modelsDir, shardOrigin });
     const { allCloud, quantizeBits } = startOpts;
@@ -585,6 +670,7 @@ export class PipelineCluster extends EventEmitter {
   }
 
   async #stopNow(reason) {
+    if (this.#promoteTimer) { clearTimeout(this.#promoteTimer); this.#promoteTimer = null; }
     const run = this.#run;
     this.#run = null;
     this.#waiting = null;

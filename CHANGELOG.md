@@ -17,7 +17,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
   - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
   - The package is named `uswarm`.
-  - Run from source, the desktop app keeps using its existing `sidecar` data folder, so no identity, ledger or chat is lost.
+  - The desktop app keeps using an existing `sidecar` data folder (run from source, and packaged builds whose app.asar still named the package `sidecar`) unless the new folder already holds an identity, so no identity, ledger or chat is lost.
 - **Page files moved, and their URLs with them:**
   - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.ts`).
   - The page's images moved to `/images/`.

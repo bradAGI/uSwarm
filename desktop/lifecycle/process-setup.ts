@@ -31,12 +31,16 @@ export function keepRendererAwake(app) {
   app.commandLine.appendSwitch('disable-background-timer-throttling');
 }
 
-// Run from source, Electron names the app's data folder after package.json's `name`, which was
-// `sidecar` before it became `uswarm`. Where that folder exists it is kept, so the node keeps its
-// identity, settings, ledger and chats. A packaged app is named by `productName` and is unaffected,
-// and a profile named on the command line (`--user-data-dir`, as the tests give) always wins.
+// Electron names the app's default data folder after package.json's `name`, which was `sidecar`
+// before it became `uswarm` (including in packaged macOS builds where app.asar's package.json had
+// `"name": "sidecar"`). Where that folder exists (and the new folder does not already hold an
+// identity), keep using it so upgrades never lose identity, settings, ledger, or chats.
+// A profile named on the command line (`--user-data-dir`, as the tests give) always wins.
 export function keepLegacyDataFolder(app) {
-  if (app.isPackaged || app.commandLine.hasSwitch('user-data-dir')) return;
+  if (app.commandLine.hasSwitch('user-data-dir')) return;
   const before = path.join(app.getPath('appData'), 'sidecar');
-  if (existsSync(before)) app.setPath('userData', before);
+  const current = app.getPath('userData');
+  if (before !== current && existsSync(before) && !existsSync(path.join(current, 'identity.json'))) {
+    app.setPath('userData', before);
+  }
 }

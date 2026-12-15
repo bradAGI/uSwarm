@@ -37,6 +37,8 @@
     "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.ts",
     "test:install": "node --test tests/install/*.test.ts",
     "test:starter": "node --test tests/starter/*.test.ts",
+    "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",
+    "docs:api": "npx -y @redocly/cli@2.92.0 build-docs docs/openapi.yaml -o docs/api-reference.html",
     "typecheck": "tsc -p .",
     "dist": "electron-builder --publish never"
   },

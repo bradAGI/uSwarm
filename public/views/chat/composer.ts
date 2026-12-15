@@ -182,7 +182,7 @@ export function mountComposer() {
         try {
           addPoolModel(repo, swarm);
           update({ selectedPoolRepo: repo });
-          if (getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'running') {
+          if (getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'starting') {
             await stopPipeline();
           }
           await saveSettings({ pipeline_model_dir: repo, pipeline_swarm: swarm });

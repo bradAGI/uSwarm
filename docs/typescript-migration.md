@@ -85,7 +85,7 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
 4. **Internal identifiers. Renamed (done).**
    - The facade class `Sidecar` is now `NodeFacade` (`server/facade/node-facade.ts`), and `startSidecar` is `startApp` (`server/app.ts`).
    - `PirateFaceManager` is `TorrentIndex` (`server/transfer/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
-   - The package `name` is `uswarm`. A desktop app run from source keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists, so no identity, ledger or chat is lost; packaged apps are named by `productName` and are unaffected.
+   - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `desktop/lifecycle/process-setup.ts`).
    - Product text that still says Sidecar (user agents, messages, the payment disclosure) is left for a branding change: the disclosure is versioned, and changing its text asks every owner to accept it again.
 
 Other naming observations:

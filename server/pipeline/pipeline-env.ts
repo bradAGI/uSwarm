@@ -157,12 +157,15 @@ export async function detectPipelineHardware({ platform = process.platform, arch
   // Probe NVIDIA GPU (Windows & Linux, e.g. RTX 3090 / 4090 / 5090 / L40S).
   try {
     const { stdout } = await exec('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { timeout: 2500 });
-    const firstLine = stdout.trim().split(/\r?\n/)[0]?.trim() || '';
-    const [rawName, rawMem] = firstLine.split(',').map(s => s.trim());
-    const gpuName = rawName || '';
-    const parsedVramMb = Number.parseInt(rawMem || '', 10);
-    const vramMb = Number.isFinite(parsedVramMb) && parsedVramMb > 0 ? parsedVramMb : 0;
-    if (gpuName) {
+    const lines = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const parsed = lines.map(line => {
+      const [rawName, rawMem] = line.split(',').map(s => s.trim());
+      const mb = Number.parseInt(rawMem || '', 10);
+      return { name: rawName || '', mb: Number.isFinite(mb) && mb > 0 ? mb : 0 };
+    }).filter(g => g.name);
+    if (parsed.length > 0) {
+      const gpuName = parsed.length > 1 ? `${parsed.length}× ${parsed[0].name}` : parsed[0].name;
+      const vramMb = parsed.reduce((sum, g) => sum + g.mb, 0);
       let mlxCudaPkg = 'mlx[cuda12]';
       if (platform === 'linux') {
         try {
@@ -184,14 +187,43 @@ export async function detectPipelineHardware({ platform = process.platform, arch
     }
   } catch {}
 
-  // Probe AMD ROCm on Linux.
+  // Probe AMD ROCm on Linux (supports multi-GPU rigs like 2x Radeon AI PRO R9700).
   if (platform === 'linux') {
     try {
       const { stdout } = await exec('rocminfo', [], { timeout: 2500 });
       if (/gfx\d+/i.test(stdout)) {
+        const gpuNames = [];
+        let lastMarketing = '';
+        for (const rawLine of stdout.split(/\r?\n/)) {
+          const mName = /^\s*Marketing Name:\s*(.+)$/.exec(rawLine);
+          if (mName) { lastMarketing = mName[1].trim(); continue; }
+          if (/^\s*Device Type:\s*GPU\b/i.test(rawLine)) {
+            gpuNames.push(lastMarketing || 'AMD GPU');
+            lastMarketing = '';
+          } else if (/^\s*Device Type:\s*CPU\b/i.test(rawLine)) {
+            lastMarketing = '';
+          }
+        }
+        let vramBytes = 0;
+        try {
+          const entries = await readdir('/sys/class/drm');
+          for (const entry of entries) {
+            if (!/^card\d+$/.test(entry)) continue;
+            try {
+              const raw = (await readFile(`/sys/class/drm/${entry}/device/mem_info_vram_total`, 'utf8')).trim();
+              const bytes = Number(raw);
+              if (Number.isFinite(bytes) && bytes >= 512 * 1024 * 1024) vramBytes += bytes;
+            } catch {}
+          }
+        } catch {}
+        const vramMb = vramBytes > 0 ? Math.round(vramBytes / (1024 * 1024)) : 0;
+        const gpuDesc = gpuNames.length > 1
+          ? `${gpuNames.length}× ${gpuNames[0]}`
+          : (gpuNames[0] || '');
         return {
           profile: 'rocm',
-          label: 'AMD ROCm',
+          label: gpuDesc ? `AMD ROCm (${gpuDesc})` : 'AMD ROCm',
+          vram_mb: vramMb,
           torchBackend: 'auto',
           packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
           optionalPackages: [],

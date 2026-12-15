@@ -1,0 +1,24 @@
+apis:
+  uswarm:
+    root: docs/openapi.yaml
+
+extends:
+  - recommended
+
+rules:
+  # The node's control routes return its large, evolving state; inference routes have full schemas.
+  operation-4xx-response: warn
+  no-server-example.com: off
+  # Local routes answer on localhost by design.
+  no-server-trailing-slash: error
+
+openapi:
+  theme:
+    colors:
+      primary:
+        main: '#6d4aff'
+  hideDownloadButton: false
+  expandResponses: '200'
+  jsonSampleExpandLevel: 3
+  pathInMiddlePanel: true
+  sortTagsAlphabetically: false

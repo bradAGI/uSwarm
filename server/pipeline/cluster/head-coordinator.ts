@@ -205,6 +205,11 @@ export class HeadCoordinator {
           return prepared.openMeta;
         });
 
+        // Lets each helper report its shard download / load progress to this head (`pipeline_progress`).
+        const progressMeta = {
+          attempt_id: attemptId,
+          ...(this.#network.peerId ? { report_to_peer_id: this.#network.peerId } : {}),
+        };
         const remoteOpenPromise = openRemoteStages({
           network: this.#network,
           orderedRemotes,
@@ -212,6 +217,7 @@ export class HeadCoordinator {
           tailSplit,
           modelInfo,
           shardMeta,
+          progressMeta,
           effectiveQuantizeBits,
           eagle3Repo,
           directRing,
@@ -358,10 +364,7 @@ export class HeadCoordinator {
         const now = Date.now();
         if (p.done_files < p.total_files && now - lastProgEmit < 250) return;
         lastProgEmit = now;
-        progress.update({
-          phase: 'downloading',
-          progress: { ...p, label },
-        });
+        progress.setLocalDownload(label, p);
       };
       await ensureStageShards({
         repo: modelInfo.repo,
@@ -374,6 +377,7 @@ export class HeadCoordinator {
         tieWordEmbeddings: tie,
         includeTokenizer: true,
         signal: attemptAbort.signal,
+        concurrency: 4,
         ...(shardOrigin ? { origin: shardOrigin } : {}),
         onProgress: p => onHeadProgress(tailSplit ? 'Head + Tail shards' : 'Head shards', p),
       });
@@ -383,7 +387,7 @@ export class HeadCoordinator {
       this.#refreshCachedModels().catch(() => {});
     }
     if (attemptAbort.signal.aborted) throw new Error('Start aborted');
-    progress.update({ phase: 'loading', progress: null });
+    progress.setLocalLoading();
     progress.setPlannedStageStatus(s => s.role === 'local' || s.role === 'local-tail', 'loading');
     if (headWorker.client.closed) {
       this.#pushEvent('Local GPU worker restarted after download — reloading…');

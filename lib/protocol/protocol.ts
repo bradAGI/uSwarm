@@ -938,6 +938,32 @@ const MESSAGES = {
     const roster = normalizeRoster(m.roster);
     return roster && { roster };
   },
+  // Live shard-download / GPU-load progress sent by a pipeline helper to the pool head during OP_OPEN.
+  pipeline_progress: m => {
+    const attempt_id = id(m.attempt_id);
+    const phase = ['downloading', 'loading', 'ready'].includes(m.phase) ? m.phase : null;
+    if (!attempt_id || !phase) return null;
+    const start_layer = Number.isSafeInteger(m.start_layer) && m.start_layer >= 0 ? m.start_layer : 0;
+    const end_layer = Number.isSafeInteger(m.end_layer) && m.end_layer >= start_layer ? m.end_layer : start_layer;
+    return {
+      attempt_id,
+      phase,
+      start_layer,
+      end_layer,
+      done_files: count(m.done_files),
+      total_files: count(m.total_files),
+      bytes_done: count(m.bytes_done),
+      bytes_total: count(m.bytes_total),
+      bps: count(m.bps),
+    };
+  },
+  // Tells a helper to abort an in-flight OP_OPEN (shard download or weight load) immediately when
+  // the pool head stops or switches models so the GPU frees up right away.
+  pipeline_cancel: m => {
+    if (!m.attempt_id) return { attempt_id: '' };
+    const attempt_id = id(m.attempt_id);
+    return attempt_id ? { attempt_id } : null;
+  },
 };
 
 // The members of a private group as its owner signed them, as a message or an invite carries

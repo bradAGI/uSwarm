@@ -12,8 +12,10 @@ import { privacyShieldProfile } from './privacy-shield.ts';
 import { collectAutoHelpers } from './swarm-helpers.ts';
 
 // Resolves the options of `opts` (camelCase or snake_case) and checks every helper may be pooled.
-// Returns { modelDir, swarmScope, isGroupScope, helpers, standbyHelpers, hasPublicHelper, shardOrigin, startOpts }.
-export function resolveStartOptions({ opts, settings, network }) {
+// `recentlyReleased` (peerId -> when this node released it) is the cluster's record of helpers it
+// just let go, which this prunes and may wait on.
+// Resolves to { modelDir, swarmScope, isGroupScope, helpers, standbyHelpers, hasPublicHelper, shardOrigin, startOpts }.
+export async function resolveStartOptions({ opts, settings, network, recentlyReleased = new Map<string, number>() }) {
   const own = settings.get('own_machines');
   const explicitHelpers = opts.helpers ?? opts.helper_peers;
   const pinnedHelpers = settings.get('pipeline_helpers') ?? [];
@@ -36,6 +38,19 @@ export function resolveStartOptions({ opts, settings, network }) {
 
   if (autoSelect) {
     helpers = collectAutoHelpers({ settings, network, swarmScope, targetRepo: targetRepoHint });
+    // After a rapid Stop -> Start / model switch, give helpers we just released up to 1.5s to
+    // broadcast their `busy: false` catalog update before treating the swarm as empty.
+    const now = Date.now();
+    for (const [pid, ts] of recentlyReleased.entries()) {
+      if (now - ts > 4000) recentlyReleased.delete(pid);
+    }
+    if (helpers.length === 0 && recentlyReleased.size > 0) {
+      const deadline = Date.now() + 1500;
+      while (helpers.length === 0 && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 80));
+        helpers = collectAutoHelpers({ settings, network, swarmScope, targetRepo: targetRepoHint });
+      }
+    }
   } else if (legacyUsePublic && settings.get('public_network')) {
     for (const p of (network.publicGpuPoolPeers?.() ?? []).filter(p => !p.gpu_pool?.busy)) addUnique(p.peer_id);
   }

@@ -1,5 +1,7 @@
 # Local API (OpenAI and Anthropic)
 
+A machine-readable [OpenAPI 3.2 spec](openapi.yaml) covers every route below. `npm run docs:api` builds a browsable reference from it (`docs/api-reference.html`), and `npm run docs:api:lint` validates it.
+
 A node answers OpenAI-style and Anthropic-style clients on `http://localhost:8000`. Every route goes through the same path: a model on this device answers if it has the model, else a peer that serves it, with the same billing, receipts and content check whichever API the client speaks.
 
 | Route | Format | Supported |

@@ -93,7 +93,7 @@ export function renderStatusBar() {
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
   // Swarm Ratio status bar pill (full breakdown in hover tooltip & Activity).
-  const told = getState().node.peers.filter(peer => peer.credit_to_spend !== null);
+  const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = getState().node.totals;
   const sharedCount = getState().node.engines.flatMap(e => e.models).filter(m => m.shared).length;

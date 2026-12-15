@@ -1,6 +1,6 @@
 // A remote stage reached over a secondary iroh QUIC binary stream.
 
-import { OP_ERROR, PIPELINE_MAGIC, readIrohFrame, writeIrohChunked, writeIrohFrame } from '../pipeline-wire.ts';
+import { OP_ERROR, OP_FORWARD, OP_FORWARD_BATCH, PIPELINE_MAGIC, readIrohFrame, writeIrohChunked, writeIrohFrame } from '../pipeline-wire.ts';
 import type { PipelineFrame } from '../pipeline-wire.ts';
 
 // Wraps a remote stage reachable over a secondary iroh QUIC binary stream with the exact same
@@ -47,7 +47,7 @@ export class RemoteStageClient {
     await this.#raceClosed(writeIrohChunked(this.#stream.send, PIPELINE_MAGIC), timeoutMs);
   }
 
-  request(op, meta = {}, payload = null, { timeoutMs = 0 } = {}): Promise<PipelineFrame> {
+  request(op, meta = {}, payload = null, { timeoutMs = (op === OP_FORWARD || op === OP_FORWARD_BATCH ? 90_000 : 0) } = {}): Promise<PipelineFrame> {
     const run = this.#queue.then(async () => {
       if (this.#closed) throw (this.#closeError || new Error('Remote stage stream is closed'));
       try {

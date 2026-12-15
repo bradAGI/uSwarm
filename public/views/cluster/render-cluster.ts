@@ -179,17 +179,16 @@ export function renderCluster() {
     const neededGb = isInt4Running && rawNeededGb > 0 ? Math.max(1, Math.round(rawNeededGb * 0.5)) : rawNeededGb;
     const pct = neededGb > 0 ? Math.min(100, Math.round((availGb / neededGb) * 100)) : 100;
     const readyEnough = isRunning || !neededGb || availGb >= neededGb;
-    const fmtEta = (doneBytes, totalBytes, bps) => {
-      if (!(bps > 0) || !(totalBytes > doneBytes)) return '';
-      const sec = Math.ceil((totalBytes - doneBytes) / bps);
-      if (sec < 60) return `${sec}s left`;
+    const fmtDurationShort = sec => {
+      if (!(sec > 0)) return '';
+      if (sec < 60) return `${sec}s`;
       const m = Math.floor(sec / 60);
       const s = sec % 60;
-      if (m < 60) return `${m}m ${s}s left`;
-      return `${Math.floor(m / 60)}h ${m % 60}m left`;
+      if (m < 60) return `${m}m ${s}s`;
+      return `${Math.floor(m / 60)}h ${m % 60}m`;
     };
     const spRow = isStarting ? pipeline?.starting?.progress : null;
-    const isRowDownloading = Boolean(spRow && spRow.total_files > 0);
+    const isRowDownloading = Boolean(spRow && (spRow.total_files > 0 || spRow.bytes_total > 0));
     const dlPct = isRowDownloading
       ? (spRow.bytes_total > 0
           ? Math.min(99, Math.max(1, Math.round((spRow.bytes_done / spRow.bytes_total) * 100)))
@@ -209,17 +208,22 @@ export function renderCluster() {
 
     let statusTone = '';
     let statusLabel = 'Ready';
+    let timeLeftText = '—';
     if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; }
     else if (isStarting) {
       statusTone = 'peer';
       if (isRowDownloading) {
-        const rate = spRow.bps > 0 ? `${fmtSize(spRow.bps)}/s` : '';
-        const eta = fmtEta(spRow.bytes_done || 0, spRow.bytes_total || 0, spRow.bps || 0);
-        statusLabel = ['Downloading', rate, eta].filter(Boolean).join(' · ');
+        statusLabel = spRow.total_files > 0 ? `Downloading (${spRow.done_files || 0}/${spRow.total_files})` : 'Downloading';
+        const etaSec = spRow.eta_s > 0
+          ? Math.ceil(spRow.eta_s)
+          : (spRow.bps > 0 && spRow.bytes_total > spRow.bytes_done ? Math.ceil((spRow.bytes_total - spRow.bytes_done) / spRow.bps) : 0);
+        timeLeftText = etaSec > 0 ? fmtDurationShort(etaSec) : 'Estimating…';
       } else if (pipeline?.starting?.phase === 'loading') {
         statusLabel = 'Loading onto GPUs…';
+        timeLeftText = '~30s';
       } else {
         statusLabel = 'Probing GPUs…';
+        timeLeftText = 'Starting…';
       }
     }
     else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; }
@@ -241,6 +245,7 @@ export function renderCluster() {
       <td class="fit"><span class="state" data-tone="${statusTone}">${esc(statusLabel)}</span></td>
       <td class="fit num">${esc(plural(gpuCount, 'GPU'))}</td>
       <td class="fit num mono">${esc(speedText)}</td>
+      <td class="fit num mono" data-col="eta">${esc(timeLeftText)}</td>
     </tr>`;
   });
   part('pool-tbody').html = modelRows.join('');
@@ -296,9 +301,9 @@ export function renderCluster() {
       : plannedLocalStages.length
         ? plannedLocalStages.map(s => ({ ...s, pending: s.status !== 'ready' }))
         : (shieldedOn ? [{ start_layer: 0, end_layer: previewHeadEnd }, { start_layer: previewTailStart, end_layer: totalLayers }] : [{ start_layer: 0, end_layer: previewHeadEnd }]);
-  const selStartProg = selStarting ? pipeline?.starting?.progress : null;
+  const selStartProg = selStarting ? (pipeline?.starting?.head_progress ?? pipeline?.starting?.progress) : null;
   const selHelperStates = (selStarting && pipeline?.starting?.helperStates) ? pipeline.starting.helperStates : {};
-  const headDlPct = selStartProg && selStartProg.total_files > 0
+  const headDlPct = !allCloudOn && selStartProg && (selStartProg.total_files > 0 || selStartProg.bytes_total > 0)
     ? (selStartProg.bytes_total > 0
         ? Math.min(99, Math.max(1, Math.round((selStartProg.bytes_done / selStartProg.bytes_total) * 100)))
         : Math.min(99, Math.round((selStartProg.done_files / Math.max(1, selStartProg.total_files)) * 100)))
@@ -578,7 +583,7 @@ export function renderCluster() {
       if (!selStarting) return '';
       const st = pipeline?.starting;
       const sp = st?.progress;
-      if (sp && sp.total_files > 0) {
+      if (sp && (sp.total_files > 0 || sp.bytes_total > 0)) {
         const pctNum = sp.bytes_total > 0
           ? Math.min(99, Math.max(1, Math.round((sp.bytes_done / sp.bytes_total) * 100)))
           : Math.min(99, Math.round((sp.done_files / Math.max(1, sp.total_files)) * 100));
@@ -586,9 +591,11 @@ export function renderCluster() {
           ? ` · ${fmtSize(sp.bytes_done)}${sp.bytes_total > 0 ? ` / ${fmtSize(sp.bytes_total)}` : ''}`
           : '';
         const speed = sp.bps > 0 ? ` · ${fmtSize(sp.bps)}/s` : '';
-        const etaSec = sp.bps > 0 && sp.bytes_total > sp.bytes_done ? Math.ceil((sp.bytes_total - sp.bytes_done) / sp.bps) : 0;
+        const etaSec = sp.eta_s > 0
+          ? Math.ceil(sp.eta_s)
+          : (sp.bps > 0 && sp.bytes_total > sp.bytes_done ? Math.ceil((sp.bytes_total - sp.bytes_done) / sp.bps) : 0);
         const readySec = etaSec > 0 ? etaSec + 30 : 0;
-        const fmtDur = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+        const fmtDur = s => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`);
         const etaPart = etaSec > 0 ? ` · ETA ${fmtDur(etaSec)} (~${fmtDur(readySec)} until ready)` : '';
         return `Downloading ${sp.label || 'shards'} ${pctNum}%${bytesPart}${speed}${etaPart} (${sp.done_files}/${sp.total_files} files).`;
       }
@@ -647,17 +654,19 @@ export function renderCluster() {
             ? `<div class="piece-bar" aria-hidden="true"><span class="piece-seg peer" style="left:0%;width:${genDlPct}%"></span></div>`
             : `<div class="piece-bar" aria-hidden="true">${segHtml}</div>`;
         const pieceLabel = 'Layers';
-        const genEtaSec = genDownloading && sp.bps > 0 && sp.bytes_total > sp.bytes_done
-          ? Math.ceil((sp.bytes_total - sp.bytes_done) / sp.bps) + 30
+        const genDlEtaRaw = genDownloading
+          ? (sp.eta_s > 0 ? Math.ceil(sp.eta_s) : (sp.bps > 0 && sp.bytes_total > sp.bytes_done ? Math.ceil((sp.bytes_total - sp.bytes_done) / sp.bps) : 0))
           : 0;
+        const genEtaSec = genDlEtaRaw > 0 ? genDlEtaRaw + 30 : 0;
         const genEtaStr = genEtaSec > 0
-          ? ` · ~${genEtaSec < 60 ? `${genEtaSec}s` : `${Math.floor(genEtaSec / 60)}m ${genEtaSec % 60}s`} to ready`
+          ? ` · ~${genEtaSec < 60 ? `${genEtaSec}s` : genEtaSec < 3600 ? `${Math.floor(genEtaSec / 60)}m ${genEtaSec % 60}s` : `${Math.floor(genEtaSec / 3600)}h ${Math.floor((genEtaSec % 3600) / 60)}m`} to ready`
           : '';
         const readyPrefix = plannedStages.length ? `${coveredLayers}/${totalLayers} ready` : '';
+        const dlSubject = sp?.label || (allCloudOn ? 'Cloud GPUs' : 'Head');
         const pieceMeta = selRunning
           ? `${coveredLayers}/${totalLayers} layers · ${plural(stages.length || 1, 'stage')}`
           : genDownloading
-            ? `${readyPrefix ? `${readyPrefix} · ` : ''}Head ${genDlPct}% (${fmtSize(sp.bytes_done || 0)}${sp.bytes_total > 0 ? `/${fmtSize(sp.bytes_total)}` : ''}${sp.bps > 0 ? ` · ${fmtSize(sp.bps)}/s` : ''})${genEtaStr}`
+            ? `${readyPrefix ? `${readyPrefix} · ` : ''}${dlSubject} ${genDlPct}% (${fmtSize(sp.bytes_done || 0)}${sp.bytes_total > 0 ? `/${fmtSize(sp.bytes_total)}` : ''}${sp.bps > 0 ? ` · ${fmtSize(sp.bps)}/s` : ''})${genEtaStr}`
             : selStarting
               ? `${readyPrefix ? `${readyPrefix} · ` : ''}${pipeline?.starting?.phase === 'loading' ? 'Loading weights (~30s)…' : 'Probing GPUs…'}`
               : `${totalLayers} layers · ${allCloudOn ? 'All Cloud' : (shieldedOn ? 'Prompts local' : 'Unshielded')}`;

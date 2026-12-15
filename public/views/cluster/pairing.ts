@@ -93,7 +93,7 @@ export function mountPairing() {
     const patch: Record<string, unknown> = {};
     if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
     if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
-    if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting') {
+    if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting') {
       await clusterAction('/api/pipeline/stop', {});
     }
     if (Object.keys(patch).length) await saveCluster(patch);

@@ -66,7 +66,7 @@ function poolNavStatus() {
 
 function creditsNavStatus() {
   if (!getState().node) return '';
-  const told = getState().node.peers.filter(peer => peer.credit_to_spend !== null);
+  const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
   if (told.length) return formatCredits(told.reduce((sum, peer) => sum + peer.credit_to_spend, 0));
   return getState().node.payments.accepting || getState().node.payments.paying ? 'USDC' : '';
 }
@@ -137,7 +137,7 @@ export function showCreditsTab(tab) {
 
 export function renderCreditsKpi() {
   if (!getState().node) return;
-  const told = getState().node.peers.filter(peer => peer.credit_to_spend !== null);
+  const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = getState().node.totals;
   $('credits-kpi-ratio').textContent = used > 0 ? `${(served / used).toFixed(2)}×` : (served > 0 ? '∞' : '1.00×');

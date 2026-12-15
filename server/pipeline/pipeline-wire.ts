@@ -251,24 +251,31 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
   }
 
   // Weight each stage by empirically measured GPU memory bandwidth (`measured_gbps`) first,
-  // falling back to static `bandwidth_gbps` then `vram_mb`, with a slight 5% headroom discount
-  // on first/last stage for embed_tokens / lm_head.
+  // falling back to static `bandwidth_gbps` then `vram_mb`, with headroom discounts for
+  // Stage 0 (embed_tokens) and the final stage (lm_head + optional MTP/EAGLE-3 head).
   const weights = stageProfiles.map((p, idx) => {
     const measured = Number(p?.measured_gbps) > 0 ? Number(p.measured_gbps) : 0;
     const bw = measured > 0 ? measured : (Number(p?.bandwidth_gbps) > 0 ? Number(p.bandwidth_gbps) : 0);
     const vram = Number(p?.vram_mb) > 0 ? Number(p.vram_mb) : 0;
     const base = bw > 0 ? bw : (vram > 0 ? vram / 100 : 100);
-    const endFactor = (idx === 0 || idx === n - 1) ? 0.95 : 1.0;
+    const endFactor = idx === n - 1 ? 0.88 : (idx === 0 ? 0.95 : 1.0);
     return Math.max(1, base * endFactor);
   });
 
-  // Optional VRAM-safe per-stage layer caps (keeping 15% headroom for KV cache & activations).
+  // Optional VRAM-safe per-stage layer caps (keeping 15% headroom for KV cache & activations,
+  // plus extra headroom on the final stage for lm_head + MTP head + cuBLAS workspaces).
   const bytesPerLayer = modelBytes > 0 ? modelBytes / numLayers : 0;
   let caps = stageProfiles.map(() => numLayers);
   if (bytesPerLayer > 0 && stageProfiles.every(p => Number(p?.vram_mb) > 0)) {
-    const rawCaps = stageProfiles.map(p => Math.max(1, Math.floor((Number(p.vram_mb) * 0.85 * 1024 * 1024) / bytesPerLayer)));
-    if (rawCaps.reduce((a, b) => a + b, 0) >= numLayers) {
-      caps = rawCaps;
+    const strictCaps = stageProfiles.map((p, idx) => {
+      const usableFrac = idx === n - 1 ? 0.78 : 0.85;
+      return Math.max(1, Math.floor((Number(p.vram_mb) * usableFrac * 1024 * 1024) / bytesPerLayer));
+    });
+    const baseCaps = stageProfiles.map(p => Math.max(1, Math.floor((Number(p.vram_mb) * 0.85 * 1024 * 1024) / bytesPerLayer)));
+    if (strictCaps.reduce((a, b) => a + b, 0) >= numLayers) {
+      caps = strictCaps;
+    } else if (baseCaps.reduce((a, b) => a + b, 0) >= numLayers) {
+      caps = baseCaps;
     }
   }
 

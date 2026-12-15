@@ -27,6 +27,36 @@ import { spawnStageWorker } from './stage-worker.ts';
 
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
 
+// What one "SP01" stream holds: the local worker, the next ring hop (and the ring hop still being
+// opened), the co-op bridge it started, and how it is aborted. `reportPeer` / `attemptId` name the
+// pool head and start attempt that progress is reported to (`pipeline_progress`) and that a
+// `pipeline_cancel` names; `done` resolves once the stream's cleanup is over.
+type HelperSession = {
+  peerId: string;
+  stream: any;
+  worker: any;
+  command: string[] | null;
+  nextRemote: RemoteStageClient | null;
+  ringCandidate: RemoteStageClient | null;
+  ringNextPeer: string | null;
+  ownCoopBridge: any;
+  backend: string | null;
+  maxVramMb: number;
+  abort: AbortController;
+  done: Promise<void>;
+  resolveDone: () => void;
+  reportPeer: string;
+  attemptId: string;
+};
+
+// Sends this helper's shard download / load progress to the pool head of the attempt.
+type ProgressReporter = {
+  last: NodeProgressReport | null;
+  send(phase: 'downloading' | 'loading' | 'ready', prog?: NodeProgressReport | null): void;
+};
+
+type NodeProgressReport = { done_files?: number; total_files?: number; bytes_done?: number; bytes_total?: number; bps?: number };
+
 // The meta fields a ring hop passes on to the next stage of an OP_FORWARD.
 const FORWARDED_META_KEYS = [
   'token_ids', 'truncate_to', 'compact_tree', 'tree_parents', 'tree_tokens',
@@ -92,13 +122,65 @@ export class HelperHost {
       await reject('Pipeline helper mode is turned off on this machine');
       return;
     }
+    // If this same peer already holds a stale/previous session (e.g. rapid model switch or Stop+Start),
+    // abort it and wait briefly for cleanup so the GPU is never stuck "Helping another pool" or double-allocated.
+    const existingSamePeer = this.#helping.get(peerId);
+    if (existingSamePeer) {
+      existingSamePeer.abort?.abort(new Error('Superseded by new stream from same peer'));
+      if (existingSamePeer.donePromise) {
+        await Promise.race([
+          existingSamePeer.donePromise,
+          new Promise(r => { const t = setTimeout(r, 2500); t.unref?.(); }),
+        ]);
+      }
+    }
     if (!isOwn && this.#helping.size >= 1) {
       await reject('This swarm GPU is currently busy helping another pool');
       return;
     }
 
-    // What this stream holds: the local worker, the next ring hop and the co-op bridge it started.
-    const session = { peerId, stream, worker: null, command: null, nextRemote: null, ownCoopBridge: null, backend: null, maxVramMb: 0 };
+    let resolveDone = () => {};
+    const done = new Promise<void>(r => { resolveDone = () => r(undefined); });
+    const session: HelperSession = {
+      peerId,
+      stream,
+      worker: null,
+      command: null,
+      nextRemote: null,
+      ringCandidate: null,
+      ringNextPeer: null,
+      ownCoopBridge: null,
+      backend: null,
+      maxVramMb: 0,
+      abort: new AbortController(),
+      done,
+      resolveDone,
+      reportPeer: peerId,
+      attemptId: '',
+    };
+    const streamAbort = session.abort;
+    const onStreamAbort = () => {
+      if (session.ringNextPeer) {
+        this.#network.sendTo?.(session.ringNextPeer, { type: 'pipeline_cancel', attempt_id: session.attemptId });
+        session.ringNextPeer = null;
+      }
+      if (session.ringCandidate) { try { session.ringCandidate.close('Upstream stream aborted'); } catch {} session.ringCandidate = null; }
+      if (session.nextRemote) { try { session.nextRemote.close('Upstream stream aborted'); } catch {} }
+      if (session.worker) { session.worker.stop().catch(() => {}); }
+      stream.recv.stop?.(0n)?.catch?.(() => {});
+      stream.send.reset?.(0n)?.catch?.(() => {});
+    };
+    streamAbort.signal.addEventListener('abort', onStreamAbort, { once: true });
+    // Watch peer disconnect (`gone`) alongside control-plane `pipeline_cancel` so closing,
+    // switching models, or crashing Head aborts in-flight shard downloads or GPU loads immediately
+    // without touching iroh's SendStream/RecvStream mutexes.
+    const onPeerGone = gonePeer => {
+      if ((gonePeer === peerId || gonePeer === session.reportPeer) && !streamAbort.signal.aborted) {
+        streamAbort.abort(new Error(`Peer ${gonePeer.slice(0, 8)} disconnected`));
+      }
+    };
+    this.#network.on?.('gone', onPeerGone);
+
     try {
       session.backend = this.#settings.get('pipeline_backend') || 'auto';
       session.maxVramMb = this.#maxVramMb();
@@ -138,23 +220,36 @@ export class HelperHost {
           }
           await writeIrohFrame(stream.send, OP_ERROR, { error: `Unknown pipeline op ${frame.op}` });
         } catch (err) {
+          if (streamAbort.signal.aborted) break;
           console.warn(`[pipeline-helper] op=${frame.op} error: ${err?.message || err}`);
-          await writeIrohFrame(stream.send, OP_ERROR, { error: err.message });
+          await writeIrohFrame(stream.send, OP_ERROR, { error: err.message }).catch(() => {});
         }
       }
     } catch (err) {
-      await reject(err.message);
+      if (!streamAbort.signal.aborted) await reject(err.message);
     } finally {
+      this.#network.off?.('gone', onPeerGone);
+      streamAbort.signal.removeEventListener('abort', onStreamAbort);
       await this.#closeSession(session);
     }
   }
 
-  async #ensureWorker(session) {
+  async #ensureWorker(session: HelperSession) {
     if (session.worker) return session.worker;
+    if (session.abort.signal.aborted) throw new Error('Stream aborted');
     session.command ??= await this.#resolveWorkerCommand({ autoInstall: true });
+    if (session.abort.signal.aborted) throw new Error('Stream aborted');
     session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb });
+    if (session.abort.signal.aborted) {
+      await session.worker.stop().catch(() => {});
+      throw new Error('Stream aborted');
+    }
     this.#helping.set(session.peerId, {
       worker: session.worker,
+      abort: session.abort,
+      donePromise: session.done,
+      reportPeer: session.reportPeer,
+      attemptId: session.attemptId,
       model: null,
       start_layer: null,
       end_layer: null,
@@ -191,15 +286,17 @@ export class HelperHost {
           ]);
           probeClient = new RemoteStageClient(s);
           await probeClient.init({ timeoutMs: 2500 });
-          // Zero-spawn 64 KB burst ping: verifies multi-packet MTU / NAT stability in ~1 ms on LAN/same-DC
-          // without spawning a throwaway Python worker, and catches symmetric cloud NAT blackholes in 2s!
-          const burst = Buffer.alloc(64 * 1024);
+          // Warm-up 1-RTT ping (completes QUIC handshake/MTU discovery) followed by a 16 KB burst
+          // (fits inside initial CWND so high-RTT WAN links don't pay 4-RTT slow-start and falsely
+          // fail as NAT blackholes, while still catching broken/blackholed UDP paths in 2s!).
+          await probeClient.request(OP_INFO, { ping: true }, null, { timeoutMs: 2500 });
+          const burst = Buffer.alloc(16 * 1024);
           const tBurst0 = performance.now();
-          await probeClient.request(OP_INFO, { ping: true }, burst, { timeoutMs: 2000 });
+          await probeClient.request(OP_INFO, { ping: true }, burst, { timeoutMs: 2500 });
           nextRttMs = Number((performance.now() - tBurst0).toFixed(1));
-          nextReachable = nextRttMs <= 300;
+          nextReachable = nextRttMs <= 800;
           if (!nextReachable) {
-            console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 64KB burst (${nextRttMs} ms) — using Star QUIC`);
+            console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 16KB burst (${nextRttMs} ms) — using Star QUIC`);
           }
         } catch (probeErr) {
           console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} unreachable: ${probeErr?.message || probeErr}`);
@@ -213,7 +310,7 @@ export class HelperHost {
     await writeIrohFrame(stream.send, OP_OK, meta);
   }
 
-  async #answerOpen(session, frame) {
+  async #answerOpen(session: HelperSession, frame) {
     const { peerId, stream, maxVramMb } = session;
     const startLayer = Number(frame.meta.start_layer);
     const endLayer = Number(frame.meta.end_layer);
@@ -221,8 +318,39 @@ export class HelperHost {
     console.warn(`[pipeline-helper] OP_OPEN ${frame.meta.repo || 'local'} [${startLayer}..${endLayer}) next=${frame.meta.next_peer_id ? String(frame.meta.next_peer_id).slice(0, 8) : 'none'}`);
     // Optional direct stage-to-stage ring chaining: kick off `next_open` IN PARALLEL with our
     // own shard download & GPU weight load so all N helpers in a ring boot simultaneously (Nx faster)!
-    const nextChainPromise = this.#openNextInChain(frame);
-    const ownOpenPromise = this.#openOwnStage(session, frame, startLayer, endLayer);
+    const nextChainPromise = this.#openNextInChain(session, frame);
+
+    const reportPeer = typeof frame.meta.report_to_peer_id === 'string' && frame.meta.report_to_peer_id
+      ? frame.meta.report_to_peer_id
+      : peerId;
+    const reportAttemptId = typeof frame.meta.attempt_id === 'string' ? frame.meta.attempt_id : '';
+    session.reportPeer = reportPeer;
+    session.attemptId = reportAttemptId;
+    const curHelp = this.#helping.get(peerId);
+    if (curHelp?.abort === session.abort) {
+      this.#helping.set(peerId, { ...curHelp, reportPeer, attemptId: reportAttemptId });
+    }
+    const reporter: ProgressReporter = {
+      last: null,
+      send: (phase, prog = null) => {
+        if (!reportAttemptId || !this.#network.sendTo) return;
+        const p = prog || reporter.last || {};
+        this.#network.sendTo(reportPeer, {
+          type: 'pipeline_progress',
+          attempt_id: reportAttemptId,
+          phase,
+          start_layer: startLayer,
+          end_layer: endLayer,
+          done_files: Number(p.done_files) || 0,
+          total_files: Number(p.total_files) || 0,
+          bytes_done: Number(p.bytes_done) || 0,
+          bytes_total: Number(p.bytes_total) || 0,
+          bps: phase === 'downloading' ? (Number(p.bps) || 0) : 0,
+        });
+      },
+    };
+
+    const ownOpenPromise = this.#openOwnStage(session, frame, startLayer, endLayer, reporter);
 
     const [{ modelInfo, reply }, nextOutcome] = await Promise.all([ownOpenPromise, nextChainPromise]);
     console.warn(`[pipeline-helper] OP_OPEN ready ${modelInfo.modelName} [${startLayer}..${endLayer}) in ${((Date.now() - tOpen0) / 1000).toFixed(1)}s chained=${Boolean(nextOutcome)}`);
@@ -231,36 +359,45 @@ export class HelperHost {
     let chainInfos = [];
     if (nextOutcome) {
       const { candidate, nextPeer, nextConn, nextReply } = nextOutcome;
-      session.nextRemote = candidate;
-      chained = true;
-      chainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
-      // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
-      const nextHost = extractHost(nextConn.address);
-      const nextHosts = [...new Set([
-        ...(Array.isArray(nextReply.meta.direct_hosts) ? nextReply.meta.direct_hosts : []),
-        nextHost,
-        ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost),
-      ].filter(Boolean))];
-      if (
-        frame.meta.enable_direct !== false
-        && nextHosts.length
-        && nextReply.meta.direct_port
-        && nextReply.meta.direct_cert_sha256
-        && nextReply.meta.direct_auth_token
-        && (nextReply.meta.chain_direct !== false)
-      ) {
-        try {
-          const dc = await session.worker.client.request(OP_FORWARD, {
-            helper: 'connect_direct',
-            host: nextHosts[0],
-            hosts: nextHosts,
-            port: nextReply.meta.direct_port,
-            cert_sha256: nextReply.meta.direct_cert_sha256,
-            auth_token: nextReply.meta.direct_auth_token,
-            needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
-          });
-          chainDirect = Boolean(dc.meta.direct_connected);
-        } catch {}
+      const gotChainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
+      const expectedChainLen = Number(frame.meta.expected_chain_len || 0);
+      if (expectedChainLen > 0 && gotChainInfos.length < expectedChainLen) {
+        // Partial ring chain (a downstream hop failed): close `candidate` immediately so its GPU
+        // frees VRAM before Head falls back to Star QUIC, preventing double-worker OOM on the same GPU.
+        console.warn(`[pipeline-helper] Partial ring chain (${gotChainInfos.length}/${expectedChainLen}) -> closing ${nextPeer.slice(0, 8)} before Star fallback`);
+        candidate.close();
+      } else {
+        session.nextRemote = candidate;
+        chained = true;
+        chainInfos = gotChainInfos;
+        // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
+        const nextHost = extractHost(nextConn.address);
+        const nextHosts = [...new Set([
+          ...(Array.isArray(nextReply.meta.direct_hosts) ? nextReply.meta.direct_hosts : []),
+          nextHost,
+          ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost),
+        ].filter(Boolean))];
+        if (
+          frame.meta.enable_direct !== false
+          && nextHosts.length
+          && nextReply.meta.direct_port
+          && nextReply.meta.direct_cert_sha256
+          && nextReply.meta.direct_auth_token
+          && (nextReply.meta.chain_direct !== false)
+        ) {
+          try {
+            const dc = await session.worker.client.request(OP_FORWARD, {
+              helper: 'connect_direct',
+              host: nextHosts[0],
+              hosts: nextHosts,
+              port: nextReply.meta.direct_port,
+              cert_sha256: nextReply.meta.direct_cert_sha256,
+              auth_token: nextReply.meta.direct_auth_token,
+              needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
+            });
+            chainDirect = Boolean(dc.meta.direct_connected);
+          } catch {}
+        }
       }
     }
     let coopBridge = session.ownCoopBridge ?? this.#helping.get(peerId)?.coopBridge ?? null;
@@ -281,6 +418,10 @@ export class HelperHost {
     }
     this.#helping.set(peerId, {
       worker: session.worker,
+      abort: session.abort,
+      donePromise: session.done,
+      reportPeer,
+      attemptId: reportAttemptId,
       model: modelInfo.modelName,
       start_layer: startLayer,
       end_layer: endLayer,
@@ -305,7 +446,7 @@ export class HelperHost {
 
   // Opens the next helper of a ring (`next_peer_id` / `next_open`) over a direct path; null when
   // there is none to open or it cannot be reached, so this helper answers alone.
-  async #openNextInChain(frame) {
+  async #openNextInChain(session: HelperSession, frame) {
     if (!frame.meta.next_peer_id || !frame.meta.next_open) return null;
     const nextPeer = String(frame.meta.next_peer_id);
     const nextConn = this.#network.connectionOf(nextPeer);
@@ -320,14 +461,25 @@ export class HelperHost {
         p,
         new Promise((_, rej) => { const t = setTimeout(() => rej(new Error(label)), ms); t.unref?.(); }),
       ]);
-      const nextStream = await openWithTimeout(this.#network.openStreamTo(nextPeer), 2500, 'ring openStreamTo timeout');
+      const nextStream: any = await openWithTimeout(this.#network.openStreamTo(nextPeer), 2500, 'ring openStreamTo timeout');
+      if (session.abort.signal.aborted) {
+        nextStream.send.reset?.(0n)?.catch?.(() => {});
+        nextStream.recv.stop?.(0n)?.catch?.(() => {});
+        return null;
+      }
       candidate = new RemoteStageClient(nextStream);
+      session.ringCandidate = candidate;
+      session.ringNextPeer = nextPeer;
       await candidate.init({ timeoutMs: 2500 });
-      // Zero-spawn fast ping before OP_OPEN so blackholed cloud NAT fails in 2s instead of 180s!
+      // Zero-spawn fast ping before OP_OPEN so blackholed cloud NAT fails in 2s instead of stalling!
       await candidate.request(OP_INFO, { ping: true }, null, { timeoutMs: 2500 });
-      const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open, null, { timeoutMs: 180_000 });
+      const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open, null, { timeoutMs: 900_000 });
+      session.ringCandidate = null;
+      session.ringNextPeer = null;
       return { candidate, nextPeer, nextConn, nextReply };
     } catch (ringErr) {
+      session.ringCandidate = null;
+      session.ringNextPeer = null;
       console.warn(`[pipeline-helper] Ring chain -> ${nextPeer.slice(0, 8)} fallback: ${ringErr?.message || ringErr}`);
       candidate?.close();
       return null;
@@ -336,7 +488,7 @@ export class HelperHost {
 
   // Finds (or downloads the shards of) the requested model and loads layers [startLayer, endLayer)
   // into the local worker, respawning the worker if it stopped meanwhile.
-  async #openOwnStage(session, frame, startLayer, endLayer) {
+  async #openOwnStage(session: HelperSession, frame, startLayer: number, endLayer: number, reporter: ProgressReporter) {
     let resolvedInfo = null;
     try {
       resolvedInfo = await resolveHelperModelDir({
@@ -372,6 +524,7 @@ export class HelperHost {
       if (this.#modelsDir() && maxCacheBytes > 0) {
         await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
       }
+      let lastProgSentAt = 0;
       await ensureStageShards({
         repo: cleanRepo,
         revision: cleanRev,
@@ -382,13 +535,25 @@ export class HelperHost {
         tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
         includeTokenizer: startLayer === 0,
         origin: safeOrigin,
+        signal: session.abort.signal,
+        concurrency: 6,
+        onProgress: p => {
+          if (session.abort.signal.aborted) return;
+          reporter.last = p;
+          const now = Date.now();
+          if (p.done_files < p.total_files && now - lastProgSentAt < 750) return;
+          lastProgSentAt = now;
+          reporter.send('downloading', p);
+        },
       });
+      if (session.abort.signal.aborted) throw new Error('Stream aborted');
       if (this.#modelsDir() && maxCacheBytes > 0) {
         await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
       }
       this.#refreshCachedModels().catch(() => {});
       resolvedInfo = await describeModelDir(destDir);
     }
+    reporter.send('loading', reporter.last);
     if (session.worker.client.closed) {
       console.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
       await session.worker.stop().catch(() => {});
@@ -409,6 +574,7 @@ export class HelperHost {
       ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),
       ...(safeEagleRepo ? { eagle3_repo: safeEagleRepo } : {}),
     });
+    reporter.send('ready', reporter.last);
     return { modelInfo: resolvedInfo, reply: openReply };
   }
 
@@ -480,12 +646,13 @@ export class HelperHost {
     return true;
   }
 
-  async #closeSession(session) {
+  async #closeSession(session: HelperSession) {
     const { peerId, worker } = session;
     console.warn(`[pipeline-helper] stream closed for ${peerId.slice(0, 8)}`);
+    if (session.ringCandidate) { try { session.ringCandidate.close(); } catch {} session.ringCandidate = null; }
     if (session.nextRemote) session.nextRemote.close();
     const entry = this.#helping.get(peerId);
-    if (entry?.worker === worker) {
+    if (entry?.abort === session.abort || entry?.worker === worker) {
       this.#helping.delete(peerId);
       if (entry.coopBridge) {
         await entry.coopBridge.close().catch(() => {});
@@ -499,5 +666,6 @@ export class HelperHost {
       session.ownCoopBridge = null;
     }
     if (worker) await worker.stop().catch(() => {});
+    session.resolveDone();
   }
 }

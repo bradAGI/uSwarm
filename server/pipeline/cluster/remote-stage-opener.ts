@@ -8,7 +8,7 @@ import { RemoteStageClient } from './remote-stage-client.ts';
 // Resolves to { mode: 'ring', firstReply }, { mode: 'ring-fallback', firstReply, restOpens } or
 // { mode: 'star', remoteOpens }. Streams it opens are added to `openedRemotes`; `progress` is the
 // attempt's StartProgress.
-export async function openRemoteStages({ network, orderedRemotes, remoteSplits, tailSplit, modelInfo, shardMeta, effectiveQuantizeBits, eagle3Repo, directRing, openedRemotes, progress, pushEvent }) {
+export async function openRemoteStages({ network, orderedRemotes, remoteSplits, tailSplit, modelInfo, shardMeta, progressMeta, effectiveQuantizeBits, eagle3Repo, directRing, openedRemotes, progress, pushEvent }) {
   if (orderedRemotes.length >= 2 && directRing !== false) {
     // Release Head's probe streams to downstream helpers [1..N-1] BEFORE ring-chaining so
     // public/unpaired helpers drop their busy probe slot and accept Helper i-1's direct stream!
@@ -47,6 +47,7 @@ export async function openRemoteStages({ network, orderedRemotes, remoteSplits, 
           start_layer: remoteSplits[idx].start_layer,
           end_layer: remoteSplits[idx].end_layer,
           ...shardMeta,
+          ...progressMeta,
           ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
           ...(!tailSplit && idx === allStar.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
         }).then(reply => {
@@ -66,9 +67,10 @@ export async function openRemoteStages({ network, orderedRemotes, remoteSplits, 
         start_layer: remoteSplits[idx].start_layer,
         end_layer: remoteSplits[idx].end_layer,
         ...shardMeta,
+        ...progressMeta,
         ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
         ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
-        ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
+        ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen, expected_chain_len: orderedRemotes.length - 1 - idx } : {}),
       };
       nestedOpen = openPayload;
     }
@@ -82,7 +84,8 @@ export async function openRemoteStages({ network, orderedRemotes, remoteSplits, 
     }
     progress.setPlannedStageStatus(s => (s.role === 'remote' || s.role === 'remote-head') && s.peer_id === orderedRemotes[0].peerId, 'ready');
     progress.setHelperPhase(orderedRemotes[0].peerId, `Ready · Layers ${remoteSplits[0].start_layer}–${remoteSplits[0].end_layer}`);
-    // Ring fallback: re-open direct streams from Head to downstream helpers [1..N-1].
+    // Ring fallback: allow any closed partial ring hop to unload VRAM before re-opening direct Star streams.
+    await new Promise(r => setTimeout(r, 300));
     const restOpens = await Promise.all(orderedRemotes.slice(1).map(async (r, i) => {
       const stream = await network.openStreamTo(r.peerId);
       const client = new RemoteStageClient(stream);
@@ -94,6 +97,7 @@ export async function openRemoteStages({ network, orderedRemotes, remoteSplits, 
         start_layer: remoteSplits[i + 1].start_layer,
         end_layer: remoteSplits[i + 1].end_layer,
         ...shardMeta,
+        ...progressMeta,
         ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
       });
       progress.setPlannedStageStatus(s => s.role === 'remote' && s.peer_id === r.peerId, 'ready');
@@ -109,6 +113,7 @@ export async function openRemoteStages({ network, orderedRemotes, remoteSplits, 
       start_layer: remoteSplits[idx].start_layer,
       end_layer: remoteSplits[idx].end_layer,
       ...shardMeta,
+      ...progressMeta,
       ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
       ...(!tailSplit && idx === orderedRemotes.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
     }).then(reply => {
