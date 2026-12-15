@@ -37,8 +37,8 @@ function touch(map, key, value, limit) {
 // What this node learned on the network that it would otherwise relearn after every restart,
 // kept in `network-memory.json` in the data directory, each part ordered from least to most
 // recently seen: how each peer answered this node's requests for each exact model
-// (src/shared/provider-score.js), and how far demand moved the price of each of this node's models
-// (src/shared/pricing.js). Answers are kept per model because one peer can serve a large model slowly
+// (src/shared/economy/provider-score.ts), and how far demand moved the price of each of this node's models
+// (src/shared/economy/pricing.ts). Answers are kept per model because one peer can serve a large model slowly
 // and a small one fast, and an engine can fail for one model while the others answer. It holds
 // figures only, never anything a request or a reply said.
 export class NetworkMemory {

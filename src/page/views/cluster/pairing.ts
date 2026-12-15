@@ -50,7 +50,7 @@ async function pairMachine() {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountPairing() {
   $('swarms-tb-connect').addEventListener('click', () => openSwarmsConnect(swarmsConnectMode, true));
   $('peers-tb-connect').addEventListener('click', () => {

@@ -17,7 +17,7 @@ export type SharingStatus = typeof SHARING[keyof typeof SHARING];
 // What the owner may pin the status to, outranking the rules; null leaves it to them.
 export type SharingOverride = typeof SHARING.ACTIVE | typeof SHARING.PAUSED | null;
 
-// The settings the gate reads (src/server/settings.js, SettingsStore).
+// The settings the gate reads (src/server/config/settings-store.ts, SettingsStore).
 export interface SharingSettings {
   get(key: 'share_when_idle' | 'share_on_ac_only'): boolean;
   get(key: 'idle_minutes'): number;

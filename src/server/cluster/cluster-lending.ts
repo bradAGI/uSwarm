@@ -1,7 +1,7 @@
 // A helper's side of a cluster: lends this machine's memory to a model one of the owner's
 // other machines runs, through llama.cpp's rpc-server. rpc-server has no authentication, so it
 // listens on loopback only, runs only while a paired main node has asked for it, and is
-// reached from the network solely through the tunnel in src/server/cluster-tunnel.js.
+// reached from the network solely through the tunnel in src/server/cluster/cluster-tunnel.ts.
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';

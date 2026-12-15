@@ -1,4 +1,4 @@
-// The chat's conversations, kept in localStorage (src/shared/conversations.js gives their shape and limits).
+// The chat's conversations, kept in localStorage (src/shared/ui/conversations.ts gives their shape and limits).
 // TODO(framework): the chat views change `chats` in place and then call saveChats(); a framework
 // store would take those changes as actions instead.
 import { restoreConversations, trimConversations } from '../shared/ui/conversations.ts';

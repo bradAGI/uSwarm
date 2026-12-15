@@ -1,5 +1,5 @@
 // A model the radiance engine serves from a .rad container, end to end: a real HTTP engine that
-// lists its model with the path of its file inside a container (tests/keyed-engine.js, as
+// lists its model with the path of its file inside a container (tests/support/engines/keyed-engine.ts, as
 // radiance lists it), a container in a folder on this machine beside the card it was published
 // with, a node that maps the engine's folder to that one, and a peer that buys from it.
 import { test } from 'node:test';

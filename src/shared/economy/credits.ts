@@ -2,7 +2,7 @@ import { cost } from './pricing.ts';
 import { UNMETERED_REFUSAL, contentText, imageCount } from '../protocol/protocol.ts';
 
 // How far a peer with nothing behind it may draw on this node, in base units of credit. At the price
-// suggested for its size (src/shared/pricing.js) that is one full reply of 2,048 tokens from a 70B
+// suggested for its size (src/shared/economy/pricing.ts) that is one full reply of 2,048 tokens from a 70B
 // model, or eight from an 8B one: enough to try the network, and little to lose to an
 // identity that never comes back.
 export const DEFAULT_NEWCOMER_CREDIT = 2000;
@@ -99,7 +99,7 @@ export const interruptedTokens = (text, error, maxTokens) =>
   (error === UNMETERED_REFUSAL ? 0 : deliveredBound(text, maxTokens));
 
 // The tokens a request is billed for, as `{ prompt, reply }`: those read and those written,
-// each paid at its own price (`cost` in src/shared/pricing.js). `reply` is the Reply (src/shared/protocol.js)
+// each paid at its own price (`cost` in src/shared/economy/pricing.ts). `reply` is the Reply (src/shared/protocol/protocol.ts)
 // as delivered: what the model wrote counts as reply text, tool calls included. `usage` is the
 // engine's count for a reply delivered whole; a reply that stopped early has the reason as
 // `error` instead. Provider and consumer both call this, so they book the same credits. The

@@ -9,7 +9,8 @@ import { TransferError } from '../transfer-error.ts';
 export const LENGTH_BYTES = 4;
 export const STATUS_OK = 0;
 export const STATUS_ERROR = 1;
-export const MAX_REQUEST_BYTES = 4096;
+// The largest request a peer may send for a file transfer: a model and file name, never a prompt.
+export const MAX_TRANSFER_REQUEST_BYTES = 4096;
 export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BYTES = 512;
 export const STREAM_TIMEOUT_MS = 30_000;

@@ -35,7 +35,7 @@ async function applyPickedPath(target, value) {
   target.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountPathPickers() {
   for (const [selectId, { inputId, setting }] of Object.entries(LOCAL_MODEL_SELECT_MAP)) {
     $(selectId).addEventListener('change', e => {

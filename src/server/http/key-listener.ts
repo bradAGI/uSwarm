@@ -9,7 +9,7 @@ export interface KeyListenerState {
   error: string | null;
 }
 
-// The listener of the keyed API (`createKeyServer` in src/server/http.js), on the address `api_listen`
+// The listener of the keyed API (`createKeyServer` in src/server/http/http-server.ts), on the address `api_listen`
 // names, or on none. `create()` makes a fresh server for each address.
 export class KeyListener {
   #create: () => Server;

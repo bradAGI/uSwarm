@@ -7,7 +7,7 @@ const MAX_PAYMENTS_PER_WINDOW = 20;
 const MAX_TRACKED_PAYMENT_PEERS = 512;
 
 // Credit bought from peers and sold to them over the wire (`payment_required`, `payment`,
-// `payment_response`, `payment_query`), through the cashier (src/server/cashier.js). `isLive(session)`
+// `payment_response`, `payment_query`), through the cashier (src/server/payments/cashier.ts). `isLive(session)`
 // says whether a session's peer is still connected, and `changed` is called once what a payment
 // did is known. A provider that says nothing of a payment for `replyInactivityMs` is given up on.
 export class PeerPayments {

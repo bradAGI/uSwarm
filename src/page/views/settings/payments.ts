@@ -11,7 +11,7 @@ import { $, part } from '../components/dom.ts';
 import { closeModal, openModal } from '../dialogs.ts';
 import { clearRefusal, explainRefusal, nameOf } from './settings-form.ts';
 
-// Amounts of the payment token, real money: shown in whole tokens and kept by the node in its base units (src/shared/money.js).
+// Amounts of the payment token, real money: shown in whole tokens and kept by the node in its base units (src/shared/economy/money.ts).
 const AMOUNT_FIELDS = ['payment_min_sale', 'payment_max_per_payment', 'payment_max_per_day'];
 // Each switch, by its setting, and what the node reports of it: whether that is being done now.
 const PAYMENT_SWITCHES = { accept_payments: 'accepting', pay_automatically: 'paying' };
@@ -336,7 +336,7 @@ function showRecoveryKey() {
   };
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountPayments() {
   for (const [key, doing] of Object.entries(PAYMENT_SWITCHES)) {
     // The box shows what the node does, never what was asked of it: a click asks, and the box

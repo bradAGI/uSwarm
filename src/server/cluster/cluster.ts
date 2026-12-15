@@ -1,8 +1,8 @@
 // One large model across the owner's own machines on a local network, with llama.cpp's RPC
 // backend. Never across strangers' machines: only peers the owner paired as their own may ask
 // this machine to lend its memory, or be asked. Pairing, the cluster messages and the state
-// the page shows are here; the helper's side is src/server/cluster-lending.js, the main
-// machine's src/server/cluster-engine.js.
+// the page shows are here; the helper's side is src/server/cluster/cluster-lending.ts, the main
+// machine's src/server/cluster/cluster-engine.ts.
 import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { homedir, networkInterfaces } from 'node:os';

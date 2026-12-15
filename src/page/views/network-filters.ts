@@ -1,4 +1,4 @@
-// The filters of the models on the network (src/shared/explore.js), in Models → On the network.
+// The filters of the models on the network (src/shared/ui/explore.ts), in Models → On the network.
 import { compactCredits } from '../shared/economy/money.ts';
 import { UNKNOWN_LEVEL } from '../shared/models/quantization.ts';
 import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../shared/ui/explore.ts';
@@ -75,7 +75,7 @@ export function changeExploreFilters(change) {
   renderModels();
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountNetworkFilters() {
   $('network-filters').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const pop = e.target.closest<HTMLElement>('[data-pop]');

@@ -1,5 +1,5 @@
 // How a model's weights are quantized, in one shape wherever it was read from the weights
-// (src/server/model-facts.js), stated by the model's owner or claimed in a peer's catalog:
+// (src/server/models/model-facts.ts), stated by the model's owner or claimed in a peer's catalog:
 //   { label, bits, scheme }
 //   label   what people know it by: llama-quantize's name for a GGUF file type ("Q4_K_M"), or the
 //           method and width a config states ("4-bit (g64)", "AWQ 4-bit", "FP8")
@@ -85,7 +85,7 @@ const GUESSED_FILE_TYPES = {
 const fileTypeOf = number => (Number.isInteger(number) && Object.hasOwn(GGUF_FILE_TYPES, number) ? GGUF_FILE_TYPES[number] : null);
 
 // The quantization of a GGUF file: its `general.file_type`, or else the guess from `commonType`,
-// the tensor type most of its tensors have (src/server/gguf-header.js). Null when neither names one.
+// the tensor type most of its tensors have (src/server/models/gguf-header.ts). Null when neither names one.
 export function ggufQuantization(fileType, commonType?) {
   const guessed = Number.isInteger(commonType) && Object.hasOwn(GUESSED_FILE_TYPES, commonType) ? GUESSED_FILE_TYPES[commonType] : null;
   return fileTypeOf(fileType) ?? fileTypeOf(guessed);

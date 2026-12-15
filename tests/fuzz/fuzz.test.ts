@@ -307,7 +307,7 @@ test('a local client\'s body is refused with InvalidRequestError or becomes a re
   });
 });
 
-// A piece of a reply as Engine.infer hands it over (src/server/engines.js): text and reasoning are
+// A piece of a reply as Engine.infer hands it over (src/server/engines/engine-registry.ts): text and reasoning are
 // text it found, and the rest is whatever the engine, another program, put in its JSON.
 function engineDelta(rng, generate) {
   const long = () => (rng.chance(0.3) ? 'x\u{1F642}"'.repeat(1 + rng.int(3 * MAX_FRAGMENT_LENGTH)) : `${generate.string()}.`);

@@ -29,7 +29,7 @@ export function commonClaim(claims) {
   return [...uses].sort(([a, usesA], [b, usesB]) => usesB.count - usesA.count || (a < b ? -1 : 1))[0][1].claim;
 }
 
-// What observations (src/shared/provider-score.js) say of how a peer answered: the share it answered,
+// What observations (src/shared/economy/provider-score.ts) say of how a peer answered: the share it answered,
 // how fast it wrote and how long it took to start, each null before it was asked.
 export function recordOf(seen) {
   return { success_rate: successRate(seen), tokens_per_second: tokensPerSecond(seen), first_token_ms: firstTokenMs(seen) };
@@ -37,7 +37,7 @@ export function recordOf(seen) {
 
 // Models peers serve, one per exact model, most widely served first: how many peers
 // serve it, the lowest and the typical price among them (`cheaperFirst` and `typicalPrice`
-// in src/shared/pricing.js), and every peer's own offer, cheapest first, with that peer's standing
+// in src/shared/economy/pricing.ts), and every peer's own offer, cheapest first, with that peer's standing
 // here and how it answered this node for that model (`recordOf`). What is said of the model itself (its names, size, license and fingerprint) is what
 // those peers claim, never something this node checked. `sessions` holds one session per peer.
 // One exact model peers serve, as `networkModels` lists it. The facts are its providers' commonest claim.

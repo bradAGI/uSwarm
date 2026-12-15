@@ -1,5 +1,5 @@
 // An Electron window on the page of a node that a test started, for tests that drive the
-// page of a node they configured themselves. Usage: electron page-window.js <url>
+// page of a node they configured themselves. Usage: electron page-window.ts <url>
 // It opens behind the owner's work without taking the focus, and keeps out of the Dock.
 import { BrowserWindow, app } from 'electron';
 

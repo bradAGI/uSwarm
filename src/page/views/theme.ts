@@ -13,7 +13,7 @@ function applyTheme(theme) {
 }
 const savedTheme = storage.read(THEME_KEY, 'system');
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountTheme() {
   $('theme-toggle').addEventListener('click', e => {
     const names = Object.keys(THEMES);

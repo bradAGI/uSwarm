@@ -117,7 +117,7 @@ async function confirmAddPoolModel() {
   renderCluster();
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountPoolControls() {
   $('view-pool').addEventListener('change', e => {
     const field = e.target as HTMLInputElement;

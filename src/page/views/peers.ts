@@ -343,7 +343,7 @@ export function renderLeaderboard() {
     : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountPeers() {
   $('peers-head').addEventListener('click', e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear')) {

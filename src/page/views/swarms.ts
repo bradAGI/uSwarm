@@ -215,7 +215,7 @@ async function groupAction(method, path, body, done) {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountSwarms() {
   $('swarms-tb-create').addEventListener('click', () => {
     $('swarms-connect-bar').hidden = true;

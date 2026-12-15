@@ -85,10 +85,10 @@ export type StateListener = (state: PageState, patch: StatePatch) => void;
 const state: PageState = {
   // The state the node pushed last, null until the first push.
   node: null,
-  // Worked out from `node` at each push (store/actions/node.js, store/selectors.js).
+  // Worked out from `node` at each push (src/page/store/actions/node.ts, src/page/store/selectors.ts).
   models: [],
   rows: [],
-  // What needs the owner's attention, worked out once for each state the node pushes (src/shared/model-status.js).
+  // What needs the owner's attention, worked out once for each state the node pushes (src/shared/models/model-status.ts).
   attention: needsAttention([]),
   catalog: [],
   // The page's own state that more than one view reads.

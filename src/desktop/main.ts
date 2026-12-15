@@ -2,14 +2,14 @@
 // running from the menu bar or tray while no window is open.
 //
 // This file is the composition root: it only puts the parts together, in the order they must start.
-//   lifecycle/   environment.js (paths, port, launch options), process-setup.js (stdio guard,
-//                renderer switches, data folder; before the app is ready), shutdown.js (the one
+//   lifecycle/   environment.ts (paths, port, launch options), process-setup.ts (stdio guard,
+//                renderer switches, data folder; before the app is ready), shutdown.ts (the one
 //                way out, closing the node first)
-//   window/      main-window.js (the window), window-security.js (what it may do)
-//   system/      external-links.js (magnet: and uswarm: links), shell-bridge.js (what the node
+//   window/      main-window.ts (the window), window-security.ts (what it may do)
+//   system/      external-links.ts (magnet: and uswarm: links), shell-bridge.ts (what the node
 //                may ask of the desktop)
-//   menus/       app-menus.js (tray and application menu)
-//   updates/     app-updates.js (the app's own updates), mac-updater.js
+//   menus/       app-menus.ts (tray and application menu)
+//   updates/     app-updates.ts (the app's own updates), mac-updater.ts
 //
 // No top-level await here: Playwright's Electron loader deadlocks on it.
 

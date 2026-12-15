@@ -7,10 +7,10 @@
 // straight into Sidecar's `models_dir` with strict static-file safety and SHA-256 verification.
 //
 // TorrentIndex is the facade the node uses; each part lives in `torrent/`: the index
-// (`magnet-index.js`, `magnet-links.js`), live swarm counts (`swarm-scrape.js`,
-// `udp-tracker-scraper.js`, `bep33-bloom.js`), the WebTorrent client (`torrent-client.js`),
-// speed caps (`torrent-throttles.js`), Hugging Face web-seeds (`web-seed.js`), downloads
-// (`torrent-downloads.js`) and seeds (`torrent-seeds.js`). The file rules are `file-safety.js`.
+// (`magnet-index.ts`, `magnet-links.ts`), live swarm counts (`swarm-scrape.ts`,
+// `udp-tracker-scraper.ts`, `bep33-bloom.ts`), the WebTorrent client (`torrent-client.ts`),
+// speed caps (`torrent-throttles.ts`), Hugging Face web-seeds (`web-seed.ts`), downloads
+// (`torrent-downloads.ts`) and seeds (`torrent-seeds.ts`). The file rules are `file-safety.ts`.
 import { EventEmitter } from 'node:events';
 import { join, resolve } from 'node:path';
 

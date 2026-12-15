@@ -56,10 +56,10 @@ export class InferenceService {
     this.#changed = changed;
   }
 
-  // Answers a request (src/shared/protocol.js) from an engine on this device when one serves the
+  // Answers a request (src/shared/protocol/protocol.ts) from an engine on this device when one serves the
   // model, else from a peer. `model` is a model id or name; without one, the first local model
   // answers. A name that several exact models go by means the one here, else the one the most
-  // peers serve. `route` is what the client asked of its providers (src/shared/protocol.js
+  // peers serve. `route` is what the client asked of its providers (src/shared/protocol/protocol.ts
   // `routePreferences`): when the model finds nobody to answer, each of its `models` is tried in
   // turn, and the rest of it chooses among peers. `onDelta(delta, modelName)` is called with each
   // piece of the reply as it is generated, and aborting `signal` stops the generation. Resolves
@@ -129,7 +129,7 @@ export class InferenceService {
 
   // What a request's `model` names: the engines here that serve it (`locals`, registry entries)
   // and the models to ask peers for (`remotes`, each { model_id, name }). Without a model it is
-  // the first model here; a listing (src/shared/listings.js) is every copy here and on the network; an
+  // the first model here; a listing (src/shared/models/listings.ts) is every copy here and on the network; an
   // id or a name is the one exact model it names, here first, else the one the most peers serve
   // under that name.
   #copiesOf(model, onNetwork) {
@@ -149,7 +149,7 @@ export class InferenceService {
   }
 
   // An engine that fails midway leaves a reply that is cut short, not one to throw away. It is
-  // timed as a peer's is (src/server/peers.js): the wait for its first piece, then the speed of the
+  // timed as a peer's is (src/server/network/peer-network.ts): the wait for its first piece, then the speed of the
   // rest by the tokens the engine counts.
   async #inferLocally({ engine, model }, request, { onDelta, signal }) {
     const reply = new Reply();

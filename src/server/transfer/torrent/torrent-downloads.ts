@@ -131,7 +131,7 @@ export class TorrentDownloads {
   // Downloads a PirateFace model (by `repo`) OR any raw `magnet:?` URI via native BitTorrent
   // directly into `models_dir`, and seeds it automatically. A download that names a repository is
   // checked file by file against Hugging Face's digests at the commit the index pins
-  // (hub-verification.js); a pasted magnet alone is only checked by BitTorrent's piece hashes.
+  // (hub-verification.ts); a pasted magnet alone is only checked by BitTorrent's piece hashes.
   async download({ repo = null, magnet = null, filename = null } = {}) {
     if (this.#isClosed()) throw new Error('PirateFace manager is closed');
     if (this.#isPrivacyRelayOnly()) {

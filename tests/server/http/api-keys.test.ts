@@ -1,4 +1,4 @@
-// The owner's API keys (src/server/api-keys.js): how they are kept, checked and limited, and what is counted against each.
+// The owner's API keys (src/server/http/api-keys.ts): how they are kept, checked and limited, and what is counted against each.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';

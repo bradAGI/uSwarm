@@ -189,7 +189,7 @@ export class NodeFacade extends EventEmitter {
     this.#seeding.syncBitTorrentSeeds();
   }
 
-  // Private groups (src/server/groups.js). Each change takes effect at once, for peers already
+  // Private groups (src/server/network/groups.ts). Each change takes effect at once, for peers already
   // connected too; the page is told through `changed`, which the network passes on.
   createGroup(name) {
     return this.#groups.create(name);
@@ -400,7 +400,7 @@ export class NodeFacade extends EventEmitter {
     return this.#clusterService.uninstallPipelineEnv();
   }
 
-  // On-demand managed llama-server engine (src/server/managed-engine.js).
+  // On-demand managed llama-server engine (src/server/engines/managed-engine.ts).
   installManagedEngine() {
     return this.#managedEngineService.install();
   }

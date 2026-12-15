@@ -1,4 +1,4 @@
-// Word lists for the content check in moderation.js. Their only purpose is to
+// Word lists for the content check in moderation.ts. Their only purpose is to
 // refuse requests that combine sexual content with indicators of minors. The
 // lists are deliberately short and plain: a request is refused only when it
 // matches both lists, so neither needs to be exhaustive on its own, and nothing

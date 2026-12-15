@@ -80,7 +80,7 @@ function shareAllCell(row) {
   return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}><span class="state wide" data-tone="${tone}">${text}</span></label>`;
 }
 
-// A listing of several copies is named by the repository they declare, as a model is by src/shared/model-name.js.
+// A listing of several copies is named by the repository they declare, as a model is by src/shared/models/model-name.ts.
 const listingName = name => ({ ...titleOf(name), full: name, stated: false, served_as: null });
 // What a row or a chat target is shown as: a listing by its repository, a model by what it is known to be.
 export const shownName = target => (target.listing ? listingName(target.listing === true ? target.name : target.listing.name) : modelName(target));
@@ -218,7 +218,7 @@ const DESCENDING_FIRST_COLUMNS = new Set(['speed', 'peers']);
 // TODO(framework): the Models, Peers and Discover lists keep their columns and sort in localStorage
 // from here, because restoring a saved view needs the column definitions, which draw the cells.
 // A view saved by another version may name columns this one does not have, or lack ones added
-// since (src/shared/model-view.js). It is stored again at once, so that it records the columns known now.
+// since (src/shared/ui/model-view.ts). It is stored again at once, so that it records the columns known now.
 function storedModelView() {
   const saved = storage.read(MODEL_VIEW_KEY, null);
   const keys = MODEL_COLUMNS.map(column => column.key);
@@ -309,7 +309,7 @@ export function renderModelFilters() {
     `<button type="button" data-filter="${item.filter}" aria-pressed="${item.filter === getState().modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${item.label} <span class="muted">${item.count}</span></button>`).join('');
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountModelTable() {
   update({ modelView: storedModelView() });
 

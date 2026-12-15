@@ -230,7 +230,7 @@ export const modelsPaneControl = wirePaneSplitter('models-splitter', 'models-pan
 export const discoverPaneControl = wirePaneSplitter('discover-splitter', 'discover-pane', 'discover-pane-toggle', 'sidecar_discover_pane');
 export const peersPaneControl = wirePaneSplitter('peers-splitter', 'peers-pane', 'peers-pane-toggle', 'sidecar_peers_pane');
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountSidebar() {
   $('nav').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const item = NAV[e.target.closest<HTMLElement>('[data-nav]')?.dataset.nav];

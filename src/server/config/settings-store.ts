@@ -89,7 +89,7 @@ export const DEFAULT_SETTINGS = {
   dht_bootstrap: DEFAULT_DHT_BOOTSTRAP,
   // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
   iroh_relays: DEFAULT_IROH_RELAYS,
-  // Every amount of credit below is a whole number of base units (src/shared/money.js). A setting that
+  // Every amount of credit below is a whole number of base units (src/shared/economy/money.ts). A setting that
   // once counted credits of another size has a new name, so a file that holds the old one is
   // not misread (`SettingsStore.open` drops it).
   // How far a peer's balance with us may go below zero when nothing stands behind it: the credit a newcomer gets.
@@ -118,21 +118,21 @@ export const DEFAULT_SETTINGS = {
   share_new_models: false,
   // The owner's base price of a model, by the name its engine reports, as { input, output } in
   // base units of credit per million tokens read and written. Either part may be left out, and is then
-  // the one its size suggests (src/shared/pricing.js). Demand moves it like any other.
+  // the one its size suggests (src/shared/economy/pricing.ts). Demand moves it like any other.
   model_base_prices: {},
   // The owner's statement of a model's size, in bytes of weights, by the name its engine
   // reports, for a model whose size this node cannot read (one behind an engine on another
-  // machine). It is used only while the size is unknown (src/server/model-facts.js): a size read
+  // machine). It is used only while the size is unknown (src/server/models/model-facts.ts): a size read
   // from the weights or reported by the engine always wins.
   model_sizes: {},
   // The owner's statement of the Hugging Face repository a model's weights were converted from,
   // by the name its engine reports, for a model whose own files say nothing of it. It is used only
-  // while nothing read gives one (src/server/model-facts.js), puts the model in that repository's
+  // while nothing read gives one (src/server/models/model-facts.ts), puts the model in that repository's
   // listing, and is sent to peers as the owner's claim, which nothing checks.
   model_sources: {},
   // The owner's statement of how a model's weights are quantized, by the name its engine reports,
-  // for a model whose files this node cannot read: one of STATED_QUANTIZATIONS (src/shared/quantization.js).
-  // It is used only while nothing read gives one (src/server/model-facts.js), and is sent to peers as
+  // for a model whose files this node cannot read: one of STATED_QUANTIZATIONS (src/shared/models/quantization.ts).
+  // It is used only while nothing read gives one (src/server/models/model-facts.ts), and is sent to peers as
   // the owner's claim, which nothing checks; a request's `provider.quantizations` routes by it.
   model_quantizations: {},
   // For a model from Hugging Face whose card is not on this device, ask huggingface.co once what
@@ -155,13 +155,13 @@ export const DEFAULT_SETTINGS = {
   max_price: 4,
   // A peer asking more than this per million tokens, for reading or for writing, is never asked, whatever the model.
   price_cap_per_million: DEFAULT_PRICE_CAP_PER_MILLION,
-  // Whether this node is in the public network as well as in its private groups (src/server/groups.js).
+  // Whether this node is in the public network as well as in its private groups (src/server/network/groups.ts).
   // Off, it announces itself only to its groups and refuses every peer that is not a member.
   public_network: true,
   // Relay-only privacy mode: strips direct IP addresses from announcements and dials, disables
   // Mainline DHT IP announcements, and hides your nickname from peers.
   privacy_relay_only: false,
-  // Check now and then that a peer answers like the model it claims (src/server/spot-checks.js):
+  // Check now and then that a peer answers like the model it claims (src/server/economy/spot-checks.ts):
   // about one probe in this many requests to the network for a model, 0 for none, and never
   // more than `spot_checks_per_minute`. A probe is billed like any request.
   spot_check_every: 50,
@@ -184,7 +184,7 @@ export const DEFAULT_SETTINGS = {
   // Off by default until release builds are cryptographically signed.
   auto_update: false,
   // Payments. Both switches are off, and neither works until the owner has accepted the
-  // payments disclosure (src/server/cashier.js). Amounts of payments are in base units of the payment
+  // payments disclosure (src/server/payments/cashier.ts). Amounts of payments are in base units of the payment
   // token, which has six decimals, and a payment buys one base unit of credit for each of them.
   // Sell credit to a peer that has none left, for models whose license allows paid serving.
   accept_payments: false,
@@ -198,7 +198,7 @@ export const DEFAULT_SETTINGS = {
   // chose, or `self` for the node itself, through `payment_rpc_url`. None is assumed.
   payment_facilitator: '',
   // The chain and the token payments are made in, both ways, as a CAIP-2 id and the token's
-  // address and EIP-712 domain. The page offers the entries of src/server/payment-networks.js.
+  // address and EIP-712 domain. The page offers the entries of src/server/payments/payment-networks.ts.
   payment_network: BASE,
   payment_asset: PAYMENT_NETWORKS[BASE].asset,
   // JSON-RPC server of that chain: for the wallet's balance, for checking that a payment made
@@ -213,10 +213,10 @@ export const DEFAULT_SETTINGS = {
   payment_max_per_payment: 100_000,
   payment_max_per_day: 1_000_000,
   // The address, as host:port, of a second listener that serves the inference API alone, to
-  // whoever holds one of the owner's API keys (src/server/api-keys.js). Empty: none. It does not
+  // whoever holds one of the owner's API keys (src/server/http/api-keys.ts). Empty: none. It does not
   // encrypt: anything beyond this machine reaches it through TLS in front of it.
   api_listen: '',
-  // Running one large model across the owner's own machines (src/server/cluster.js).
+  // Running one large model across the owner's own machines (src/server/cluster/cluster.ts).
   // Peer ids of the owner's other machines, paired by code. Only these may use this machine as
   // a cluster helper, or be used as one.
   own_machines: [],

@@ -8,7 +8,7 @@ import { csvField } from '../../payments/payments.ts';
 const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served_credits', 'used_credits', 'received_usd', 'paid_usd'];
 
 // What this node earned and spent, worked out from the receipts it is a party to and the
-// settled payments (src/shared/activity.js), kept until the books change (`invalidate`).
+// settled payments (src/shared/economy/activity.ts), kept until the books change (`invalidate`).
 export class ActivityService {
   #identity;
   #accounting;
@@ -28,7 +28,7 @@ export class ActivityService {
   }
 
   // What this node earned and spent over the longest period the page offers, as rows by day,
-  // peer and model (src/shared/activity.js). `today` is the day the rows end on; `ledger` is the ledger's
+  // peer and model (src/shared/economy/activity.ts). `today` is the day the rows end on; `ledger` is the ledger's
   // total and `receipted` the part of it on receipts held, which is all the rows can show.
   state() {
     const now = Date.now();

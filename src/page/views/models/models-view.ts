@@ -69,7 +69,7 @@ function matchesModelsQuery(row, q) {
   return hay.includes(q);
 }
 
-// Rows for `Models → On the network`, filtered & sorted through src/shared/explore.js so all catalog filters apply.
+// Rows for `Models → On the network`, filtered & sorted through src/shared/ui/explore.ts so all catalog filters apply.
 function networkFilteredRows() {
   const matched = sortedCatalog(filteredCatalog(getState().catalog, getState().exploreFilters), getState().exploreSort);
   const byEntryId = new Map(modelRows().filter(MODEL_FILTERS.network).map(row => [row.listing ? row.listing.listing_id : row.model_id, row]));
@@ -214,7 +214,7 @@ export async function modelDownloadAction(path, modelId, button, extra = {}) {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountModelsView() {
   $('models-alert').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (!e.target.closest<HTMLElement>('[data-fix-moderation]')) return;

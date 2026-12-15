@@ -1,4 +1,4 @@
-// A model's quantization, one shape wherever it was read, stated or claimed (src/shared/quantization.js),
+// A model's quantization, one shape wherever it was read, stated or claimed (src/shared/models/quantization.ts),
 // and the levels OpenRouter's `provider.quantizations` names, which a request routes by.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

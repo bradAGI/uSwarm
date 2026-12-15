@@ -3,7 +3,7 @@
 // directory of a radiance .rad container and the card beside it, what Ollama reports of the file
 // it holds, or the card, config and safetensors headers of a repository in the local Hugging
 // Face cache. One thing only is ever asked of the
-// network, and only when the owner allows it: a model card (src/server/hf-hub.js), of a
+// network, and only when the owner allows it: a model card (src/server/models/hf-hub.ts), of a
 // cached repository whose card was not downloaded with it, and of each model a card that
 // declares a license names as its base, when that card is not on this device either.
 //
@@ -13,7 +13,7 @@
 //   parameters       the model's weights, counted from its tensor shapes
 //   bits_per_weight  bytes of tensor data times 8 over `parameters`; from Ollama the
 //                    bytes are the whole file, header included
-//   quantization     how the weights are stored, as { label, bits, scheme } (src/shared/quantization.js):
+//   quantization     how the weights are stored, as { label, bits, scheme } (src/shared/models/quantization.ts):
 //                    a GGUF header's `general.file_type`, or else the type most of its tensors
 //                    have, as llama.cpp reads a file that states none; Ollama's report of that
 //                    header; how a .rad container's encodings store its weights, "Mixed" where
@@ -25,8 +25,8 @@
 //   file_bytes       the size of the weights on disk, or what the owner stated of it
 //   active_bytes     the part of `file_bytes` an engine reads to make a token: less than
 //                    all of it only for a mixture-of-experts GGUF file or .rad container read
-//                    here, which says how many experts a token goes through (src/server/gguf-header.js,
-//                    src/server/rad-header.js)
+//                    here, which says how many experts a token goes through (src/server/models/gguf-header.ts,
+//                    src/server/models/rad-header.ts)
 //   context_length   the context the model was trained for, as its weights state it: a GGUF
 //                    header's `<architecture>.context_length` (Ollama repeats it), a .rad
 //                    container's `n_ctx_train`, or a config's `max_position_embeddings`
@@ -34,9 +34,9 @@
 //                    is taken only for a model whose size nothing here could read
 //   architecture     `general.architecture`, a container's `arch_id` or the config's `model_type`
 //   declared_name    `general.name`, or a container's name
-//   license          { id, name, link } as declared; see license-terms.js for what it allows
+//   license          { id, name, link } as declared; see license-terms.ts for what it allows
 //   license_check    what was checked for the license, as { status, source, url,
-//                    checked_at, failure, retry_at, reason } (see licenseOf in licenses.js).
+//                    checked_at, failure, retry_at, reason } (see licenseOf in licenses.ts).
 //                    The source is 'model-file' (the GGUF header, or a container with no card
 //                    beside it), 'ollama', 'local-card' (a card on this device: in the local
 //                    cache, or beside a container) or 'hugging-face' (the card of that
@@ -59,7 +59,7 @@
 //                    the owner's word
 //   repository       for weights served straight from a repository in the Hugging Face cache,
 //                    that repository as the engine names it; the fingerprint holds it in lowercase
-//   fingerprint     { kind, value } naming the exact weights, of a kind in src/shared/protocol.js
+//   fingerprint     { kind, value } naming the exact weights, of a kind in src/shared/protocol/protocol.ts
 //   hashing          true while a fingerprint is still being worked out
 //   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
 //                    template and parameters as well as the weights
@@ -289,7 +289,7 @@ export class ModelFacts extends EventEmitter {
   // `url` is the engine's OpenAI base URL. Every name gets a record: an engine that cannot
   // say and a file that cannot be read leave the fields null. Files and the Hugging Face
   // cache are read only for an engine on this machine, and a file an engine names inside one of
-  // `paths`, its folders the owner mapped to this machine's (src/server/engine-paths.js), only in the
+  // `paths`, its folders the owner mapped to this machine's (src/server/engines/engine-paths.ts), only in the
   // folder it is mapped to; what an engine states of itself is taken from any engine the owner
   // chose. `stated` holds what the owner stated of models by
   // name, each used only where nothing could be read: `sizes`, the size of the weights (the

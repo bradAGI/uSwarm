@@ -1,4 +1,4 @@
-// The Explore view's catalog: the network's listings (src/shared/listings.js) as entries to search,
+// The Explore view's catalog: the network's listings (src/shared/models/listings.ts) as entries to search,
 // filter and sort, each with what the node knows of it from the models its peers serve
 // (`network_models` in the state). Every figure is either what this node measured of a
 // provider or what providers claim, and a figure nobody has measured is null, never zero.
@@ -30,7 +30,7 @@ export const DEFAULT_FILTERS = Object.freeze({
   quantizations: [],
 });
 
-// The level of a copy whose quantization is known and in none of OpenRouter's levels (src/shared/quantization.js).
+// The level of a copy whose quantization is known and in none of OpenRouter's levels (src/shared/models/quantization.ts).
 export const OTHER_LEVEL = 'other';
 // The levels in the order they are offered: OpenRouter's, then other, then unknown.
 const LEVEL_ORDER = [...QUANTIZATION_LEVELS.filter(level => level !== UNKNOWN_LEVEL), OTHER_LEVEL, UNKNOWN_LEVEL];
@@ -45,7 +45,7 @@ const best = (values, pick) => (values.length ? pick(...values) : null);
 // One entry per listing, with its copies as `networkModels` lists them and every provider's
 // offer of every copy (`model_id` naming the copy). `target` is what a chat or the API asks for:
 // the listing where it has several copies, else its one model. A listing of several copies is
-// named by the repository they declare; a model alone as src/shared/model-name.js names it, with the
+// named by the repository they declare; a model alone as src/shared/models/model-name.ts names it, with the
 // id its engine serves it as (`served_as`) where that differs.
 export function catalogEntries(listings, networkModels) {
   const byId = new Map(networkModels.map(model => [model.model_id, model]));

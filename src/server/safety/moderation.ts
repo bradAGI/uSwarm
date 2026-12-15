@@ -251,7 +251,7 @@ export function createModerator({ blockedTerms = [], model = () => null, classif
   }
 
   return {
-    // Judges a request (src/shared/protocol.js). Resolves to { allowed: true } or { allowed: false, category, reason }.
+    // Judges a request (src/shared/protocol/protocol.ts). Resolves to { allowed: true } or { allowed: false, category, reason }.
     async check(request, options = {}) {
       const conversation = textOf(request);
       const seen = read(conversation);

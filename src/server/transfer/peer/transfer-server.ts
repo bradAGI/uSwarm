@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { isSafeBundleFileName, isSafeGgufPartName } from '../file-safety.ts';
 import { assertInside, readPiece } from './disk-access.ts';
 import { ManifestBuilder } from './manifest-builder.ts';
-import { LENGTH_BYTES, MAX_REQUEST_BYTES, STATUS_ERROR, STATUS_OK, readExact, writeReply } from './transfer-protocol.ts';
+import { LENGTH_BYTES, MAX_TRANSFER_REQUEST_BYTES, STATUS_ERROR, STATUS_OK, readExact, writeReply } from './transfer-protocol.ts';
 
 const MAX_CONCURRENT_UPLOADS = 8;
 
@@ -25,7 +25,7 @@ export class TransferServer {
     try {
       const lenBuf = firstHeader ?? await readExact(stream.recv, LENGTH_BYTES, null, 'request header');
       const length = lenBuf.readUInt32BE(0);
-      if (!length || length > MAX_REQUEST_BYTES) {
+      if (!length || length > MAX_TRANSFER_REQUEST_BYTES) {
         await writeReply(stream.send, STATUS_ERROR, 'Invalid transfer request');
         return;
       }

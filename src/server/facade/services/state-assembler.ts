@@ -124,7 +124,7 @@ export class StateAssembler {
       })),
       // A model an engine here serves is never listed as a network model.
       network_models: networkModels,
-      // The same models as listings of their copies (src/shared/listings.js).
+      // The same models as listings of their copies (src/shared/models/listings.ts).
       network_listings: networkListings(networkModels),
       local_listings: localListings(this.#registry.models().map(model => this.#localModel(model, onNetwork))),
       peers,

@@ -2,7 +2,7 @@
 
 The page is plain ES modules, loaded by the browser as they are: there is no build step. Every
 file is served by name from `STATIC_FILES` in `src/server/http/http-server.ts`, with its types stripped (`src/server/http/page-files.ts`; a new file needs its
-line there), and imports are relative URLs (`/app.ts`, `/views/...`, `/lib/...`).
+line there), and imports are relative URLs (`/app.ts`, `/views/...`, `/shared/...` for `src/shared/`).
 
 ## Layers
 
@@ -11,7 +11,7 @@ owner does goes back to the node through actions.
 
 | Layer | Folder | Holds | May import |
 |---|---|---|---|
-| 1 | `lib/`, `src/page/shared/` | Pure logic and text formatting: no DOM, no state. | layer 1 |
+| 1 | `src/shared/` (served at `/shared/`), `src/page/shared/` | Pure logic and text formatting: no DOM, no state. | layer 1 |
 | 2 | `src/page/node-api/` | The only code that talks to the node. `client.ts`: one function per HTTP call. `events.ts`: the streams (`/api/events`, a starter download, a chat reply). No DOM. | layer 1 |
 | 3 | `src/page/store/` | The page's state. `store.ts` (`getState`, `subscribe`, `update`), `selectors.ts` (data derived from the state), `actions/` (call `node-api/`, then update the store), and what is kept in `localStorage` (`storage.ts`, `conversations.ts`, `pool-models.ts`). No DOM. | layers 1 and 2 |
 | 4 | `src/page/views/` | One file or folder per view, plus `components/` for pieces several views use. Views draw from the store and wire the page's controls to actions. | layers 1 to 3 |
@@ -51,4 +51,4 @@ time:
    component's event handlers, and a view's module-level `let`s become its own state.
 2. Then replace `store/` with the framework's own state (a Pinia store, Svelte stores, a React
    context or Zustand), keeping the action names. The actions call the same `node-api/` functions.
-3. `node-api/`, `shared/` and `lib/` stay as they are.
+3. `node-api/`, `shared/` and `src/shared/` stay as they are.

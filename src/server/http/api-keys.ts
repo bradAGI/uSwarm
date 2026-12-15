@@ -1,5 +1,5 @@
 // The owner's API keys: what lets people the owner chose use this node's API from elsewhere
-// (the keyed listener in src/server/http.js). A key is a random secret shown once when it is made;
+// (the keyed listener in src/server/http/http-server.ts). A key is a random secret shown once when it is made;
 // the node keeps only its SHA-256, which is enough for a secret of 256 random bits: nobody can
 // guess one, so nothing slower is needed to stop a guess being checked. Each key carries its
 // own limits and is counted per UTC day, in `api-keys.json` in the data directory.

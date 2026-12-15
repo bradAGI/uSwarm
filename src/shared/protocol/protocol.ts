@@ -33,7 +33,7 @@ export const CAPABILITIES = ['chat', 'completions', 'embeddings', 'tools', 'imag
 // How a generated reply ended, in OpenAI's words.
 export const FINISH_REASONS = ['stop', 'length', 'tool_calls'];
 
-// The most bytes one frame may hold on a connection (src/server/swarm.js): enough for the longest
+// The most bytes one frame may hold on a connection (src/server/network/swarm.ts): enough for the longest
 // conversation an engine takes, and a bound on what a peer can make another hold.
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 // Bounds on what one request may carry, so that it fits one frame with room to spare. Its size
@@ -108,7 +108,7 @@ const count = v => (Number.isFinite(v) && v >= 0 ? v : 0);
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const wholeCount = v => (Number.isSafeInteger(v) && v > 0 ? v : null);
 const bitsPerWeight = v => (Number.isFinite(v) && v > 0 && v <= MAX_BITS_PER_WEIGHT ? v : null);
-// How a model's weights are stored, as src/server/model-facts.js reads it.
+// How a model's weights are stored, as src/server/models/model-facts.ts reads it.
 const MODEL_FORMATS = ['gguf', 'rad', 'safetensors'];
 const HUB_REPO_ID = new RegExp(`^${HUB_REPO}$`, 'i');
 const hubRepo = v => (typeof v === 'string' && v.length <= MAX_NAME_LENGTH && HUB_REPO_ID.test(v) ? v : null);
@@ -119,7 +119,7 @@ const servedRepo = (fingerprint, repository) => {
 };
 const ollamaTag = v => (typeof v === 'string' && v.length <= MAX_NAME_LENGTH && OLLAMA_TAG.test(v) ? v : null);
 const modelId = v => (typeof v === 'string' && MODEL_ID.test(v) ? v : null);
-// A price (src/shared/pricing.js): whole base units of credit per million tokens read and written, so both sides
+// A price (src/shared/economy/pricing.ts): whole base units of credit per million tokens read and written, so both sides
 // work out the same cost. Null unless both parts are there.
 function price(v) {
   const [input, output] = isObject(v) ? [wholeCount(v.input), wholeCount(v.output)] : [];
@@ -174,12 +174,12 @@ const FRAMES = {
 // not listed. Everything else in an entry is that peer's claim and nothing here checks it:
 // the fingerprint of the weights it says it serves (`verified` is whether it gave one), and
 // the facts it read from its copy, each null when it gave none: `quantization` is how its weights
-// are stored (src/shared/quantization.js), as it read or its owner stated it. `active_bytes` is the part of
+// are stored (src/shared/models/quantization.ts), as it read or its owner stated it. `active_bytes` is the part of
 // `file_bytes` its engine reads for a token, so never more than that, and `context_length` the context
 // in tokens the model was trained for, as its weights state it. `loaded` says whether its engine
 // holds the model in memory now (null when the engine does not say), and `ollama_tag` is the
 // name its Ollama pulls the model by. `format` is how the weights are stored, `converted_from`
-// the Hugging Face repository the sender says they are a copy of (src/shared/listings.js), with
+// the Hugging Face repository the sender says they are a copy of (src/shared/models/listings.ts), with
 // `source_stated` true when that is only its owner's word and nothing read from the weights, and
 // `repository`, for weights served straight from one, that repository as its engine writes it.
 function catalogModel(m) {
@@ -548,12 +548,12 @@ export function inferenceRequest(raw): InferenceRequest {
 // its `models` list of fallbacks, and Sidecar's own `sidecar` object. It is the asker's alone:
 // none of it is sent to a peer. Peers are named by peer id, since a nickname is not unique.
 //   models               more models to try, in order, when the one asked for finds no provider that answers
-//   sort                 one of ROUTE_SORTS (src/shared/provider-score.js), or null for the balanced order
+//   sort                 one of ROUTE_SORTS (src/shared/economy/provider-score.ts), or null for the balanced order
 //   order, only, ignore  peer ids: asked first in this order, the only ones asked, never asked
 //   allow_fallbacks      false: only the peers in `order`, or the best-ranked one when it names none
 //   max_price            { input, output }, either part null: the most this request pays, in credits per million
 //                        tokens, from OpenRouter's `provider.max_price` { prompt, completion } (routeMaxPriceOf)
-//   quantizations        OpenRouter's quantization levels a copy may be in (src/shared/quantization.js), or null for any
+//   quantizations        OpenRouter's quantization levels a copy may be in (src/shared/models/quantization.ts), or null for any
 //   min_bits_per_weight  the least bits per weight a copy may have, or null
 // OpenRouter's fields that cannot be honored here are refused, never ignored, so no client is
 // answered by a provider it ruled out. Malformed fields throw InvalidRequestError.
@@ -574,7 +574,7 @@ export interface Route {
 export const DEFAULT_ROUTE: Readonly<Route> = Object.freeze({
   models: Object.freeze([]), sort: null, order: Object.freeze([]), only: null, ignore: Object.freeze([]), allow_fallbacks: true, max_price: null, quantizations: null, min_bits_per_weight: null,
 });
-// Peer ids are the first 16 bytes of a SHA-256, in hexadecimal (src/shared/identity.js).
+// Peer ids are the first 16 bytes of a SHA-256, in hexadecimal (src/shared/protocol/identity.ts).
 const PEER_ID = /^[0-9a-f]{32}$/;
 // OpenRouter's fields that ask for what this network cannot know or do, and why. A value in
 // `NO_EFFECT` asks for nothing, as OpenRouter itself reads it, and is taken.
@@ -883,7 +883,7 @@ const MESSAGES = {
     return receipts && { receipts };
   },
   // Payments, for a provider that takes them and an asker that makes them. The x402 objects
-  // inside are the standard's own (src/shared/payment-wire.js).
+  // inside are the standard's own (src/shared/protocol/payment-wire.ts).
   // Sent ahead of a refusal for lack of credit: what credit the provider sells and on what
   // terms, with the binding that shows the wallet to be paid is the provider's.
   payment_required: m => {
@@ -909,7 +909,7 @@ const MESSAGES = {
     const nonce = normalizeHash(m.nonce);
     return payer && nonce && { payer, nonce };
   },
-  // Between machines of one owner (src/server/cluster.js): pairing with a code the owner read off
+  // Between machines of one owner (src/server/cluster/cluster.ts): pairing with a code the owner read off
   // the other machine, then asking a paired helper to start or stop lending its memory. Each
   // is answered with a `cluster_reply` of the same `request_id`.
   cluster: m => {
@@ -932,7 +932,7 @@ const MESSAGES = {
     const confirm = typeof m.confirm === 'string' && TUNNEL_TOKEN.test(m.confirm) ? m.confirm : undefined;
     return { request_id, address, memory: memory(m.memory), ...(confirm && { confirm }) };
   },
-  // The members of a private group, as its owner signed them (src/server/groups.js). Whether the
+  // The members of a private group, as its owner signed them (src/server/network/groups.ts). Whether the
   // signature holds is for the receiver to check against the owner's key it already holds.
   group_roster: m => {
     const roster = normalizeRoster(m.roster);

@@ -42,7 +42,7 @@ const fromSecret = secret => Buffer.from(secret, 'base64url');
 export const groupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
 
 // Where a group's members announce themselves and how they seal what they announce, as a
-// discovery channel (src/server/discovery.js). Sealing is AES-GCM under a key from the secret,
+// discovery channel (src/server/network/discovery.ts). Sealing is AES-GCM under a key from the secret,
 // with a fresh nonce each time, so two announcements of one address do not match.
 export function groupChannel(secret) {
   const derive = (purpose, length) => Buffer.from(hkdfSync('sha256', fromSecret(secret), new Uint8Array(), purpose, length));

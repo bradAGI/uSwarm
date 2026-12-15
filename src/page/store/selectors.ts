@@ -1,6 +1,6 @@
 // Data derived from the store's state. Each selector takes the state (the store's own by
 // default) and draws nothing. The models and rows are worked out once per state the node
-// pushes (store/actions/node.js); the rest is read from them on demand.
+// pushes (src/page/store/actions/node.ts); the rest is read from them on demand.
 import { plural } from '../shared/format.ts';
 import { getState } from './store.ts';
 
@@ -37,7 +37,7 @@ export function buildAllModels(node) {
 // The models a chat can be had with.
 export const chatModels = (state = getState()) => allModels(state).filter(model => (Array.isArray(model.capabilities) ? model.capabilities.includes('chat') : model.capabilities?.chat !== false));
 
-// The rows of the Models list, from the node's listings (src/shared/listings.js). Cached per state push.
+// The rows of the Models list, from the node's listings (src/shared/models/listings.ts). Cached per state push.
 export const modelRows = (state = getState()) => state.rows;
 
 export function buildModelRows(node, models) {

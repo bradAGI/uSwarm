@@ -65,7 +65,7 @@ async function openDht(bootstrap, port) {
 // one, it learns of the rest from its peers.
 //
 // `bootstrap` lists `host:port` entry points to the DHT, and `places()` returns this node's
-// place on each channel, as for `joinBulletin` (src/server/discovery.js). `onAddress(text)` is
+// place on each channel, as for `joinBulletin` (src/server/network/discovery.ts). `onAddress(text)` is
 // called with other nodes' addresses. Resolves to { announce(), refresh(), stop() }; call
 // `announce()` when the address changes, and `refresh()` when the channels do.
 function isPublicIpv4(host) {

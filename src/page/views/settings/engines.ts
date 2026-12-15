@@ -195,7 +195,7 @@ async function saveEngineFolders(url, folders) {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountEngines() {
   $('managed-engine-box').addEventListener('click', e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]')) {

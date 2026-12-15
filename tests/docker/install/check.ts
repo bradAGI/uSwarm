@@ -164,7 +164,7 @@ async function checkSystemInstall(sourceKind) {
   assert.deepEqual([config.uid, config.gid, mode(paths.configFile)], [0, user.gid, 0o640]);
   const data = statSync(paths.dataDir);
   assert.deepEqual([data.uid, data.gid, mode(paths.dataDir)], [user.uid, user.gid, 0o700]);
-  // The entry point is src/server/cli.ts, or in an earlier release src/server/cli.ts, src/server/cli.js or src/server/node.js.
+  // The entry point is src/server/cli.ts, or in an earlier release server/cli.ts, server/cli.js or server/node.js.
   const entry = ['app/src/server/cli.ts', 'app/server/cli.ts', 'app/server/cli.js', 'app/server/node.js'].map(file => join(paths.prefix, file)).find(exists);
   assert.ok(entry, 'the installed app has an entry point');
   assert.equal(statSync(entry).uid, 0);

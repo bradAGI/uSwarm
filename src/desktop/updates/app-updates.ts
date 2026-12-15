@@ -1,7 +1,7 @@
 // The app's own auto-updates from GitHub Releases.
 //
 // - Windows & Linux: uses `electron-updater` directly (automatic background download + install on restart).
-// - macOS (unsigned GitHub Releases): uses `mac-updater.js` with strict SHA-512 verification against
+// - macOS (unsigned GitHub Releases): uses `mac-updater.ts` with strict SHA-512 verification against
 //   `latest-mac.yml` and atomic `.app` swap on restart (working around Squirrel.Mac's Developer ID requirement).
 //
 // Only a packaged app can be replaced, so when run from source this stays `disabled`.

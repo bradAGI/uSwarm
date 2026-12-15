@@ -1,7 +1,7 @@
 // The chat's conversations as the page keeps them in localStorage:
 // { current: <id>, conversations: [{ id, title, model_id, model_name, system, thinking, route, min_bits_per_weight, messages }] }, newest first.
 // `thinking` is false when a thinking model is asked to answer without thinking, and absent otherwise.
-// `model_id` names one exact model or a listing (`hf:<repo>`, src/shared/listings.js). `route` is how
+// `model_id` names one exact model or a listing (`hf:<repo>`, src/shared/models/listings.ts). `route` is how
 // peers are chosen, one of the node's `route_sorts`, and null or absent for its balanced order;
 // `min_bits_per_weight` keeps a listing's less precise copies out, absent for none.
 // A message is { role, content } with role `user`, `assistant` or `error` (a notice from the

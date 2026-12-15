@@ -1,4 +1,4 @@
-// Activity: what the node earned and spent, added up in the page from the rows the node keeps (src/shared/activity.js).
+// Activity: what the node earned and spent, added up in the page from the rows the node keeps (src/shared/economy/activity.ts).
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from '../shared/economy/activity.ts';
 import { formatCredits, formatTokenAmount, toBaseUnits, TOKEN_DECIMALS } from '../shared/economy/money.ts';
 import { modelName } from '../shared/models/model-name.ts';
@@ -110,7 +110,7 @@ export function renderActivity() {
   ].filter(Boolean).join(' ');
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountActivity() {
   $('activity-table').addEventListener('click', e => {
     const key = (e.target as HTMLElement).closest<HTMLElement>('[data-act-sort]')?.dataset.actSort;

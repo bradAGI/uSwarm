@@ -1,6 +1,6 @@
 import { ChatError } from '../chat-error.ts';
 
-// The owner's control of the on-demand managed llama-server engine (src/server/managed-engine.js),
+// The owner's control of the on-demand managed llama-server engine (src/server/engines/managed-engine.ts),
 // which a node may run without. Each step answers with the node's `state`; `refreshEngines`
 // lists the engines again once the engine started, stopped or went.
 export class ManagedEngineService {

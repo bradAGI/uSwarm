@@ -293,7 +293,7 @@ class Link {
 // the peer is authenticated on the connection, and only then remembered or passed on.
 //
 // On Nostr and the DHT a node announces itself, and looks for others, on each of the
-// `channels()` (src/server/discovery.js): the public network's, and a private group's for each
+// `channels()` (src/server/network/discovery.ts): the public network's, and a private group's for each
 // group it is in. Call `rediscover()` when they change. A peer is kept only if
 // `admits(peerId)` once it has authenticated, and two peers are told of each other only if
 // `mayIntroduce(peerId, otherPeerId)`.

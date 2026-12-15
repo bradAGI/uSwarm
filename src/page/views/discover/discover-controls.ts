@@ -41,7 +41,7 @@ async function startPirateFaceDownload({ repo = null, magnet = null, filename = 
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountDiscoverControls() {
   $('discover-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const key = e.target.closest<HTMLElement>('[data-discover-sort]')?.dataset.discoverSort;

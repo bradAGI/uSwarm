@@ -1,6 +1,6 @@
 // The only code that asks the node for anything over plain HTTP. Every function sends one
 // request and resolves to the parsed JSON answer, or throws with the node's own message. No DOM.
-// Streams (the state the node pushes, a starter download, a chat reply) are in events.js.
+// Streams (the state the node pushes, a starter download, a chat reply) are in events.ts.
 
 // One request to the node; the endpoint functions below are this with their method and path.
 export async function request(method: string, path: string, body?: unknown): Promise<any> {
@@ -32,7 +32,7 @@ export const checkUpdates = () => request('POST', '/api/updates/check', {});
 export const installUpdate = () => request('POST', '/api/updates/install', {});
 export const deleteExternalLink = id => request('DELETE', `/api/external-link?id=${encodeURIComponent(id)}`);
 
-// --- A first model through Ollama (the pull itself streams: events.js) ---
+// --- A first model through Ollama (the pull itself streams: events.ts) ---
 export const fetchStarter = () => request('GET', '/api/starter');
 export const startStarter = () => request('POST', '/api/starter/start', {});
 export const cancelStarter = () => request('POST', '/api/starter/cancel', {});

@@ -11,12 +11,12 @@ import {
 } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';
 
-// A spot check compares the first words two copies write (src/shared/spot-check.js), which holds only
+// A spot check compares the first words two copies write (src/shared/economy/spot-check.ts), which holds only
 // at temperature 0, and only for an answer: a thinking model's first words would be reasoning.
 const probeRequest = (messages, maxTokens) => ({ kind: 'chat', messages, max_tokens: maxTokens, temperature: 0, thinking: false });
 
 // Whether an offer is one a request's route allows: within its price limit, part by part, and of
-// a copy as precise as it asks for (src/shared/listings.js), by what the offer claims of its weights.
+// a copy as precise as it asks for (src/shared/models/listings.ts), by what the offer claims of its weights.
 const withinRoute = (offer, route) =>
   ['input', 'output'].every(part => !route.max_price?.[part] || offer.price[part] <= route.max_price[part]) && meetsPrecision(offer, route);
 const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
@@ -57,13 +57,13 @@ export class PeerAsker {
   }
 
   // Asks the peers that serve any of `modelIds` (one exact model, or the copies of one listing),
-  // and can do what `request` (src/shared/protocol.js) needs, until one answers: in the order `route`
-  // (src/shared/protocol.js `routePreferences`) asks for, balanced when it asks for none, and only those
+  // and can do what `request` (src/shared/protocol/protocol.ts) needs, until one answers: in the order `route`
+  // (src/shared/protocol/protocol.ts `routePreferences`) asks for, balanced when it asks for none, and only those
   // it allows. `onDelta` gets each piece of the reply as it arrives, and aborting `signal` cancels
   // the request at the peer. Once a peer has sent part of a reply the reply is that peer's alone:
   // if it then stops, what arrived is returned as `truncated` instead of being continued with
   // another peer's. A chat may be followed by a spot check of a provider of the model that
-  // answered, or of the first asked for (src/server/spot-checks.js), which probes by chatting.
+  // answered, or of the first asked for (src/server/economy/spot-checks.ts), which probes by chatting.
   // `mayPay` false keeps the request from buying credit, whatever the owner allows: only the
   // owner's own requests may spend the wallet.
   async infer(modelIds, request, { route = DEFAULT_ROUTE, mayPay = true, onDelta, signal }: { route?: Readonly<Route>; mayPay?: boolean; onDelta?: (delta: any) => void; signal?: AbortSignal } = {}) {
@@ -270,7 +270,7 @@ export class PeerAsker {
     return within ? offer : null;
   }
 
-  // Notes how a peer did with a model (src/shared/provider-score.js), kept across restarts in the network memory.
+  // Notes how a peer did with a model (src/shared/economy/provider-score.ts), kept across restarts in the network memory.
   observe(peerId, modelId, update) {
     this.#memory.observe(peerId, modelId, update(this.#memory.observations(peerId, modelId)));
     this.#changed();

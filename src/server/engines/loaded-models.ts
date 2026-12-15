@@ -11,7 +11,7 @@ export const LOADED_CHECK_MS = 30_000;
 // Whether a model is loaded: true, false, or null when no engine serving it says.
 export type Loaded = boolean | null;
 
-// What this class reads of the engine registry (src/server/engines.js, EngineRegistry.status()).
+// What this class reads of the engine registry (src/server/engines/engine-registry.ts, EngineRegistry.status()).
 export interface EngineStatus {
   url: string;
   models: ReadonlyArray<{ name: string; model_id: string }>;

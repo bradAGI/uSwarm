@@ -17,12 +17,12 @@
 //   * Replica-aware pool: when multiple independent pipelines/replicas are active, concurrent
 //     requests are routed least-in-flight so total tok/s scales linearly with added GPUs.
 //
-// This file is the coordinator; the parts live in `cluster/`: the helper side (`helper-host.js`),
-// the head side (`head-coordinator.js` with `layer-plan.js`, `remote-stage-opener.js` and
-// `stage-assembly.js`), a running replica (`pipeline-replica.js` with `stage-forwarder.js`,
-// `prefill.js`, `decode-loop.js`, `speculative-decoding.js` and `decode-batcher.js`), the HTTP
-// endpoints (`openai-bridge.js`, `coop-access.js`), stage workers (`stage-worker.js`,
-// `remote-stage-client.js`) and failover (`failover.js`).
+// This file is the coordinator; the parts live in `cluster/`: the helper side (`helper-host.ts`),
+// the head side (`head-coordinator.ts` with `layer-plan.ts`, `remote-stage-opener.ts` and
+// `stage-assembly.ts`), a running replica (`pipeline-replica.ts` with `stage-forwarder.ts`,
+// `prefill.ts`, `decode-loop.ts`, `speculative-decoding.ts` and `decode-batcher.ts`), the HTTP
+// endpoints (`openai-bridge.ts`, `coop-access.ts`), stage workers (`stage-worker.ts`,
+// `remote-stage-client.ts`) and failover (`failover.ts`).
 
 import { EventEmitter } from 'node:events';
 import { homedir, totalmem } from 'node:os';

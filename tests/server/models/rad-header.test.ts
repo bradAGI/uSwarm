@@ -1,4 +1,4 @@
-// What a .rad container, the radiance engine's model file, says about itself (src/server/rad-header.js).
+// What a .rad container, the radiance engine's model file, says about itself (src/server/models/rad-header.ts).
 // The files are written here as radiance lays them out (tests/support/rad-file.ts); damaged and hostile
 // ones are those files with a field changed.
 import { test } from 'node:test';

@@ -1,4 +1,4 @@
-// Getting a device with no model to a first one through Ollama (src/server/starter.js): its status,
+// Getting a device with no model to a first one through Ollama (src/server/engines/starter.ts): its status,
 // starting it, and pulling a starter model, which then joins the node's engines.
 // `updateSettings` and `refreshEngines` are the node's own.
 export class StarterService {

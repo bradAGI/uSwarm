@@ -151,7 +151,7 @@ function installWelcomeEngine() {
   installManagedEngine().then(receiveNodeState, err => console.warn(`Managed engine install: ${err.message}`));
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountFirstRun() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;

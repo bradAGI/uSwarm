@@ -10,7 +10,7 @@ const REFUSALS_PER_STRIKE = 3;
 
 const keyOf = (peerId, modelId) => `${peerId} ${modelId}`;
 
-// Spot checks of the peers this node asks for models (src/shared/spot-check.js), and what came of
+// Spot checks of the peers this node asks for models (src/shared/economy/spot-check.ts), and what came of
 // them, kept in memory and in `spot-checks.json` in the data directory. Emits `changed`
 // whenever a probe was recorded.
 //

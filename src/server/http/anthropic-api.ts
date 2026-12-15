@@ -1,5 +1,5 @@
 // The Anthropic Messages routes, translated to and from the node's one request shape
-// (src/shared/protocol.js), so that an Anthropic client is routed, billed and checked exactly as an
+// (src/shared/protocol/protocol.ts), so that an Anthropic client is routed, billed and checked exactly as an
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 

@@ -7,7 +7,7 @@
 //  - Two valid signatures prove both key holders agreed to the body. Neither can
 //    deny it later without claiming its key was stolen.
 //  - They do not prove any work happened. Two colluding peers can sign receipts
-//    for nothing, and no signature scheme can stop that; `src/shared/standing.js` is what
+//    for nothing, and no signature scheme can stop that; `src/shared/economy/standing.ts` is what
 //    makes such receipts worthless to everyone outside the collusion.
 //  - A consumer can take a reply and refuse to countersign. The provider is then
 //    left with the consumer's signed request frame, which shows that the consumer

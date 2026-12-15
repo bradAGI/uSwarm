@@ -113,7 +113,7 @@ export async function deleteLocalModelAction({ modelId = null, path = null, labe
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountRowMenu() {
   $('row-menu').addEventListener('keydown', e => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;

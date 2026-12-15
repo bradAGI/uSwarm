@@ -1,5 +1,5 @@
 // The OpenAI-compatible routes, translated to and from the node's one request shape
-// (src/shared/protocol.js). Only the formats live here: routing, billing and moderation are the node's.
+// (src/shared/protocol/protocol.ts). Only the formats live here: routing, billing and moderation are the node's.
 import { randomUUID } from 'node:crypto';
 
 import { CAPABILITIES, InvalidRequestError, inferenceRequest, routePreferences } from '../../shared/protocol/protocol.ts';
@@ -21,7 +21,7 @@ function refuse(message) {
 }
 
 // What every route reads beside the request itself: which model, through what (`mode`, Sidecar's
-// own field), what is asked of its providers (`route`, src/shared/protocol.js), and whether to stream. A field that asks for what this node does not do is refused,
+// own field), what is asked of its providers (`route`, src/shared/protocol/protocol.ts), and whether to stream. A field that asks for what this node does not do is refused,
 // so no client gets an answer to another question than the one it asked.
 function routing(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) refuse('The body must be a JSON object');

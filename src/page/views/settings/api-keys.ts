@@ -61,7 +61,7 @@ async function keyAction(method, path, body, done) {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountApiKeys() {
   $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $<HTMLInputElement>('k-listen').value.trim() }, 'Listening address saved'));
   $('k-create').addEventListener('click', async () => {

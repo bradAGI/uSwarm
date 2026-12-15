@@ -55,7 +55,7 @@ export const REFRESH_MS = 120_000;
 // what the DHT key is derived from) and how an address is sealed into an announcement and
 // opened from one. The public network announces addresses as they are, under the wire
 // protocol's name, so nodes that speak another wire version never meet. A private group has
-// a channel of its own (src/server/groups.js).
+// a channel of its own (src/server/network/groups.ts).
 export const PUBLIC_CHANNEL = Object.freeze({ tag: EXTENSION_NAME, seal: async address => address, open: async content => content });
 // Public replaceable NIP-78 tag where nodes optionally list the models they seed for P2P download.
 export const SEED_INDEX_TAG = `${EXTENSION_NAME}:seeds`;

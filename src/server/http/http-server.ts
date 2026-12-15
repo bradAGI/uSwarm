@@ -123,7 +123,7 @@ const LOCAL_HOST_HEADER = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const MAX_SSE_CLIENTS = 32;
 const MAX_SSE_BACKLOG_BYTES = 2 * 1024 * 1024;
 const SSE_COALESCE_MS = 50;
-// Room for a request at its largest (MAX_REQUEST_BYTES in src/shared/protocol.js) in any client's wording.
+// Room for a request at its largest (MAX_REQUEST_BYTES in src/shared/protocol/protocol.ts) in any client's wording.
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.
@@ -135,7 +135,7 @@ const csvHeaders = name => ({
   ...SECURITY_HEADERS,
 });
 // The inference routes, each a translator from its API's wording to the node's one request
-// shape and back (src/server/openai-api.js, src/server/anthropic-api.js).
+// shape and back (src/server/http/openai-api.ts, src/server/http/anthropic-api.ts).
 const INFERENCE_ROUTES = {
   '/v1/chat/completions': openai.chatCompletions,
   '/v1/completions': openai.completions,
@@ -633,7 +633,7 @@ function presentedKey({ headers }) {
 }
 
 // The keyed API: the inference routes and the model list, to whoever holds one of the owner's
-// keys (src/server/api-keys.js), and nothing else. It answers whatever host a request names, since it
+// keys (src/server/http/api-keys.ts), and nothing else. It answers whatever host a request names, since it
 // is reached through the owner's own proxy or tunnel, and takes no page's word for anything: the
 // key is all that lets a request in. Every request is held to its key's limits before its body is
 // read, and is then answered as the owner's own would be, except that what it says is checked

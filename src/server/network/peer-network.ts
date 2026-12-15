@@ -33,7 +33,7 @@ const TRANSFER_TICK_MS = 1000;
 // whenever what it knows about peers or credits changes.
 //
 // A node is in the public network unless its owner turns `public_network` off, and in each
-// of its private groups (src/server/groups.js). Each peer is seen in its circle: the groups this
+// of its private groups (src/server/network/groups.ts). Each peer is seen in its circle: the groups this
 // node shares with it, or the public network for a peer in none of them. A peer is offered
 // the models shared publicly, while this node is public, and the models shared with each group
 // in its circle, and nothing else. Two peers hear of each other from this node, and receipts
@@ -73,14 +73,14 @@ export class PeerNetwork extends EventEmitter {
   #asker;
   #server;
 
-  // `moderator` judges a peer's conversation before an engine reads it (src/server/moderation.js);
-  // `licenses` gives the license record of one of this node's models (src/server/licenses.js); `receipts` is
+  // `moderator` judges a peer's conversation before an engine reads it (src/server/safety/moderation.ts);
+  // `licenses` gives the license record of one of this node's models (src/server/models/licenses.ts); `receipts` is
   // the store `accounting` writes to, read here to pass receipts on; `cashier` sells credit to
-  // peers and buys it from them where the owner allows (src/server/cashier.js). A peer that sends
+  // peers and buys it from them where the owner allows (src/server/payments/cashier.ts). A peer that sends
   // nothing for `replyInactivityMs` while it owes a reply is given up on. `loaded` says which local
-  // models an engine holds in memory (src/server/loaded-models.js). `groups` are the private groups
-  // this node is in, `spotChecks` what it found out about the peers it asks (src/server/spot-checks.js),
-  // and `memory` the rest of what it learned on the network (src/server/network-memory.js).
+  // models an engine holds in memory (src/server/engines/loaded-models.ts). `groups` are the private groups
+  // this node is in, `spotChecks` what it found out about the peers it asks (src/server/economy/spot-checks.ts),
+  // and `memory` the rest of what it learned on the network (src/server/network/network-memory.ts).
   constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, transfers = null, library = null, facts = null, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;

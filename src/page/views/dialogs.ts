@@ -154,7 +154,7 @@ export function handlePendingLink() {
 }
 
 // Every model of this device, to tick for sharing: ticked to begin with are those shared now and
-// those that may be shared (src/shared/model-status.js); the rest say why not. Nothing changes until the owner confirms.
+// those that may be shared (src/shared/models/model-status.ts); the rest say why not. Nothing changes until the owner confirms.
 export function openShareChooser() {
   const models: any[] = localModels();
   const rows = models.map(model => {
@@ -209,7 +209,7 @@ export function showEarnCredit() {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountDialogs() {
   $('modal-backdrop').addEventListener('click', e => {
     if (e.target === $('modal-backdrop') && modalDismissable) closeModal();

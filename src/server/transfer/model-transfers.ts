@@ -11,9 +11,9 @@
 // enforce a strict static-file allowlist (never executable scripts or pickle checkpoints).
 //
 // This class keeps the download records and their events. The stream framing is
-// `peer/transfer-protocol.js`, manifests `peer/transfer-manifests.js`, serving peers
-// `peer/transfer-server.js`, asking them `peer/transfer-client.js`, the downloads
-// `peer/file-download.js` and `peer/snapshot-transfer.js`, and the file rules `file-safety.js`.
+// `src/server/transfer/peer/transfer-protocol.ts`, manifests `src/server/transfer/peer/transfer-manifests.ts`, serving peers
+// `src/server/transfer/peer/transfer-server.ts`, asking them `src/server/transfer/peer/transfer-client.ts`, the downloads
+// `src/server/transfer/peer/file-download.ts` and `src/server/transfer/peer/snapshot-transfer.ts`, and the file rules `file-safety.ts`.
 import { EventEmitter } from 'node:events';
 import { rm, unlink } from 'node:fs/promises';
 

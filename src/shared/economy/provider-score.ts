@@ -104,7 +104,7 @@ export function rankProviders(candidates, now, sort = null) {
 }
 
 // The candidates (each with its `peerId`) a request is to be put to, in the order to ask them,
-// by what the request asks of its providers (src/shared/protocol.js `routePreferences`): only peers in
+// by what the request asks of its providers (src/shared/protocol/protocol.ts `routePreferences`): only peers in
 // `only` when it is given, none in `ignore`, those in `order` first and in that order, then the
 // rest by `rankProviders`. Without `allow_fallbacks`, the peers named in `order`, or when it
 // names none the one the ranking puts first, are all that is asked.

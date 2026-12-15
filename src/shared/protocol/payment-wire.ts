@@ -81,7 +81,7 @@ export function normalizeSettlement(raw) {
   return errorReason && { success: false, transaction: '', network, errorReason, ...(payer && { payer }) };
 }
 
-// A wallet binding (src/server/wallet.js): the address and the two signatures over it. Nothing is verified here.
+// A wallet binding (src/server/payments/wallet.ts): the address and the two signatures over it. Nothing is verified here.
 export function normalizeBinding(raw) {
   if (!isObject(raw)) return null;
   const [address, peer_signature, wallet_signature] = [normalizeAddress(raw.address), label(raw.peer_signature, MAX_TEXT_LENGTH), matching(HEX, raw.wallet_signature)];

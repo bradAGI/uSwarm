@@ -35,7 +35,7 @@ const creditNotice = (maxTokens, retry) => (retry
   ? `Not enough credit for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could cost more than the credit your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
   : 'Not enough credit for this request. Even a short reply could cost more than the credit your peers extend to you.');
 
-// TODO(framework): asking for a reply streams it (store/actions/chat.js), writes each piece into the
+// TODO(framework): asking for a reply streams it (src/page/store/actions/chat.ts), writes each piece into the
 // conversation in place and redraws the messages as it goes, all in this one function. A framework
 // would keep the reply being written in the store and let the message list draw it.
 // Has the conversation's model answer its messages as they stand.
@@ -141,7 +141,7 @@ const MESSAGE_ACTIONS = {
   },
 };
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountComposer() {
   $('composer').addEventListener('submit', e => {
     e.preventDefault();

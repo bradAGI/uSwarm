@@ -1,4 +1,4 @@
-// The files the page loads, as the browser takes them. The page's own code and the lib/ modules
+// The files the page loads, as the browser takes them. The page's own code and the src/shared/ modules
 // it imports are TypeScript; there is no build step, so a .ts file is sent with its types
 // stripped (Node's `stripTypeScriptTypes`, which replaces each annotation with spaces, so line
 // and column numbers in the browser's errors are the file's own). Every other file is sent as it is.

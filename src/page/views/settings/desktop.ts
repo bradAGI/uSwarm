@@ -117,7 +117,7 @@ export function renderDesktopSettings() {
   }
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountDesktop() {
   $('update-check-btn').addEventListener('click', triggerCheckUpdates);
   $('update-install-btn').addEventListener('click', triggerInstallUpdate);

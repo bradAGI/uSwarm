@@ -1,4 +1,4 @@
-// What a model costs. Credit here is counted in base units (src/shared/money.js), and "credits" means
+// What a model costs. Credit here is counted in base units (src/shared/economy/money.ts), and "credits" means
 // those. A price is `{ input, output }`: whole base units per million tokens read (the prompt) and
 // per million tokens written (the reply), which is also millionths of a base unit per token. A provider posts it in its catalog and a request repeats it,
 // so both sides bill the same numbers.
@@ -6,7 +6,7 @@
 // The suggested price is worked out from the size of the weights an engine reads to make a
 // token: what it spends on a token is the weights it has to hold in memory and read through.
 // For most models that is the whole file; a mixture-of-experts model reads only the experts
-// chosen for the token, so its active size is smaller than its file (src/server/gguf-header.js).
+// chosen for the token, so its active size is smaller than its file (src/server/models/gguf-header.ts).
 // Nothing is read from a model's name. The owner may set either price instead, for a model
 // whose size the suggestion cannot see (one behind a remote engine) or that costs them more
 // to run than its size says.

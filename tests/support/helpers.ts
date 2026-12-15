@@ -43,7 +43,7 @@ export const MLX_MODEL = 'mlx-community/SmolLM-135M-Instruct-4bit';
 export const ON_APPLE_SILICON = process.platform === 'darwin' && process.arch === 'arm64';
 // At temperature 0, so the same request gets the same reply.
 export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12, temperature: 0 };
-// CHAT as the node reads it (src/shared/protocol.js), at another length when given one.
+// CHAT as the node reads it (src/shared/protocol/protocol.ts), at another length when given one.
 export const chatRequest = (maxTokens = CHAT.max_tokens) => ({ kind: 'chat', messages: CHAT.messages, max_tokens: maxTokens });
 // A reply of nothing but `text`, as either side holds it after delivery.
 export function replyOf(text) {
@@ -237,7 +237,7 @@ export async function startLlamaRouter(t, modelsDir) {
   return { url, model, unload };
 }
 
-// An engine that streams replies without ever reporting token usage (tests/usageless-engine.js),
+// An engine that streams replies without ever reporting token usage (tests/support/engines/usageless-engine.ts),
 // waiting `pauseMs` between the pieces of a reply. Resolves to its OpenAI base URL.
 export async function startUsagelessEngine(t, pauseMs = 0) {
   const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/support/engines/usageless-engine.ts'), String(pauseMs)], 'stdout', '');
@@ -251,27 +251,27 @@ const reachesPublic = model => model.license.sharing === 'allowed' || model.publ
 export const settled = state => state.engines.every(engine => engine.models.every(model =>
   !model.hashing && !(model.share_requested && model.shareable && reachesPublic(model) && model.capabilities === null)));
 
-// An engine whose one model, `model`, refuses every chat (tests/chatless-engine.js). Resolves to { url, model }.
+// An engine whose one model, `model`, refuses every chat (tests/support/engines/chatless-engine.ts). Resolves to { url, model }.
 export async function startChatlessEngine(t) {
   const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/support/engines/chatless-engine.ts')], 'stdout', '');
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'reads-aloud' };
 }
 
 // An engine that answers one request at a time and drops connections that arrive meanwhile
-// (tests/one-at-a-time-engine.js). Resolves to its OpenAI base URL.
+// (tests/support/engines/one-at-a-time-engine.ts). Resolves to its OpenAI base URL.
 export async function startOneAtATimeEngine(t) {
   const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/support/engines/one-at-a-time-engine.ts')], 'stdout', '');
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
 // An engine whose one model, `model`, chats once the engine has dropped one request and
-// answered 503 to the next (tests/unsteady-engine.js). Resolves to { url, model }.
+// answered 503 to the next (tests/support/engines/unsteady-engine.ts). Resolves to { url, model }.
 export async function startUnsteadyEngine(t) {
   const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/support/engines/unsteady-engine.ts')], 'stdout', '');
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'warming-up' };
 }
 
-// An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
+// An engine that answers only requests carrying `key` (tests/support/engines/keyed-engine.ts), or everyone when
 // `key` is empty, and says nothing of its model `model` but its name, so the model's size is
 // unknown, unless it is given the `file` it is to name as the one it loaded, or the `root` it lists
 // its model with as radiance does. `firstPauseMs` and `piecePauseMs` slow its replies: before the

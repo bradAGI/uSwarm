@@ -20,7 +20,7 @@ import { renderCreditsKpi, renderNav } from './sidebar.ts';
 import { renderSharingControl, renderStatusBar } from './status-bar.ts';
 import { renderGroups } from './swarms.ts';
 
-// Draws what the node pushed (store/actions/node.js), `first` the first time.
+// Draws what the node pushed (src/page/store/actions/node.ts), `first` the first time.
 export function renderNodeState(first) {
   renderNav();
   renderStatusBar();

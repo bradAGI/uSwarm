@@ -125,7 +125,7 @@ async function saveAllSettings() {
 // owner says no, and models are shared, or not, from the next one an engine lists.
 const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 'share_model_files', 'seed_models_dir', 'privacy_relay_only'];
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountSettingsForm() {
   $('settings-tabs').addEventListener('click', e => {
     const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-section]');

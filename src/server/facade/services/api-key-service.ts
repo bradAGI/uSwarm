@@ -1,4 +1,4 @@
-// The owner's API keys (src/server/api-keys.js): who a key is, whether its request is let in, the
+// The owner's API keys (src/server/http/api-keys.ts): who a key is, whether its request is let in, the
 // models it may use, and making and revoking keys. Answering a key's request is `InferenceService.inferForKey`.
 export class ApiKeyService {
   #apiKeys;

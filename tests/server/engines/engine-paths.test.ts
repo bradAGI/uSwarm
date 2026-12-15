@@ -1,4 +1,4 @@
-// Where on this machine a file an engine names lies (src/server/engine-paths.js): an engine in a
+// Where on this machine a file an engine names lies (src/server/engines/engine-paths.ts): an engine in a
 // container names its files by paths inside it, which the owner maps to folders here. Real
 // folders, files and links; nothing outside a mapped folder is ever handed out.
 import { test } from 'node:test';

@@ -107,7 +107,7 @@ export function sanitizeMaxTokens() {
   return maxTokens;
 }
 
-// Wires this view's controls; app.js calls it once, in page order.
+// Wires this view's controls; app.ts calls it once, in page order.
 export function mountModelPicker() {
   $('chat-model').addEventListener('click', () => showModelMenu($('model-menu').hidden));
   $('chat-max-tokens').addEventListener('change', sanitizeMaxTokens);

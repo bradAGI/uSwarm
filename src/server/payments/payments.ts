@@ -4,7 +4,7 @@
 // credit once the transfer has settled on chain.
 //
 // A payment buys one base unit of credit for each base unit of the token (a token of six decimals,
-// src/server/settings.js), so there is no exchange rate to agree on, and none to get wrong.
+// src/server/config/settings-store.ts), so there is no exchange rate to agree on, and none to get wrong.
 //
 // The PaymentRequired, PaymentPayload and SettlementResponse objects here are the standard
 // x402 v2 ones, unchanged, so they can travel inside peer messages or over plain HTTP.

@@ -204,7 +204,7 @@ export class Engine {
     }
   }
 
-  // Answers a request (src/shared/protocol.js) with `model`, calling `onDelta` with each piece of the
+  // Answers a request (src/shared/protocol/protocol.ts) with `model`, calling `onDelta` with each piece of the
   // reply as the engine produces it: { text }, { tool_call: { index, id, name, arguments } } or
   // { embedding: { index, vector } }. Resolves to the engine's token usage and how the reply
   // ended. Aborting `signal` closes the connection, which is what makes the engine stop.
@@ -318,7 +318,7 @@ export async function loadedModels(url, apiKey?) {
 
 // The engines this node is configured with and the models each one serves. A model is
 // { model_id, former_id, name, fingerprint, verified, hashing, facts, capabilities }: `facts`
-// is what src/server/model-facts.js read of it, `verified` whether it has a fingerprint, and
+// is what src/server/models/model-facts.ts read of it, `verified` whether it has a fingerprint, and
 // `capabilities` what it showed it can do when asked (Engine.capabilities), null until then.
 // Emits `due` when a model the engine could not be asked about should be asked again.
 // `keyOf(url)` is the bearer key of the engine at `url`, and `pathsOf(url)` the folders it names
