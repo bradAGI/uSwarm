@@ -284,11 +284,11 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Old name, app file names, Ollama, the vLLM port, the CI job list and the contributor type-check rule fixed
 
 **Still to do**
-- [ ] Bring `22-typescript-migration.md` up to date: lines 5, 99-100, 126, 147 and the out-of-date "Still to split" table (149-175)
-- [ ] Bring `23-typescript-version.md` up to date: lines 38 and 46
-- [ ] README: trim the marketing language and the tables that cannot be checked (lines 73-129); point the quickstart at `03-install.md` instead of repeating it
-- [ ] Decide the copyright holder in `LICENSE` ("Sidecar Contributors" against "µSwarm Contributors" in `package.json`)
-- [ ] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
+- [x] Bring `22-typescript-migration.md` up to date: lines 5, 99-100, 126, 147 and the out-of-date "Still to split" table (149-175)
+- [x] Bring `23-typescript-version.md` up to date: lines 38 and 46
+- [x] README: trim the marketing language and the tables that cannot be checked (lines 73-129); point the quickstart at `03-install.md` instead of repeating it
+- [x] Decide the copyright holder in `LICENSE` ("Sidecar Contributors" against "µSwarm Contributors" in `package.json`)
+- [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
 - [ ] A "Build on µSwarm" guide (X-4), and the API reference published with the docs
 - [ ] A versioning policy for the API, the SDK and the protocol (X-6, API-9)
 - [ ] `src/page/README.md` lists the components and their patterns (with F3)
