@@ -123,7 +123,7 @@ it. A listing of several copies is one row; on this device it opens to a row per
 | Runs on | **This device**, the host of an engine on another machine of yours, or how many peers serve it |
 | Status | **Warm** (in an engine's memory) or **Cold** (the first answer waits for a load); for a network model, how many providers have it warm |
 | Sharing | **Shared**, **Public (your override)**, **Checking**, **Private**, **Groups only** or **Out of the public network** with the reason, or **Can't share** with the reason |
-| Ratio / M | The price in credits per million tokens written |
+| Output / M | The price in credits per million tokens written |
 
 Those are the defaults. Quant, Providers, Best speed, Format, Verified, Copies, Input / M and
 License can be added; the choice is kept in this browser. **⚠ Needs attention**, a filter beside
@@ -131,7 +131,7 @@ All, lists shared models whose license does not clearly allow public sharing, sh
 cannot be shared, and engines that cannot be reached.
 
 The details pane under the list has four tabs: **General** (names, source repository, format,
-size, license, fingerprint; for a listing, its copies and its `hf:` id), **Ratio cost** (your prices
+size, license, fingerprint; for a listing, its copies and its `hf:` id), **Price** (your prices
 for reading and writing, the suggested and typical prices), **Providers** (each provider of each
 copy, with its price, speed, reliability and spot checks; **Minimum quality** leaves out copies
 below a bits-per-weight floor) and **API** (a snippet for the model). The row menu also offers
