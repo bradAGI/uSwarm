@@ -2098,11 +2098,20 @@ def _resolve_ckpt_prefix(tensor_map: Dict[str, Path], start_layer: int, default_
 
 
 def _cuda_supports_fp8(device: torch.device) -> bool:
-    """Return True on NVIDIA Ada/Hopper/Blackwell (sm >= 8.9) or AMD ROCm; False on Ampere (RTX 3090 sm_86, A100 sm_80)."""
+    """Return True on NVIDIA Ada/Hopper/Blackwell (sm >= 8.9) or AMD CDNA3/4 & RDNA4 (gfx94x/gfx95x/gfx12xx).
+
+    Returns False on NVIDIA Ampere (RTX 3090 sm_86, A100 sm_80) and AMD RDNA2/3 (RX 6000/7900 XTX gfx10xx/gfx11xx)
+    which lack native hardware FP8 matrix instructions and should cleanly fall back to INT8/INT4.
+    """
     if device.type != "cuda":
         return False
     if getattr(torch.version, "hip", None):
-        return True
+        try:
+            gcn_arch = str(getattr(torch.cuda.get_device_properties(device), "gcnArchName", "") or "").lower()
+            base_arch = gcn_arch.split(":", 1)[0]
+            return base_arch.startswith(("gfx94", "gfx95", "gfx12"))
+        except Exception:
+            return False
     try:
         major, minor = torch.cuda.get_device_capability(device)
         return major > 8 or (major == 8 and minor >= 9)

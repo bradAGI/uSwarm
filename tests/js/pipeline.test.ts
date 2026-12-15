@@ -1478,6 +1478,44 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
   assert.ok(linuxCuda13.optionalPackages.includes('mlx[cuda13]'));
   assert.ok(linuxCuda13.optionalPackages.includes('mlx-lm'));
 
+  // Linux AMD host with only kernel amdgpu driver (/dev/kfd + sysfs) and NO rocminfo installed:
+  const linuxKfdOnly = await detectPipelineHardware({
+    platform: 'linux',
+    arch: 'x64',
+    exec: (async () => { throw new Error('ENOENT'); }) as any,
+    hasKfd: () => true,
+    readAmdVram: async () => ({ vramMb: 65248, gpuCount: 2 }),
+  });
+  assert.equal(linuxKfdOnly.profile, 'rocm');
+  assert.equal(linuxKfdOnly.vram_mb, 65248);
+  assert.equal(linuxKfdOnly.label, 'AMD ROCm (2× AMD GPU)');
+
+  // Linux AMD host with rocminfo + sysfs VRAM:
+  const linuxRocmNamed = await detectPipelineHardware({
+    platform: 'linux',
+    arch: 'x64',
+    exec: (async bin => {
+      if (bin === 'rocminfo') {
+        return {
+          stdout: [
+            '  Name: gfx1201',
+            '  Marketing Name: AMD Radeon AI PRO R9700',
+            '  Device Type: GPU',
+            '  Name: gfx1201',
+            '  Marketing Name: AMD Radeon AI PRO R9700',
+            '  Device Type: GPU',
+          ].join('\n'),
+        };
+      }
+      throw new Error('ENOENT');
+    }) as any,
+    hasKfd: () => true,
+    readAmdVram: async () => ({ vramMb: 65248, gpuCount: 2 }),
+  });
+  assert.equal(linuxRocmNamed.profile, 'rocm');
+  assert.equal(linuxRocmNamed.vram_mb, 65248);
+  assert.equal(linuxRocmNamed.label, 'AMD ROCm (2× AMD Radeon AI PRO R9700)');
+
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-mlxcuda-'));
   try {
     const envMgr = new PipelineEnvManager({

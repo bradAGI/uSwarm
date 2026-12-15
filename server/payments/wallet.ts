@@ -89,7 +89,7 @@ export class Wallet {
 
     const [tokenBal, gasBal] = await Promise.all([
       // viem's parameter types need strictNullChecks: under strict: false they ask for authorizationList.
-      pub.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] } as any),
+      pub.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] } as any) as Promise<bigint>,
       pub.getBalance({ address: this.address }),
     ]);
     if (tokenBal < value) throw new Error('Insufficient USDC balance in this wallet');
