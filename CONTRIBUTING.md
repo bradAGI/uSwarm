@@ -16,7 +16,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 - **Docs that still match.** A change to how someone installs, runs or configures a node updates the page in `docs/` that describes it.
 - **`npm test` passing**, plus `npm run test:install` for a change to `scripts/install.sh`, and `npm run typecheck` reporting 0 errors (CI's `typecheck` job fails otherwise).
 - **A line in [CHANGELOG.md](CHANGELOG.md)** under Unreleased for anything a user or operator would notice.
-- **The repository's layout and naming**: a file goes in the folder of its domain and is named after its main export, in kebab-case; error classes end in `Error` (see section 3 of [docs/21-typescript-migration.md](docs/21-typescript-migration.md)). `.editorconfig` and `.gitattributes` keep formatting and line endings the same on every platform.
+- **The repository's layout and naming**: a file goes in the folder of its domain and is named after its main export, in kebab-case; error classes end in `Error` (see section 3 of [docs/22-typescript-migration.md](docs/22-typescript-migration.md)). `.editorconfig` and `.gitattributes` keep formatting and line endings the same on every platform.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 

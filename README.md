@@ -10,9 +10,9 @@
 
 <p align="center">
   <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/02-install.md">Quickstart</a> ·
-  <a href="docs/13-pipeline-cluster.md">GPU Swarms</a> ·
-  <a href="docs/14-api.md">API Reference</a> ·
+  <a href="docs/03-install.md">Quickstart</a> ·
+  <a href="docs/15-pipeline-cluster.md">GPU Swarms</a> ·
+  <a href="docs/06-api.md">API Reference</a> ·
   <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
   <a href="https://github.com/bradAGI/uswarm/releases">Releases</a>
 </p>
@@ -62,7 +62,7 @@ reply = client.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthropic `/v1/messages` work out of the box. See the [API Reference](docs/14-api.md) or load the [µSwarm Agent Skill](skills/uswarm/SKILL.md).
+Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthropic `/v1/messages` work out of the box. See the [API Reference](docs/06-api.md) or load the [µSwarm Agent Skill](skills/uswarm/SKILL.md).
 
 ---
 
@@ -134,10 +134,10 @@ Measured apples-to-apples on the exact same **`2× NVIDIA L4` (`$1.60/hr`, 2 iso
 
 | Section | Guides |
 |---|---|
-| **Learn** | [Getting Started](docs/02-install.md) · [Engines & Formats](docs/03-engines.md) · [How It Works](docs/01-how-it-works.md) · [FAQ](docs/19-faq.md) |
-| **Scale & Network** | [GPU Swarms & Pipelines](docs/13-pipeline-cluster.md) · [LAN RPC Clusters](docs/12-cluster.md) · [Discovery & Private Swarms](docs/07-network.md) · [Peer Routing](docs/08-choosing-peers.md) |
+| **Learn** | [Getting Started](docs/03-install.md) · [Engines & Formats](docs/04-engines.md) · [How It Works](docs/01-how-it-works.md) · [FAQ](docs/19-faq.md) |
+| **Scale & Network** | [GPU Swarms & Pipelines](docs/15-pipeline-cluster.md) · [LAN RPC Clusters](docs/14-cluster.md) · [Discovery & Private Swarms](docs/07-network.md) · [Peer Routing](docs/08-choosing-peers.md) |
 | **Ratio & Safety** | [Swarm Ratio & Accounting](docs/09-economy.md) · [Optional USDC Settlement](docs/10-payments.md) · [Content Checks & Licenses](docs/11-safety-and-licenses.md) |
-| **Reference & Ops** | [API Reference](docs/14-api.md) · [Command Line](docs/04-cli.md) · [Reference](docs/17-reference.md) · [Glossary](docs/18-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/15-settings.md) · [Server Deployment](docs/05-server.md) · [Operator's Guide](docs/06-operators.md) · [Development](docs/20-development.md) |
+| **Reference & Ops** | [API Reference](docs/06-api.md) · [Command Line](docs/05-cli.md) · [Reference](docs/18-reference.md) · [Glossary](docs/02-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/16-settings.md) · [Server Deployment](docs/12-server.md) · [Operator's Guide](docs/13-operators.md) · [Development](docs/20-development.md) |
 
 See [docs/README.md](docs/README.md) for the complete documentation map.
 

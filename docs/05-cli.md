@@ -41,7 +41,7 @@ Commands
 3. **`uswarm models`** lists the names a client can put in `model`: your engines' and your peers'.
 4. **`uswarm chat "hello"`** asks one of them, streams the answer, and says who answered (this
    machine, or which peer, at what cost and speed).
-5. Any OpenAI or Anthropic client can now use the same node ([API](14-api.md)); `uswarm status` shows
+5. Any OpenAI or Anthropic client can now use the same node ([API](06-api.md)); `uswarm status` shows
    the credit that use earns and spends.
 
 ## start
@@ -49,7 +49,7 @@ Commands
 `uswarm start [options]`, or `uswarm [options]`: with no command, or options alone, uswarm starts a
 node, as it did before it had commands. `uswarm help start` lists every option, grouped as engines
 and sharing, serving peers, credit and prices, payments, network, and this node's server. Every
-option is also a setting ([Settings](15-settings.md)), and every switch has a `--no-` form that turns
+option is also a setting ([Settings](16-settings.md)), and every switch has a `--no-` form that turns
 it off again (`--no-peer-images`, `--license-lookup`).
 
 On a terminal, start prints the banner and a summary. When its output goes to a program instead,
@@ -111,7 +111,7 @@ this machine answers.
 `status`, `models` and `chat` ask `http://127.0.0.1:8000` unless `--url` names another node; the
 desktop app's is `http://127.0.0.1:47600`. The installer's command passes the port of its own
 configuration. A node that listens beyond loopback asks other machines for its control token
-([Authentication](14-api.md#authentication)); give it in `USWARM_CONTROL_TOKEN`, never on the
+([Authentication](06-api.md#authentication)); give it in `USWARM_CONTROL_TOKEN`, never on the
 command line, which every user of the machine can read.
 
 ## Exit codes
@@ -120,3 +120,9 @@ command line, which every user of the machine can read.
 |---|---|
 | 0 | Done |
 | 1 | Anything else: an option or argument that could not be read (the message names it and the help to read), a node that could not be reached, refused or failed, or no such command |
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Engines & Model Formats](04-engines.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Local API (OpenAI and Anthropic)](06-api.md) →

@@ -7,11 +7,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
-- **`docs/23-architecture.md`: the patterns the code follows and the plan that completes them.** It catalogues the patterns in use, partly in use and planned (architecture, contracts and errors, resilience, security, observability, front end, tests), each with a link. It sets out the page's target components (one per WAI-ARIA pattern) and stylesheets, a phased plan with a done condition for each phase, a site map of the page's screens, and every file under `src/` mapped to its layer, pattern and remaining change.
-- **A glossary and a reference page, and numbered docs.** `docs/18-glossary.md` defines every term, each linked to the page that explains it. `docs/17-reference.md` lists where each fact is documented, every environment variable and every port, none of which were collected before. The pages in `docs/` are numbered in reading order (`01-how-it-works.md` to `22-typescript-version.md`); the index follows that order, and `OPERATORS.md` is `06-operators.md`. Six pages that still called the product Sidecar now say µSwarm. `tests/packaging/docs.test.ts` checks the numbering, the index and every link and heading anchor in the repository's Markdown.
+- **`docs/21-architecture.md`: the patterns the code follows and the plan that completes them.** It catalogues the patterns in use, partly in use and planned (architecture, contracts and errors, resilience, security, observability, front end, tests), each with a link. It sets out the page's target components (one per WAI-ARIA pattern) and stylesheets, a phased plan with a done condition for each phase, a site map of the page's screens, and every file under `src/` mapped to its layer, pattern and remaining change.
+- **A glossary and a reference page, and numbered docs.** `docs/02-glossary.md` defines every term, each linked to the page that explains it. `docs/18-reference.md` lists where each fact is documented, every environment variable and every port, none of which were collected before. The pages in `docs/` are numbered in reading order, in seven parts (understand, get started, use it, run a node, scale, reference, contribute), from `01-how-it-works.md` with the glossary second to `23-typescript-version.md`; the index follows those parts, every page ends with links to the page before it, the contents, the glossary and the page after it, and `OPERATORS.md` is `13-operators.md`. Six pages that still called the product Sidecar now say µSwarm. `tests/packaging/docs.test.ts` checks the numbering, the index, every page's footer, and every link and heading anchor in the repository's Markdown.
 - **`GEMINI.md`, and one guide for every coding agent.** `AGENTS.md` now holds all the guidance: commands, what to keep in step with each change, structure and naming, the checklist for a finished change, and the codebase notes. `CLAUDE.md` and `GEMINI.md` load it with the same import. `tests/packaging/agent-docs.test.ts` keeps the three in parity, and checks that every file AGENTS.md names exists and every command it gives is a real script.
-- **Typed peer messages and a protocol reference.** Each of the 23 message types is typed as `PeerMessage<'type'>`, derived from the normalizer that checks it on arrival. Sending a message the protocol does not define, or with a field it does not have, is now a type error. `docs/16-protocol.md` lists every frame and message, and a test keeps it complete. Nothing on the wire changed.
-- **The `uswarm` command has commands** ([docs/04-cli.md](docs/04-cli.md)):
+- **Typed peer messages and a protocol reference.** Each of the 23 message types is typed as `PeerMessage<'type'>`, derived from the normalizer that checks it on arrival. Sending a message the protocol does not define, or with a field it does not have, is now a type error. `docs/17-protocol.md` lists every frame and message, and a test keeps it complete. Nothing on the wire changed.
+- **The `uswarm` command has commands** ([docs/05-cli.md](docs/05-cli.md)):
   - `start` runs a node, as `uswarm` with only options still does. On a terminal it prints a uSwarm banner and where the page and the APIs are; for programs its first line is still the JSON `ready` object.
   - `status`, `models` and `chat` ask a running node, through its HTTP API, for its state, its models, or an answer streamed as it arrives (`--url` for another node, `--json` for scripts, `USWARM_CONTROL_TOKEN` for a node that asks for its token).
   - `version` and `help`, and grouped help for every command.
@@ -21,7 +21,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - Uses TypeScript 7.0.
   - `npm run typecheck` reports zero errors, and CI runs it.
   - Still no build step: Node 22.18+ and Electron strip types, and the node serves the page's `.ts` files with their types stripped.
-  - `docs/21-typescript-migration.md` and `docs/22-typescript-version.md` record how it was done.
+  - `docs/22-typescript-migration.md` and `docs/23-typescript-version.md` record how it was done.
 - **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`src/page/README.md`).
 - **Repository housekeeping:**
   - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
@@ -42,7 +42,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `server/` has `config`, `facade`, `http`, `engines`, `models`, `network`, `economy`, `payments`, `safety`, `transfer`, `cluster`, `pipeline` and `system`.
   - `src/shared/` (was `lib/`) has `protocol`, `economy`, `models` and `ui`.
   - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
-- **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/21-typescript-migration.md` and `AGENTS.md`.
+- **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/22-typescript-migration.md` and `AGENTS.md`.
 - **Entry points and names:**
   - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
   - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
@@ -64,10 +64,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - Linux gets a 2x tray icon for high-density screens, and update notifications on Windows and Linux carry the app icon.
   - The build settings name the app icon for each platform; `npm run icons:tray` remakes the tray icons from it.
 - **Docs that disagreed with the code:**
-  - `15-settings.md` was missing 23 of the 76 settings (seeding, `models_dir`, relay-only privacy and the GPU Pool's `pipeline_*`); it now lists every one, with where to change it.
-  - `15-settings.md` gave wrong defaults for `receipt_credit_cap` (10000), `newcomer_credit_budget` (50000) and `auto_update` (off).
+  - `16-settings.md` was missing 23 of the 76 settings (seeding, `models_dir`, relay-only privacy and the GPU Pool's `pipeline_*`); it now lists every one, with where to change it.
+  - `16-settings.md` gave wrong defaults for `receipt_credit_cap` (10000), `newcomer_credit_budget` (50000) and `auto_update` (off).
   - The spec typed the disclosure `version` as an integer (it is a string), left `seeders` and `leechers` out of the discover sort, and said `revision` takes any branch or tag (it takes `main` or a commit id).
-  - `14-api.md` explained only about a third of the 62 routes, and its discover row left out the BitTorrent index, the `seeders` and `leechers` sorts, `dir`, `limit` and `offset`. Its new "Every route" section lists all 62, and `tests/packaging/api-docs.test.ts` fails when a route is missing from it or from the spec.
+  - `06-api.md` explained only about a third of the 62 routes, and its discover row left out the BitTorrent index, the `seeders` and `leechers` sorts, `dir`, `limit` and `offset`. Its new "Every route" section lists all 62, and `tests/packaging/api-docs.test.ts` fails when a route is missing from it or from the spec.
   - The source instructions said `cd sidecar`, and the release they named was v3.0.0.
   - `SKILL.md` described the wrong routing order, found vLLM as a node on port 8000, and started Claude Code without naming a model the node serves.
 - **The container image includes `workers/`**, which the GPU pipeline needs.

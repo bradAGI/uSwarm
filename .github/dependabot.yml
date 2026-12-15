@@ -10,7 +10,7 @@ updates:
     open-pull-requests-limit: 5
     ignore:
       # Node's types stay at the oldest Node the node supports (engines.node, 22.18), so they never
-      # offer an API it lacks: see docs/22-typescript-version.md.
+      # offer an API it lacks: see docs/23-typescript-version.md.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:

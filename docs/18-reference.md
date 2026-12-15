@@ -1,24 +1,24 @@
 # Reference
 
 Where each fact about µSwarm is written down, and the environment variables and ports that no
-other page collects. Words used here are defined in the [glossary](18-glossary.md).
+other page collects. Words used here are defined in the [glossary](02-glossary.md).
 
 ## Reference pages
 
 | Subject | Page | Source of truth |
 |---|---|---|
-| The `uswarm` commands, their options, output and exit codes | [Command line](04-cli.md) | `src/server/cli/` |
-| Every setting, its option and its default | [Settings](15-settings.md) | `src/server/config/settings-store.ts` |
-| Every HTTP route, in prose | [API](14-api.md) | `src/server/http/http-server.ts` |
+| The `uswarm` commands, their options, output and exit codes | [Command line](05-cli.md) | `src/server/cli/` |
+| Every setting, its option and its default | [Settings](16-settings.md) | `src/server/config/settings-store.ts` |
+| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/http-server.ts` |
 | Every HTTP route, field and status, machine-readable | [`openapi.yaml`](openapi.yaml) (`npm run docs:api` builds a browsable page) | the same; `tests/server/http/api-contract.test.ts` checks the node against it |
-| The messages nodes exchange, and their framing | [Peer protocol](16-protocol.md) | `src/shared/protocol/protocol.ts` |
-| Running a node on a server, the installer | [Server](05-server.md), [Operators](06-operators.md) | `scripts/install.sh` |
+| The messages nodes exchange, and their framing | [Peer protocol](17-protocol.md) | `src/shared/protocol/protocol.ts` |
+| Running a node on a server, the installer | [Server](12-server.md), [Operators](13-operators.md) | `scripts/install.sh` |
 | How the code is laid out, and how to work on it | [Development](20-development.md), [`AGENTS.md`](../AGENTS.md) | the repository |
-| The words used everywhere | [Glossary](18-glossary.md) | |
+| The words used everywhere | [Glossary](02-glossary.md) | |
 
 ## Environment variables
 
-Options are given as command-line flags or settings ([Settings](15-settings.md)). The environment
+Options are given as command-line flags or settings ([Settings](16-settings.md)). The environment
 carries only what must not appear on a command line, or what other programs set.
 
 | Variable | Read by | Meaning |
@@ -35,7 +35,7 @@ carries only what must not appear on a command line, or what other programs set.
 The installer's options file (`/etc/sidecar/sidecar.env`, or `~/.config/sidecar/sidecar.env`)
 sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
 `SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each
-of these into the matching option ([Server](05-server.md)).
+of these into the matching option ([Server](12-server.md)).
 
 GPU Pool workers get only an allowlist of the node's environment: the Hugging Face cache and
 download variables, the library paths, and the CUDA, ROCm and NCCL variables
@@ -51,3 +51,9 @@ are not for anyone to set.
 | 47600 (`SIDECAR_PORT`) | HTTP | The desktop app's page and API | This machine only |
 | `api_listen`, e.g. 8090 | HTTP | The keyed listener, when set | Wherever the owner points it; put TLS in front of it |
 | Derived from the node's identity | UDP | iroh QUIC to peers (one port per address family), and the BitTorrent DHT | Peers; the log names the ports at start |
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [The peer protocol](17-protocol.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Frequently Asked Questions](19-faq.md) →

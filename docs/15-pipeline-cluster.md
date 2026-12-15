@@ -96,3 +96,9 @@ End-to-end measurements across an **Apple M5 Max** (MLX Q4) and a cloud **NVIDIA
 - **Apple Silicon:** installs `mlx-lm safetensors numpy` (~407 MB)
 - **Windows / Linux (NVIDIA & AMD):** installs `torch --torch-backend=auto transformers safetensors numpy` plus optional `torchao` (Ampere `sm_86` GPUs like the RTX 3090 automatically use native INT8/INT4 kernels; Ada/Hopper GPUs use FP8/INT4) and — on Linux NVIDIA GPUs — automatically installs **`mlx[cuda12]` / `mlx[cuda13]` + `mlx-lm`** for native `mlx-cuda` acceleration alongside PyTorch
 - Can be uninstalled cleanly in one click from **Settings → Cluster**
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [LAN RPC Clusters (`llama.cpp`)](14-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Settings](16-settings.md) →

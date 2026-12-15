@@ -53,3 +53,20 @@ test('every link in the repository\'s Markdown points at a file and heading that
   }
   assert.deepEqual(broken, []);
 });
+
+// The footer every page ends with, so that the docs read as one path from the first page to the last.
+test('every page ends with links to the page before it, the contents, the glossary and the page after it', () => {
+  const titleOf = name => readFileSync(join(ROOT, 'docs', name), 'utf8').match(/^# (.+)$/m)[1].trim();
+  const glossary = PAGES.find(name => name.endsWith('-glossary.md'));
+  const wrong = PAGES.filter((name, i) => {
+    const links = [
+      i > 0 && `← [${titleOf(PAGES[i - 1])}](${PAGES[i - 1]})`,
+      '[Contents](README.md)',
+      name !== glossary && `[Glossary](${glossary})`,
+      i < PAGES.length - 1 && `[${titleOf(PAGES[i + 1])}](${PAGES[i + 1]}) →`,
+    ].filter(Boolean).join(' · ');
+    const lines = readFileSync(join(ROOT, 'docs', name), 'utf8').trimEnd().split(/\r?\n/);
+    return lines.at(-1) !== links || lines.at(-3) !== '---';
+  });
+  assert.deepEqual(wrong, []);
+});

@@ -15,7 +15,7 @@ sudo tar -xJf $FILE -C /usr/local --strip-components=1 --exclude=CHANGELOG.md --
 node --version
 ```
 
-Run an engine. [Ollama](https://ollama.com/download/linux) installs as a service of its own; `ollama pull qwen2.5:0.5b` gets a model. Any other engine in [Engines and model formats](03-engines.md) works the same way.
+Run an engine. [Ollama](https://ollama.com/download/linux) installs as a service of its own; `ollama pull qwen2.5:0.5b` gets a model. Any other engine in [Engines and model formats](04-engines.md) works the same way.
 
 Install the node as a service, as described below, then tell it which engine to use and which models to share:
 
@@ -27,7 +27,7 @@ sudoedit /etc/sidecar/sidecar.env
 #   SIDECAR_SHARE="qwen2.5:0.5b"
 #   SIDECAR_NICKNAME="my-server"
 sudo systemctl restart sidecar
-sidecar status                              # engines, models, peers and credit ([The command line](04-cli.md))
+sidecar status                              # engines, models, peers and credit ([The command line](05-cli.md))
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
 ```
 
@@ -105,7 +105,7 @@ Never put the port on a public interface or behind a plain reverse proxy. `--hos
 
 ## Letting others use your node
 
-To let friends use your node from elsewhere, give each one an API key instead of opening the port above. Start the node with `--api-listen 127.0.0.1:8090` (or set it in Settings, API keys), make a key in the page or with `curl http://localhost:8000/api/keys -H "Content-Type: application/json" -d '{"name":"alice"}'`, and send the key privately. That listener serves the inference API alone, to requests carrying a key, within each key's limits; never the page, its settings or the wallet ([API keys](14-api.md#api-keys)).
+To let friends use your node from elsewhere, give each one an API key instead of opening the port above. Start the node with `--api-listen 127.0.0.1:8090` (or set it in Settings, API keys), make a key in the page or with `curl http://localhost:8000/api/keys -H "Content-Type: application/json" -d '{"name":"alice"}'`, and send the key privately. That listener serves the inference API alone, to requests carrying a key, within each key's limits; never the page, its settings or the wallet ([API keys](06-api.md#api-keys)).
 
 It does not encrypt, and every request carries its key, so put TLS in front of it and leave it on `127.0.0.1`:
 
@@ -128,3 +128,9 @@ node src/server/cli.ts
 ```
 
 To have it start when you sign in, create a task in Task Scheduler that runs that last command in that folder. The desktop app's installer (`npm run dist`) is the other way.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Content check and model licenses](11-safety-and-licenses.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Running a µSwarm node](13-operators.md) →

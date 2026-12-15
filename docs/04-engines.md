@@ -58,3 +58,9 @@ When an engine runs inside Docker (`llama-server`, `vLLM`, `radiance`), its `/v1
 - Paths are validated after resolving symlinks; anything escaping the mapped directory is refused and logged.
 - Path mappings also enable file inspection for engines reached on non-loopback addresses.
 - **`.rad` containers (`radiance`):** µSwarm reads architecture, `rad-convert` source repository, MoE expert counts, trained context, and per-weight encoding widths directly from the container header (labeling mixed widths such as `Mixed 4+8-bit`), and reads the adjacent `README.md` card for license metadata.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Getting Started](03-install.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [The command line](05-cli.md) →

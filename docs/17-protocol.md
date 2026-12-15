@@ -57,3 +57,9 @@ normalizer keeps only the fields below, cuts each to its bound, and drops a mess
 Tensors for a GPU pool do not travel as messages. They go on separate QUIC streams, each opened
 with a 4-byte magic (`PeerNetwork.handleStream`), and model files on the transfer streams
 (`src/server/transfer/peer/`).
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Settings](16-settings.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Reference](18-reference.md) →

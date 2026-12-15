@@ -1,11 +1,11 @@
-// docs/16-protocol.md lists every frame and message the protocol defines, and nothing else.
+// docs/17-protocol.md lists every frame and message the protocol defines, and nothing else.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXTENSION_NAME, MESSAGE_TYPES } from '../../src/shared/protocol/protocol.ts';
 
-const doc = readFileSync(join(import.meta.dirname, '../../docs/16-protocol.md'), 'utf8');
+const doc = readFileSync(join(import.meta.dirname, '../../docs/17-protocol.md'), 'utf8');
 // The first column of each table row: `| \`name\` | ...`.
 const listed = section => [...doc.split(`## ${section}`)[1].split('\n## ')[0].matchAll(/^\| `([a-z_]+)` \|/gm)].map(match => match[1]);
 

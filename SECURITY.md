@@ -15,4 +15,4 @@ Only the newest release is fixed.
 - A web page that drives the local API from a browser (the API refuses requests from other origins)
 - A way into a cluster helper's `rpc-server` without the pairing token
 
-Known limits are not vulnerabilities: they are listed in the [Operator's guide](docs/06-operators.md) and the docs. For example, a peer reads the prompts it answers, the local API has no authentication on `127.0.0.1`, and the cluster tunnel does not encrypt.
+Known limits are not vulnerabilities: they are listed in the [Operator's guide](docs/13-operators.md) and the docs. For example, a peer reads the prompts it answers, the local API has no authentication on `127.0.0.1`, and the cluster tunnel does not encrypt.

@@ -1,4 +1,4 @@
-// docs/14-api.md lists every route of the OpenAPI spec, and the spec covers every route the
+// docs/06-api.md lists every route of the OpenAPI spec, and the spec covers every route the
 // control listener in src/server/http/http-server.ts answers, its page aside.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,11 +18,11 @@ async function specOperations() {
     .flatMap(([path, item]) => Object.keys(item).filter(key => METHODS.includes(key)).map(method => `${method.toUpperCase()} ${path}`));
 }
 
-// The `METHOD /path` of each row of 14-api.md's "Every route" section.
+// The `METHOD /path` of each row of 06-api.md's "Every route" section.
 async function documentedRoutes() {
-  const doc = await readFile(join(ROOT, 'docs/14-api.md'), 'utf8');
+  const doc = await readFile(join(ROOT, 'docs/06-api.md'), 'utf8');
   const section = doc.split(/^## Every route$/m)[1]?.split(/^## /m)[0];
-  assert.ok(section, 'docs/14-api.md has an "## Every route" section');
+  assert.ok(section, 'docs/06-api.md has an "## Every route" section');
   return new Set([...section.matchAll(/^\| `([A-Z]+ \/[^`?\s]*)` \|/gm)].map(match => match[1]));
 }
 
@@ -42,16 +42,16 @@ async function controlRoutes() {
   ];
 }
 
-test('docs/14-api.md lists every operation of docs/openapi.yaml', async () => {
+test('docs/06-api.md lists every operation of docs/openapi.yaml', async () => {
   const operations = await specOperations();
   assert.ok(operations.length > 50, `the spec parsed to ${operations.length} operations`);
   const documented = await documentedRoutes();
-  assert.deepEqual(operations.filter(operation => !documented.has(operation)), [], 'missing from "Every route" in docs/14-api.md');
+  assert.deepEqual(operations.filter(operation => !documented.has(operation)), [], 'missing from "Every route" in docs/06-api.md');
 });
 
-test('docs/14-api.md lists no route docs/openapi.yaml does not have', async () => {
+test('docs/06-api.md lists no route docs/openapi.yaml does not have', async () => {
   const operations = new Set(await specOperations());
-  assert.deepEqual([...await documentedRoutes()].filter(route => !operations.has(route)), [], 'in docs/14-api.md but not in docs/openapi.yaml');
+  assert.deepEqual([...await documentedRoutes()].filter(route => !operations.has(route)), [], 'in docs/06-api.md but not in docs/openapi.yaml');
 });
 
 test('docs/openapi.yaml documents every route of the control listener', async () => {

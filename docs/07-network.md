@@ -39,3 +39,9 @@ Limits: a removed member keeps the secret, so it can still read the group's anno
 ## Peer identity
 
 Each node generates an ECDSA key pair on first run and keeps it in its data directory, readable only by you. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit, and a receipt needs both peers' keys. Creating a fresh identity is free, and identities can sign receipts for each other at no cost; such receipts are stored and shown, and earn nothing with anyone they did not serve.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Local API (OpenAI and Anthropic)](06-api.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Choosing a peer and checking it](08-choosing-peers.md) →

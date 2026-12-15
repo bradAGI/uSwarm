@@ -5,7 +5,7 @@ Payments are **off by default** and completely optional. Free peer credits earne
 When enabled, the **Wallet** view lets a node that runs out of credit with a provider automatically top up credit in **USDC on Base** via [x402](https://docs.x402.org) — directly from your node's wallet to the provider's, with no fee taken by µSwarm.
 
 > [!IMPORTANT]
-> Nothing here is legal or tax advice. Read the [Operator's Guide](06-operators.md) before enabling payments.
+> Nothing here is legal or tax advice. Read the [Operator's Guide](13-operators.md) before enabling payments.
 > **Fixed rate:** `0.01 USDC` = `1 credit` (`10,000` base units; `1` smallest unit of 6-decimal USDC = `1` base unit of credit). Credit is not money, has no cash value, and is never refunded or cashed out.
 
 ---
@@ -45,3 +45,9 @@ Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base
 - **Bought credit:** Tied to the single provider paid, excluded from peer standing and leaderboards, non-transferable, and subject to the same content checks as free requests.
 - **Sanctions screening:** Both sides screen counterparty addresses against the US Treasury [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) (refreshed daily, with a bundled fallback in `src/server/payments/ofac-snapshot.txt`) plus your optional `sanctions.txt` in the data directory.
 - **Non-custodial:** µSwarm holds no keys, routes no payments, operates no facilitator, and takes no fee.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Credit, prices and demand](09-economy.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Content check and model licenses](11-safety-and-licenses.md) →

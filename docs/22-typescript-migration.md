@@ -2,7 +2,7 @@
 
 Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/support/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/support/cluster/stand-ins/`.
 
-`npm run typecheck` runs `tsc` (TypeScript 7.0, see [22-typescript-version.md](22-typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
+`npm run typecheck` runs `tsc` (TypeScript 7.0, see [23-typescript-version.md](23-typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
 
 ## 0. Progress
 
@@ -160,7 +160,7 @@ workers/pipeline/    Python GPU stage workers
 ## 4. Decisions
 
 1. **Build step for the page: open.** The page and the served `lib/` files run in the browser with no build. Either they stay JavaScript with JSDoc types, checked by `tsc` (no build), or esbuild bundles the page, which `src/page/app.js` needs before it can become typed modules.
-2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `server/` or `desktop/` ([22-typescript-version.md](22-typescript-version.md)).
+2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `server/` or `desktop/` ([23-typescript-version.md](23-typescript-version.md)).
 3. **Renames: decided and done** (section 2).
 4. **CI gate: open.** Once the default-mode errors are fixed, make `npm run typecheck` a required check, then raise strictness one folder at a time.
 
@@ -173,3 +173,9 @@ workers/pipeline/    Python GPU stage workers
 | 3 | Convert `server/` domain by domain into the new layout, smallest first, ending with `peers`, the `sidecar` facade and `pipeline-cluster` | 2–4 weeks |
 | 4 | `desktop/`, then split and type `src/page/app.js` (needs the build-step decision) | ~1–1.5 weeks |
 | 5 | Tests to TypeScript (optional; they can stay JavaScript) | 1–2 weeks |
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Architecture and patterns](21-architecture.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript version and references](23-typescript-version.md) →

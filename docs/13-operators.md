@@ -83,3 +83,9 @@ What it does not do:
 - **An interrupted settlement needs an RPC server.** A provider that stops between settling a payment and recording it finds the transfer on the chain when it is back; without an RPC server the payment stays uncredited.
 - **Facilitators that want a login are not supported,** nor is being paid at a contract wallet.
 - **Untried with real money.** Payments have run only on a test chain, never on Base or through a real facilitator. The disclosure's wording has not been read by a lawyer, and suggested prices rest on one day's market figures.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Run on a server](12-server.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [LAN RPC Clusters (`llama.cpp`)](14-cluster.md) →

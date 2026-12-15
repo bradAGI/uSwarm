@@ -40,3 +40,9 @@ GET https://huggingface.co/api/models/<repository>/revision/<commit>?expand[]=ca
 - **Turning it off:** untick **Look up licenses on Hugging Face** under Settings → General, set `license_lookup` to `false`, or start the node with `--no-license-lookup`. It stops base lookups too. What was already learned is kept.
 
 A license looked up decides sharing and selling exactly as a declared one does, since it is the same card read from its publisher instead of from your disk. The details pane of each model says what was checked: where its license was read (the model file, Ollama, a card on your device (in the local cache, or beside a `.rad` container), the model's page on Hugging Face with the date it was checked, or your `licenses.json`, which always wins over everything, a base's conflict included), a source that was read and states no license, a lookup that failed with its reason and when it is tried again, or why nothing was looked up (lookups are off, the model is not from Hugging Face, or its engine runs on another machine). The state carries the same as `license.provenance` (`status`, `source`, `url`, `checked_at`, `failure`, `retry_at`, `reason`) and the comparison with the base as `license.base_check` (`verdict` and each base's own license and provenance).
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Optional USDC Wallet (Base / x402)](10-payments.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Run on a server](12-server.md) →

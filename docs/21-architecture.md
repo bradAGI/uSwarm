@@ -661,3 +661,9 @@ the plan still changes. "Keep" means it already fits.
 | `markdown.ts` | Shared presentation | Sanitizing renderer | Keep |
 | `model-view.ts` | Shared presentation | Pure view helpers | Keep |
 | `table-sort.ts` | Shared presentation | Pure view helpers | Keep |
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Development](20-development.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript migration: findings and plan](22-typescript-migration.md) →

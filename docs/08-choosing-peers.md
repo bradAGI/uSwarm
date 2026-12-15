@@ -15,7 +15,7 @@ A peer that failed its spot checks for the model (below) is not asked for it at 
 
 ### Routes
 
-A request can ask for another order than the balanced one, the way OpenRouter's `provider.sort` does ([API](14-api.md#routing)): **price** asks first the peer with which it could cost least, counted by the tokens it reads and writes at each peer's price; **throughput** the peer that wrote fastest for this node; **latency** the one whose first token came soonest. Each puts what it names first and leaves the rest of the score to decide between equals; a peer that is cooling down still comes last, and one that failed spot checks is still not asked. A peer never measured is ranked as if it wrote 20 tokens per second and started in a second. A request can also name the peers to ask first, the only ones to ask, or ones never to ask, by peer id. All of it is the asking node's own business: nothing of it is sent to a peer. In the app, **Route** beside the model picker chooses one of these for a conversation (Cheapest, Fastest, Quickest first token) or Balanced, and the conversation keeps it.
+A request can ask for another order than the balanced one, the way OpenRouter's `provider.sort` does ([API](06-api.md#routing)): **price** asks first the peer with which it could cost least, counted by the tokens it reads and writes at each peer's price; **throughput** the peer that wrote fastest for this node; **latency** the one whose first token came soonest. Each puts what it names first and leaves the rest of the score to decide between equals; a peer that is cooling down still comes last, and one that failed spot checks is still not asked. A peer never measured is ranked as if it wrote 20 tokens per second and started in a second. A request can also name the peers to ask first, the only ones to ask, or ones never to ask, by peer id. All of it is the asking node's own business: nothing of it is sent to a peer. In the app, **Route** beside the model picker chooses one of these for a conversation (Cheapest, Fastest, Quickest first token) or Balanced, and the conversation keeps it.
 
 Between two peers that score the same, the one that says it has the model **loaded** now goes first: it answers without spending seconds or minutes reading the weights. It is the peer's own word, so it settles a tie and never outweighs anything above. Each node finds out from its engines, which announce nothing, by asking them every 30 seconds and whenever it lists their models or has just asked a model to chat, and tells its peers when the answer changes. The Models list shows each model as warm, cold, or unknown:
 
@@ -42,3 +42,9 @@ What this does not do:
 - A probe is an ordinary request and costs credits like one, on both sides' ledgers; a probe that needs a tie-breaker costs three.
 - A peer that passes probes on to a real copy elsewhere, or learns the templates (they are in this repository) and answers what looks like one from a real copy, passes. So does a set of colluding peers that all serve the same wrong weights, when you hold no copy yourself.
 - Samples are small and the first word is a coarse signal. The thresholds were chosen from one experiment on small models; a pair of different models that happen to agree often can take many probes to tell apart.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Finding peers, groups and identity](07-network.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Credit, prices and demand](09-economy.md) →

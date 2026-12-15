@@ -70,3 +70,9 @@ env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
   - `real-models`: runs the real-model suite against cached `tests/models/models.json` weights.
 - **[`.github/workflows/live-hub.yml`](../.github/workflows/live-hub.yml)** runs `SIDECAR_LIVE_HUB=1` checks against `huggingface.co` weekly and on demand.
 - **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** builds unsigned installers for `macos-arm64`, `windows-x64`, `windows-arm64`, `linux-x64`, and `linux-arm64` + `SHA256SUMS.txt` into a draft release on `v*` tags.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Frequently Asked Questions](19-faq.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Architecture and patterns](21-architecture.md) →
