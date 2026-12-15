@@ -18,8 +18,6 @@
   .group-head .btn { height: 22px; padding: 0 8px; }
   .group-card .choices { border: 0; border-radius: 0; }
   .group-card .hint { padding: 6px 10px; }
-  .wallet-inline-confirm { grid-column: 1 / -1; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-wash); display: flex; flex-direction: column; gap: 8px; }
-  .wallet-inline-confirm p { margin: 0; font-size: var(--text-13); line-height: 1.45; }
   .wallet-advanced { grid-column: 1 / -1; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; }
   .wallet-advanced > summary { padding: 10px 14px; font-weight: 600; font-size: var(--text-13); color: var(--text-secondary); cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; justify-content: space-between; }
   .wallet-advanced > summary::-webkit-details-marker { display: none; }
@@ -32,8 +30,6 @@
   #settings-optional-usdc > .inline { padding: var(--space-5) 0 var(--space-2); }
   #managed-model-select { max-width: 340px; }
   /* The payment notice folded under the box that turns payments on. */
-  .wallet-inline-confirm summary { font-size: var(--text-12); color: var(--text-secondary); cursor: pointer; }
-  .wallet-inline-confirm .prose { margin-top: var(--space-3); font-size: var(--text-12); }
   /* The withdraw dialog. */
   .withdraw__form { padding: 0; grid-template-columns: 1fr; gap: var(--space-4); margin-top: var(--space-4); }
   .withdraw__actions { margin-top: var(--space-6); }

@@ -1,12 +1,13 @@
 // Models peers asked for that nobody serves, and finding a model on the DHT.
 import { esc } from '../../shared/ui/escape-html.ts';
+import { tag } from '../../components/badge.ts';
 import { nextSort, sortedBy, WANTED_COLUMNS, WANTED_DESCENDING_FIRST } from '../../shared/ui/table-sort.ts';
 import { fmtRelativeTime, plural } from '../../lib/format.ts';
 import { findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/tables.ts';
+import { headerCells } from '../../components/data-table.ts';
 import { fullFingerprint, shortFingerprint } from './model-facts.ts';
 import { renderModelsAlert } from './models-view.ts';
 
@@ -31,7 +32,7 @@ export function renderWanted() {
       ? `<span class="copyable"><code title="${esc(source)}">${esc(source)}</code><button type="button" class="btn btn-sm" data-copy="${esc(source)}">Copy</button></span>`
       : `<span class="muted" title="${model.fingerprint ? esc(fullFingerprint(model.fingerprint)) : 'Asked for by name or id only'}">${model.fingerprint ? `Fingerprint ${esc(shortFingerprint(model.fingerprint))}…` : 'Not known'}</span>`;
     const totalWanted = (model.peers ?? 0) + (model.asked_here ? 1 : 0);
-    const wantedBy = `${totalWanted}${model.asked_here ? '<span class="tag">you</span>' : ''}`;
+    const wantedBy = `${esc(totalWanted)}${model.asked_here ? tag('you') : ''}`;
     const repoHint = model.fetch?.repo ?? (typeof model.name === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model.name) ? model.name : null);
     const findBtn = `<button type="button" class="btn btn-sm" data-find-dht="${esc(model.model_id)}" title="Query Mainline DHT and Nostr swarm for seeders">Find on DHT</button>`;
     const pullBtn = repoHint
@@ -41,9 +42,9 @@ export function renderWanted() {
     return `<tr data-wanted-id="${esc(model.model_id)}">
       <td class="name" title="${esc(model.model_id)}">${esc(model.name ?? `${model.model_id.slice(0, 12)}…`)}</td>
       <td class="fit num">${wantedBy}</td>
-      <td class="fit num wide">${model.requests}</td>
+      <td class="fit num wide">${esc(model.requests)}</td>
       <td class="fit wide" title="${esc(askedExact)}">${esc(fmtRelativeTime(model.last_asked))}</td>
-      <td class="fit num wide">${model.served_by}</td>
+      <td class="fit num wide">${esc(model.served_by)}</td>
       <td>${how}</td>
       <td class="fit">${findBtn}${pullBtn}</td>
     </tr>`;

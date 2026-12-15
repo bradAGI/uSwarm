@@ -1,0 +1,7 @@
+/* Tooltips (components/tooltip.ts): the description of a control, shown while the pointer rests
+   on it or it has the keyboard. */
+@layer components {
+  .tooltip { position: relative; display: inline-flex; }
+  .tooltip__bubble { position: absolute; top: calc(100% + var(--space-2)); left: 0; z-index: 50; display: none; width: max-content; max-width: 280px; padding: var(--space-2) var(--space-4); border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); box-shadow: var(--shadow-lift); color: var(--text-primary); font-size: var(--text-12); line-height: 1.4; white-space: normal; }
+  .tooltip:hover .tooltip__bubble, .tooltip:focus-within .tooltip__bubble { display: block; }
+}

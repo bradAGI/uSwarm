@@ -8,9 +8,9 @@ import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from 
 import { creditsText, peerName, usd } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/tables.ts';
+import { headerCells } from '../../components/data-table.ts';
 import { nameText } from '../models/model-table.ts';
 
 let activityDays = DEFAULT_PERIOD;

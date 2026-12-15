@@ -1,5 +1,6 @@
 // Drawing the GPU Pool view: one model across the owner's own machines.
 import { esc } from '../../shared/ui/escape-html.ts';
+import { percent } from '../../components/download-strip.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
 import { loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { getState, update } from '../../store/store.ts';
@@ -241,7 +242,7 @@ export function renderGpuPool() {
     return `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
       <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}</td>
       <td class="fit">${esc(swarmDisplayName(entry.swarm))}</td>
-      <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i style="width:${Math.max(4, barPct)}%"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
+      <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i data-fill="${esc(percent(Math.max(4, barPct)))}"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
       <td class="fit"><span class="state" data-tone="${statusTone}">${esc(statusLabel)}</span></td>
       <td class="fit num">${esc(plural(gpuCount, 'GPU'))}</td>
       <td class="fit num mono">${esc(speedText)}</td>
@@ -273,7 +274,7 @@ export function renderGpuPool() {
       const width = Math.max(3, Math.min(100 - left, (((Number(s.end_layer) || 0) - (Number(s.start_layer) || 0)) / Math.max(1, totalLayers)) * 100));
       const isPeer = s.peer !== undefined ? Boolean(s.peer) : peer;
       const pendingCls = s.pending ? ' pending' : '';
-      return `<span class="piece-seg${isPeer ? ' peer' : ''}${pendingCls}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span>`;
+      return `<span class="piece-seg${isPeer ? ' peer' : ''}${pendingCls}" data-left="${esc(percent(left))}" data-fill="${esc(percent(width))}"></span>`;
     }).join('');
     return `<div class="piece-bar" aria-hidden="true">${segs}</div>`;
   };
@@ -636,7 +637,7 @@ export function renderGpuPool() {
         const segHtml = allSegs.map(s => {
           const left = Math.max(0, Math.min(100, ((Number(s.start_layer) || 0) / Math.max(1, totalLayers)) * 100));
           const width = Math.max(2, Math.min(100 - left, (((Number(s.end_layer) || 0) - (Number(s.start_layer) || 0)) / Math.max(1, totalLayers)) * 100));
-          return `<span class="piece-seg${s.peer ? ' peer' : ''}${s.pending ? ' pending' : ''}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span>`;
+          return `<span class="piece-seg${s.peer ? ' peer' : ''}${s.pending ? ' pending' : ''}" data-left="${esc(percent(left))}" data-fill="${esc(percent(width))}"></span>`;
         }).join('');
         const coveredLayers = selRunning
           ? stages.reduce((sum, s) => sum + Math.max(0, (Number(s.end_layer) || 0) - (Number(s.start_layer) || 0)), 0)
@@ -651,7 +652,7 @@ export function renderGpuPool() {
         const barHtml = selStarting && plannedStages.length
           ? `<div class="piece-bar" aria-hidden="true">${segHtml}</div>`
           : genDownloading
-            ? `<div class="piece-bar" aria-hidden="true"><span class="piece-seg peer" style="left:0%;width:${genDlPct}%"></span></div>`
+            ? `<div class="piece-bar" aria-hidden="true"><span class="piece-seg peer" data-left="0" data-fill="${esc(percent(genDlPct))}"></span></div>`
             : `<div class="piece-bar" aria-hidden="true">${segHtml}</div>`;
         const pieceLabel = 'Layers';
         const genDlEtaRaw = genDownloading

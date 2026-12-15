@@ -3,7 +3,7 @@ import { formatCredits } from '../../shared/economy/money.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
 import { toggleNodeSharing } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
-import { copyText } from '../../components/clipboard.ts';
+import { copyText } from '../../components/copy-button.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscoverDetail } from '../discover/discover-detail.ts';
 import { triggerInstallUpdate } from '../settings/desktop.ts';
@@ -193,5 +193,13 @@ export function mountStatusBar() {
     switchView('settings');
     showSettingsSection('general');
   });
-  $('self-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
+  // The button keeps this node's name while it says the id was copied, and the status bar draws it again after.
+  $('self-id').addEventListener('click', e => {
+    const button = e.currentTarget as HTMLElement;
+    if (!getState().node) return;
+    copyText(button, getState().node.peer_id, {
+      copiedLabel: `${button.textContent.replace(/\s*⧉$/, '')} ✓`,
+      onRestored: () => getState().node && renderStatusBar(),
+    });
+  });
 }

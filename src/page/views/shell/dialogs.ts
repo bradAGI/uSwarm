@@ -1,4 +1,4 @@
-// Dialogs: one at a time, and the links handed to the page from outside (magnets, models, pipelines).
+// The page's dialogs (components/dialog.ts draws and runs them): the links handed to the page from outside (magnets, models, pipelines).
 import { shareChoice } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { startPipeline } from '../../store/actions/gpu-pool.ts';
@@ -8,48 +8,32 @@ import { clearExternalLink, saveSettings } from '../../store/actions/settings.ts
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { localModels, renderSetup } from '../chat/messages.ts';
+import { button } from '../../components/button.ts';
+import { closeDialog, mountDialog, openDialog } from '../../components/dialog.ts';
 import { $ } from '../../components/dom.ts';
+import { checkboxChoice } from '../../components/switch.ts';
+import { statusLine } from '../../components/toast.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from './sidebar.ts';
-
-// One dialog at a time. Escape closes one that may be left unanswered, and the keyboard goes
-// back to where it was; the first-run notice must be answered.
-let modalDismissable = false;
-let modalOpener = null;
-
-export function openModal(html, dismissable) {
-  modalOpener = document.activeElement;
-  modalDismissable = dismissable;
-  $('modal').innerHTML = html;
-  $('modal-backdrop').classList.add('open');
-  $('modal').focus();
-}
-
-export function closeModal() {
-  $('modal-backdrop').classList.remove('open');
-  $('modal').innerHTML = '';
-  modalOpener?.focus();
-}
 
 let lastHandledPendingLinkId = null;
 
 export function openPasteMagnetDialog() {
-  openModal(`
-    <h2>Open Magnet Link</h2>
+  openDialog({ title: 'Open Magnet Link', body: `
     <p class="hint">Paste any BitTorrent <code>magnet:?xt=urn:btih:…</code> link for an open-weight model to download and verify it in µSwarm.</p>
     <form id="paste-magnet-form" class="modal-form">
       <label for="paste-magnet-input">Magnet link</label>
       <input type="text" id="paste-magnet-input" placeholder="magnet:?xt=urn:btih:…" spellcheck="false" autocomplete="off" required>
-      <p class="status-msg err" id="paste-magnet-err" hidden></p>
+      ${statusLine({ id: 'paste-magnet-err' })}
       <div class="modal-actions">
-        <button type="button" class="btn" id="paste-magnet-cancel">Cancel</button>
-        <button type="submit" class="btn btn-primary" id="paste-magnet-go">Download Model</button>
+        ${button({ label: 'Cancel', id: 'paste-magnet-cancel' })}
+        ${button({ label: 'Download Model', type: 'submit', kind: 'primary', id: 'paste-magnet-go' })}
       </div>
     </form>
-  `, true);
+  ` });
   const input = $<HTMLInputElement>('paste-magnet-input');
   const errEl = $('paste-magnet-err');
-  $('paste-magnet-cancel').addEventListener('click', closeModal);
+  $('paste-magnet-cancel').addEventListener('click', closeDialog);
   $('paste-magnet-form').addEventListener('submit', async e => {
     e.preventDefault();
     const raw = input.value.trim();
@@ -64,7 +48,7 @@ export function openPasteMagnetDialog() {
     errEl.hidden = true;
     try {
       await pirateFaceDownload({ magnet: raw });
-      closeModal();
+      closeDialog();
       switchView('models', 'local');
     } catch (err) {
       btn.disabled = false;
@@ -84,20 +68,19 @@ export function handlePendingLink() {
 
   if (link.kind === 'magnet') {
     const relayBlocked = Boolean(getState().node?.settings?.privacy_relay_only);
-    openModal(`
-      <h2>Download Model from Magnet Link</h2>
+    openDialog({ title: 'Download Model from Magnet Link', body: `
       <p><strong>${esc(link.name || 'BitTorrent model')}</strong></p>
       <p class="hint mono break-all">Infohash: ${esc(link.infohash || '')}</p>
       ${relayBlocked
         ? '<p class="status-msg err">Relay-only privacy mode is currently ON, which disables direct BitTorrent downloads. Turn off Relay-only mode in Settings to download magnet links.</p>'
         : '<p class="hint">µSwarm will download verified model files into your Library and never execute remote code.</p>'}
-      <p class="status-msg err" id="ext-link-err" hidden></p>
+      ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
-        <button type="button" class="btn" id="ext-link-cancel">Cancel</button>
-        ${relayBlocked ? '' : '<button type="button" class="btn btn-primary" id="ext-link-accept">Download Model</button>'}
+        ${button({ label: 'Cancel', id: 'ext-link-cancel' })}
+        ${relayBlocked ? '' : button({ label: 'Download Model', kind: 'primary', id: 'ext-link-accept' })}
       </div>
-    `, true);
-    $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeModal(); });
+    ` });
+    $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeDialog(); });
     $('ext-link-accept')?.addEventListener('click', async () => {
       const btn = $<HTMLButtonElement>('ext-link-accept');
       btn.disabled = true;
@@ -105,7 +88,7 @@ export function handlePendingLink() {
       try {
         await clearLink();
         await pirateFaceDownload({ magnet: link.uri });
-        closeModal();
+        closeDialog();
         switchView('models', 'local');
       } catch (err) {
         btn.disabled = false;
@@ -119,17 +102,16 @@ export function handlePendingLink() {
   }
 
   if (link.kind === 'model' && link.repo) {
-    openModal(`
-      <h2>Start Model in µSwarm</h2>
+    openDialog({ title: 'Start Model in µSwarm', body: `
       <p><strong>${esc(link.repo)}</strong></p>
       <p class="hint">Runs locally on this device or automatically pools idle GPU Swarm peers while keeping prompts local.</p>
-      <p class="status-msg err" id="ext-link-err" hidden></p>
+      ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
-        <button type="button" class="btn" id="ext-link-cancel">Cancel</button>
-        <button type="button" class="btn btn-primary" id="ext-link-accept">▶ Start &amp; Chat</button>
+        ${button({ label: 'Cancel', id: 'ext-link-cancel' })}
+        ${button({ label: '▶ Start & Chat', kind: 'primary', id: 'ext-link-accept' })}
       </div>
-    `, true);
-    $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeModal(); });
+    ` });
+    $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeDialog(); });
     $('ext-link-accept').addEventListener('click', async () => {
       const btn = $<HTMLButtonElement>('ext-link-accept');
       btn.disabled = true;
@@ -140,7 +122,7 @@ export function handlePendingLink() {
         update({ selectedPoolRepo: link.repo });
         await saveSettings({ pipeline_model_dir: link.repo, pipeline_swarm: 'auto' });
         await startPipeline({ model_dir: link.repo, swarm: 'auto' });
-        closeModal();
+        closeDialog();
         switchView('chat');
       } catch (err) {
         btn.disabled = false;
@@ -160,15 +142,14 @@ export function openShareChooser() {
   const rows = models.map(model => {
     const choice = shareChoice(model);
     const ticked = model.share_requested || choice.preselected;
-    return `<label class="choice"><input type="checkbox" data-choose="${esc(model.name)}"${ticked ? ' checked' : ''}${choice.selectable ? '' : ' disabled'}>
-      <span class="choice-main"><strong>${esc(model.name)}</strong>${choice.reason ? `<span>${esc(choice.reason)}</span>` : ''}</span></label>`;
+    return checkboxChoice({ label: model.name, description: choice.reason, checked: Boolean(ticked), disabled: !choice.selectable, data: { choose: model.name } });
   }).join('');
-  openModal(`<h3>Choose what to share</h3>
+  openDialog({ title: 'Choose what to share', titleTag: 'h3', body: `
     <div class="prose"><p>Peers can use the models you tick, and each answer earns you credit. Ticked to begin with are the models whose license is known to allow sharing.</p></div>
     <div class="choices">${rows}</div>
-    <p class="status-msg err" id="share-error" hidden></p>
-    <div class="inline"><button class="btn btn-primary" id="share-confirm">Share the ticked models</button><button class="btn" id="share-cancel">Cancel</button></div>`, true);
-  $('share-cancel').onclick = closeModal;
+    ${statusLine({ id: 'share-error' })}
+    <div class="inline">${button({ label: 'Share the ticked models', kind: 'primary', id: 'share-confirm' })}${button({ label: 'Cancel', id: 'share-cancel' })}</div>` });
+  $('share-cancel').onclick = closeDialog;
   $('share-confirm').onclick = async () => {
     const listed = models.map(model => model.name);
     const ticked = [...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose);
@@ -180,7 +161,7 @@ export function openShareChooser() {
       return;
     }
     storage.write(SHARE_CHOSEN_KEY, true);
-    closeModal();
+    closeDialog();
     renderSetup();
   };
 }
@@ -188,21 +169,21 @@ export function openShareChooser() {
 // What earns credit, for an owner whose request was refused for lack of it, with the way to start.
 export function showEarnCredit() {
   const models = localModels();
-  openModal(`<h3>How to earn credit</h3>
+  openDialog({ title: 'How to earn credit', titleTag: 'h3', body: `
     <div class="prose">
       <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
       <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
     </div>
-    <div class="inline">${models.length ? '<button class="btn btn-primary" id="earn-share">Choose what to share</button>' : '<button class="btn btn-primary" id="earn-engine">Connect an engine</button>'}<button class="btn" id="earn-close">Close</button></div>`, true);
-  $('earn-close').onclick = closeModal;
+    <div class="inline">${models.length ? button({ label: 'Choose what to share', kind: 'primary', id: 'earn-share' }) : button({ label: 'Connect an engine', kind: 'primary', id: 'earn-engine' })}${button({ label: 'Close', id: 'earn-close' })}</div>` });
+  $('earn-close').onclick = closeDialog;
   if (models.length) {
     $('earn-share').onclick = () => {
-      closeModal();
+      closeDialog();
       openShareChooser();
     };
   } else {
     $('earn-engine').onclick = () => {
-      closeModal();
+      closeDialog();
       switchView('settings');
       showSettingsSection('engines');
     };
@@ -211,24 +192,5 @@ export function showEarnCredit() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountDialogs() {
-  $('modal-backdrop').addEventListener('click', e => {
-    if (e.target === $('modal-backdrop') && modalDismissable) closeModal();
-  });
-  document.addEventListener('keydown', e => {
-    const open = $('modal-backdrop').classList.contains('open');
-    if (!open) return;
-    if (e.key === 'Escape' && modalDismissable) return closeModal();
-    if (e.key !== 'Tab') return;
-    const focusable = [...$('modal').querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => !el.hidden);
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === $('modal'))) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  });
+  mountDialog();
 }

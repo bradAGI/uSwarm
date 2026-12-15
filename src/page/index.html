@@ -32,6 +32,8 @@
 <link rel="stylesheet" href="/styles/components/dialogs.css">
 <link rel="stylesheet" href="/styles/components/update-banner.css">
 <link rel="stylesheet" href="/styles/components/status-bar.css">
+<link rel="stylesheet" href="/styles/components/toast.css">
+<link rel="stylesheet" href="/styles/components/tooltip.css">
 <link rel="stylesheet" href="/styles/views/chat.css">
 <link rel="stylesheet" href="/styles/views/models.css">
 <link rel="stylesheet" href="/styles/views/discover.css">
@@ -613,7 +615,6 @@
             <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept USDC for credit tabs</strong><span>Sell credit to peers that run out, for models whose license allows paid serving. Uses the default Base facilitator automatically.</span></span></label>
             <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Auto-top-up when out of credits</strong><span>Automatically buy credits from a peer in USDC when you run out, within your daily cap.</span></span></label>
           </div>
-          <div id="payment-disclosure-inline" hidden></div>
           <label for="p-payment_max_per_day">Daily spend cap (USDC)</label>
           <div class="inline"><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false"><span class="hint" id="p-daily-cap-hint">Per-payment cap auto-scales unless set in Advanced.</span></div>
 

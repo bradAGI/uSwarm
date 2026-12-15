@@ -11,6 +11,11 @@ import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { showModelMenu } from '../chat/model-picker.ts';
 import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
+import { openContextMenu } from '../../components/context-menu.ts';
+import { columnMenuHtml, columnsGearCell, headerCells } from '../../components/data-table.ts';
+import { tag } from '../../components/badge.ts';
+import { stateChip } from '../../components/state-chip.ts';
+import { titleAttr } from '../../components/tooltip.ts';
 import { $, part } from '../../components/dom.ts';
 import { closeFilterPopovers } from './network-filters.ts';
 import { fmtSpeed, hidePeerColumnMenu } from '../peers/peers-view.ts';
@@ -127,8 +132,8 @@ function priceCell(row, part) {
   if (row.seeded_only || row.swarm_only) return `<td class="fit num${part === 'input' ? ' wide' : ''}"><span class="muted">—</span></td>`;
   const range = priceRangeOf(row);
   const text = rangeText(range, part, row.local);
-  const title = row.typical_price ? ` title="Peers typically ask ${formatCredits(row.typical_price[part])} credits per million tokens"` : '';
-  return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${text}</span>` : text}</td>`;
+  const title = row.typical_price ? titleAttr(`Peers typically ask ${formatCredits(row.typical_price[part])} credits per million tokens`) : '';
+  return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${esc(text)}</span>` : esc(text)}</td>`;
 }
 
 // What the copies of a listing declare, when they all declare the same; else what each does.
@@ -144,17 +149,17 @@ const MODEL_COLUMNS = [
       const open = openListings.has(row.key);
       const toggle = row.listing && row.local
         ? `<button type="button" class="disclosure" data-expand="${esc(row.key)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the copies of ${esc(row.listing.name)}"></button>` : '';
-      const copiesBadge = row.listing && !row.local ? ` <span class="tag">${copiesOf(row).length} copies</span>` : '';
+      const copiesBadge = row.listing && !row.local ? ` ${tag(`${copiesOf(row).length} copies`)}` : '';
       return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${copiesBadge}${rowTransferTag(row)}</td>`;
     },
   },
   {
     key: 'runs', label: 'Runs on', head: 'fit', sort: row => rowRunsOn(row).text,
-    cell: row => `<td class="fit"><span class="state" data-tone="${rowRunsOn(row).tone}">${esc(rowRunsOn(row).text)}</span></td>`,
+    cell: row => `<td class="fit">${stateChip(rowRunsOn(row).text, rowRunsOn(row).tone)}</td>`,
   },
   {
     key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: row => commonText(row, formatOf),
-    cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${row.bits_per_weight} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
+    cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${esc(row.bits_per_weight)} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
   },
   {
     key: 'quant', label: 'Quant', head: 'fit wide', title: 'How its weights are quantized: read from the model, or as its owner or its providers state it', sort: row => commonText(row, quantText),
@@ -162,7 +167,7 @@ const MODEL_COLUMNS = [
   },
   {
     key: 'size', label: 'Size', head: 'fit num wide', sort: row => row.file_bytes ?? 0,
-    cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : row.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(row.file_bytes) || '—'}</td>`,
+    cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte&#39;s"' : row.size_stated ? ' title="As you stated it"' : ''}>${esc(fmtSize(row.file_bytes) || '—')}</td>`,
   },
   {
     key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: row => Number(copiesOf(row).every(copy => copy.verified)),
@@ -170,11 +175,11 @@ const MODEL_COLUMNS = [
   },
   {
     key: 'peers', label: 'Providers', head: 'fit num wide', title: 'Peers that serve it: any of a listing\'s copies, or this exact model besides you', sort: row => row.listing?.providers ?? row.peers ?? 0,
-    cell: row => `<td class="fit num wide">${(row.listing?.providers ?? row.peers)?.toLocaleString() ?? ''}</td>`,
+    cell: row => `<td class="fit num wide">${esc((row.listing?.providers ?? row.peers)?.toLocaleString() ?? '')}</td>`,
   },
   {
     key: 'copies', label: 'Copies', head: 'fit num wide', title: 'Files of the same weights, at the precisions they are served in', sort: row => copiesOf(row).length,
-    cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
+    cell: (row, child) => `<td class="fit num wide">${child ? '' : esc(copiesOf(row).length)}</td>`,
   },
   {
     key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Credits per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
@@ -186,7 +191,7 @@ const MODEL_COLUMNS = [
   },
   {
     key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => row.best_tokens_per_second ?? -1,
-    cell: row => `<td class="fit num wide">${row.local ? '' : fmtSpeed(row.best_tokens_per_second ?? null)}</td>`,
+    cell: row => `<td class="fit num wide">${row.local ? '' : esc(fmtSpeed(row.best_tokens_per_second ?? null))}</td>`,
   },
   {
     key: 'loaded', label: 'Status', head: 'fit wide', title: 'Whether the model is ready in memory or waiting to load', sort: row => (row.listing ? '' : loadedOf(row).text),
@@ -241,10 +246,7 @@ export function sortedModels(models) {
 }
 
 export function renderModelColumns() {
-  part('models-columns').html = shownColumns().map(column => {
-    const order = getState().modelView.sort !== column.key ? 'none' : getState().modelView.descending ? 'descending' : 'ascending';
-    return `<th class="${column.head ?? ''}" aria-sort="${order}"${column.title ? ` title="${column.title}"` : ''}><button type="button" class="sort" data-sort="${column.key}">${column.label}</button></th>`;
-  }).join('') + '<th class="col-gear"><button type="button" id="models-col-gear" title="Choose columns" aria-label="Choose columns">⚙</button></th>';
+  part('models-columns').html = headerCells(shownColumns(), getState().modelView) + columnsGearCell('models-col-gear');
 }
 
 // The header's menu of columns, opened by a right-click, ⚙ button, or from the keyboard at `x`, `y` in the
@@ -264,14 +266,7 @@ export function closeAllMenus() {
 function showColumnMenu(x, y, column) {
   closeAllMenus();
   columnMenuOpener = column;
-  const menu = $('column-menu');
-  menu.innerHTML = MODEL_COLUMNS.map(col => `<label><input type="checkbox" data-column="${col.key}"${shownColumns().includes(col) ? ' checked' : ''}${col.always ? ' disabled' : ''}><span>${col.label}</span></label>`).join('')
-    + '<div class="ctx-sep"></div><button type="button" class="ctx-item" data-reset-columns>Reset to default columns</button>';
-  menu.hidden = false;
-  // Kept inside the window, however near its edge the pointer was.
-  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector<HTMLInputElement>('input:not([disabled])').focus();
+  openContextMenu($('column-menu'), columnMenuHtml(MODEL_COLUMNS, shownColumns(), 'column', 'data-reset-columns'), x, y);
 }
 
 export function hideColumnMenu(restoreFocus = false) {
@@ -294,7 +289,7 @@ export function renderModelFilters() {
     filters.push({ filter: 'attention', label: '⚠ Needs attention', count: attn, alert: true });
   }
   part('model-filters').html = filters.map(item =>
-    `<button type="button" data-filter="${item.filter}" aria-pressed="${item.filter === getState().modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${item.label} <span class="muted">${item.count}</span></button>`).join('');
+    `<button type="button" data-filter="${esc(item.filter)}" aria-pressed="${item.filter === getState().modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${esc(item.label)} <span class="muted">${esc(item.count)}</span></button>`).join('');
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.

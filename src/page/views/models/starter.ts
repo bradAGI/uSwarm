@@ -1,5 +1,6 @@
 // A first model through Ollama, for a device with none, and the engines the owner can install.
 import { esc } from '../../shared/ui/escape-html.ts';
+import { progressBar } from '../../components/download-strip.ts';
 import { fmtSize } from '../../lib/format.ts';
 import { fetchStarter, starterPullEvents } from '../../store/actions/models.ts';
 import { allModels } from '../../store/selectors.ts';
@@ -18,7 +19,7 @@ function starterModels({ models, pull }) {
   return `<table><thead><tr><th>Starter model</th><th class="wide fit">From</th><th class="wide fit">License</th><th class="fit num">Size</th><th class="fit"></th></tr></thead><tbody>${models.map(model => {
     const share = Math.min(100, 100 * (active?.completed ?? 0) / model.size_bytes);
     const action = active?.model === model.name
-      ? `<span class="bar" data-starter-progress="${active.completed}"><i style="width:${share}%"></i></span><button class="btn" data-starter-cancel>Cancel</button>`
+      ? `${progressBar({ value: share, name: `Downloading ${model.name}`, data: { 'starter-progress': active.completed } })}<button class="btn" data-starter-cancel>Cancel</button>`
       : `<button class="btn" data-starter-pull="${esc(model.name)}"${active ? ' disabled' : ''}>${model.pulled ? 'Use' : 'Download'}</button>`;
     return `<tr>
         <td title="${esc(model.name)}">${esc(model.name)}</td>
@@ -55,9 +56,8 @@ function engineCatalogHtml({ includeUninstall = false } = {}) {
 
     if (m.status === 'installing') {
       const pct = typeof m.progress === 'number' ? m.progress : 0;
-      const tone = pct >= 99 ? ' data-tone="warn"' : '';
       const label = pct >= 99 ? 'Verifying…' : `Downloading ${pct}%`;
-      statusCell = `<span class="bar"${tone}><i style="width:${pct}%"></i><span>${esc(label)}</span></span>`;
+      statusCell = progressBar({ value: pct, label, tone: pct >= 99 ? 'warn' : undefined });
       actionCell = '<button type="button" class="btn btn-sm" data-managed-cancel>Cancel</button>';
     } else if (m.status === 'starting') {
       statusCell = '<span class="state" data-tone="unverified">Starting…</span>';

@@ -15,4 +15,6 @@
   a.btn { text-decoration: none; }
   .chat-action { margin: 0 -6px; padding: 1px 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; cursor: pointer; }
   .chat-action:hover { background: var(--bg-raised); color: var(--text-primary); }
+  /* The text a copy button puts on the clipboard where the Clipboard API is refused (components/copy-button.ts). */
+  .copy-button__buffer { position: fixed; opacity: 0; pointer-events: none; }
 }
