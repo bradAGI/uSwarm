@@ -1,8 +1,14 @@
 name: Release
 
-# Builds the desktop app on each platform it supports, unsigned, and attaches every
-# installer and update file to a draft release for the tag. Each build runs on its own
-# architecture because the iroh native module is installed only for the machine npm runs on.
+# Builds the desktop installers on each platform the app supports and attaches every installer
+# and update file to a draft release for the tag. Each build runs on its own architecture because
+# the iroh native module is installed only for the machine npm runs on.
+#
+# Signing is optional. Without the secrets below the builds are unsigned (the Mac app ad-hoc
+# signed), as every release so far has been; see docs/20-development.md.
+#   Windows: WIN_CSC_LINK (a base64 .pfx or its https URL), WIN_CSC_KEY_PASSWORD
+#   macOS:   MAC_CSC_LINK (a base64 Developer ID Application .p12), MAC_CSC_KEY_PASSWORD,
+#            and for notarization APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
 on:
   push:
     tags: ['v*']
@@ -23,10 +29,6 @@ jobs:
           - { runner: ubuntu-22.04, arch: x64 }
           - { runner: ubuntu-22.04-arm, arch: arm64 }
     runs-on: ${{ matrix.runner }}
-    env:
-      # No certificate is used anywhere: the Mac build is ad-hoc signed (mac.identity in
-      # package.json) and Windows and Linux builds are not signed.
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -41,21 +43,63 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg_version" >&2
             exit 1
           fi
+      # electron-builder makes the .rpm with rpmbuild, which the Ubuntu runners lack.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
       - run: npm ci
-      - run: npx electron-builder --${{ matrix.arch }} --publish never
-      # Windows x64 and arm64 both write latest.yml; only the x64 one is published, so
-      # an installed arm64 app is updated by hand.
+      # Signs with a certificate only where its secret is set. Otherwise no certificate is looked
+      # for, and the Mac app keeps package.json's ad-hoc identity ("-").
+      - name: Choose signing
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ] && [ -n "$WIN_CSC_LINK" ]; then
+            echo "Signing the Windows build with WIN_CSC_LINK"
+          elif [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CSC_LINK" ]; then
+            echo "Signing the Mac build with MAC_CSC_LINK"
+            # Let electron-builder find the Developer ID identity in the imported certificate.
+            node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));delete p.build.mac.identity;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          else
+            echo "Building unsigned (ad-hoc signed on macOS)"
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+          fi
+      - name: Build installers
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          # An empty variable is still a set one to some tools: drop the ones without a value.
+          for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || unset "$name"
+          done
+          npx electron-builder --${{ matrix.arch }} --publish never
+      # Windows x64 and arm64 both write latest.yml; only the x64 one is published, so an
+      # installed arm64 app is updated by hand.
       - if: runner.os == 'Windows' && matrix.arch == 'arm64'
-        run: Remove-Item dist/latest.yml
+        shell: bash
+        run: rm -f dist/latest.yml
       - uses: actions/upload-artifact@v7
         with:
-          name: sidecar-${{ runner.os }}-${{ matrix.arch }}
+          name: uswarm-${{ runner.os }}-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            dist/*.dmg
-            dist/*.zip
             dist/*.exe
+            dist/*.msi
+            dist/*.zip
+            dist/*.dmg
+            dist/*.pkg
             dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
             dist/*.blockmap
             dist/latest*.yml
 
@@ -70,7 +114,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: (cd dist && sha256sum * > SHA256SUMS.txt)
+      - run: |
+          ls -l dist
+          (cd dist && sha256sum * > SHA256SUMS.txt)
       - env:
           GH_TOKEN: ${{ github.token }}
         run: >

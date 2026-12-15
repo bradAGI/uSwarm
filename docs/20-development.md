@@ -69,7 +69,35 @@ env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
   - `test`: `npm run test:coverage` under Xvfb + AppImage build & startup smoke test.
   - `real-models`: runs the real-model suite against cached `tests/models/models.json` weights.
 - **[`.github/workflows/live-hub.yml`](../.github/workflows/live-hub.yml)** runs `SIDECAR_LIVE_HUB=1` checks against `huggingface.co` weekly and on demand.
-- **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** builds unsigned installers for `macos-arm64`, `windows-x64`, `windows-arm64`, `linux-x64`, and `linux-arm64` + `SHA256SUMS.txt` into a draft release on `v*` tags.
+- **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** builds every desktop installer on `macos-arm64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`, with `SHA256SUMS.txt`, into a draft release on `v*` tags (see below).
+
+---
+
+## Releases and installers
+
+electron-builder makes every installer from `build` in `package.json`; the terms each one shows are `build/installer/license.txt` (the MIT `LICENSE`, word for word, then the terms of use; `tests/packaging/installer-license.test.ts` keeps the two from drifting). The file starts with a UTF-8 byte-order mark, which NSIS needs to read its µ.
+
+| Platform | Targets | What the installer does |
+|---|---|---|
+| Windows x64, arm64 | `nsis`, `zip` | An assisted NSIS installer: the terms, then **Only for me** (per user, no administrator) or **Anyone who uses this computer** (per machine, UAC elevation; `perMachine: false` with `allowElevation: true`), the folder, a desktop and Start Menu shortcut named µSwarm, and the app started at the end. The uninstaller's first page says the data folder is kept (`build/installer/installer.nsh`; `deleteAppDataOnUninstall: false`). The installer and uninstaller carry the app icon made from `build/icon.png`. The `.zip` is the unpacked app. |
+| macOS arm64 | `dmg`, `pkg`, `zip` | The DMG shows the terms when it opens, then the drag-to-Applications window. The `.pkg` shows them and installs into `/Applications` for every user, so macOS asks for an administrator's password. The `.zip` is what electron-updater reads. |
+| Linux x64, arm64 | `AppImage`, `deb`, `rpm`, `tar.gz` | The `.deb` and `.rpm` install into `/opt/uSwarm` through the package manager, with a menu entry, the icon at every size, the `uswarm://` and `magnet:` handlers (`protocols`) and the `uswarm-desktop` command (`linux.executableName`, so it never shadows a headless node's `uswarm`). The AppImage is the build that updates itself. |
+
+`artifactName` (`${productName}-${version}-${os}-${arch}.${ext}`) keeps every file's name apart between platforms and architectures; the `.deb` and `.rpm` name the architecture their own way (`amd64`, `x86_64`, `aarch64`). Windows x64 and arm64 both write `latest.yml`; the workflow publishes only the x64 one, so an arm64 install is updated by hand.
+
+**Build locally:** `npm run dist` builds the current platform's targets into `dist/`, never published; `npm run dist -- --dir` builds only the unpacked app. The `.rpm` needs `rpmbuild` (`sudo apt-get install rpm` on Debian and Ubuntu). macOS targets build only on a Mac, and the Mac app only for arm64.
+
+**Release:** set `version` in `package.json`, add the release to `CHANGELOG.md`, and push the tag `v<version>`. The workflow refuses a tag that does not match `package.json`, builds each platform on its own runner (the iroh native module installs only for the machine npm runs on), and creates a draft release with every installer, `.blockmap`, `latest*.yml` and `SHA256SUMS.txt`. Check the draft and publish it by hand.
+
+**Signing (optional):** without these repository secrets the builds are unsigned and the Mac app is ad-hoc signed (`mac.identity: "-"`), which Apple Silicon needs to run it at all; the Windows SmartScreen and macOS Gatekeeper warnings in [Getting Started](03-install.md#desktop-app-recommended) then apply.
+
+| Secret | Used for |
+|---|---|
+| `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Signing the Windows app, installer and uninstaller: a code-signing certificate as a base64 `.pfx` (or an `https` URL to one) and its password |
+| `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | Signing the Mac app and `.pkg`: a *Developer ID Application* certificate (and, for the `.pkg`, *Developer ID Installer*) exported as a base64 `.p12`, and its password |
+| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Notarizing the signed Mac app with Apple; used only together with `MAC_CSC_LINK` |
+
+With `MAC_CSC_LINK` set the workflow drops the ad-hoc identity so that electron-builder signs with the certificate, and notarizes when the three Apple secrets are there too. The Mac app is signed with the hardened runtime and `build/entitlements.mac.plist` either way: notarization requires the hardened runtime, and its `disable-library-validation` entitlement is what lets an ad-hoc signed Electron app load its own frameworks under it.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

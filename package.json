@@ -79,6 +79,7 @@
     "mac": {
       "target": [
         "dmg",
+        "pkg",
         "zip"
       ],
       "category": "public.app-category.developer-tools",
@@ -90,19 +91,72 @@
     },
     "win": {
       "target": [
-        "nsis"
+        "nsis",
+        "zip"
       ],
       "icon": "build/icon.png"
     },
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb",
+        "rpm",
+        "tar.gz"
       ],
       "category": "Development",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "executableName": "uswarm-desktop",
+      "maintainer": "µSwarm Contributors",
+      "vendor": "µSwarm Contributors",
+      "synopsis": "Peer-to-peer client for open-weight AI models",
+      "description": "µSwarm connects the AI models you run on your own machines with other people's, peer to peer. It talks to OpenAI-compatible inference engines (llama.cpp, Ollama, MLX, vLLM, LM Studio), shares the models you choose with peers, and serves an OpenAI- and Anthropic-compatible API on this machine.",
+      "desktop": {
+        "entry": {
+          "Name": "µSwarm",
+          "GenericName": "Peer-to-peer AI client",
+          "Keywords": "AI;LLM;P2P;inference;"
+        }
+      }
     },
     "publish": {
       "provider": "github"
+    },
+    "copyright": "Copyright (c) 2024-2026 µSwarm Contributors",
+    "dmg": {
+      "license": "build/installer/license.txt",
+      "title": "µSwarm ${version}"
+    },
+    "pkg": {
+      "license": "build/installer/license.txt",
+      "installLocation": "/Applications",
+      "allowAnywhere": false,
+      "allowCurrentUserHome": false,
+      "allowRootDirectory": true,
+      "isRelocatable": false,
+      "mustClose": [
+        "io.uswarm.desktop"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "license": "build/installer/license.txt",
+      "include": "build/installer/installer.nsh",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "µSwarm",
+      "uninstallDisplayName": "µSwarm ${version}",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "deb": {
+      "packageCategory": "net",
+      "priority": "optional"
+    },
+    "rpm": {
+      "packageCategory": "Applications/Internet"
     }
   },
   "devDependencies": {

@@ -275,6 +275,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
 - [ ] A fake engine and relay so `npm test` passes on any machine (X-2)
 - [x] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
+- [x] Desktop installers for every platform, with the terms page: NSIS per user or per machine and a portable zip (Windows), DMG and pkg (macOS), AppImage, deb, rpm and tar.gz (Linux), signed when the repository has the certificates
 
 ### Docs
 
