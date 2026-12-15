@@ -194,12 +194,18 @@ These tables list every operation the node answers, grouped as the [OpenAPI spec
 | `GET /healthz` | Answers 200 `{ "status": "ok" }` whenever the process answers. No control token needed. |
 | `GET /readyz` | Answers 200 with each check when the node has joined the swarm and an engine it lists answers (or it lists none), else 503 with a `not_ready` problem and its `checks`. No control token needed. |
 
+### Metrics
+
+| Route | What it does |
+|---|---|
+| `GET /metrics` | The node's metrics in Prometheus text format: `http_server_request_duration_seconds` (OpenTelemetry's `http.server.request.duration`), request, token and credit counters by role (`local`, `asked`, `served`), peers, shared models, engines, readiness, and the ledger's credit in base units. Guarded like `/api/*`. |
+
 ### State
 
 | Route | What it does |
 |---|---|
 | `GET /api/state` | Returns everything the page draws, as one object. |
-| `GET /api/events` | Streams the state as server-sent events: the whole state first, then again after every change, with bursts merged. 503 when 32 streams are already open. |
+| `GET /api/events` | Streams the state as server-sent events: the whole state first, then again after every change, with bursts merged; beside them, named events for what happened (`peer.connected`, `peer.disconnected`, `engine.up`, `engine.down`, `download.progress`, `download.finished`, `request.served`). 503 when 32 streams are already open. |
 
 ### Settings
 

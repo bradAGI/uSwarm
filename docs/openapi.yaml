@@ -110,6 +110,15 @@ tags:
       Whether the node's process answers (`/healthz`) and whether it is ready to serve (`/readyz`),
       for a container's health check, a supervisor or a load balancer. Neither needs the control
       token, and neither names an engine, a peer or a setting.
+  - name: Metrics
+    summary: Metrics
+    parent: node-api
+    kind: nav
+    description: |
+      The node's counters and gauges in Prometheus's text format, named by OpenTelemetry's
+      semantic conventions where they have a name (`http_server_request_duration_seconds`) and
+      `uswarm_*` otherwise. Credit is counted in base units, never as money. Held to the same
+      rules as `/api/*`: this machine, or the control token from another.
   - name: State
     summary: State & events
     parent: node-api
@@ -199,7 +208,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [Health, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
+    tags: [Health, Metrics, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
 
 # The local listener has no authentication; the keyed listener needs one of the two schemes.
 # Inference routes declare all three alternatives.
@@ -472,6 +481,37 @@ paths:
                     properties:
                       checks: { $ref: '#/components/schemas/ReadinessChecks' }
 
+  # ════════════════════════════ Metrics ════════════════════════════
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [Metrics]
+      summary: Read the node's metrics
+      description: |
+        The node's metrics in Prometheus's text exposition format (version 0.0.4), for Prometheus or
+        an OpenTelemetry collector's Prometheus receiver. Changes nothing.
+
+        - `http_server_request_duration_seconds` (histogram): OpenTelemetry's `http.server.request.duration`,
+          with `http_request_method`, `http_route` (the route's path, `static` for a page file,
+          `unmatched` otherwise), `http_response_status_code` and `uswarm_listener` (`local` or `keyed`).
+        - `uswarm_requests_total`, `uswarm_tokens_total` (with `gen_ai_token_type` `input` or
+          `output`) and `uswarm_request_credits_base_units_total`, counters since start, each by `role`:
+          `local` (an engine here answered), `asked` (a peer answered this node), `served` (this node answered a peer).
+        - `uswarm_peers_connected`, `uswarm_models_shared`, `uswarm_engines` (by `state`), `uswarm_ready`,
+          `uswarm_info` (`version`), gauges.
+        - `uswarm_credits_served_base_units`, `uswarm_credits_used_base_units` and
+          `uswarm_credit_balance_base_units`: the ledger's credit, in base units (10,000 to a credit). Credit is not money.
+        - `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_start_time_seconds`.
+      responses:
+        '200':
+          summary: Metrics
+          description: The metrics, one sample per line.
+          content:
+            text/plain:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ════════════════════════════ State ════════════════════════════
   /api/state:
     get:
@@ -494,22 +534,42 @@ paths:
       description: |
         Streams the node's state as server-sent events. The first event is the whole state; every
         change after that sends the whole state again, with changes within 50 milliseconds merged into one
-        event. A client that falls more than 2 MiB behind is dropped. Answers 503 when 32 streams are
+        event. These events have no name, so a browser's `EventSource.onmessage` gets them.
+
+        Beside them, each thing the node does goes out at once as a **named** event, whose `data`
+        is a small JSON object: `peer.connected` and `peer.disconnected` (`PeerEvent`), `engine.up`
+        and `engine.down` (`EngineEvent`), `download.progress` (at most twice a second per download)
+        and `download.finished` (`DownloadEvent`), and `request.served` (`RequestServedEvent`).
+        Listen for them with `addEventListener('<name>', ...)`; `onmessage` never sees them. A
+        client that follows only these still gets the state events, which it may ignore.
+
+        A client that falls more than 2 MiB behind is dropped. Answers 503 when 32 streams are
         already open. Changes nothing.
       responses:
         '200':
-          summary: State events
-          description: Each event's `data` is the full `State` as JSON.
+          summary: State and node events
+          description: An unnamed event's `data` is the full `State` as JSON; a named event's is that event's payload.
           content:
             text/event-stream:
               itemSchema:
                 type: object
                 required: [data]
                 properties:
+                  event:
+                    type: string
+                    enum: [peer.connected, peer.disconnected, engine.up, engine.down, download.progress, download.finished, request.served]
+                    description: 'The event''s name; absent for a state event.'
                   data:
                     type: string
                     contentMediaType: application/json
-                    contentSchema: { $ref: '#/components/schemas/State' }
+                    description: The state, or the named event's payload, as JSON.
+                    contentSchema:
+                      oneOf:
+                        - $ref: '#/components/schemas/State'
+                        - $ref: '#/components/schemas/PeerEvent'
+                        - $ref: '#/components/schemas/EngineEvent'
+                        - $ref: '#/components/schemas/DownloadEvent'
+                        - $ref: '#/components/schemas/RequestServedEvent'
         '503': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -2352,7 +2412,7 @@ components:
       type: object
       required: [type, title, status, detail, code, error]
       description: |
-        An error from the node's own routes (`/api/*`, `/healthz`, `/readyz` and the
+        An error from the node's own routes (`/api/*`, `/healthz`, `/readyz`, `/metrics` and the
         page), as RFC 9457 Problem Details in `application/problem+json`. Read `code` to act on it,
         `detail` to show it. The error's own details sit beside the standard members as extension
         members (`errors`, `reason`). `error` repeats the message in the OpenAI-style shape these
@@ -2373,6 +2433,42 @@ components:
           properties:
             message: { type: string, description: 'The same text as `detail`.' }
             type: { type: string, enum: [invalid_request_error, server_error], description: '`invalid_request_error` for a status below 500, `server_error` otherwise.' }
+    PeerEvent:
+      type: object
+      required: [peer_id]
+      description: The payload of `peer.connected` (a peer's first link opened) and `peer.disconnected` (its last link closed).
+      properties:
+        peer_id: { $ref: '#/components/schemas/PeerId' }
+    EngineEvent:
+      type: object
+      required: [url, error]
+      description: The payload of `engine.up` (an engine listed for the first time that answers, or that answers again) and `engine.down` (one that stopped answering, or never did).
+      properties:
+        url: { type: string, description: 'The engine''s base URL, as in `engines`.' }
+        error: { type: [string, 'null'], description: 'Why it does not answer; null for `engine.up`.' }
+    DownloadEvent:
+      type: object
+      required: [model_id, source, status, downloaded_bytes, total_bytes]
+      description: The payload of `download.progress` and `download.finished`, from the download as the state lists it.
+      properties:
+        model_id: { type: string, description: 'The download''s id, as in the state''s downloads.' }
+        name: { type: [string, 'null'], description: 'The file or model being downloaded.' }
+        source: { type: string, description: '`p2p`, `hf` or `pirateface` (BitTorrent).' }
+        status: { type: string, description: 'Its status: `downloading` while it moves; `completed`, `failed` or `canceled` once finished.' }
+        downloaded_bytes: { type: integer, description: 'Bytes received so far.' }
+        total_bytes: { type: integer, description: 'Bytes in all, 0 when not yet known.' }
+        error: { type: [string, 'null'], description: 'Why it failed, when it did.' }
+    RequestServedEvent:
+      type: object
+      required: [role, model_id, peer_id, prompt_tokens, completion_tokens, credits]
+      description: The payload of `request.served`, sent once a request is answered, with what both sides bill.
+      properties:
+        role: { type: string, enum: [local, asked, served], description: '`local`: an engine here answered; `asked`: a peer answered this node; `served`: this node answered a peer.' }
+        model_id: { $ref: '#/components/schemas/ModelId' }
+        peer_id: { type: [string, 'null'], description: 'The peer that answered or was answered; null for `local`.' }
+        prompt_tokens: { type: integer, description: 'Prompt tokens billed.' }
+        completion_tokens: { type: integer, description: 'Reply tokens billed.' }
+        credits: { $ref: '#/components/schemas/BaseUnits' }
     ReadinessCheck:
       type: object
       required: [ok, detail]

@@ -141,6 +141,7 @@ export class EngineRegistry extends EventEmitter {
   async #refresh(urls, stated) {
     const key = (url, name) => `${url} ${name}`;
     const before = new Map<string, EngineModel>(this.#engines.flatMap(({ url, models }) => models.map(model => [key(url, model.name), model])));
+    const answered = new Map(this.#engines.map(({ url, error }) => [url, error === null]));
     this.#engines = await Promise.all(urls.map(async url => {
       const apiKey = this.#keyOf(url);
       const engine = new Engine(url, apiKey);
@@ -153,6 +154,10 @@ export class EngineRegistry extends EventEmitter {
         return { url, engine, error: e.message, models: [] };
       }
     }));
+    // An engine listed for the first time, or that started or stopped answering, is told of.
+    for (const { url, error } of this.#engines) {
+      if (answered.get(url) !== (error === null)) this.emit(error === null ? 'engine.up' : 'engine.down', { url, error });
+    }
     for (const { url, models } of this.#engines) {
       for (const model of models) {
         const was = before.get(key(url, model.name));

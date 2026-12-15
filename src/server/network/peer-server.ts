@@ -51,12 +51,14 @@ export class PeerServer {
   #changed;
   #syncTransferTimer;
   #replyInactivityMs;
+  #served;
   #serving = new Set<ServingJob>(); // { session, jobId, modelId, controller } per peer request an engine is working on
 
   constructor({
     settings, accounting, moderator, licenses, cashier, offers, payments, wanted, knownAs, admits, sharesGroupWith, isLive, tellCredit, noteDemand, changed,
-    syncTransferTimer, replyInactivityMs,
+    syncTransferTimer, replyInactivityMs, served = (_event: Record<string, unknown>) => {},
   }) {
+    this.#served = served;
     this.#settings = settings;
     this.#accounting = accounting;
     this.#moderator = moderator;
@@ -213,7 +215,12 @@ export class PeerServer {
     // aside for it, because its text is billed at its bound and not at the engine's count.
     const billed = billedRequest(request, sent, failure ? { error: failure } : { usage });
     if (failure) log.warn('[p2p] reply not finished:', failure);
-    const hasCost = cost(billed, price) > 0;
+    const credits = cost(billed, price);
+    const hasCost = credits > 0;
+    // Served is what was billed, or a whole reply that came to nothing; a reply that failed first was not.
+    if (hasCost || !failure) {
+      this.#served({ role: 'served', model_id, peer_id: session.remotePeerId, prompt_tokens: billed.prompt, completion_tokens: billed.reply, credits: Number(credits) });
+    }
     // Book and prepare the receipt offer BEFORE sending `response` so `response` and `receipt_offer`
     // go out back-to-back, and a peer cannot dodge receipt accountability by disconnecting in the gap.
     const offer = hasCost

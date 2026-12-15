@@ -1,8 +1,11 @@
 // One shared SSE broadcaster per HTTP server (`GET /api/events`): coalesces bursts, serializes
 // state once for all connected pages, enforces a client cap, and drops stalled clients before
-// memory builds up.
+// memory builds up. The state goes out as unnamed events (`data:` alone), which the page reads;
+// each typed event of the node (src/server/facade/node-events.ts) goes out at once as a named
+// event (`event: peer.connected`), which a browser's `onmessage` never sees.
 import type { ServerResponse } from 'node:http';
 
+import { NODE_EVENTS } from '../facade/node-events.ts';
 import { HttpError } from './http-error.ts';
 import { EVENT_STREAM_HEADERS } from './send-json.ts';
 import { log } from '../core/logger.ts';
@@ -42,6 +45,12 @@ export function createStateStream(facade) {
   };
 
   facade.on('changed', schedule);
+  const typed = NODE_EVENTS.map(name => [name, event => {
+    if (!clients.size) return;
+    const payload = `event: ${name}\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const res of clients) if (!res.destroyed && !res.writableEnded) res.write(payload);
+  }] as const);
+  for (const [name, listener] of typed) facade.on(name, listener);
 
   return {
     add(response: ServerResponse) {
@@ -55,6 +64,7 @@ export function createStateStream(facade) {
       if (timer) clearTimeout(timer);
       timer = null;
       facade.off('changed', schedule);
+      for (const [name, listener] of typed) facade.off(name, listener);
       clients.clear();
     },
   };

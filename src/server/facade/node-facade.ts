@@ -17,13 +17,16 @@ import { SeedingService } from './services/seeding-service.ts';
 import { SettingsService } from './services/settings-service.ts';
 import { StarterService } from './services/starter-service.ts';
 import { StateAssembler } from './services/state-assembler.ts';
+import { downloadWatcher } from './node-events.ts';
+import type { NodeEvents } from './node-events.ts';
 import { log } from '../core/logger.ts';
 
 export { ChatError } from './chat-error.ts';
 export { CHAT_MODES, INSUFFICIENT_CREDIT } from './services/inference-service.ts';
 
 // The whole node behind one interface: engines on this device, the peer
-// network, settings and credits. Emits `changed` when its state does.
+// network, settings and credits. Emits `changed` when its state does, and the typed events of
+// src/server/facade/node-events.ts when a peer, an engine, a download or a request did something.
 //
 // It is a thin facade: each feature is a service in src/server/facade/services/, built here from the
 // collaborators src/server/app.ts hands over, and every public method delegates to one of them, or
@@ -31,7 +34,7 @@ export { CHAT_MODES, INSUFFICIENT_CREDIT } from './services/inference-service.ts
 // switch). Services that need the node's own steps (`state`, `refreshEngines`, `updateSettings`,
 // `startManagedEngine`) or to tell the page (`changed`) are given them as functions, so those
 // steps still go through this class's public methods and every `changed` is emitted from here.
-export class NodeFacade extends EventEmitter {
+export class NodeFacade extends EventEmitter<NodeEvents> {
   #identity;
   #registry;
   #network;
@@ -86,7 +89,7 @@ export class NodeFacade extends EventEmitter {
       syncBitTorrentSeeds: () => this.syncBitTorrentSeeds(),
       changed,
     });
-    this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, changed });
+    this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, changed, served: event => { this.emit('request.served', event); } });
     this.#apiKeyService = new ApiKeyService({ apiKeys, registry, network });
     this.#modelLibrary = new ModelLibraryService({
       settings, registry, network, licenses, transfers, library, torrentIndex, managedEngine, hubUrl, state, refreshEngines, updateSettings,
@@ -103,8 +106,17 @@ export class NodeFacade extends EventEmitter {
       identity, settings, accounting, registry, network, moderator, licenses, sharing, cashier, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
       transfers, library, managedEngine, torrentIndex, activity: this.#activity, seeding: this.#seeding, modelLibrary: this.#modelLibrary, links: this.#links,
     });
-    transfers?.on('changed', () => this.emit('changed'));
-    torrentIndex?.on('changed', () => this.emit('changed'));
+    // What each download did, read from both lists at every change of either.
+    const watchDownloads = downloadWatcher((name, event) => this.emit(name, event));
+    const downloadsChanged = () => {
+      watchDownloads([...(transfers?.list() ?? []), ...(torrentIndex?.listDownloads() ?? [])]);
+      this.emit('changed');
+    };
+    transfers?.on('changed', downloadsChanged);
+    torrentIndex?.on('changed', downloadsChanged);
+    // A peer that connected or left, a request served for a peer, an engine that started or stopped answering.
+    for (const name of ['peer.connected', 'peer.disconnected', 'request.served'] as const) network.on(name, event => this.emit(name, event));
+    for (const name of ['engine.up', 'engine.down'] as const) registry.on(name, event => this.emit(name, event));
     managedEngine?.on('changed', () => this.emit('changed'));
     managedEngine?.on('engines', this.#managedEngineChanged);
     apiKeys.on('changed', () => this.emit('changed'));
@@ -158,6 +170,22 @@ export class NodeFacade extends EventEmitter {
         : { ok: answering > 0, detail: `${answering} of ${engines.length} engines answer` },
     };
     return { ready: Object.values(checks).every(check => check.ok), checks };
+  }
+
+  // The figures `GET /metrics` reads at each scrape, from the state: peers connected, models
+  // shared, engines listed and answering, and the ledger's credit served and used, in base units.
+  vitals() {
+    const state = this.state();
+    const engines = state.engines ?? [];
+    return {
+      peers_connected: (state.peers ?? []).length,
+      models_shared: engines.flatMap(engine => engine.models).filter(model => model.shared).length,
+      engines: engines.length,
+      engines_answering: engines.filter(engine => engine.error === null).length,
+      credits_served: state.totals?.served ?? 0,
+      credits_used: state.totals?.used ?? 0,
+      ready: this.readiness().ready,
+    };
   }
 
   // The activity of the `days` days up to today as CSV, one row per day, peer and model.

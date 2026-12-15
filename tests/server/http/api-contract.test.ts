@@ -21,6 +21,7 @@ const CHAT = { messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8 };
 const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = [
   ['the node is alive', 'GET', '/healthz'],
   ['the node is ready: it joined the swarm, alone by choice, and lists no engine', 'GET', '/readyz'],
+  ['the metrics', 'GET', '/metrics'],
   ['the whole state', 'GET', '/api/state'],
   ['the model list in OpenAI\'s shape', 'GET', '/v1/models'],
   ['the model list in Anthropic\'s shape', 'GET', '/v1/models', undefined, ANTHROPIC],

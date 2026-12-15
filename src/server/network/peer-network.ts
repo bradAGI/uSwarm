@@ -120,6 +120,7 @@ export class PeerNetwork extends EventEmitter {
       tellCredit: session => this.#tellCredit(session),
       noteDemand: (model, busy) => this.#noteDemand(model, busy),
       changed, syncTransferTimer, replyInactivityMs,
+      served: event => { this.emit('request.served', event); },
     });
     groups.on('changed', () => this.reconsider());
     spotChecks.on('changed', () => this.emit('changed'));
@@ -512,6 +513,7 @@ export class PeerNetwork extends EventEmitter {
   }
 
   #connected(link) {
+    const first = !this.#byPeer().has(link.remotePeerId);
     const session: PeerSession = {
       link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: (message: PeerMessage) => link.send(message), nickname: '', models: [], creditToSpend: null,
       groups: this.#groups.groupsOf(link.remotePeerId),
@@ -528,6 +530,7 @@ export class PeerNetwork extends EventEmitter {
     for (const { jobId, offer } of this.#accounting.pendingOffersFor(session.remotePeerId)) {
       session.send({ type: 'receipt_offer', job_id: jobId, offer });
     }
+    if (first) this.emit('peer.connected', { peer_id: session.remotePeerId });
     this.emit('changed');
   }
 
@@ -540,7 +543,10 @@ export class PeerNetwork extends EventEmitter {
     this.#requests.disconnected(session);
     this.#server.abortWhere(job => job.session === session);
     this.#payments.disconnected(session);
-    if (!this.#byPeer().has(session.remotePeerId)) this.emit('gone', session.remotePeerId);
+    if (!this.#byPeer().has(session.remotePeerId)) {
+      this.emit('gone', session.remotePeerId);
+      this.emit('peer.disconnected', { peer_id: session.remotePeerId });
+    }
     this.emit('changed');
   }
 

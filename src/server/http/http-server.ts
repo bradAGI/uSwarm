@@ -15,6 +15,8 @@ import { ApiKeyError } from './api-keys.ts';
 import { admitsControl, controlCookie, isControlToken } from './control-access.ts';
 import { healthRoutes } from './health-routes.ts';
 import { HttpError } from './http-error.ts';
+import { metricsOf } from './node-metrics.ts';
+import type { NodeMetrics } from './node-metrics.ts';
 import * as openai from './openai-api.ts';
 import { PROBLEM_CONTENT_TYPE, problemBody } from './problem-details.ts';
 import { SECURITY_HEADERS, sendJson } from './send-json.ts';
@@ -29,6 +31,7 @@ import { desktopRoutes } from './routes/desktop-routes.ts';
 import { downloadsRoutes } from './routes/downloads-routes.ts';
 import { groupsRoutes } from './routes/groups-routes.ts';
 import { managedEngineRoutes } from './routes/managed-engine-routes.ts';
+import { metricsRoutes } from './routes/metrics-routes.ts';
 import { modelsRoutes } from './routes/models-routes.ts';
 import { openaiRoutes } from './routes/openai-routes.ts';
 import { paymentsRoutes } from './routes/payments-routes.ts';
@@ -80,17 +83,34 @@ async function runRoute(routes: Routes, request: IncomingMessage, response: Serv
   if (!response.headersSent && !response.writableEnded) sendJson(response, 200, body);
 }
 
+interface Answering {
+  listener: 'local' | 'keyed';
+  metrics: NodeMetrics;
+  // The route a request matched, as its metrics label it: its path, `static`, or `unmatched`.
+  routeOf: (request: IncomingMessage) => string;
+  problems?: boolean;
+}
+
+// The label of the route `routes` answers a request with, or null when none does.
+const matched = (routes: Routes, request: IncomingMessage) => {
+  const path = typeof request.url === 'string' ? request.url.split('?')[0] : '';
+  return Object.hasOwn(routes, `${request.method} ${path}`) ? path : null;
+};
+
 // A server that answers each request with `handle`, under its request id: returned as
 // `x-request-id`, put in an error's body, and on every line logged while it is answered (at
 // debug, one line when it is done, with its path but never its query, which can hold a token).
-function answering(handle: (request: IncomingMessage, response: ServerResponse) => Promise<unknown>, { problems = true } = {}) {
+// Each request's duration goes to the node's metrics once it is answered.
+function answering(handle: (request: IncomingMessage, response: ServerResponse) => Promise<unknown>, { listener, metrics, routeOf, problems = true }: Answering) {
   return createServer((request, response) => {
     const requestId = requestIdOf(request.headers[REQUEST_ID_HEADER]);
     response.setHeader('X-Request-Id', requestId);
     const started = performance.now();
     runWithLogger(currentLogger().child({ request_id: requestId }), () => {
-      response.once('finish', () => {
-        log.debug(`[http] ${request.method} ${request.url?.split('?')[0]} ${response.statusCode} ${Math.round(performance.now() - started)} ms`);
+      response.once('close', () => {
+        const ms = performance.now() - started;
+        metrics.observeRequest({ listener, method: request.method ?? 'GET', route: routeOf(request), status: response.statusCode, seconds: ms / 1000 });
+        log.debug(`[http] ${request.method} ${request.url?.split('?')[0]} ${response.statusCode} ${Math.round(ms)} ms`);
       });
       handle(request, response).catch(e => answerError(request, response, e, { problems, requestId }));
     });
@@ -103,6 +123,7 @@ function answering(handle: (request: IncomingMessage, response: ServerResponse) 
 export function createHttpServer(facade, { controlToken = null }: { controlToken?: string | null } = {}) {
   const events = createStateStream(facade);
   const health = healthRoutes(facade);
+  const metrics = metricsOf(facade);
   const infer = asked => facade.infer(asked);
   const routes: Routes = {
     ...openaiRoutes(infer),
@@ -120,7 +141,10 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     ...paymentsRoutes(facade),
     ...activityRoutes(facade),
     ...desktopRoutes(facade),
+    ...metricsRoutes(metrics),
   };
+  const routeOf = request => matched(health, request) ?? matched(routes, request)
+    ?? (request.method === 'GET' && isStaticFile(request.url?.split('?')[0] ?? '') ? 'static' : 'unmatched');
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     // From this machine, the Host check stops a website that rebinds its name to 127.0.0.1. From
@@ -143,7 +167,7 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     return runRoute(routes, request, response, url);
   }
 
-  const server = answering(handle);
+  const server = answering(handle, { listener: 'local', metrics, routeOf });
   server.on('close', () => events.close());
   return server;
 }
@@ -161,6 +185,7 @@ function presentedKey({ headers }: IncomingMessage) {
 // as a stranger's is and it never pays (`NodeFacade.inferForKey`). Its errors are always in
 // OpenAI's or Anthropic's shape, since it serves nothing else.
 export function createKeyServer(facade) {
+  const keyedRoutes = { ...openaiRoutes(() => null), ...anthropicRoutes(() => null), ...modelsRoutes(() => null) };
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const key = facade.apiKey(presentedKey(request));
     const url = parseUrl(request);
@@ -175,7 +200,7 @@ export function createKeyServer(facade) {
     return runRoute(routes, request, response, url);
   }
 
-  return answering(handle, { problems: false });
+  return answering(handle, { listener: 'keyed', metrics: metricsOf(facade), routeOf: request => matched(keyedRoutes, request) ?? 'unmatched', problems: false });
 }
 
 // The error a client may be shown, or null for one it may not (answered as `internal_error`).

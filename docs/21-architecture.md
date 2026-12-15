@@ -26,7 +26,7 @@ below adopts it).
 | [Adapter](https://refactoring.guru/design-patterns/adapter) and [Gateway](https://martinfowler.com/articles/gateway-pattern.html) | Engines, Hugging Face, iroh, the DHT, Nostr, x402, the OS keychain | In use |
 | [Policy / Strategy](https://refactoring.guru/design-patterns/strategy) | `licenses.ts`, `sharing-gate.ts`, `moderation.ts`, `denylist.ts`, the provider ranking | In use |
 | [Command](https://refactoring.guru/design-patterns/command) | CLI commands (`cli-commands.ts`), desktop menu items | In use |
-| [Observer](https://refactoring.guru/design-patterns/observer) | `changed` events from the stores up to `NodeFacade` and the page | In use; typed events are planned (B5) |
+| [Observer](https://refactoring.guru/design-patterns/observer) | `changed` events from the stores up to `NodeFacade` and the page | In use, with typed events beside `changed` (B5) |
 | [Registry](https://martinfowler.com/eaaCatalog/registry.html) | `EngineRegistry` | In use |
 
 ### Data, contracts and errors
@@ -71,7 +71,7 @@ below adopts it).
 |---|---|---|
 | [Structured logging](https://12factor.net/logs) | Levels and JSON lines instead of `console` text | In use |
 | [Correlation id](https://microservices.io/patterns/observability/distributed-tracing.html) | `x-request-id` in replies, errors and logs | In use |
-| [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) | Names for `/metrics` and later traces | Planned (B5) |
+| [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) | Names for `/metrics` and later traces | In use (B5) |
 
 ### Front end
 
@@ -266,9 +266,9 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 in `src/server` and 6 in `src/desktop` replaced; the macOS updater's swap script, which runs in another process from a string, keeps its own)
 - [x] `x-request-id` accepted or made, returned and logged; `--log-level`, `--log-format` on the CLI
 
-**B5 Events and metrics** (confirm first)
-- [ ] Typed facade events (peer, engine, download, request served) and typed events on `/api/events`
-- [ ] `GET /metrics` named by OpenTelemetry's conventions
+**B5 Events and metrics**
+- [x] Typed facade events (peer, engine, download, request served) and typed events on `/api/events` (`facade/node-events.ts`)
+- [x] `GET /metrics` named by OpenTelemetry's conventions (`http/node-metrics.ts`)
 
 **Also from the gap report**
 - [ ] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2)
@@ -649,7 +649,8 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `read-json.ts` | Driving adapter | Guard (JSON bodies only) | Keep |
 | `routes/<tag>-routes.ts` | Driving adapter | Routes of one OpenAPI tag (`route.ts`: their type) | Keep |
 | `send-json.ts` | Driving adapter | Response writer | Keep |
-| `state-stream.ts` | Driving adapter | Observer (SSE broadcaster) | Typed events (B5) |
+| `state-stream.ts` | Driving adapter | Observer (SSE broadcaster) | Passes the typed events on by name (done, B5) |
+| `node-metrics.ts` | Driving adapter | Metrics exposition | Prometheus text, OpenTelemetry names (B5) |
 | `static-files.ts` | Driving adapter | Static file server (`STATIC_FILES`) | Keep |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |

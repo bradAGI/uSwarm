@@ -13,6 +13,7 @@ import {
 import { ChatError } from '../chat-error.ts';
 import { MODEL_ID_PATTERN } from '../model-id-pattern.ts';
 import { log } from '../../core/logger.ts';
+import type { RequestServedEvent } from '../node-events.ts';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -43,7 +44,8 @@ function cappedRoute(route, cap) {
 
 // Answers requests: the owner's (`infer`) and those through an API key (`inferForKey`), from an
 // engine on this device when one serves the model, else from peers through the network.
-// `changed` is called when a key's request is declined, which the moderator has counted.
+// `changed` is called when a key's request is declined, which the moderator has counted, and
+// `served` with each request answered (a `request.served` event, src/server/facade/node-events.ts).
 export class InferenceService {
   #settings;
   #registry;
@@ -51,8 +53,10 @@ export class InferenceService {
   #moderator;
   #apiKeys;
   #changed;
+  #served;
 
-  constructor({ settings, registry, network, moderator, apiKeys, changed }) {
+  constructor({ settings, registry, network, moderator, apiKeys, changed, served = (_event: RequestServedEvent) => {} }) {
+    this.#served = served;
     this.#settings = settings;
     this.#registry = registry;
     this.#network = network;
@@ -80,7 +84,13 @@ export class InferenceService {
     let failure = null;
     for (const name of asked) {
       try {
-        return await this.#inferModel({ model: name, request, mode, route, mayPay, onDelta, signal });
+        const result = await this.#inferModel({ model: name, request, mode, route, mayPay, onDelta, signal });
+        const billed = billedRequest(request, result.reply, result.usage ? { usage: result.usage } : { error: 'cut short' });
+        this.#served({
+          role: result.source === 'local' ? 'local' : 'asked', model_id: result.model_id, peer_id: result.peer ?? null,
+          prompt_tokens: billed.prompt, completion_tokens: billed.reply, credits: Number(result.credits ?? 0),
+        });
+        return result;
       } catch (e) {
         // A model gives way to the next only when nothing of a reply reached the client, which is
         // the only way #inferModel fails; a client that has left is waiting for none.
