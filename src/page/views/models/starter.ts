@@ -3,7 +3,8 @@ import { cancelManagedEngine, installManagedEngine, startManagedEngine, stopMana
 import { button } from '../../components/button.ts';
 import { icon } from '../../components/icon.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import { dataTable, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableTable } from '../../components/data-table.ts';
+import { numberSort, textSort } from '../../shared/ui/table-sort.ts';
 import { fmtSize } from '../../lib/format.ts';
 import { cancelStarter, fetchStarter, startStarter, starterPullEvents } from '../../store/actions/models.ts';
 import { refreshNode } from '../../store/actions/node.ts';
@@ -18,12 +19,19 @@ import { getState, update } from '../../store/store.ts';
 import { MODEL_FILTERS } from '../shell/sidebar.ts';
 import { renderModels } from './models-view.ts';
 
+// The model files on this device, before any is loaded.
+const STARTER_FILE_COLUMNS = [
+  { key: 'name', label: 'Model file', sort: item => textSort(item.name) },
+  { key: 'size', label: 'Size', head: 'num fit', sort: item => numberSort(item.size_bytes) },
+  { key: 'action', label: 'Action', head: 'col-action', plain: true },
+];
+
 export const needsStarter = () => (getState().modelFilter === 'all' || getState().modelFilter === 'local') && !allModels().some(MODEL_FILTERS.local);
 
 export function starterPanel() {
   const m = getState().node?.managed_engine;
   const enginesRunning = (getState().node?.engines ?? []).some(e => !e.error);
-  const availableModels = m?.available_models ?? [];
+  const availableModels: any[] = m?.available_models ?? [];
   const error = getState().starterError ? `<p class="status-msg err starter-error">${esc(getState().starterError)}</p>` : '';
 
   if (m?.installed && !availableModels.length && !enginesRunning) {
@@ -42,11 +50,11 @@ export function starterPanel() {
   }
 
   const modelRows = availableModels.length
-    ? dataTable({ head: plainHeaderCells([{ label: 'Model file' }, { label: 'Size', head: 'num fit' }, { label: 'Action', head: 'col-action' }]), body: availableModels.map(item => `<tr>
+    ? sortableTable({ id: 'starter-files-table', className: 'engine-table', columns: STARTER_FILE_COLUMNS, rows: availableModels, row: item => `<tr>
           <td><span class="mono">${esc(item.name)}</span></td>
           <td class="num fit">${fmtSize(item.size_bytes)}</td>
           <td class="col-action">${button({ label: 'Run', html: icon('play'), small: true, kind: 'primary', disabled: !m?.installed, tip: m?.installed ? 'Load this file in the built-in engine' : 'Install llama-server first', data: { managedStart: item.path } })} ${button({ label: 'Delete', small: true, kind: 'danger', tip: 'Delete model file from disk', data: { deleteModelPath: item.path, deleteModelLabel: item.name, deleteModelSize: item.size_bytes || 0 } })}</td>
-        </tr>`).join(''), className: 'engine-table' })
+        </tr>` })
     : `<div class="panel-empty">
         <span>No model file yet. Download a verified GGUF, MLX, or LoRA model from the swarm or Hugging Face.</span>
         <div class="panel-empty-actions">

@@ -27,7 +27,6 @@ import { mountWelcomeScreen, showDisclaimer } from './views/welcome/welcome-scre
 import { mountModelTable } from './views/models/model-table.ts';
 import { mountModelsView } from './views/models/models-view.ts';
 import { mountRowMenu } from './views/models/row-menu.ts';
-import { mountWanted } from './views/models/wanted.ts';
 import { mountNetworkFilters } from './views/models/network-filters.ts';
 import { renderNodeState, showNodeOffline } from './views/shell/node-state.ts';
 import { mountPeers } from './views/peers/peers-view.ts';
@@ -63,7 +62,6 @@ mountStatusBar();
 mountSidebar();
 mountModelTable();
 mountRowMenu();
-mountWanted();
 mountDiscoverControls();
 mountModelsView();
 mountNetworkFilters();

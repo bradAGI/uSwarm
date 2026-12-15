@@ -11,7 +11,8 @@ import { stateChip } from '../../components/state-chip.ts';
 import { button } from '../../components/button.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { openDialog } from '../../components/dialog.ts';
-import { dataTable, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableTable } from '../../components/data-table.ts';
+import { numberSort, rankSort, textSort, timeSort } from '../../shared/ui/table-sort.ts';
 import { $, into, part } from '../../components/dom.ts';
 import { statusLine } from '../../components/toast.ts';
 import { formField, textInput } from '../../components/form-field.ts';
@@ -201,6 +202,26 @@ export async function refreshWallet() {
     return showPaymentsStatus(err.message, 'err');
   }
   lastWalletData = wallet;
+  drawWallet(wallet);
+}
+
+// Recent payments, by the column a press on its header chose. Status sorts what is still under
+// way first, then what is done, then what never went through.
+const PAYMENT_ORDER = rankSort(['settling', 'signed', 'unconfirmed', 'confirmed', 'settled', 'not_settled', 'lapsed']);
+const PAYMENT_COLUMNS = [
+  { key: 'when', label: 'When', head: 'fit', sort: entry => timeSort(entry.timestamp) },
+  { key: 'direction', label: 'Direction', head: 'fit', sort: entry => (entry.direction === 'paid' ? 'Paid to' : 'Received from') },
+  { key: 'peer', label: 'Peer', sort: entry => textSort(entry.peer_id) },
+  { key: 'amount', label: 'Amount', head: 'fit num', title: 'In USDC. A payment buys one credit for each 0.01 USDC with the peer paid', sort: entry => numberSort(entry.usd) },
+  { key: 'status', label: 'Status', head: 'fit', sort: entry => PAYMENT_ORDER(entry.status) },
+];
+
+// Draws the wallet last read again, as a sort of its payments does.
+export function redrawWallet() {
+  if (lastWalletData) drawWallet(lastWalletData);
+}
+
+function drawWallet(wallet) {
   if (!wallet.address) {
     part('wallet-panel').html = '<label>Status</label><p class="muted">No wallet created yet. µSwarm creates a local Base wallet automatically when you turn on Earn USDC or Auto-pay below.</p>';
     return;
@@ -209,20 +230,20 @@ export async function refreshWallet() {
   const amount = units => `${formatTokenAmount(units)} in ${settings.payment_asset.name}`;
   const networkName = payments.networks[settings.payment_network]?.name ?? settings.payment_network;
   const balance = wallet.balance !== null ? amount(wallet.balance) : wallet.balance_error ?? 'Not read: set an RPC server in Advanced';
-  const rows = wallet.payments.map(entry => `<tr>
+  const rows = wallet.payments.length ? sortableTable({ id: 'payments-table', columns: PAYMENT_COLUMNS, rows: wallet.payments, row: (entry: any) => `<tr>
       <td class="fit">${esc(new Date(entry.timestamp).toLocaleString())}</td>
       <td class="fit">${entry.direction === 'paid' ? 'Paid to' : 'Received from'}</td>
       <td>${esc(entry.peer_id.slice(0, 16))}</td>
       <td class="fit num">${usd(entry.usd)}</td>
       <td class="fit">${esc(PAYMENT_STATUS[entry.status] ?? entry.status)}</td>
-    </tr>`).join('');
+    </tr>` }) : '';
   part('wallet-panel').html = `<label for="wallet-balance">Balance</label>
     <div class="inline">${textInput({ id: 'wallet-balance', readOnly: true, value: balance, ariaLabel: 'Wallet balance' })}${button({ tip: 'Send USDC from this wallet to another address', label: 'Withdraw USDC', kind: 'primary', id: 'wallet-withdraw' })}</div>
     <label for="wallet-address">Address (${esc(networkName)})</label>
     <div class="inline">${textInput({ id: 'wallet-address', readOnly: true, code: true, value: wallet.address, ariaLabel: 'Wallet address' })}${button({ tip: 'Copy the wallet address', label: 'Copy', id: 'wallet-copy' })}</div>
     <p class="hint">Send USDC on ${esc(networkName)} to top up (${usd(wallet.earned_usd)} earned · ${usd(wallet.spent_usd)} spent). Tokens sent on any other network are lost.</p>
     <label>Recent payments</label>
-    <div class="recent-payments">${rows ? dataTable({ head: plainHeaderCells([{ label: 'When', head: 'fit' }, { label: '', head: 'fit' }, { label: 'Peer' }, { label: 'Amount', head: 'fit num', title: 'In USDC. A payment buys one credit for each 0.01 USDC with the peer paid' }, { label: 'Status', head: 'fit' }]), body: rows }) : '<p class="hint">No USDC payments yet.</p>'}</div>
+    <div class="recent-payments">${rows || '<p class="hint">No USDC payments yet.</p>'}</div>
     <div class="payment-actions">${button({ tip: 'Save every payment as a spreadsheet file', label: 'Export CSV', id: 'payments-export', href: paymentsExportUrl, attributes: { download: true } })}${button({ tip: 'Show the key that restores this wallet (asks first)', label: 'Show recovery key', id: 'wallet-recovery' })}</div>`;
 }
 

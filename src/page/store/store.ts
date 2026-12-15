@@ -58,7 +58,6 @@ export interface PageState {
   discoverTab: string;
   discoverWantedMode: boolean;
   discoverView: TableView;
-  filesView: TableView;
   modelsError: string;
   exploreFilters: any;
   exploreSort: any;
@@ -126,7 +125,6 @@ const state: PageState = {
     const valid = DISCOVER_COLUMNS.some(c => c.key === saved?.sort);
     return { sort: valid ? saved.sort : null, descending: saved?.descending === true };
   })(),
-  filesView: { sort: 'name', descending: false },
   // Transient sharing error banner on Models, alongside moderation halt alerts.
   modelsError: '',
   exploreFilters: { ...DEFAULT_FILTERS },

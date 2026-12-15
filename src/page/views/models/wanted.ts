@@ -3,13 +3,13 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { tag } from '../../components/badge.ts';
 import { button } from '../../components/button.ts';
 import { copyButton } from '../../components/copy-button.ts';
-import { nextSort, sortedBy, WANTED_COLUMNS, WANTED_DESCENDING_FIRST } from '../../shared/ui/table-sort.ts';
+import { sortedBy, textSort, WANTED_COLUMNS } from '../../shared/ui/table-sort.ts';
 import { fmtRelativeTime, plural } from '../../lib/format.ts';
 import { findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
 import { $, into, part } from '../../components/dom.ts';
-import { headerCells, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableHead, sortedRows } from '../../components/data-table.ts';
 import { fullFingerprint, shortFingerprint } from './model-facts.ts';
 import { renderModelsAlert } from './models-view.ts';
 
@@ -21,13 +21,18 @@ function wantedSource(model) {
   return null;
 }
 
-let wantedView = { sort: 'last_asked', descending: true };
+const WANTED_TABLE_COLUMNS = [
+  ...WANTED_COLUMNS,
+  { key: 'how', label: 'How to get it', title: 'Where it can be had, as peers state it. Nothing is downloaded for you.', sort: model => textSort(wantedSource(model)) },
+  { key: 'action', label: 'Action', head: 'fit', plain: true },
+];
 
 export function renderWanted() {
   const q = getState().modelsQuery.trim().toLowerCase();
   const filtered = q ? getState().node.wanted.filter(m => (m.name ?? m.model_id).toLowerCase().includes(q) || (wantedSource(m) ?? '').toLowerCase().includes(q)) : getState().node.wanted;
-  const list = sortedBy(filtered, WANTED_COLUMNS.find(c => c.key === wantedView.sort), wantedView.descending);
-  part('wanted-columns').html = `${headerCells(WANTED_COLUMNS, wantedView, 'data-wanted-sort')}${plainHeaderCells([{ label: 'How to get it', title: 'Where it can be had, as peers state it. Nothing is downloaded for you.' }, { label: 'Action', head: 'fit' }])}`;
+  // The natural order is the most recently asked first; the filter applies before the sort.
+  const list = sortedRows('wanted-table', WANTED_TABLE_COLUMNS, sortedBy(filtered, WANTED_COLUMNS.find(c => c.key === 'last_asked'), true));
+  part('wanted-columns').html = sortableHead('wanted-table', WANTED_TABLE_COLUMNS);
   part('wanted-tbody').html = list.map(model => {
     const source = wantedSource(model);
     const how = source
@@ -89,12 +94,3 @@ export async function findOnDht(query, button = null) {
   }
 }
 
-// Wires this view's controls; app.ts calls it once, in page order.
-export function mountWanted() {
-  $('wanted-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
-    const key = e.target.closest<HTMLElement>('[data-wanted-sort]')?.dataset.wantedSort;
-    if (!key) return;
-    wantedView = nextSort(wantedView, key, WANTED_DESCENDING_FIRST);
-    renderWanted();
-  });
-}

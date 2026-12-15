@@ -6,7 +6,8 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { refreshNode, sendCommand } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
-import { dataTable, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableTable } from '../../components/data-table.ts';
+import { textSort } from '../../shared/ui/table-sort.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
 import { button } from '../../components/button.ts';
 import { emptyState } from '../../components/empty-state.ts';
@@ -131,6 +132,9 @@ export function renderPrivacyUi() {
     : 'Peers see it next to your peer ID.';
 }
 
+// Engines in use and reachable first, then those found, then those not reachable.
+const STATUS_ORDER = { ok: 0, '': 1, err: 2 };
+
 export function renderEngineChoices() {
   const configured = chosenEngines().map(engine => engine.url);
   const names = new Map(getState().detectedEngines.map(engine => [engine.url, engine.name]));
@@ -144,12 +148,18 @@ export function renderEngineChoices() {
     if (detected) return detected;
     try { return new URL(url).host; } catch { return 'Engine'; }
   };
-  part('engine-choices').html = rows.length ? dataTable({ head: plainHeaderCells([{ label: 'Use', head: 'fit' }, { label: 'Engine' }, { label: 'Address' }, { label: 'Status', head: 'fit' }]), body: rows.map(row => `<tr>
+  const columns = [
+    { key: 'use', label: 'Use', head: 'fit', title: 'Whether your node uses the engine', sort: row => (row.on ? 0 : 1) },
+    { key: 'engine', label: 'Engine', sort: row => textSort(labelFor(row.url)) },
+    { key: 'address', label: 'Address', sort: row => textSort(row.url) },
+    { key: 'status', label: 'Status', head: 'fit', sort: row => [STATUS_ORDER[row.tone] ?? 1, row.status] },
+  ];
+  part('engine-choices').html = rows.length ? sortableTable({ id: 'engine-choices-table', columns, rows, row: row => `<tr>
       <td class="fit">${checkbox({ ariaLabel: `Use ${labelFor(row.url)} at ${row.url}`, tip: row.on ? 'Stop using this engine' : 'Use this engine', checked: row.on, data: { engineUrl: row.url } })}</td>
       <td><strong>${esc(labelFor(row.url))}</strong></td>
       <td class="mono" title="${esc(row.url)}">${esc(row.url)}</td>
       <td class="fit">${stateChip(row.status, row.tone)}</td>
-    </tr>`).join('') })
+    </tr>` })
     : emptyState('No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Find local engines.', { compact: true });
 }
 

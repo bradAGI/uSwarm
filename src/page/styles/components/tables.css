@@ -16,12 +16,16 @@
   .disclosure[aria-expanded="true"]::before { content: '\25BE'; }
   .disclosure:hover { background: var(--bg-hover); color: var(--text-primary); }
   td.copy { padding-left: 34px; }
-  /* A header that sorts its column; the arrow reserves width so labels never jump. */
-  th .sort { display: flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
+  /* A header that sorts its column (every data column of every grid); the arrow is a line icon
+     that keeps its width while hidden, so labels never jump when a column starts to sort. */
+  th .sort { display: flex; align-items: center; gap: 3px; width: 100%; min-width: 0; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
   th.num .sort { flex-direction: row-reverse; }
-  th .sort::after { content: '\25B2'; font-size: var(--text-10); line-height: 1; visibility: hidden; }
-  th[aria-sort="ascending"] .sort::after { visibility: visible; }
-  th[aria-sort="descending"] .sort::after { content: '\25BC'; visibility: visible; }
+  th .sort__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  th .sort__arrow { display: inline-flex; flex: none; visibility: hidden; color: var(--accent); }
+  th .sort__arrow .icon { width: 10px; height: 10px; }
+  th[aria-sort="ascending"] .sort__arrow, th[aria-sort="descending"] .sort__arrow { visibility: visible; }
+  th .sort:hover .sort__arrow { visibility: visible; color: var(--text-muted); }
+  th[aria-sort="ascending"] .sort:hover .sort__arrow, th[aria-sort="descending"] .sort:hover .sort__arrow { color: var(--accent); }
   th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--text-primary); background: var(--bg-hover); }
   th .sort:hover { color: var(--accent); }
   th .sort:active { color: var(--accent-hover); }

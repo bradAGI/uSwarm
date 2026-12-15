@@ -76,6 +76,10 @@ API replies) as part of a rename.
   - a new UI element (button, chip, badge, menu, dialog, tabs, table, form field...) starts from the
     component for it in the page's `components/` folder, and a missing one is added there with its
     stylesheet and tests, never written by hand in a view;
+  - a table is drawn with `sortableTable` (or `sortableHead` and `sortedRows`) from
+    `components/data-table.ts`, so that every data column sorts it the same way, by the raw value
+    behind the cell (`numberSort`, `timeSort`, `textSort`, `rankSort` in `src/shared/ui/table-sort.ts`);
+    only an action column is `plain`;
   - every value written into HTML goes through `esc()` (`src/shared/ui/escape-html.ts`), numbers and
     labels included, in text and in attributes alike;
   - HTML reaches the page only through `setHtml` in `src/page/components/dom.ts` (or `into()` and

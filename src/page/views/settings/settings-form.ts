@@ -5,7 +5,9 @@ import { setFolderPill } from '../gpu-pool/pool-models.ts';
 import { selectTab, wireVerticalTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
 import { renderNav, switchView } from '../shell/sidebar.ts';
-import { refreshWallet, renderPayments } from './payments.ts';
+import { redrawWallet, refreshWallet, renderPayments } from './payments.ts';
+import { renderEngineChoices } from './engines.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
 
 // A field of the settings form that holds a setting's text.
@@ -138,6 +140,8 @@ const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountSettingsForm() {
+  // The engines found and the wallet's recent payments.
+  wireTableSorts($('view-settings'), table => (table === 'payments-table' ? redrawWallet() : renderEngineChoices()));
   $('settings-tabs').addEventListener('click', e => {
     const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-section]');
     if (tab) showSettingsSection(tab.dataset.section);

@@ -18,7 +18,8 @@ import { checkboxChoice } from '../../components/switch.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { icon } from '../../components/icon.ts';
-import { dataTable, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableHead, sortableTable, sortedRows, wireTableSorts } from '../../components/data-table.ts';
+import { numberSort, rankSort, textSort } from '../../shared/ui/table-sort.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
 import { nameHtml, shownName } from '../models/model-table.ts';
 import { fmtSigned } from '../peers/peers-view.ts';
@@ -26,6 +27,21 @@ import { switchView } from '../shell/sidebar.ts';
 import { checkbox } from '../../components/switch.ts';
 import { textInput } from '../../components/form-field.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
+
+// The list of the public network, the owner's devices and each group. Status sorts what is
+// connected first; Models counts "All" (your own devices) above any number.
+const STATUS_ORDER = rankSort(['connected', 'ready', 'paused']);
+const GROUP_COLUMNS = [
+  { key: 'name', label: 'Group', sort: entry => textSort(entry.name) },
+  { key: 'access', label: 'Access', head: 'fit', sort: entry => textSort(entry.access) },
+  { key: 'joined', label: 'Joined', head: 'fit', title: 'Whether you are on the public network', sort: entry => (entry.joined === null ? null : entry.joined ? 0 : 1) },
+  { key: 'online', label: 'Online', head: 'fit num', sort: entry => numberSort(entry.online) },
+  { key: 'models', label: 'Models', head: 'fit num', sort: entry => entry.models },
+  { key: 'status', label: 'Status', head: 'fit', sort: entry => STATUS_ORDER(entry.status) },
+  { key: 'action', label: 'Action', head: 'fit', plain: true },
+];
+// Connections sort straight ones first.
+const CONNECTION_ORDER = rankSort(['direct', 'relayed']);
 
 let groupsPaneTab = 'overview';
 let leavingGroup = '';
@@ -58,13 +74,18 @@ function renderSwarmDetail() {
     : `Shared models (${group?.shared_models?.length ?? 0})`;
 
   if (isDevices) {
-    const machines = getState().node.cluster?.machines ?? [];
-    const devRows = machines.map(m => `<tr>
+    const machines: any[] = getState().node.cluster?.machines ?? [];
+    const devRows = machines.length ? sortableTable({ id: 'group-devices-table', columns: [
+      { key: 'device', label: 'Device', sort: m => textSort(machineName(m.peer_id)) },
+      { key: 'peer_id', label: 'Peer ID', sort: m => textSort(m.peer_id) },
+      { key: 'status', label: 'Status', head: 'fit', sort: m => (m.connected ? 0 : 1) },
+      { key: 'action', label: 'Action', head: 'fit', plain: true },
+    ], rows: machines, row: m => `<tr>
       <td>${esc(machineName(m.peer_id))}</td>
       <td class="mono muted">${esc(m.peer_id.slice(0, 12))}…</td>
       <td class="fit">${stateChip(m.connected ? 'Online' : 'Offline', m.connected ? 'ok' : '')}</td>
       <td class="fit">${button({ tip: 'Unpair this device', label: 'Forget', small: true, data: { deviceForget: m.peer_id } })}</td>
-    </tr>`).join('');
+    </tr>` }) : '';
     part('swarms-detail').html = `<div class="strip">
         <strong>My Devices</strong>
         <span class="muted">${plural(machines.length, 'paired device')} · Unlimited private sharing &amp; GPU pooling</span>
@@ -73,7 +94,7 @@ function renderSwarmDetail() {
         ${button({ tip: 'Pair another of your devices with a code', label: 'Pair a device', html: icon('plus'), small: true, kind: 'primary', data: { devicesPairOpen: true } })}
       </div>
       ${devRows
-        ? dataTable({ head: plainHeaderCells([{ label: 'Device' }, { label: 'Peer ID' }, { label: 'Status', head: 'fit' }, { label: 'Action', head: 'fit' }]), body: devRows })
+        ? devRows
         : emptyState('No other devices paired yet. Pair your own Mac, Windows PC, or Linux GPU rig once with a pairing code to pool GPUs with zero limits.', { block: true })}`;
     return;
   }
@@ -86,16 +107,21 @@ function renderSwarmDetail() {
           <span class="muted">Choose which local models are shared publicly in <strong>Library</strong> (Sharing column).</span>
         </div>
         ${pubModels.length
-          ? dataTable({ head: plainHeaderCells([{ label: 'Model' }, { label: 'Status', head: 'fit' }]), body: pubModels.map(m => `<tr><td>${nameHtml(m)}</td><td class="fit">${stateChip('Public', 'ok')}</td></tr>`).join('') })
+          ? sortableTable({ id: 'group-public-models-table', columns: [{ key: 'model', label: 'Model', sort: m => textSort(shownName(m).full) }, { key: 'status', label: 'Status', head: 'fit', sort: () => 'Public' }], rows: pubModels, row: m => `<tr><td>${nameHtml(m)}</td><td class="fit">${stateChip('Public', 'ok')}</td></tr>` })
           : emptyState('', { block: true, html: 'No models are shared publicly yet. Open <strong>Library</strong> and set a model\'s Sharing switch to Public.' })}`;
       return;
     }
-    const peerRows = getState().node.peers.map(p => `<tr>
+    const peerRows = getState().node.peers.length ? sortableTable({ id: 'group-public-peers-table', columns: [
+      { key: 'peer', label: 'Peer', sort: p => textSort(peerName(p)) },
+      { key: 'connection', label: 'Connection', head: 'fit', sort: p => CONNECTION_ORDER(p.connection?.kind === 'direct' ? 'direct' : 'relayed') },
+      { key: 'models', label: 'Models', head: 'fit num', sort: p => p.models?.length ?? 0 },
+      { key: 'standing', label: 'Standing', head: 'fit num', sort: p => numberSort(p.standing) },
+    ], rows: getState().node.peers, row: p => `<tr>
       <td>${esc(peerName(p))}</td>
       <td class="fit">${stateChip(p.connection?.kind === 'direct' ? 'Direct' : 'Relayed', p.connection?.kind === 'direct' ? 'ok' : '')}</td>
       <td class="fit num">${p.models?.length ?? 0}</td>
       <td class="fit num">${fmtSigned(p.standing)}</td>
-    </tr>`).join('');
+    </tr>` }) : '';
     part('swarms-detail').html = `<div class="strip">
         <strong>Public network</strong>
         ${stateChip(pubOn ? `Connected · ${plural(getState().node.peers.length, 'peer')}` : 'Private groups only', pubOn ? 'ok' : '')}
@@ -104,7 +130,7 @@ function renderSwarmDetail() {
         ${button({ tip: 'Pool GPUs with peers on the public network', label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: 'public' } })}
       </div>
       ${peerRows
-        ? dataTable({ head: plainHeaderCells([{ label: 'Peer' }, { label: 'Connection', head: 'fit' }, { label: 'Models', head: 'fit num' }, { label: 'Standing', head: 'fit num' }]), body: peerRows })
+        ? peerRows
         : emptyState('No public peers connected yet.', { block: true })}`;
     return;
   }
@@ -135,7 +161,12 @@ function renderSwarmDetail() {
   const leave = leavingGroup === group.group_id
     ? `${button({ tip: 'Leave this group for good', label: group.owner ? 'Confirm leave' : 'Leave for good', small: true, data: { groupLeaveConfirm: true } })} ${button({ tip: 'Stay in this group', label: 'Stay', small: true, data: { groupStay: true } })}`
     : button({ tip: 'Leave this group (asks first)', label: 'Leave', small: true, data: { groupLeave: true } });
-  const memberRows = group.members.map(member => {
+  const memberColumns = [
+    { key: 'member', label: 'Member', sort: member => (member.is_self ? [0, ''] : [1, textSort(peerName(member)) ?? '']) },
+    { key: 'peer_id', label: 'Peer ID', sort: member => textSort(member.peer_id) },
+    { key: 'action', label: 'Action', head: 'fit', plain: true },
+  ];
+  const memberRow = member => {
     const tone = member.is_self || member.connected ? 'ok' : '';
     const who = member.is_self ? 'You' : peerName(member);
     const role = member.peer_id === group.owner_id ? ` ${tag('Owner')}` : '';
@@ -145,7 +176,7 @@ function renderSwarmDetail() {
       <td class="mono muted">${esc(member.peer_id.slice(0, 12))}…</td>
       <td class="fit">${remove}</td>
     </tr>`;
-  }).join('');
+  };
   part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
     <div class="strip">
       <strong>${esc(group.name)}</strong>
@@ -156,7 +187,7 @@ function renderSwarmDetail() {
       ${leave}
     </div>
     ${inviteDrawer}
-    ${dataTable({ head: plainHeaderCells([{ label: 'Member' }, { label: 'Peer ID' }, { label: 'Action', head: 'fit' }]), body: memberRows })}
+    ${sortableTable({ id: 'group-members-table', columns: memberColumns, rows: group.members, row: memberRow })}
   </div>`;
 }
 
@@ -171,6 +202,8 @@ export function renderGroups() {
   const entries = [
     {
       search: 'public swarm open network',
+      name: 'Public network', access: 'Open network', joined: pubOn, online: getState().node.peers.length,
+      models: pubSharedCount + (getState().node.network_models?.length ?? 0), status: pubOn ? 'connected' : 'paused',
       html: `<tr data-swarm-id="public" aria-selected="${getState().selectedSwarmId === 'public'}">
         <td title="Public network">Public network</td>
         <td class="fit">Open network</td>
@@ -183,6 +216,8 @@ export function renderGroups() {
     },
     {
       search: 'my devices paired pairing code',
+      name: 'My Devices', access: '8-character pairing code', joined: null, online: pairedOnline + 1,
+      models: Number.POSITIVE_INFINITY, status: pairedOnline ? 'connected' : 'ready',
       html: `<tr data-swarm-id="devices" aria-selected="${getState().selectedSwarmId === 'devices'}">
         <td title="My Devices">My Devices</td>
         <td class="fit">8-character pairing code</td>
@@ -197,6 +232,8 @@ export function renderGroups() {
       const online = group.members.filter(m => m.is_self || m.connected).length;
       return {
         search: `${group.name} private invite`.toLowerCase(),
+        name: group.name, access: 'Private invite', joined: null, online,
+        models: group.shared_models.length, status: 'connected',
         html: `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${getState().selectedSwarmId === group.group_id}">
           <td title="${esc(group.name)}">${esc(group.name)}</td>
           <td class="fit">Private invite</td>
@@ -209,7 +246,9 @@ export function renderGroups() {
       };
     }),
   ];
-  const shown = q ? entries.filter(e => e.search.includes(q)) : entries;
+  // The search filters first; the viewer's sort orders what is left.
+  const shown = sortedRows('swarms-table', GROUP_COLUMNS, q ? entries.filter(e => e.search.includes(q)) : entries);
+  part('swarms-columns').html = sortableHead('swarms-table', GROUP_COLUMNS);
   part('swarms-tbody').html = shown.map(e => e.html).join('');
   $('swarms-empty').hidden = shown.length > 0;
   $('g-starter-chips').hidden = getState().node.groups.length > 0;
@@ -229,6 +268,7 @@ async function groupAction(endpoint, body, done) {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountGroups() {
+  wireTableSorts($('view-swarms'), () => renderGroups());
   $('swarms-tb-create').addEventListener('click', () => {
     $('swarms-connect-bar').hidden = true;
     update({ pairDrawerOpen: false });

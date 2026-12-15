@@ -11,6 +11,7 @@ import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
 import { icon } from '../../components/icon.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
 import { renderNetworkFilters } from './network-filters.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { MODEL_FILTERS, switchView } from '../shell/sidebar.ts';
@@ -177,6 +178,8 @@ export async function modelDownloadAction(endpoint, modelId, button, extra = {})
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountModelsView() {
+  // The details pane's tables and the files of the first-model panel; the list has its own sort.
+  wireTableSorts($('view-models'), () => renderModels());
   $('models-alert').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (!e.target.closest<HTMLElement>('[data-fix-moderation]')) return;
     switchView('settings');

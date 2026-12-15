@@ -10,6 +10,7 @@ import { selectChatModel } from '../chat/model-picker.ts';
 import { menuItem, menuSeparator, openContextMenu } from '../../components/context-menu.ts';
 import { icon } from '../../components/icon.ts';
 import { $, drawnParts } from '../../components/dom.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
 import { showStatus } from '../../components/toast.ts';
 import { closeAllMenus } from '../models/model-table.ts';
 import { switchView } from '../shell/sidebar.ts';
@@ -118,6 +119,8 @@ async function confirmAddPoolModel() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountPoolControls() {
+  // The models in the pool, the GPUs & layers list and the logger.
+  wireTableSorts($('view-pool'), () => renderGpuPool());
   $('pipeline-start').addEventListener('click', async () => {
     const repo = getState().selectedPoolRepo;
     if (!repo) return showStatusMessage('Add a model first', 'err');

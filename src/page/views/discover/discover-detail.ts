@@ -5,12 +5,12 @@ import { copyButton } from '../../components/copy-button.ts';
 import { emptyState } from '../../components/empty-state.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { downloadStrip } from '../../components/download-strip.ts';
-import { FILES_COLUMNS, FORMAT_LABELS, sortedBy } from '../../shared/ui/table-sort.ts';
+import { FILES_COLUMNS, FORMAT_LABELS, textSort } from '../../shared/ui/table-sort.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
 import { icon } from '../../components/icon.ts';
 import { $, part } from '../../components/dom.ts';
-import { dataTable, headerCells, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableTable } from '../../components/data-table.ts';
 import { facts } from '../models/model-facts.ts';
 import { isActiveDownload, transfersPanel } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
@@ -25,7 +25,7 @@ export function renderDiscoverDetail() {
     tab.tabIndex = active ? 0 : -1;
   }
   if (getState().discoverTab === 'transfers') {
-    part('discover-detail').html = transfersPanel(null);
+    part('discover-detail').html = transfersPanel(null, 'discover');
     return;
   }
   const item = selectedDiscoverItem();
@@ -139,7 +139,7 @@ export function renderDiscoverDetail() {
   const rads = data.files.filter(f => f.name.toLowerCase().endsWith('.rad'));
   const multiPick = (data.kind === 'gguf' && ggufs.length > 1) || (data.kind === 'rad' && rads.length > 1);
   const rawRows = multiPick ? (data.kind === 'gguf' ? ggufs : rads) : data.files;
-  const rows = sortedBy(rawRows, FILES_COLUMNS.find(c => c.key === getState().filesView.sort), getState().filesView.descending);
+  const rows: any[] = rawRows;
 
   const bundleAction = !multiPick && !item.gated
     ? `<div class="strip">
@@ -151,9 +151,12 @@ export function renderDiscoverDetail() {
       ? `<div class="strip"><span class="muted">Pick a quantization file below to download (${plural(rows.length, 'file')} available; verified by official LFS SHA-256).</span><span class="spacer"></span>${pfActionBtn}</div>`
       : '';
 
-  const filesHead = headerCells(FILES_COLUMNS, getState().filesView, 'data-files-sort')
-    + plainHeaderCells([{ label: 'SHA-256', head: 'fit wide' }, ...(multiPick ? [{ label: 'Action', head: 'fit' }] : [])]);
-  const filesTable = rows.length ? dataTable({ head: filesHead, body: rows.map(f => {
+  const filesColumns = [
+    ...FILES_COLUMNS,
+    { key: 'sha256', label: 'SHA-256', head: 'fit wide', sort: f => textSort(f.sha256) },
+    ...(multiPick ? [{ key: 'action', label: 'Action', head: 'fit', plain: true }] : []),
+  ];
+  const filesTable = rows.length ? sortableTable({ id: 'discover-files-table', columns: filesColumns, rows, row: f => {
     const fileDl = multiPick ? discoverDownloadFor(item, f.name) : null;
     let fileAct = '';
     if (multiPick) {
@@ -183,7 +186,7 @@ export function renderDiscoverDetail() {
       <td class="fit wide">${shaCell}</td>
       ${fileAct}
     </tr>`;
-  }).join('') }) : emptyState('No supported static GGUF, RAD, or safetensors files found at the top level of this repository.');
+  } }) : emptyState('No supported static GGUF, RAD, or safetensors files found at the top level of this repository.');
 
   part('discover-detail').html = header + dlStrip + bundleAction + filesTable;
 }

@@ -393,7 +393,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
-| `src/shared/ui/table-sort.ts` | Sorting for the page's tables and the columns of Discover, Files, Wanted and the leaderboard |
+| `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
 
 ## src/page: the page
 
@@ -443,7 +443,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/confirm-dialog.ts` | Asking one question in the page's own dialog instead of `confirm()` (Alert dialog pattern) |
 | `src/page/components/context-menu.ts` | Menus that float over the page: items, keeping them inside the window, arrow keys (Menu button pattern) |
 | `src/page/components/copy-button.ts` | A button that copies a text and says "Copied" on itself for a moment |
-| `src/page/components/data-table.ts` | Tables, plain and sortable headers, the columns menu, and column widths by drag or keyboard (Table pattern) |
+| `src/page/components/data-table.ts` | Tables, sortable and plain headers, `sortableTable` and each table's sort kept per viewer, the one listener a view root needs for its tables' sorts, the columns menu, and column widths by drag or keyboard on every table with an id (Table pattern) |
 | `src/page/components/dialog.ts` | The one modal dialog: its title, focus kept inside, Escape, and its controls' actions answered by one listener (Dialog pattern) |
 | `src/page/components/disclosure.ts` | Details blocks and show/hide toggle buttons (Disclosure pattern) |
 | `src/page/components/dom.ts` | Finding elements, escaped attributes, the page's one HTML sink behind the Trusted Types policy, and redrawing a part only when it changed |
@@ -708,7 +708,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/confirm-dialog.test.ts` | The question is escaped and the safe answer comes first |
 | `tests/page/components/context-menu.test.ts` | Menu items, menus kept inside the window, and arrow keys |
 | `tests/page/components/copy-button.test.ts` | A copy button carries its text escaped |
-| `tests/page/components/data-table.test.ts` | Plain tables, sortable headers, the columns button and keyboard column widths |
+| `tests/page/components/data-table.test.ts` | Plain tables, sortable headers (arrow, tooltip, plain action columns), each table's kept sort, the columns button and keyboard column widths |
 | `tests/page/components/dialog.test.ts` | Dialogs are titled and keep Tab inside |
 | `tests/page/components/disclosure.test.ts` | Details blocks and show/hide toggles say what they hide |
 | `tests/page/components/dom.test.ts` | Escaped attributes and the one HTML sink |
@@ -794,6 +794,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
+| `tests/regressions/table-sorting.test.ts` | Every data column of every grid sorts ascending, descending, then back to its natural order, with aria-sort and a remembered sort, on a real node with two engines, two groups and a GPU pool (headless Chromium) |
 | `tests/regressions/theme-and-toolbar.test.ts` | The theme toggle says the theme the page draws on every view under both system schemes, and the toolbar keeps its controls inside its own row at every width (headless Chromium) |
 | `tests/fuzz/fuzz.test.ts` | Feeds everything a stranger can send seeded hostile input |
 | `tests/fuzz/fuzz.ts` | The seeded generator of hostile values and mutations |

@@ -84,8 +84,8 @@ test('every component that draws a control gives it a tooltip', () => {
   assert.match(menuItem({ label: 'Copy', tip: 'Copies it' }), /data-tip="Copies it"/);
   assert.match(switchControl({ label: 'On', tip: 'Turns it on', checked: true }), /<label class="choice" data-tip="Turns it on">/);
   assert.match(checkbox({ label: 'Verified', tip: 'Only verified', checked: false }), /<label data-tip="Only verified"><input type="checkbox">Verified<\/label>/);
-  assert.equal(sortTip({ key: 'size' }, { sort: null, descending: false }), 'Sort by this column');
-  assert.equal(sortTip({ key: 'size', title: 'Weights on disk' }, { sort: 'size', descending: false }), 'Weights on disk. Reverse the order');
+  assert.equal(sortTip({ key: 'size', label: 'Size' }), 'Sort by Size');
+  assert.equal(sortTip({ key: 'size', label: 'Size', title: 'Weights on disk' }), 'Sort by Size. Weights on disk');
 });
 
 // The tags a person presses or ticks: each must carry its tooltip where it is written.

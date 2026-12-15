@@ -1,7 +1,7 @@
 // Discover's controls: search, filters, sorting, tabs, the list and the detail pane.
 import { btIndexDownload, btIndexSync, cancelModelDownload, dismissModelDownload, findModels } from '../../store/actions/models.ts';
 import { startManagedEngine } from '../../store/actions/settings.ts';
-import { DISCOVER_DESCENDING_FIRST, FILES_DESCENDING_FIRST, nextSort } from '../../shared/ui/table-sort.ts';
+import { nextSort } from '../../shared/ui/table-sort.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { allModels } from '../../store/selectors.ts';
@@ -11,11 +11,12 @@ import { saveCluster } from '../gpu-pool/pool-controls.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, into } from '../../components/dom.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
 import { openPasteMagnetDialog } from '../shell/dialogs.ts';
 import { promptTorrentLimits, setModelSeeding } from '../models/torrent-limits.ts';
 import { modelDownloadAction } from '../models/models-view.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
-import { findOnDht } from '../models/wanted.ts';
+import { findOnDht, renderWanted } from '../models/wanted.ts';
 import { managedEngineAction } from '../settings/engines.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 import { renderDiscoverDetail } from './discover-detail.ts';
@@ -44,15 +45,17 @@ async function startPirateFaceDownload({ repo = null, magnet = null, filename = 
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountDiscoverControls() {
+  // The files, downloads and Wanted tables; the list of models has its own sort (above).
+  wireTableSorts($('view-discover'), table => (table === 'wanted-table' ? renderWanted() : renderDiscoverDetail()));
   $('discover-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const key = e.target.closest<HTMLElement>('[data-discover-sort]')?.dataset.discoverSort;
     if (!key) return;
-    update({ discoverView: nextSort(getState().discoverView, key, DISCOVER_DESCENDING_FIRST) });
+    update({ discoverView: nextSort(getState().discoverView, key) });
     storage.write(DISCOVER_VIEW_KEY, getState().discoverView);
     const scroller = $('discover-scroll');
     if (scroller) scroller.scrollTop = 0;
     // Sorting by Seeds or Leechers queries the full 139K index globally on the server.
-    if (key === 'seeders' || key === 'leechers') {
+    if (getState().discoverView.sort === key && (key === 'seeders' || key === 'leechers')) {
       update({ discoverSort: key });
       loadDiscover();
       return;
@@ -216,12 +219,6 @@ export function mountDiscoverControls() {
       addPoolModel(poolRepo, getState().node?.settings?.pipeline_swarm || 'auto');
       await saveCluster({ pipeline_model_dir: poolRepo });
       switchView('pool');
-      return;
-    }
-    const filesSort = e.target.closest<HTMLElement>('[data-files-sort]');
-    if (filesSort) {
-      update({ filesView: nextSort(getState().filesView, filesSort.dataset.filesSort, FILES_DESCENDING_FIRST) });
-      renderDiscoverDetail();
       return;
     }
     const copy = e.target.closest<HTMLElement>('[data-copy]');

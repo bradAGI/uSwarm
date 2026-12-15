@@ -4,11 +4,27 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { badge } from '../../components/badge.ts';
 import { percent } from '../../components/download-strip.ts';
 import { $, part } from '../../components/dom.ts';
+import { sortableHead, sortedRows } from '../../components/data-table.ts';
+import { numberSort, rankSort, textSort } from '../../shared/ui/table-sort.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
 import { estimateModelGb, poolModelDisplayName, savingCluster, swarmDisplayName } from './pool-models.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
+
+// A model's state in the pool, in the order the Status column sorts: running first, then on its
+// way, then waiting, then ready, then short of memory.
+const STATUS_ORDER = rankSort(['running', 'starting', 'waiting', 'seeding', 'ready', 'short']);
+interface PoolRow { html: string; name: string; network: string; ready: number; status: string; gpus: number; speed: number | null; eta: number | null }
+const POOL_COLUMNS = [
+  { key: 'model', label: 'Model', sort: (row: PoolRow) => textSort(row.name) },
+  { key: 'network', label: 'Network', head: 'fit pool-col-network', sort: (row: PoolRow) => textSort(row.network) },
+  { key: 'vram', label: 'VRAM ready', head: 'pool-col-vram', title: 'How much of the model the GPUs at hand can hold', sort: (row: PoolRow) => row.ready },
+  { key: 'status', label: 'Status', head: 'fit pool-col-status', sort: (row: PoolRow) => STATUS_ORDER(row.status) },
+  { key: 'gpus', label: 'GPUs', head: 'fit num pool-col-gpus', sort: (row: PoolRow) => row.gpus },
+  { key: 'speed', label: 'Speed', head: 'fit num pool-col-speed', title: 'Tokens per second while running, bytes per second while downloading', sort: (row: PoolRow) => numberSort(row.speed) },
+  { key: 'eta', label: 'Time left', head: 'fit num pool-col-eta', sort: (row: PoolRow) => numberSort(row.eta) },
+];
 
 export function renderPoolTable(view: PoolSnapshot) {
   const {
@@ -32,7 +48,7 @@ export function renderPoolTable(view: PoolSnapshot) {
   }
 
   // Render main GPU Pool Models table (1 row = 1 model)
-  const modelRows = poolModels.map(entry => {
+  const modelRows = poolModels.map((entry): PoolRow => {
     const isSelected = entry.repo === getState().selectedPoolRepo;
     const isRowActive = Boolean(activePipelineRepo && (entry.repo === activePipelineRepo || entry.repo === configuredRepo));
     const isRunning = isRowActive && pipeline?.status === 'running';
@@ -81,37 +97,45 @@ export function renderPoolTable(view: PoolSnapshot) {
 
     let statusTone = '';
     let statusLabel = 'Ready';
+    let statusKey = 'ready';
     let timeLeftText = '—';
-    if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; }
+    let etaSeconds = null;
+    if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; statusKey = 'running'; }
     else if (isStarting) {
       statusTone = 'peer';
+      statusKey = 'starting';
       if (isRowDownloading) {
         statusLabel = spRow.total_files > 0 ? `Downloading (${spRow.done_files || 0}/${spRow.total_files})` : 'Downloading';
         const etaSec = spRow.eta_s > 0
           ? Math.ceil(spRow.eta_s)
           : (spRow.bps > 0 && spRow.bytes_total > spRow.bytes_done ? Math.ceil((spRow.bytes_total - spRow.bytes_done) / spRow.bps) : 0);
         timeLeftText = etaSec > 0 ? fmtDurationShort(etaSec) : 'Estimating…';
+        etaSeconds = etaSec > 0 ? etaSec : null;
       } else if (pipeline?.starting?.phase === 'loading') {
         statusLabel = 'Loading onto GPUs…';
         timeLeftText = '~30s';
+        etaSeconds = 30;
       } else {
         statusLabel = 'Probing GPUs…';
         timeLeftText = 'Starting…';
       }
     }
-    else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; }
-    else if (entry.helping) { statusTone = 'ok'; statusLabel = 'Seeding layers'; }
+    else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; statusKey = 'waiting'; }
+    else if (entry.helping) { statusTone = 'ok'; statusLabel = 'Seeding layers'; statusKey = 'seeding'; }
     else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready to start'; }
-    else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; }
+    else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; statusKey = 'short'; }
 
     const warmBadge = entry.warmPeers > 0 ? ` ${badge('Warm', { ok: true, title: `${plural(entry.warmPeers, 'peer')} already cached shards for this model` })}` : '';
+    const speedValue = isRunning && pipeline?.metrics?.tokens_per_second
+      ? Number(pipeline.metrics.tokens_per_second)
+      : isRowDownloading && spRow.bps > 0 ? Number(spRow.bps) : null;
     const speedText = isRunning && pipeline?.metrics?.tokens_per_second
       ? `${pipeline.metrics.tokens_per_second} tok/s`
       : isRowDownloading && spRow.bps > 0
         ? `${fmtSize(spRow.bps)}/s`
         : '—';
 
-    return `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
+    const html = `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
       <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}</td>
       <td class="fit">${esc(swarmDisplayName(entry.swarm))}</td>
       <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i data-fill="${esc(percent(Math.max(4, barPct)))}"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
@@ -120,8 +144,13 @@ export function renderPoolTable(view: PoolSnapshot) {
       <td class="fit num mono">${esc(speedText)}</td>
       <td class="fit num mono" data-col="eta">${esc(timeLeftText)}</td>
     </tr>`;
+    return {
+      html, name: poolModelDisplayName(entry.repo), network: swarmDisplayName(entry.swarm),
+      ready: isRowDownloading ? dlPct : pct, status: statusKey, gpus: gpuCount, speed: speedValue, eta: etaSeconds,
+    };
   });
-  part('pool-tbody').html = modelRows.join('');
+  part('pool-columns').html = sortableHead('pool-table', POOL_COLUMNS);
+  part('pool-tbody').html = sortedRows('pool-table', POOL_COLUMNS, modelRows).map(row => row.html).join('');
   $('pool-empty').hidden = poolModels.length > 0;
   // The empty list's advice follows whether this GPU is lent already.
   part('pool-empty-lend').html = lendMode === 'off'

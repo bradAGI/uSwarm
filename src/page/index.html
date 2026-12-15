@@ -331,17 +331,7 @@
     </div>
     <div class="scroll">
       <table id="swarms-table">
-        <thead>
-          <tr>
-            <th>Group</th>
-            <th class="fit">Access</th>
-            <th class="fit">Joined</th>
-            <th class="fit num">Online</th>
-            <th class="fit num">Models</th>
-            <th class="fit">Status</th>
-            <th class="fit">Action</th>
-          </tr>
-        </thead>
+        <thead><tr id="swarms-columns"></tr></thead>
         <tbody id="swarms-tbody" tabindex="0" aria-label="Groups"></tbody>
       </table>
       <div class="empty" id="swarms-empty" hidden>No groups match this filter.</div>
@@ -377,17 +367,7 @@
     </div>
     <div class="scroll">
       <table id="pool-table">
-        <thead>
-          <tr>
-            <th>Model</th>
-            <th class="fit pool-col-network">Network</th>
-            <th class="pool-col-vram">VRAM ready</th>
-            <th class="fit pool-col-status">Status</th>
-            <th class="fit num pool-col-gpus">GPUs</th>
-            <th class="fit num pool-col-speed">Speed</th>
-            <th class="fit num pool-col-eta">Time left</th>
-          </tr>
-        </thead>
+        <thead><tr id="pool-columns"></tr></thead>
         <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>
       </table>
       <div class="context-menu" id="pool-row-menu" role="menu" aria-label="GPU Pool model actions" hidden></div>
@@ -537,12 +517,7 @@
       </div>
       <div class="scroll" id="pool-logger-panel" hidden>
         <table id="pool-logger-table">
-          <thead>
-            <tr>
-              <th class="fit">Time</th>
-              <th>Event</th>
-            </tr>
-          </thead>
+          <thead><tr id="pool-logger-columns"></tr></thead>
           <tbody id="pool-logger-tbody"></tbody>
         </table>
       </div>
@@ -576,7 +551,7 @@
     </div>
     <div class="panel-box" id="peers-leaderboard-panel" hidden>
       <div class="scroll">
-        <table class="table--stack">
+        <table id="leaderboard-table" class="table--stack">
           <thead id="leaderboard-head"><tr id="leaderboard-columns"></tr></thead>
           <tbody id="leaderboard-tbody"></tbody>
         </table>

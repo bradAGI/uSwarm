@@ -8,7 +8,25 @@ import { $, part } from '../../components/dom.ts';
 import { emptyState } from '../../components/empty-state.ts';
 import { getState } from '../../store/store.ts';
 import { machineName } from './pool-models.ts';
+import { sortableTable } from '../../components/data-table.ts';
+import { numberSort, rankSort, textSort } from '../../shared/ui/table-sort.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
+
+// One GPU of the pool: its role, which machine, the layers it holds (a piece map and their
+// range), its share of the work and what can be done with it.
+interface GpuRow { role: string; name: string; detail: string; slices: any[]; peer: boolean; layers: string; share: string; action: string }
+const ROLE_ORDER = rankSort(['head', 'local', 'helper', 'public']);
+// Layers by the first one a GPU holds, then by what the column says of one that holds none yet;
+// the share by its percentage, then by what the column says.
+const firstLayer = (row: GpuRow) => [numberSort(row.slices[0]?.start_layer) ?? Number.MAX_SAFE_INTEGER, row.layers];
+const shareOf = (row: GpuRow) => [numberSort(row.slices[0]?.share_pct) ?? -1, row.share.replace(/<[^>]*>/g, '').trim()];
+const GPU_COLUMNS = [
+  { key: 'gpu', label: 'GPU', sort: (row: GpuRow) => textSort(row.name) },
+  { key: 'role', label: 'Role', head: 'fit', sort: (row: GpuRow) => ROLE_ORDER(row.role) },
+  { key: 'layers', label: 'Layers', head: 'pool-col-layers', title: 'The layers each GPU holds, as a map of the model', sort: firstLayer },
+  { key: 'share', label: 'Share', head: 'fit', title: 'Its share of the work', sort: shareOf },
+  { key: 'action', label: 'Action', head: 'fit', plain: true },
+];
 
 export function renderPoolGpus(view: PoolSnapshot) {
   const {
@@ -47,14 +65,8 @@ export function renderPoolGpus(view: PoolSnapshot) {
       ? `<span class="privacy-pill" title="Input &amp; output layers stay on your device so cloud or swarm helpers never see raw text">${esc(shieldPillLabel)}</span>`
       : (localStages[0]?.share_pct ? `${Math.round(localStages[0].share_pct)}% share` : '<span class="muted">Local</span>');
 
-  const gpuRows = [
-    `<div class="pool-gpu-row">
-      <span class="pool-gpu-role">${allCloudOn ? 'Local' : 'Head'}</span>
-      <span class="pool-gpu-name"><strong>This device</strong> <span class="muted">· ${allCloudOn ? 'Relay only (0 GB used)' : `${esc(localHw)} (${esc(memTag)})`}</span></span>
-      ${pieceBarHtml(headSlices, false)}
-      <span class="pool-gpu-layers">${esc(headLayersText)}</span>
-      <span class="pool-gpu-meta">${headMeta}</span>
-    </div>`,
+  const gpuRows: GpuRow[] = [
+    { role: allCloudOn ? 'Local' : 'Head', name: 'This device', detail: allCloudOn ? 'Relay only (0 GB used)' : `${localHw} (${memTag})`, slices: headSlices, peer: false, layers: headLayersText, share: headMeta, action: '' },
   ];
 
   const selSwarmPeers = peersForSwarm(selectedSwarm);
@@ -86,15 +98,12 @@ export function renderPoolGpus(view: PoolSnapshot) {
       const meta = [
         st?.share_pct ? `${Math.round(st.share_pct)}% share` : '',
         peerObj && isWarmPeer(peerObj) ? badge('Warm', { ok: true }) : '',
-        button({ tip: 'Stop using this machine in the pool', label: 'Forget', small: true, data: { forget: m.peer_id } }),
       ].filter(Boolean).join(' ');
-      gpuRows.push(`<div class="pool-gpu-row">
-        <span class="pool-gpu-role">${isCloudHead ? 'Head' : 'Helper'}</span>
-        <span class="pool-gpu-name"><strong>${esc(machineName(m.peer_id))}</strong> <span class="muted">· ${esc(peerObj?.label || 'Paired device')}${peerObj ? ` (${peerObj.vram_gb} GB)` : ''}</span></span>
-        ${pieceBarHtml(slices, true)}
-        <span class="pool-gpu-layers">${esc(layersLabel)}</span>
-        <span class="pool-gpu-meta">${meta}</span>
-      </div>`);
+      gpuRows.push({
+        role: isCloudHead ? 'Head' : 'Helper', name: machineName(m.peer_id), detail: `${peerObj?.label || 'Paired device'}${peerObj ? ` (${peerObj.vram_gb} GB)` : ''}`,
+        slices, peer: true, layers: layersLabel, share: meta,
+        action: button({ tip: 'Stop using this machine in the pool', label: 'Forget', small: true, data: { forget: m.peer_id } }),
+      });
     }
   }
 
@@ -119,29 +128,24 @@ export function renderPoolGpus(view: PoolSnapshot) {
       st?.share_pct ? `${Math.round(st.share_pct)}% share` : esc(p.group),
       isWarmPeer(p) ? badge('Warm', { ok: true }) : '',
     ].filter(Boolean).join(' ');
-    gpuRows.push(`<div class="pool-gpu-row">
-      <span class="pool-gpu-role">Helper</span>
-      <span class="pool-gpu-name"><strong>${esc(p.name)}</strong> <span class="muted">· ${esc(p.label)} (${p.vram_gb} GB)</span></span>
-      ${pieceBarHtml(slices, true)}
-      <span class="pool-gpu-layers">${esc(layersLabel)}</span>
-      <span class="pool-gpu-meta">${meta}</span>
-    </div>`);
+    gpuRows.push({ role: 'Helper', name: p.name, detail: `${p.label} (${p.vram_gb} GB)`, slices, peer: true, layers: layersLabel, share: meta, action: '' });
   }
 
   // If no remote helper GPUs are online yet, show the automatic swarm slot cleanly
   if (shownGpuPeerIds.size === 0 && (selectedSwarm === 'auto' || selectedSwarm === 'public')) {
-    gpuRows.push(`<div class="pool-gpu-row">
-      <span class="pool-gpu-role">Public</span>
-      <span class="pool-gpu-name"><strong>Public Swarm GPUs</strong> <span class="muted">· auto-joins idle GPUs for this model</span></span>
-      ${pieceBarHtml([], true)}
-      <span class="pool-gpu-layers">Waiting for peers</span>
-      <span class="pool-gpu-meta"><span class="muted">None online</span></span>
-    </div>`);
+    gpuRows.push({ role: 'Public', name: 'Public Swarm GPUs', detail: 'auto-joins idle GPUs for this model', slices: [], peer: true, layers: 'Waiting for peers', share: '<span class="muted">None online</span>', action: '' });
   }
   if (!selectedEntry) {
     part('pool-gpu-list').html = emptyState('Add a model above to see its GPUs and layer split.', { block: true });
   } else {
-    part('pool-gpu-list').html = gpuRows.join('');
+    // In a narrow window each GPU is a card, its name first (table--stack).
+    part('pool-gpu-list').html = sortableTable({ id: 'pool-gpus-table', className: 'table--stack', columns: GPU_COLUMNS, rows: gpuRows, row: row => `<tr>
+      <td class="pool-gpu-name" title="${esc(`${row.name} · ${row.detail}`)}"><strong>${esc(row.name)}</strong> <span class="muted">· ${esc(row.detail)}</span></td>
+      <td class="fit pool-gpu-role">${esc(row.role)}</td>
+      <td class="pool-col-layers"><span class="pool-gpu-layers-cell">${pieceBarHtml(row.slices, row.peer)}<span class="pool-gpu-layers">${esc(row.layers)}</span></span></td>
+      <td class="fit pool-gpu-meta">${row.share}</td>
+      <td class="fit">${row.action}</td>
+    </tr>` });
   }
   const poolFoot = $('pipeline-engine-state')?.parentElement;
   if (poolFoot) poolFoot.hidden = !selectedEntry;

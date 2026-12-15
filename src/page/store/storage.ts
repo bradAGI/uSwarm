@@ -37,6 +37,8 @@ export const SHARE_CHOSEN_KEY = 'sidecar_share_chosen';
 export const POOL_MODELS_STORAGE_KEY = 'sidecar_pool_models_v2';
 export const THEME_KEY = 'sidecar_theme';
 export const DISCLAIMER_KEY = 'sidecar_welcome_v3_2';
+// The sort chosen for each table that sorts through components/data-table.ts, by the table's id.
+export const TABLE_SORTS_KEY = 'sidecar_tables_view';
 // Widths of resized table columns.
 export const COL_WIDTHS_KEY = 'sidecar_col_widths';
 // Height and collapsed state of each view's detail pane under its list.

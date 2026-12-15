@@ -47,7 +47,7 @@ escapes every value it writes.
 | `context-menu.ts` | Row menus, column menus and filter popovers | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) |
 | `tabs.ts` | Tab lists tied to their panels, horizontal and vertical (Settings' section list) | [Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) |
 | `splitter.ts` | The bar between a list and its detail pane | [Window splitter](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) |
-| `data-table.ts` | Tables (`dataTable`), plain and sortable headers, the columns menu, column widths by drag or keyboard | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) |
+| `data-table.ts` | Tables (`dataTable`, `sortableTable`), sortable and plain headers, each table's sort kept per viewer, the columns menu, column widths by drag or keyboard | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) |
 | `switch.ts` | On/off settings, checkbox rows, and a switch after its words (the welcome screen) | [Switch](https://www.w3.org/WAI/ARIA/apg/patterns/switch/) |
 | `disclosure.ts` | Details blocks and show/hide toggles | [Disclosure](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) |
 | `tooltip.ts` | A control's description on hover and focus | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) |
@@ -58,6 +58,24 @@ escapes every value it writes.
 | `download-strip.ts` | Progress bars and a running download | [progressbar](https://www.w3.org/TR/wai-aria-1.2/#progressbar) |
 | `computed-styles.ts` | Sizes from data, set through the CSSOM | — |
 | `dom.ts` | Finding elements, escaped attributes, and the page's one HTML sink | [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) |
+
+**Every grid sorts.** Each data column's header in every table of the page is a button that sorts
+it: a press (a click, or Enter or Space) sorts ascending, a second descending, a third returns
+the table to its natural order (the order the view gives its rows), with `aria-sort` on the
+header that sorts, a line arrow (`arrowUp`, `arrowDown`) for the direction and the tooltip "Sort
+by" the column. A view draws such a table with `sortableTable({ id, columns, rows, row })` (or,
+for a table whose header is in `index.html`, `sortableHead` and `sortedRows`), where each column
+is `{ key, label, sort: row => value }` and an action column is `plain`. `sort` gives the raw
+value behind the cell, never its formatted text: `numberSort` for sizes, counts, credits in base
+units and speeds, `timeSort` for dates and times, `textSort` for text (compared case-insensitively
+and naturally), `rankSort([...])` for a status in an order that means something; empty values
+sort last in both directions (`src/shared/ui/table-sort.ts`, one comparator, `compareValues`).
+A filter applies before the sort. One listener per view root, `wireTableSorts(root, redraw)`,
+steps the sort and redraws; the sort is kept by the table's id under `sidecar_tables_view` in
+localStorage, so it survives the node's state pushes and a reload, and the selected row stays
+selected since rows are selected by id. The Library, Peers and Get Models lists keep their own
+views (`sidecar_models_view_v2`, `sidecar_peers_view`, `sidecar_discover_view`) and cycle the
+same way. Every table with an id has resizable columns, widths kept under `sidecar_col_widths`.
 
 **Trusted Types.** The page's Content Security Policy is `require-trusted-types-for 'script';
 trusted-types uswarm`: the browser refuses any string written into `innerHTML` that did not pass the

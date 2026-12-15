@@ -4,7 +4,7 @@ import { modelName, titleOf } from '../../shared/models/model-name.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { restoredColumns } from '../../shared/ui/model-view.ts';
-import { compareValues } from '../../shared/ui/table-sort.ts';
+import { nextSort, numberSort, sortedBy } from '../../shared/ui/table-sort.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
@@ -169,7 +169,7 @@ const MODEL_COLUMNS = [
     cell: row => `<td class="fit wide"${row.quantization_stated ? ' title="As you stated it"' : ''}>${esc(commonText(row, quantText)) || '—'}</td>`,
   },
   {
-    key: 'size', label: 'Size', head: 'fit num wide', sort: row => row.file_bytes ?? 0,
+    key: 'size', label: 'Size', head: 'fit num wide', sort: row => numberSort(row.file_bytes),
     cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte&#39;s"' : row.size_stated ? ' title="As you stated it"' : ''}>${esc(fmtSize(row.file_bytes) || '—')}</td>`,
   },
   {
@@ -193,7 +193,7 @@ const MODEL_COLUMNS = [
     cell: row => priceCell(row, 'output'),
   },
   {
-    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => row.best_tokens_per_second ?? -1,
+    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => numberSort(row.best_tokens_per_second),
     cell: row => `<td class="fit num wide">${row.local ? '' : esc(fmtSpeed(row.best_tokens_per_second ?? null))}</td>`,
   },
   {
@@ -219,7 +219,6 @@ const MODEL_COLUMNS = [
 ];
 
 const DEFAULT_MODEL_COLUMNS = ['name', 'size', 'runs', 'loaded', 'sharing', 'output'];
-const DESCENDING_FIRST_COLUMNS = new Set(['speed', 'peers']);
 
 // TODO(framework): the Models, Peers and Discover lists keep their columns and sort in localStorage
 // from here, because restoring a saved view needs the column definitions, which draw the cells.
@@ -243,9 +242,7 @@ export const shownColumns = () => MODEL_COLUMNS.filter(column => column.always |
 
 export function sortedModels(models) {
   const column = MODEL_COLUMNS.find(candidate => candidate.key === getState().modelView.sort);
-  if (!column) return models;
-  const direction = getState().modelView.descending ? -1 : 1;
-  return [...models].sort((a, b) => direction * compareValues(column.sort(a), column.sort(b)));
+  return sortedBy(models, column, getState().modelView.descending);
 }
 
 export function renderModelColumns() {
@@ -311,8 +308,7 @@ export function mountModelTable() {
     }
     const key = e.target.closest<HTMLElement>('[data-sort]')?.dataset.sort;
     if (!key) return;
-    const descending = getState().modelView.sort === key ? !getState().modelView.descending : DESCENDING_FIRST_COLUMNS.has(key);
-    changeModelView({ sort: key, descending });
+    changeModelView(nextSort(getState().modelView, key));
   });
   $('models-head').addEventListener('contextmenu', (e: MouseEvent & { target: HTMLElement }) => {
     e.preventDefault();

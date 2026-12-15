@@ -4,14 +4,14 @@ import { activityExportUrl } from '../../node-api/client.ts';
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from '../../shared/ui/table-sort.ts';
+import { ACTIVITY_COLUMNS, sortedBy } from '../../shared/ui/table-sort.ts';
 import { creditsText, peerName, usd } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/data-table.ts';
+import { sortableHead, sortedRows, wireTableSorts } from '../../components/data-table.ts';
 import { nameText } from '../models/model-table.ts';
 
 let activityDays = DEFAULT_PERIOD;
@@ -22,6 +22,13 @@ const CHART_HEIGHT = 100;
 const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 // A model as the page names it, with its exact id on hover; one no longer listed by the name it
 // was asked for, else by the start of its id. HTML: names go through esc.
+// The name modelLabel shows, as text: what a column of models sorts by.
+export function modelLabelText(modelId) {
+  const known = allModels().find(model => model.model_id === modelId);
+  if (known) return modelName(known).full;
+  return getState().node.wanted.find(model => model.model_id === modelId)?.name ?? modelId ?? '';
+}
+
 export function modelLabel(modelId) {
   const known = allModels().find(model => model.model_id === modelId);
   const shortId = modelId ? modelId.slice(0, 8) : '';
@@ -58,8 +65,6 @@ const ACTIVITY_GROUPS = {
   day: { title: 'Day (UTC)', rows: summary => summary.by_day.filter(day => day.served || day.used || hasMoney(day)).reverse(), label: row => row.day, money: true },
 };
 
-let activityView = { sort: 'served', descending: true };
-
 export function renderActivity() {
   if (getState().currentView !== 'credits') return;
   const { activity, payments } = getState().node;
@@ -95,9 +100,10 @@ export function renderActivity() {
   const cols = ACTIVITY_COLUMNS
     .filter(c => withMoney || (c.key !== 'received' && c.key !== 'paid'))
     .map(c => (c.key === 'label' ? { ...c, label: group.title } : c));
-  const rows = sortedBy(rawRows, cols.find(c => c.key === activityView.sort), activityView.descending);
+  // The natural order: most shared first, then the order the viewer chose.
+  const rows = sortedRows('activity-table', cols, sortedBy(rawRows, cols.find(c => c.key === 'served'), true));
   part('activity-table').html = rows.length
-    ? `<thead><tr>${headerCells(cols, activityView, 'data-act-sort')}</tr></thead>
+    ? `<thead><tr>${sortableHead('activity-table', cols)}</tr></thead>
       <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${formatCredits(row.served)}</td><td class="fit num">${formatCredits(row.used)}</td>${withMoney ? `<td class="fit num">${usd(row.received_usd)}</td><td class="fit num">${usd(row.paid_usd)}</td>` : ''}</tr>`).join('')}</tbody>`
     : '';
   const { ledger, receipted } = activity;
@@ -113,12 +119,7 @@ export function renderActivity() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountActivity() {
-  $('activity-table').addEventListener('click', e => {
-    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-act-sort]')?.dataset.actSort;
-    if (!key) return;
-    activityView = nextSort(activityView, key, ACTIVITY_DESCENDING_FIRST);
-    renderActivity();
-  });
+  wireTableSorts($('view-credits'), () => renderActivity());
 
   $('activity-periods').addEventListener('click', e => {
     const days = Number((e.target as HTMLElement).closest<HTMLElement>('[data-days]')?.dataset.days);

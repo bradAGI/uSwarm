@@ -43,6 +43,10 @@ export function offerChecks({ checks }) {
     : ` <span class="muted" title="${esc(checkedText(checks))}">${checks.agreed}/${checks.probes} checks</span>`;
 }
 
+// What a column of spot checks sorts by: failed checks first, then the share of probes that agreed;
+// none recorded is empty.
+export const checksSort = checks => (!checks ? null : checks.failed ? -1 : checks.agreed / Math.max(1, checks.probes));
+
 // Sizes are stated in gigabytes of 10^9 bytes, a thousand of the megabytes the suggested price counts in.
 export const BYTES_PER_GB = 1e9;
 

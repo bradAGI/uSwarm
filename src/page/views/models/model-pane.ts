@@ -12,12 +12,13 @@ import { modelName } from '../../shared/models/model-name.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { apiKindOf, apiSnippet } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import { dataTable, plainHeaderCells } from '../../components/data-table.ts';
+import { sortableTable } from '../../components/data-table.ts';
+import { numberSort, rankSort, textSort, timeSort } from '../../shared/ui/table-sort.ts';
 import { downloadStrip, progressBar } from '../../components/download-strip.ts';
 import { fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
 import { allModels, copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { modelLabel } from '../activity/activity-view.ts';
+import { modelLabel, modelLabelText } from '../activity/activity-view.ts';
 import { ROUTE_NAMES } from '../chat/model-picker.ts';
 import { machineName } from '../gpu-pool/pool-models.ts';
 import { fmtCompact } from '../discover/discover-list.ts';
@@ -26,7 +27,7 @@ import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers/peers-vi
 import {
   capitalized, contextText, copyNote, factBands, facts, formatFact, formatOf, hubLink,
   identityFacts, licenseFacts, licenseName, loadedFact, nameFact, networkLicenseText, offerChecks,
-  ownPriceFact, placeOf, publicOverrideControl, quantizationFact, quantizationStatable, quantText,
+  ownPriceFact, checksSort, placeOf, publicOverrideControl, quantizationFact, quantizationStatable, quantText,
   servedAsFact, sharingNote, sizeFact, sizeText, sourceFact, typicalFact,
 } from './model-facts.ts';
 import { fmtCapTag, torrentLimitControl, torrentSeedingControl } from './torrent-limits.ts';
@@ -44,6 +45,13 @@ export const leastBits = new Map();
 // A copy as the Providers tab names it: its format and precision, its quantization, then its size.
 const copyLabel = model => [formatOf(model), quantText(model), fmtSize(model.file_bytes)].filter(Boolean).join(' · ') || model.name;
 
+// Connections sort straight ones first.
+const CONNECTION_ORDER = rankSort(['direct', 'relayed']);
+// A download's state, in the order a list of downloads reads best: what moves first, then what is done.
+// Sources: BitTorrent with Hugging Face's web seed, then peers over iroh, then Hugging Face alone.
+const SOURCE_ORDER = rankSort(['pirateface', 'iroh', 'huggingface']);
+const DOWNLOAD_ORDER = rankSort(['downloading', 'verifying', 'queued', 'paused', 'completed', 'failed', 'canceled']);
+
 // Every provider of every copy in `copies` (network models), the copies below the least bits
 // per weight chosen for the listing left out. The choice is offered where copies differ in it.
 function providersTable(listingId, copies) {
@@ -53,18 +61,18 @@ function providersTable(listingId, copies) {
     ? `<div class="strip"><label class="field"><span>Minimum quality</span>${selectInput({ id: 'least-bits', data: { listing: listingId }, ariaLabel: 'Fewest bits per weight a copy may have', options: [{ value: '', label: 'Any copy' }, ...levels.map(bits => ({ value: bits, label: `${Number(bits.toFixed(1))}-bit or more`, selected: bits === least }))] })}</label><span class="muted">A chat with this model is answered by a copy at least this precise.</span></div>` : '';
   const offers = copies.filter(copy => meetsBits(copy.bits_per_weight ?? null, least)).flatMap(copy => copy.offers.map(offer => ({ copy, offer })));
   const connections = connectionsKnown();
-  const head = plainHeaderCells([
-    { label: 'Provider' },
-    { label: 'Copy' },
-    { label: 'Input / M', head: 'fit num', title: 'Credits per million tokens read' },
-    { label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written' },
-    { label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers to you' },
-    { label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token' },
-    { label: 'Success', head: 'fit num wide', title: 'Share of your recent requests it answered' },
-    ...(connections ? [{ label: 'Connection', head: 'fit wide', title: 'How your node reaches this peer' }] : []),
-    { label: 'Spot checks', head: 'fit wide', title: 'How its answers compared with another copy of the model' },
-  ]);
-  return choice + dataTable({ head, body: offers.map(({ copy, offer }) => {
+  const columns = [
+    { key: 'provider', label: 'Provider', sort: ({ offer }) => textSort(peerName(offer)) },
+    { key: 'copy', label: 'Copy', sort: ({ copy }) => textSort(copyLabel(copy)) },
+    { key: 'input', label: 'Input / M', head: 'fit num', title: 'Credits per million tokens read', sort: ({ offer }) => numberSort(offer.price?.input) },
+    { key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written', sort: ({ offer }) => numberSort(offer.price?.output) },
+    { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers to you', sort: ({ offer }) => numberSort(offer.tokens_per_second) },
+    { key: 'first_token', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token', sort: ({ offer }) => numberSort(offer.first_token_ms) },
+    { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests it answered', sort: ({ offer }) => numberSort(offer.success_rate) },
+    ...(connections ? [{ key: 'connection', label: 'Connection', head: 'fit wide', title: 'How your node reaches this peer', sort: ({ offer }) => CONNECTION_ORDER(getState().node.peers.find(candidate => candidate.peer_id === offer.peer_id)?.connection?.kind) }] : []),
+    { key: 'checks', label: 'Spot checks', head: 'fit wide', title: 'How its answers compared with another copy of the model', sort: ({ offer }) => checksSort(offer.checks) },
+  ];
+  return choice + sortableTable({ id: 'model-providers-table', columns, rows: offers, row: ({ copy, offer }) => {
     const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${formatCredits(offer.price[part])}</span>` : formatCredits(offer.price[part]));
     const peer = getState().node.peers.find(candidate => candidate.peer_id === offer.peer_id);
     return `<tr data-peer-id="${esc(offer.peer_id)}" data-model-id="${esc(offer.model_id)}">
@@ -78,7 +86,7 @@ function providersTable(listingId, copies) {
         ${connections ? connectionCell(peer?.connection) : ''}
         <td class="fit wide">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked yet</span>'}</td>
       </tr>`;
-  }).join('') });
+  } });
 }
 
 // A listing's price as a range: "from" its lowest on the network, where a buyer pays the one it
@@ -216,13 +224,21 @@ function modelApiPanel(row) {
     <p class="hint explore-note">Your node answers on this machine only. <code>model</code> is ${row.listing ? 'the listing, so any of its copies may answer, each billed as itself' : 'this exact model'}${row.local ? '' : '; the route chooses among its providers and never leaves your node'}.</p>`;
 }
 
-export function transfersPanel(row) {
+// `scope` names the view the panel is drawn in (`model`, `discover`), for its tables' ids.
+export function transfersPanel(row, scope = 'model') {
   const active = row ? transfersOfRow(row) : (getState().node?.transfers ?? []);
   const downloads = getState().node?.downloads ?? [];
   if (!active.length && !downloads.length) {
     return emptyState('No active peer transfers or model downloads right now.');
   }
-  const inferenceTable = active.length ? dataTable({ className: 'table--stack', head: plainHeaderCells([{ label: 'Direction', head: 'fit' }, { label: 'Peer' }, { label: 'Model' }, { label: 'Speed', head: 'fit num' }, { label: 'Started', head: 'fit' }]), body: active.map(item => {
+  const inferenceColumns = [
+    { key: 'direction', label: 'Direction', head: 'fit', sort: item => (item.direction === 'serving' ? 0 : 1) },
+    { key: 'peer', label: 'Peer', sort: item => textSort(peerName(item)) },
+    { key: 'model', label: 'Model', sort: item => textSort(modelLabelText(item.model_id)) },
+    { key: 'speed', label: 'Speed', head: 'fit num', sort: item => numberSort(item.tokens_per_second) },
+    { key: 'started', label: 'Started', head: 'fit', sort: item => timeSort(item.started_at) },
+  ];
+  const inferenceTable = active.length ? sortableTable({ id: `${scope}-transfers-table`, className: 'table--stack', columns: inferenceColumns, rows: active, row: item => {
     const dir = item.direction === 'serving' ? stateChip('Serving', 'ok') : stateChip('Asking', 'peer');
     return `<tr>
       <td class="fit">${dir}</td>
@@ -231,8 +247,17 @@ export function transfersPanel(row) {
       <td class="fit num">${fmtSpeed(item.tokens_per_second)}</td>
       <td class="fit">${esc(new Date(item.started_at).toLocaleTimeString())}</td>
     </tr>`;
-  }).join('') }) : '';
-  const downloadsTable = downloads.length ? dataTable({ className: 'table--stack', head: plainHeaderCells([{ label: 'Model download' }, { label: 'Source', head: 'fit' }, { label: 'Progress', head: 'fit' }, { label: 'Speed', head: 'fit num' }, { label: 'Seeds', head: 'fit num' }, { label: 'Leechers', head: 'fit num' }, { label: 'Action', head: 'fit' }]), body: downloads.map(dl => {
+  } }) : '';
+  const downloadColumns = [
+    { key: 'name', label: 'Model download', sort: dl => textSort(dl.name) },
+    { key: 'source', label: 'Source', head: 'fit', sort: dl => SOURCE_ORDER(dl.source) },
+    { key: 'progress', label: 'Progress', head: 'fit', sort: dl => [DOWNLOAD_ORDER(dl.status), dl.total_bytes ? dl.downloaded_bytes / dl.total_bytes : 0] },
+    { key: 'speed', label: 'Speed', head: 'fit num', sort: dl => numberSort(dl.bytes_per_second || null) },
+    { key: 'seeds', label: 'Seeds', head: 'fit num', sort: dl => (dl.source === 'huggingface' ? null : numberSort(typeof dl.seeders === 'number' ? dl.seeders : dl.peers)) },
+    { key: 'leechers', label: 'Leechers', head: 'fit num', sort: dl => (dl.source === 'pirateface' ? numberSort(dl.leechers) : null) },
+    { key: 'action', label: 'Action', head: 'fit', plain: true },
+  ];
+  const downloadsTable = downloads.length ? sortableTable({ id: `${scope}-downloads-table`, className: 'table--stack', columns: downloadColumns, rows: downloads, row: dl => {
     const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
     const sourceBadge = dl.source === 'huggingface'
       ? tag('HF HTTPS', { title: 'Verified HTTPS pull from Hugging Face (auto-seeds to P2P swarm)' })
@@ -284,7 +309,7 @@ export function transfersPanel(row) {
       <td class="fit num"${leechVal.includes('>—<') ? ' data-empty' : ''}>${leechVal}</td>
       <td class="fit">${action}</td>
     </tr>`;
-  }).join('') }) : '';
+  } }) : '';
   return inferenceTable + downloadsTable;
 }
 
@@ -386,11 +411,17 @@ export const MODEL_TABS = {
   },
   engines() {
     if (!getState().node.engines.length) return emptyState('No engine is connected. Use Add engine.');
-    return dataTable({ head: plainHeaderCells([{ label: 'Address' }, { label: 'Status', head: 'fit' }, { label: 'Models', head: 'fit num' }, { label: '', head: 'fit' }]), body: getState().node.engines.map(engine => `<tr data-engine="${esc(engine.url)}">
+    const columns = [
+      { key: 'address', label: 'Address', sort: engine => textSort(engine.url) },
+      { key: 'status', label: 'Status', head: 'fit', sort: engine => [engine.error ? 1 : 0, engine.error ?? ''] },
+      { key: 'models', label: 'Models', head: 'fit num', sort: engine => engine.models.length },
+      { key: 'action', label: '', head: 'fit', plain: true },
+    ];
+    return sortableTable({ id: 'model-engines-table', columns, rows: getState().node.engines, row: engine => `<tr data-engine="${esc(engine.url)}">
         <td class="mono" title="${esc(engine.error ?? '')}">${esc(engine.url)}</td>
         <td class="fit">${stateChip(engine.error ? engine.error : 'Connected', engine.error ? 'err' : 'ok')}</td>
         <td class="fit num">${engine.models.length}</td>
         <td class="fit">${button({ tip: 'Share every model this engine serves', label: 'Share all', disabled: !engine.models.some(model => model.shareable && !model.share_requested), data: { shareAll: engine.url } })}</td>
-      </tr>`).join('') });
+      </tr>` });
   },
 };

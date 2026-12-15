@@ -1,22 +1,35 @@
 // Data table: https://www.w3.org/WAI/ARIA/apg/patterns/table/ with sortable headers
 // (https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/).
-// The header cells of a sortable table (a button per column, `aria-sort` on its cell), the gear cell
-// and menu that choose the columns to show, and column widths: each header's edge is a vertical
-// separator that a drag, or the arrow keys once it has the keyboard, makes wider or narrower,
+// Every grid in the page sorts the same way: each data column's header is a button that sorts the
+// table ascending, then descending, then back to its natural order (`nextSort` in
+// src/shared/ui/table-sort.ts), with `aria-sort` on the active header and a line arrow for the
+// direction. Action columns (`plain`) stay plain. `sortableTable` draws such a table, its rows
+// sorted by the sort the viewer chose for it, kept per table in localStorage (`TABLE_SORTS_KEY`)
+// so that it survives the node's state pushes and a reload; `wireTableSorts` is the one delegated
+// listener a view root needs for all its tables. Then the gear cell and menu that choose the
+// columns to show, and column widths: each header's edge is a vertical separator that a drag, or
+// the arrow keys once it has the keyboard, makes wider or narrower, on every table with an id,
 // kept per table in localStorage. Looks: styles/components/tables.css.
 import { esc } from '../shared/ui/escape-html.ts';
-import { COL_WIDTHS_KEY, storage } from '../store/storage.ts';
+import { nextSort, restoredSort, sortColumn, sortedBy } from '../shared/ui/table-sort.ts';
+import { COL_WIDTHS_KEY, storage, TABLE_SORTS_KEY } from '../store/storage.ts';
 import { menuCheckbox, menuSeparator } from './context-menu.ts';
 import { attrs } from './dom.ts';
 import { icon } from './icon.ts';
 import { tipAttr } from './tooltip.ts';
 
-export interface TableColumn {
+export interface TableColumn<Row = any> {
   key: string;
   label: string;
+  // What the tooltip and the sort call the column when its label is a sign (`#`).
+  name?: string;
   head?: string;
   title?: string;
   always?: boolean;
+  // The value the column sorts by, from the row behind it (src/shared/ui/table-sort.ts).
+  sort?: (row: Row) => unknown;
+  // A column that does not sort: actions and buttons.
+  plain?: boolean;
 }
 
 export interface SortView {
@@ -26,16 +39,24 @@ export interface SortView {
 
 export const sortOrder = (view: SortView, key: string) => (view.sort !== key ? 'none' : view.descending ? 'descending' : 'ascending');
 
-// A sort button's tooltip: what the column holds, where it says, and what a press does.
-export function sortTip(column: Pick<TableColumn, 'title' | 'key'>, view: SortView) {
-  const order = sortOrder(view, column.key) === 'none' ? 'Sort by this column' : 'Reverse the order';
-  return column.title ? `${column.title}. ${order}` : order;
+// A sort button's tooltip: "Sort by" the column, then what the column holds, where it says.
+export function sortTip(column: Pick<TableColumn, 'title' | 'key' | 'label' | 'name'>) {
+  const name = column.name || column.label || column.key;
+  return column.title ? `Sort by ${name}. ${column.title}` : `Sort by ${name}`;
 }
 
-// A header cell per column, each a button carrying `attribute` (such as `data-sort`) with its key.
-export function headerCells(columns: TableColumn[], view: SortView, attribute = 'data-sort') {
-  return columns.map(column =>
-    `<th${attrs({ class: column.head ?? '', 'aria-sort': sortOrder(view, column.key) })}><button type="button" class="sort"${attrs({ [attribute]: column.key })}${tipAttr(sortTip(column, view))}>${esc(column.label)}</button></th>`).join('');
+// The arrow beside a sorted header's label; it is drawn on every sort button, hidden until its
+// column sorts, so that a label never moves.
+const sortArrow = (order: string) => `<span class="sort__arrow">${icon(order === 'descending' ? 'arrowDown' : 'arrowUp')}</span>`;
+
+// A header cell per column, each a button carrying `attribute` (such as `data-sort`) with its key,
+// and `data-sort-table` naming its table when `table` is given. A `plain` column gets a plain cell.
+export function headerCells(columns: TableColumn[], view: SortView, attribute = 'data-sort', table?: string) {
+  return columns.map(column => {
+    if (column.plain) return plainHeaderCells([column]);
+    const order = sortOrder(view, column.key);
+    return `<th${attrs({ class: column.head || null, 'aria-sort': order })}><button type="button" class="sort"${attrs({ [attribute]: column.key, 'data-sort-table': table })}${tipAttr(sortTip(column))}><span class="sort__label">${esc(column.label)}</span>${sortArrow(order)}</button></th>`;
+  }).join('');
 }
 
 // The header cells of a table that does not sort, each label escaped. `head` is the cell's class.
@@ -54,6 +75,68 @@ export interface DataTableOptions {
 // A table: its one header row, then its rows.
 export const dataTable = ({ head, body, id, className }: DataTableOptions) =>
   `<table${attrs({ id, class: className })}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+
+// Sorts chosen per table, by the table's id. Read when first asked for, not when this module loads.
+let tableSorts: Record<string, SortView> | null = null;
+const storedSorts = () => {
+  if (!tableSorts) {
+    const saved = storage.read(TABLE_SORTS_KEY, {});
+    tableSorts = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  }
+  return tableSorts;
+};
+
+// The sort the viewer chose for the table `table`, kept only while it names one of `columns` that sorts.
+export const tableSort = (table: string, columns: TableColumn[]): SortView =>
+  restoredSort(Object.hasOwn(storedSorts(), table) ? storedSorts()[table] : null, columns);
+
+// A press on the header of `key` in `table`: the next step of the cycle, kept.
+export function cycleTableSort(table: string, key: string): SortView {
+  const sorts = storedSorts();
+  const next = nextSort(Object.hasOwn(sorts, table) ? sorts[table] : null, key);
+  if (next.sort) sorts[table] = next;
+  else delete sorts[table];
+  storage.write(TABLE_SORTS_KEY, sorts);
+  return next;
+}
+
+// The header cells of the table `table`, sortable by every column that is not `plain`.
+export const sortableHead = (table: string, columns: TableColumn[]) => headerCells(columns, tableSort(table, columns), 'data-table-sort', table);
+
+// `rows` in the order the viewer chose for the table `table`, else as they came (its natural order).
+export function sortedRows<Row>(table: string, columns: TableColumn<NoInfer<Row>>[], rows: Row[]): Row[] {
+  const view = tableSort(table, columns);
+  return sortedBy(rows, sortColumn(columns, view), view.descending);
+}
+
+export interface SortableTableOptions<Row> {
+  // The table's id: what its sort and its column widths are kept under. Unique in the page.
+  id: string;
+  columns: TableColumn<NoInfer<Row>>[];
+  rows: Row[];
+  // A row's markup, drawn by the view with esc() on every value.
+  row: (row: Row) => string;
+  className?: string;
+}
+
+// A table whose every data column sorts it.
+export const sortableTable = <Row>({ id, columns, rows, row, className }: SortableTableOptions<Row>) =>
+  dataTable({ id, className, head: sortableHead(id, columns), body: sortedRows(id, columns, rows).map(row).join('') });
+
+// The one listener a view root needs for the sortable tables in it: a press on a header (a click,
+// or Enter or Space on its button) steps that table's sort and draws the view again with
+// `redraw`, then gives the keyboard back to the header, which the redraw replaced.
+export function wireTableSorts(root: HTMLElement, redraw: (table: string) => void) {
+  root.addEventListener('click', e => {
+    const button = (e.target as HTMLElement).closest<HTMLElement>('[data-table-sort][data-sort-table]');
+    if (!button || !root.contains(button)) return;
+    const { tableSort: key, sortTable: table } = button.dataset;
+    const focused = document.activeElement === button;
+    cycleTableSort(table, key);
+    redraw(table);
+    if (focused) root.querySelector<HTMLElement>(`[data-sort-table="${CSS.escape(table)}"][data-table-sort="${CSS.escape(key)}"]`)?.focus();
+  });
+}
 
 // The last header cell: the gear button that opens the menu of columns.
 // `menu` is the id of the menu it opens, which it says is open in `aria-expanded`.
@@ -85,11 +168,10 @@ export function keyedColumnWidth(width: number, key: string, shift = false): num
 // Read when the tables are first made resizable, not when this module loads.
 let savedColWidths: Record<string, Record<string, number>> = {};
 
-// The key a column's width is kept under: its sort key in the Models, Peers and Get Models lists,
-// else its header's text.
+// The key a column's width is kept under: its sort key, else its header's text.
 function colKeyOf(th: HTMLTableCellElement, idx: number) {
-  const sortEl = th.querySelector<HTMLElement>('[data-sort], [data-peer-sort], [data-discover-sort]');
-  return sortEl?.dataset.sort || sortEl?.dataset.peerSort || sortEl?.dataset.discoverSort || th.textContent.trim().toLowerCase() || `col-${idx}`;
+  const sortEl = th.querySelector<HTMLElement>('[data-table-sort], [data-sort], [data-peer-sort], [data-discover-sort]');
+  return sortEl?.dataset.tableSort || sortEl?.dataset.sort || sortEl?.dataset.peerSort || sortEl?.dataset.discoverSort || th.textContent.trim().toLowerCase() || `col-${idx}`;
 }
 
 const headersOf = (table: HTMLTableElement) => [...table.querySelectorAll<HTMLTableCellElement>('thead tr:first-child > th')];
@@ -154,14 +236,27 @@ function resetWidth(th: HTMLTableCellElement, table: HTMLTableElement) {
   }
 }
 
-// Makes the columns of every table with an id resizable, now and whenever its header is redrawn.
+// Gives every table with an id that lacks them its column separators and saved widths.
+function decorateTables() {
+  for (const table of document.querySelectorAll<HTMLTableElement>('table[id]')) {
+    if (headersOf(table).some(th => !th.classList.contains('col-gear') && !th.querySelector('.col-resizer'))) decorateResizableTable(table);
+  }
+}
+
+// Makes the columns of every table with an id resizable: those of the page now, and every table a
+// view draws or redraws later (the panes draw theirs whenever what they show changes).
 export function initResizableTables() {
   savedColWidths = storage.read(COL_WIDTHS_KEY, {}) || {};
-  for (const table of document.querySelectorAll<HTMLTableElement>('table[id]')) {
-    decorateResizableTable(table);
-    const thead = table.querySelector('thead');
-    if (thead) new MutationObserver(() => decorateResizableTable(table)).observe(thead, { childList: true, subtree: true });
-  }
+  decorateTables();
+  let queued = false;
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      decorateTables();
+    });
+  }).observe(document.body, { childList: true, subtree: true });
   let suppressClickUntil = 0;
   document.addEventListener('click', e => {
     if (Date.now() < suppressClickUntil && (e.target as HTMLElement).closest('th')) {

@@ -73,6 +73,8 @@ async function acceptNotice(page) {
 // A value as a CSS attribute selector reads it: a Windows path's backslashes would otherwise escape.
 const cssValue = (value: string) => value.replace(/[\\"]/g, '\\$&');
 // Opens one section of the Settings view.
+// Answers yes to the confirmation a consequential button now asks for.
+const confirmYes = page => page.locator('#modal [data-confirm="yes"]').click();
 const settingsSection = (page, section) => page.locator(`#settings-tabs [data-section="${section}"]`).click();
 async function setChatMaxTokens(page, value) {
   await page.locator('#chat-options-btn').click();
@@ -135,6 +137,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await answered(page, page.locator('#s-receipt_credit_cap').fill('1,000').then(() => page.locator('#s-receipt_credit_cap').blur()));
   await answered(page, page.locator('#s-newcomer_credit_budget').fill('1.5k').then(() => page.locator('#s-newcomer_credit_budget').blur()));
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
+  await settingsSection(page, 'discovery');
   await answered(page, page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10').then(() => page.locator('#s-dht_bootstrap').blur()));
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
@@ -207,14 +210,11 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const engineBox = page.locator(`#engine-choices input[data-engine-url="${engine.url}"]`);
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'engines');
-  // The engine is at no default address, so once the node has dropped it nothing lists it:
-  // the box is clicked, not "unchecked", because it is gone before its new state could be read.
-  await engineBox.click();
-  await engineBox.waitFor({ state: 'detached' });
+  // Unticked, the engine is dropped from the settings at once; its row stays, unticked, so it can be ticked again.
+  await answered(page, engineBox.uncheck());
+  assert.equal(await engineBox.isChecked(), false);
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, []);
-  // The engine was never at a default address, so only its own row can bring it back.
-  await page.locator('#engine-address').fill(engine.url);
-  await page.locator('#engine-add').click();
+  await answered(page, engineBox.check());
   await engineBox.and(page.locator(':checked')).waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, [engine.url]);
 
@@ -1253,6 +1253,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   assert.equal((await ask()).status, 200);
 
   await page.locator(`[data-group="${group.group_id}"] [data-group-remove="${friend.sidecar.peerId}"]`).click();
+  await confirmYes(page);
   await pushedStateWhen(node, state => state.groups[0].members.length === 1);
   assert.notEqual((await ask()).status, 200);
 });
@@ -1294,6 +1295,7 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
   assert.ok(!JSON.stringify(await stateOf(node)).includes(key.slice(-20)));
 
   await page.locator(`[data-key="${made.id}"] [data-key-revoke]`).click();
+  await confirmYes(page);
   await pushedStateWhen(node, state => state.api_keys.keys[0].revoked);
   await assert.rejects(client.chat.completions.create({ model: engine.model, ...CHAT } as OpenAI.ChatCompletionCreateParamsNonStreaming), OpenAI.AuthenticationError);
 });
