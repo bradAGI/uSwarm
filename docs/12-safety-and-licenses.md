@@ -22,6 +22,11 @@ Each provider judges for itself. The asker takes a declined request to the next 
 
 A model is under the license it declares: the `general.license` of its GGUF file, or the `license` of its model card. A radiance `.rad` container declares none itself; the `README.md` card beside it is read as a Hugging Face card is (`license: other` with a `license_name` names the license by that name). Nothing is inferred from a model's name. `src/server/models/license-terms.ts` records, per license and never per model, whether sharing and paid serving are allowed, the conditions, and where the terms were read.
 
+**Swarms** records private group access only. Changing a license later cannot turn that
+selection into public access. **Public** requests public access and can override unclear
+terms. Review **Public pending** after upgrading. Earlier releases could record a Swarms
+selection as a public request. Choose **Swarms** again or **Off** to clear that request.
+
 What a license allows decides where a model can go:
 
 | The license, on sharing | Your private groups | The public network | Sold for USDC |

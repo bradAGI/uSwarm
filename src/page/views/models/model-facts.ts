@@ -297,14 +297,14 @@ export function sharingNote(model) {
     return `Its license (${esc(model.license.license)}) does not let you share this model with peers. If you hold other terms, state them in <code>licenses.json</code> in the data directory and start the node again.`;
   }
   if (model.share_requested && servesNothing(model)) return 'This model answered none of a chat, a completion or an embedding, so it is not offered to peers. Keep it private, or share it again from this list later to have it asked once more.';
-  if (!model.share_requested) return model.shared ? 'Only the members of the groups you share it with in Settings, Groups, can use this model.' : 'Only you can use this model.';
+  if (!model.share_requested) return model.shared ? 'Only members of the private groups you selected in Swarms can use this model.' : 'Only you can use this model.';
   const { overridable } = shareState(model);
   if (overridable && !model.public_override) {
-    const groups = model.shared ? 'only the members of the groups you share it with in Settings, Groups, can use it' : 'it reaches only your groups, and you share it with none of them yet (Settings, Groups)';
-    return `Its license doesn’t clearly allow public sharing, so ${groups}. If you hold terms that allow it, state them in <code>licenses.json</code> in the data directory.`;
+    const groups = model.shared ? 'Only your selected private groups can use it now.' : 'No peers can use it now.';
+    return `You requested public sharing. It will take effect if the license allows it or you override the restriction. ${groups} Select Swarms to keep access private or Off to cancel sharing.`;
   }
   if (model.capabilities === null) return 'Asking the model for one token each way, to see what it can do before peers are offered it.';
-  if (!getState().node.settings.public_network) return 'You are out of the public network, so this model reaches only the groups you share it with in Settings, Groups.';
+  if (!getState().node.settings.public_network) return 'Public sharing is paused until you rejoin the public network. Private group settings still apply.';
   return model.shared_publicly && overridable
     ? 'Peers on the public network can use this model on your word alone: its license doesn’t clearly allow that, and you are responsible for having the right to share it.'
     : 'Peers can use this model.';
@@ -313,7 +313,7 @@ export function sharingNote(model) {
 // The owner's choice to offer a model publicly although its license doesn't clearly allow that
 // (`public_override`): offered only where the license neither allows nor forbids it, and never ticked for them.
 export function publicOverrideControl(model) {
-  if (!model.local || !shareState(model).overridable) return '';
+  if (!model.local || !model.share_requested || !shareState(model).overridable) return '';
   return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.</span></span></label>`;
 }
 

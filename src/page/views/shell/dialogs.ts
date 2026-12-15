@@ -164,7 +164,7 @@ export function openShareChooser() {
       <span class="choice-main"><strong>${esc(model.name)}</strong>${choice.reason ? `<span>${esc(choice.reason)}</span>` : ''}</span></label>`;
   }).join('');
   openModal(`<h3>Choose what to share</h3>
-    <div class="prose"><p>Peers can use the models you tick, and each answer earns you credit. Ticked to begin with are the models whose license is known to allow sharing.</p></div>
+    <div class="prose"><p>Checked models can become available to public peers when their licenses allow it. Review the preselected models before saving. Manage private access separately in Swarms.</p></div>
     <div class="choices">${rows}</div>
     <p class="status-msg err" id="share-error" hidden></p>
     <div class="inline"><button class="btn btn-primary" id="share-confirm">Share the ticked models</button><button class="btn" id="share-cancel">Cancel</button></div>`, true);

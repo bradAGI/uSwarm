@@ -729,6 +729,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
+| `tests/desktop/chat-routing.test.ts` | Checks chat destination consent and request routing in a browser |
+| `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |

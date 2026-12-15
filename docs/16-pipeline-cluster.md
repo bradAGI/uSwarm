@@ -76,6 +76,16 @@ The maintainers measured these on one setup: an Apple M5 Max (MLX, 4-bit) and an
 | Internet, one request, speculative decoding (`k=8`) | 43.4 tok/s |
 | Internet, 16 requests at once | 212.0 tok/s |
 
+### Measure a local three-node pool
+
+On Apple Silicon, set `SIDECAR_PIPELINE_MLX_PYTHON` and `SIDECAR_PIPELINE_TORCH_PYTHON` to the Python executables for the MLX and PyTorch workers. Set `SIDECAR_PIPELINE_MODEL` to a local model directory both workers support. From the repository root after `npm ci`, run
+
+```sh
+node --test --test-name-pattern='LIVE 3-node Direct TLS' tests/server/pipeline/pipeline.test.ts
+```
+
+The test pairs three local nodes, verifies direct TLS and runs four concurrent prompts with a 32-token output limit and temperature zero. The diagnostic reports total completion tokens divided by elapsed seconds and lists each stage's layer range. A skipped test gives no measurement. Record the commit, hardware, model revision, quantization and worker versions alongside each run. This measures local batching. The internet measurements above include network latency and different hardware.
+
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
 ---

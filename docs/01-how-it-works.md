@@ -7,7 +7,7 @@ vLLM, LM Studio, radiance), and can start llama-server, Ollama or the GPU Pool's
 
 1. Each node asks its engines which models they serve, works out which exact weights each one is, and offers its peers the models its owner has chosen to share.
 2. Nodes find each other from memory, through each other, on public Nostr relays and in the BitTorrent DHT, and talk over QUIC, directly wherever the network allows it.
-3. A chat for a model one of your engines serves is answered there. Otherwise it goes to the best peer that serves it, and on to the next if that peer is busy, refuses, has changed its price or drops out before sending any text. Before a node answers a peer, it checks the conversation; one the check declines never reaches an engine.
+3. Chat sends a request to your configured engines or to peers according to the destination shown. A peer request can move to the next peer if the first is busy, refuses, has changed its price or drops out before sending any text. Before a node answers a peer, it checks the conversation; one the check declines never reaches an engine.
 4. The reply is passed on piece by piece as the engine writes it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it.
 5. Both sides book the exchange at the price the provider posted: the provider's `served` and the asker's `used` grow by the same number of credits.
 6. The provider signs a receipt for it, the asker checks it against its own figures and signs it too, and both pass it on to their peers.
@@ -89,9 +89,11 @@ answer. The answer is kept per fingerprint.
 
 ## Sharing and credit
 
-Every model is private until you share it. A shared model reaches the public network only when its
-license is known to allow sharing, or when you override a license that neither allows nor forbids
-it; otherwise only your private groups get it. A license that forbids sharing blocks it everywhere.
+In Library, **Swarms** clears the public request and shares with all current private groups.
+To choose individual groups, use **Friends & Devices**. **Off** removes both public and group
+access. If any update fails, check the reported groups and retry. **Public pending** means
+public access was requested but is currently blocked. It can take effect later. A license
+that forbids sharing blocks it everywhere. See [Model licenses](12-safety-and-licenses.md#model-licenses).
 
 Peers pay for answers in credits. A peer may run below zero up to its credit line: what its
 standing with you allows, plus a small allowance for newcomers ([Economy](10-economy.md)). Three
@@ -152,7 +154,14 @@ above its answer and never sent back. **⚙ Options** holds **Thinking** and **M
 default); a reply that hit the limit while thinking offers a retry with twice the tokens or without
 thinking. Replies are drawn as Markdown that cannot become markup or script.
 
-The model picker lists listings under **Any copy**, then exact files. **Route** picks the peer:
+Check the destination beside the model. Chat pins a local selection to the node's engines,
+including any configured LAN engines or pools. If no eligible local copy is available, the
+request fails. A peer running the whole model receives prior turns and your system prompt.
+Before moving existing history to a different off-device route or model, Chat asks for approval.
+Canceling keeps your draft. Approval covers the conversation and model on that route, so the
+answering peer may vary between turns. A local turn clears the approval.
+
+The picker lists model families under **Any copy**, then exact files. **Route** picks the peer:
 **Balanced**, **Cheapest**, **Fastest** or **Quickest first token**
 ([Choosing a peer](09-choosing-peers.md#choosing-a-peer)). The line under a reply says who answered,
 its speed, its first-token time and its cost in credits.
@@ -161,8 +170,14 @@ When every peer refuses for lack of credit, the chat offers **Retry with N token
 reply the credit those peers last reported allows. A new node's empty chat lists three steps:
 **Connect an engine** (or **Download a model**), **Choose what to share** and **Meet peers**.
 
-Conversations live in the browser profile's `localStorage`, never on the node: at most 50
-conversations of 200 messages, about four million characters in all, oldest dropped first.
+Chat saves history in the browser profile's `localStorage`. Changes to different conversations
+merge across tabs. If two tabs change the same conversation, saving can pause. Export the
+unsaved version before reloading. Each tab exports its own copy, including system prompts,
+so keep the JSON file private.
+
+At 50 conversations, 200 messages per conversation or four million characters in total,
+further changes that exceed the limit stay in memory. Use **Export chats as JSON** in
+Conversations before choosing **Trim oldest and save**. Closing the tab loses unsaved edits.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

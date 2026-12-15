@@ -66,6 +66,7 @@ export interface PageState {
   modelsError: string;
   exploreFilters: any;
   exploreSort: any;
+  chatSaveIssue: 'limit' | 'conflict' | 'storage' | null;
   rowEdit: RowEdit | null;
   editingLastMessage: boolean;
   pinnedToEnd: boolean;
@@ -138,6 +139,7 @@ const state: PageState = {
   exploreSort: EXPLORE_SORTS[0],
   // The row of the list being renamed or waiting for its delete to be confirmed: { id, mode }.
   rowEdit: null,
+  chatSaveIssue: null,
   editingLastMessage: false,
   // Whether the newest text is in view. A reader who has scrolled up is left where they are.
   pinnedToEnd: true,

@@ -5,7 +5,7 @@
 <h1 align="center">µSwarm</h1>
 
 <p align="center">
-  <strong>Open-source peer-to-peer client for open-weight AI — BitTorrent model distribution &amp; private cross-vendor GPU pooling.</strong>
+  <strong>Run larger AI models on the computers you already own.</strong>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 > [!NOTE]
 > µSwarm is under active development. Wire protocols, settings and APIs may evolve between releases.
 
-**µSwarm** is a lightweight, open-source desktop P2P utility for running and distributing **open-weight AI models**. Pull and seed open-weight models over **standard BitTorrent** (with Hugging Face BEP-19 web seeds and per-file SHA-256 checks), connect the local inference engines you already run (`llama-server`, Ollama, `mlx_lm.server`, vLLM, LM Studio, radiance), and pool your own or community **Apple Silicon (MLX), NVIDIA CUDA and AMD ROCm** GPUs into private or public inference swarms — all behind drop-in **OpenAI and Anthropic** APIs on localhost.
+**µSwarm** connects your Macs and PCs so you can run an open-weight model across their GPUs. Start with a local model, pair your devices, or use a peer. Chat in the desktop app or connect an OpenAI or Anthropic client to the local API.
 
 ---
 
@@ -44,7 +44,11 @@
 - **Docker:** `docker compose up -d --build` serves the page and API on http://localhost:8001, published on loopback only ([Docker](docs/03-install.md#docker)).
 - **Server:** `scripts/install.sh` installs a headless node as the `uswarm` command and service on Linux or macOS ([Run on a server](docs/13-server.md)).
 
-Then add an engine under **Settings → Engines** ([Engines](docs/04-engines.md)), and check the node with `uswarm status`, `uswarm models` and `uswarm doctor` ([The command line](docs/05-cli.md)).
+For your first chat, download the suggested model during setup or add an existing engine in [Settings → Engines](docs/04-engines.md). To combine machines, pair them in **Friends & Devices** and open [GPU Pool](docs/16-pipeline-cluster.md).
+
+**Before sending**, check where Chat will run. A peer serving the whole model receives your prompt and prior turns. Sharing your own models is optional. Use **Swarms** for private groups and **Public** for public access.
+
+Chat asks before moving existing history to a new off-device route or model. Peer approval can cover several providers. If a save fails or history fills up, [export chats](docs/01-how-it-works.md#the-chat) before closing the tab.
 
 ### 2. Call any local or swarm model
 
@@ -161,7 +165,7 @@ See [docs/README.md](docs/README.md) for the complete documentation map. AI tool
 µSwarm is neutral, open-source developer software licensed under the [MIT License](LICENSE):
 
 - **No central service, no hosted weights, no fees:** µSwarm trains no models, ships no model weights, operates no central inference servers or hosted trackers, and takes no fee on payments.
-- **Private and license-checked by default:** local models are never shared until you opt in. A model reaches the public network only when its license is known to allow sharing, or on your per-model override where the license does not forbid it; anything else reaches only your private groups ([Safety and licenses](docs/12-safety-and-licenses.md)).
+- **Private and license-checked by default:** local models are never shared until you opt in. A model reaches the public network only when its license is known to allow sharing, or on your per-model override where the license does not forbid it; choose Swarms to grant access only to current private groups ([Safety and licenses](docs/12-safety-and-licenses.md)).
 - **Inference only, with local privacy:** µSwarm performs inference only (no distributed training), keeps **Head-and-Tail Shielded** prompt privacy on GPU Pools with public helpers (unless you choose All-Cloud), checks strangers' requests before answering them (`blocked-terms.txt` and an optional safety model), and pauses sharing or stays private in one click.
 - **Operator responsibility:** each node operator chooses which engines and open-weight models to download, seed or serve, and is solely responsible for complying with model licenses, intellectual-property rights, export regulations and the law where they run a node.
 

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Upgrading
+- Review **Public pending** in Library. Older versions could save a private Swarms selection as a public request for a model with unclear terms. Choose **Swarms** again or **Off** to clear it.
 - **Node.js 22.18 or newer** is required (was 22): the code is TypeScript, run by stripping types with no build step. `scripts/install.sh` checks the minor version.
 - **The headless installer installs as `uswarm`.** Run the new installer as you ran the old one: it installs the `uswarm` command, `uswarm.service` (or the launchd agent `app.uswarm.node`), `/opt/uswarm` or `~/.local/share/uswarm` and `/etc/uswarm/uswarm.env` or `~/.config/uswarm/uswarm.env`, then stops `sidecar`, moves its options file unchanged and removes the old files through their manifest. `sidecar` stays as a command that runs `uswarm`, and `--uninstall` removes both ([Moving an install from the name sidecar](docs/13-server.md#moving-an-install-from-the-name-sidecar)).
 - **The data directory keeps its name** (`/var/lib/sidecar`, `~/.sidecar`, and the `sidecar` account of a machine-wide install), since it holds the identity and the credit ledger.
@@ -46,6 +47,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Dead code, including the unused hybrid topology planner.
 
 ### Fixed
+- Library keeps private group choices separate from public requests and reports failed group changes.
+- Chat pins local requests to configured engines and asks before sending existing history to a changed off-device route or model. Canceling keeps the draft.
+- Chat merges independent edits across tabs, warns when changes cannot be saved and offers JSON export before trimming history.
 - **Installing `llama-server` from the app works again.** llama.cpp's "latest" release carries no binaries; the managed engine now takes the newest numbered release with a build for this machine, still checked against GitHub's SHA-256.
 - **GPU Pool:** AMD ROCm GPUs are detected without `rocminfo` (from `/dev/kfd` and sysfs), several AMD or NVIDIA GPUs in one machine are counted with their VRAM, FP8 is used only on GPUs that support it (gfx94x, gfx95x, gfx12xx), and helpers no longer stay busy after a model is switched or stopped.
 - **Desktop icons:** Windows shows µSwarm's name and icon in the taskbar and notifications (the app id is `io.uswarm.desktop`), the Windows tray icon is sharp at every scale, and Linux gets a high-density tray icon.

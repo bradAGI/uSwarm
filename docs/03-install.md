@@ -93,7 +93,9 @@ installs the `sidecar` command; `--ref main` installs the current code as `uswar
 
 ## First engine and model
 
-On first launch the chat lists three steps: **Connect an engine** (or **Download a model** when the
+The welcome screen explains who can read your chat. Download the suggested model there or continue without downloading to connect an existing engine. Review automatic sharing and file downloads separately.
+
+After setup the chat lists three steps: **Connect an engine** (or **Download a model** when the
 managed llama-server is installed), **Choose what to share** and **Meet peers**.
 
 1. **An engine.** Settings → Engines lists engines found running on this machine, installs a managed

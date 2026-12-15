@@ -15,8 +15,8 @@ import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
 import { setModelSeeding } from './torrent-limits.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
-import { closeAllMenus, shareableCopies } from './model-table.ts';
-import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, shareModels } from './models-view.ts';
+import { closeAllMenus, shareableCopies, sharingRequested } from './model-table.ts';
+import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, restrictSharing, shareModels } from './models-view.ts';
 
 // Whether a row can be chatted with: at least one of its copies supports chat.
 export function canChatRow(row) {
@@ -27,18 +27,11 @@ export function canChatRow(row) {
 // Toggles sharing for a local model or listing row, whether or not the Sharing column is visible.
 export function toggleRowSharing(row, control = null) {
   if (!row?.local) return false;
-  if (row.listing) {
-    const shareable = shareableCopies(row);
-    if (!shareable.length) return false;
-    const names = shareable.map(copy => copy.name);
-    const allShared = shareable.every(copy => copy.share_requested);
-    const others = getState().node.settings.shared_models.filter(name => !names.includes(name));
-    shareModels(control, allShared ? others : [...others, ...names]);
-    return true;
-  }
-  if (shareState(row).box === null) return false;
-  const others = getState().node.settings.shared_models.filter(name => name !== row.name);
-  shareModels(control, row.share_requested ? others : [...others, row.name]);
+  const copies = row.listing ? shareableCopies(row) : [row].filter(model => shareState(model).box !== null);
+  if (!copies.length) return false;
+  const names = copies.map(copy => copy.name);
+  if (copies.every(sharingRequested)) restrictSharing(control, names, 'off');
+  else shareModels(control, [...new Set([...getState().node.settings.shared_models, ...names])]);
   return true;
 }
 
@@ -57,7 +50,7 @@ export function showRowMenu(x, y, row) {
   const target = chatTargetOf(row);
   const chatable = canChatRow(row);
   const canShare = row.local && (row.listing ? shareableCopies(row).length > 0 : shareState(row).box !== null);
-  const isShared = row.local && (row.listing ? shareableCopies(row).every(c => c.share_requested) : Boolean(row.share_requested));
+  const isShared = row.local && (row.listing ? shareableCopies(row).every(sharingRequested) : sharingRequested(row));
   const canSeedToggle = row.local && !row.listing && row.shareable && (row.seeded_only || row.can_seed_files);
   const isSeedEnabled = canSeedToggle && !row.seeding_disabled;
   const hubRepo = row.listing?.base ?? (row.converted_from || row.repository || (row.fingerprint?.kind === REVISION_KIND ? row.fingerprint.value.split('@')[0] : null));

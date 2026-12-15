@@ -1,5 +1,7 @@
 // The chat's conversations as the page keeps them in localStorage:
 // { current: <id>, conversations: [{ id, title, model_id, model_name, system, thinking, route, min_bits_per_weight, messages }] }, newest first.
+// `approved_destination` with `approved_model` remembers the off-device route used for this
+// conversation. A local turn clears it and a new conversation never inherits it.
 // `thinking` is false when a thinking model is asked to answer without thinking, and absent otherwise.
 // `model_id` names one exact model or a listing (`hf:<repo>`, src/shared/models/listings.ts). `route` is how
 // peers are chosen, one of the node's `route_sorts`, and null or absent for its balanced order;
@@ -19,9 +21,10 @@ const TITLE_LENGTH = 48;
 // A conversation with the model and the route of another one, or with none chosen yet.
 export const newConversation = ({ model_id = '', model_name = '', route = null } = {}) => ({ id: crypto.randomUUID(), title: '', model_id, model_name, route, system: '', messages: [] });
 
-// The routing fields a conversation's requests carry: the route it chose, when it is one of
-// `sorts` (the node's `route_sorts`), and its least bits per weight.
-export const requestRouting = ({ route, min_bits_per_weight }, sorts) => ({
+// Pin the displayed route even if the engine disappears or no local copy meets the precision
+// limit. Auto-routing could otherwise send the conversation to a peer without permission.
+export const requestRouting = ({ route, min_bits_per_weight }, sorts, { local }) => ({
+  mode: local ? 'local' : 'p2p',
   ...(sorts.includes(route) && { provider: { sort: route } }),
   ...(min_bits_per_weight !== undefined && { sidecar: { min_bits_per_weight } }),
 });
@@ -49,13 +52,51 @@ export function restoreConversations(saved, legacyHistory) {
   }
   if (!store.conversations.length) store.conversations.push(newConversation());
   if (!store.conversations.some(c => c.id === store.current)) store.current = store.conversations[0].id;
-  // A reply still marked as arriving was cut off when the page closed.
-  for (const message of store.conversations.flatMap(c => c.messages)) {
+  for (const conversation of store.conversations) restoreReplies(conversation);
+  return store;
+}
+
+// This tab cannot resume another tab's stream. Its partial reply is still useful locally.
+function restoreReplies(conversation) {
+  for (const message of conversation.messages) {
     if (!message.pending) continue;
     delete message.pending;
     message.truncated = true;
   }
-  return store;
+}
+
+// Apply only this tab's changes to the latest saved history. Conflicting edits, including
+// one tab deleting a chat the other is editing, need the owner's attention.
+export function mergeConversations(base, local, saved) {
+  const before = new Map(base.conversations.map(c => [c.id, c]));
+  const after = new Map(local.conversations.map(c => [c.id, c]));
+  const merged = new Map(saved.conversations.map(c => [c.id, c]));
+  for (const [id, original] of before) {
+    const edited = after.get(id);
+    const previous = JSON.stringify(original);
+    if (JSON.stringify(edited) === previous) continue;
+    const latest = merged.get(id);
+    if (!latest) return null;
+    // Compare restored replies as this tab saw them when it opened. Only edited chats
+    // are replaced, so opening a second tab never interrupts another tab's stream.
+    if (JSON.stringify(latest) !== previous) {
+      const restored = structuredClone(latest);
+      restoreReplies(restored);
+      if (JSON.stringify(restored) !== previous) return null;
+    }
+    if (edited) merged.set(id, edited);
+    else merged.delete(id);
+  }
+  const added = local.conversations.filter(c => !before.has(c.id));
+  const conversations = [...added, ...merged.values()];
+  const selected = local.current === base.current ? saved.current : local.current;
+  if (!conversations.length) return null;
+  return { current: conversations.some(c => c.id === selected) ? selected : conversations[0].id, conversations };
+}
+
+export function exceedsChatLimits({ conversations, current }) {
+  return conversations.length > MAX_CONVERSATIONS || conversations.some(c => c.messages.length > MAX_MESSAGES)
+    || JSON.stringify({ conversations, current }).length > MAX_STORED_LENGTH;
 }
 
 // Brings the store within its limits by dropping the oldest first: messages past
@@ -77,6 +118,6 @@ export function trimConversations(store) {
 // notices and replies with no answer (stopped, or all thinking) are left out, and a reply's
 // reasoning is never sent back: a model is shown its earlier answers, not its working.
 export function requestMessages({ system, messages }) {
-  const turns = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).map(({ role, content }) => ({ role, content }));
+  const turns = messages.slice(-MAX_MESSAGES).filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).map(({ role, content }) => ({ role, content }));
   return system.trim() ? [{ role: 'system', content: system.trim() }, ...turns] : turns;
 }

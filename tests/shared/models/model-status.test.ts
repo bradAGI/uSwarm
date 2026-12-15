@@ -101,3 +101,10 @@ test('an engine on this machine has no host to name, and one on another machine 
   // An address that is not a URL names nothing rather than throwing while the list is drawn.
   assert.equal(engineHost('not a url'), null);
 });
+
+test('an unclear license still needs attention when shared only with a private group', () => {
+  const models = [...everyModel()].filter(model => !model.share_requested && model.shareable && model.license.sharing === 'unknown');
+  const names = models.filter((_, i) => i % 2 === 0).map(model => model.name);
+  const attention = needsAttention([{ models }], [{ shared_models: names }]);
+  for (const model of models) assert.equal(attention.models.has(model.model_id), names.includes(model.name));
+});

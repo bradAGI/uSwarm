@@ -5,7 +5,7 @@ import { filteredCatalog, sortedCatalog } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { creditsTyped } from '../../lib/format.ts';
 import { cancelStarter, saveGroupModels, startStarter } from '../../store/actions/models.ts';
-import { refreshNode, sendCommand } from '../../store/actions/node.ts';
+import { refreshNode, reloadNodeState, sendCommand } from '../../store/actions/node.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { allModels, chatTargetOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
@@ -145,21 +145,53 @@ export function chatWith(target) {
 }
 // Saves how models are offered to peers, with the control that asked held still until the
 // node has answered. A refused change puts the controls back as the node has them.
-export async function saveSharing(control, patch) {
+export async function saveSharing(control, patch, privateChange?: { names: string[]; mode: 'off' | 'swarms' }) {
   update({ modelsError: '' });
   if (control) control.disabled = true;
+  const errors: string[] = [];
   try {
     await saveSettings(patch);
   } catch (err) {
-    update({ modelsError: `Could not update sharing: ${err.message}` });
+    errors.push(err.message);
+  }
+  // Don't grant access if we couldn't revoke the public setting. Off still tries every revocation.
+  if (privateChange && (!errors.length || privateChange.mode === 'off')) {
+    const { names, mode } = privateChange;
+    for (const group of getState().node.groups) {
+      const current = group.shared_models;
+      const next = mode === 'off' ? current.filter(name => !names.includes(name)) : [...new Set([...current, ...names])];
+      if (next.length === current.length) continue;
+      try {
+        await saveGroupModels({ group_id: group.group_id, shared_models: next });
+      } catch (err) {
+        errors.push(`${group.name}: ${err.message}`);
+      }
+    }
+  }
+  if (errors.length) {
+    try {
+      await reloadNodeState();
+    } catch (err) {
+      errors.push(`Could not verify sharing: ${err.message}`);
+    }
+    update({ modelsError: `Could not update sharing: ${errors.join('. ')}` });
     drawnParts.delete('models-tbody');
     drawnParts.delete('model-pane');
     renderModels();
     renderModelSelection();
-  } finally {
-    if (control) control.disabled = false;
   }
+  if (control) control.disabled = false;
 }
+
+export function restrictSharing(control, names: string[], mode: 'off' | 'swarms') {
+  const settings = getState().node.settings;
+  const keep = name => !names.includes(name);
+  return saveSharing(control, {
+    shared_models: settings.shared_models.filter(keep),
+    public_override: settings.public_override.filter(keep),
+  }, { names, mode });
+}
+
 export const shareModels = (control, names) => saveSharing(control, { shared_models: names });
 // Saves one model's entry in a per-model setting from its fields in the details pane: `entry`
 // is what the fields say, or undefined when they are empty, which removes the entry.
@@ -283,32 +315,10 @@ export function mountModelsView() {
       const name = seg?.dataset.shareModel;
       const mode = modeBtn.dataset.shareMode;
       if (!name || !mode) return;
+      if (mode === 'off' || mode === 'swarms') return restrictSharing(modeBtn, [name], mode);
       const model = allModels().find(m => m.local && m.name === name);
       const others = (getState().node.settings.shared_models ?? []).filter(n => n !== name);
       const otherOverrides = (getState().node.settings.public_override ?? []).filter(n => n !== name);
-      if (mode === 'off') {
-        await saveSharing(modeBtn, { shared_models: others, public_override: otherOverrides });
-        for (const g of getState().node.groups ?? []) {
-          if (g.shared_models?.includes(name)) {
-            await saveGroupModels({ group_id: g.group_id, shared_models: g.shared_models.filter(n => n !== name) }).catch(() => {});
-          }
-        }
-        return;
-      }
-      if (mode === 'swarms') {
-        const overridable = model && shareState(model).overridable;
-        if (overridable) {
-          await saveSharing(modeBtn, { shared_models: [...others, name], public_override: otherOverrides });
-        } else {
-          await saveSharing(modeBtn, { shared_models: others, public_override: otherOverrides });
-          for (const g of getState().node.groups ?? []) {
-            if (!g.shared_models?.includes(name)) {
-              await saveGroupModels({ group_id: g.group_id, shared_models: [...(g.shared_models ?? []), name] }).catch(() => {});
-            }
-          }
-        }
-        return;
-      }
       if (mode === 'public') {
         const patch: { shared_models: string[]; public_override?: string[] } = { shared_models: [...others, name] };
         if (model && shareState(model).overridable) patch.public_override = [...otherOverrides, name];
@@ -401,7 +411,7 @@ export function mountModelsView() {
     if (group) {
       const names = shareableCopies(modelRows().find(row => row.key === group.dataset.shareGroup)).map(copy => copy.name);
       const others = getState().node.settings.shared_models.filter(name => !names.includes(name));
-      return shareModels(group, group.checked ? [...others, ...names] : others);
+      return group.checked ? shareModels(group, [...others, ...names]) : restrictSharing(group, names, 'off');
     }
     const box = e.target.closest<HTMLInputElement>('[data-share]');
     if (!box) return;
@@ -485,7 +495,7 @@ export function mountModelsView() {
       return setPerModel(price, 'model_base_prices', fields, price.dataset.setPrice, typedPrice(fields), AS_SOME_CREDITS.invalid);
     }
     const unshare = e.target.closest<HTMLElement>('[data-unshare]');
-    if (unshare) return shareModels(unshare, getState().node.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
+    if (unshare) return restrictSharing(unshare, [unshare.dataset.unshare], 'off');
     const quantization = e.target.closest<HTMLElement>('[data-set-quantization]');
     if (quantization) return setPerModel(quantization, 'model_quantizations', [$('model-quantization')], quantization.dataset.setQuantization, ($('model-quantization') as HTMLSelectElement).value || undefined);
     const source = e.target.closest<HTMLElement>('[data-set-source]');

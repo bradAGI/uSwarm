@@ -38,7 +38,7 @@ The page puts them in these places:
 
 | Setting | Flag | Default | Description |
 |---|---|---|---|
-| `shared_models` | `--share` (repeat it) | none | Names of your models, as their engines report them, offered to peers (at most 256). Every other model is private. One whose license is not known to allow sharing reaches only your groups unless it is in `public_override` |
+| `shared_models` | `--share` (repeat it) | none | Model names requested for public sharing (at most 256), as reported by their engines. Unclear terms require `public_override` for public access. Private groups have separate sharing lists |
 | `public_override` | — | none | Shared models offered on the public network although their license does not clearly allow it (**Offer it on the public network anyway**). Your decision, model by model; never set for you, and of no effect on a license that forbids sharing |
 | `share_new_models` | `--share-new-models` / `--no-share-new-models` | `false` | Share a model the first time an engine lists it, when its license is known to allow sharing. The node keeps the names it has seen in `listed_models` beside the settings, so a model is new once |
 | `idle_seeding` | — | `true` | While this node serves no request, serve any public peer whatever its credit; serve a peer that shares models or lends a public GPU past its credit even while busy. `max_concurrent` and the content check still apply. Never for a model sold while payments are on. Groups and paired machines are always served without a credit limit, whatever this says ([Running a node](14-operators.md#credit-and-its-limits)) |

@@ -21,7 +21,7 @@ import { SHARING } from '../../src/server/network/sharing-gate.ts';
 import { startChain } from '../support/chain.ts';
 import { MOE_RAD, writtenRad } from '../support/rad-file.ts';
 import {
-  ALONE, CHAT, untimed, ENGINES, freePort, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, publicly, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  acceptNotice, ALONE, CHAT, untimed, ENGINES, freePort, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, publicly, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
 } from '../support/helpers.ts';
 
@@ -56,18 +56,6 @@ async function openApp(t, profile, executablePath?) {
   t.after(() => app.close());
   const page = await app.firstWindow();
   return { app, page, node: { url: new URL(page.url()).origin } };
-}
-
-// The first-run notice is kept per page address, and a free port gives each launch a new one,
-// so it may or may not be showing. The page decides that in the same turn in which it first
-// draws the sidebar's entries, so those are what is waited for: the empty sidebar is there
-// before the page has run at all.
-async function acceptNotice(page) {
-  const notice = page.locator('#disclaimer-accept-btn');
-  await page.locator('#nav button').first().waitFor();
-  if (await notice.isVisible()) await notice.click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
 }
 
 // Opens one section of the Settings view.
@@ -425,7 +413,8 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   const engine = await ENGINES['llama-server'](t, MODEL, { options: GREEDY });
   const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
   await acceptNotice(page);
-  const store = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), CONVERSATIONS_KEY);
+  // Queue the read behind any saves requested by the preceding UI action.
+  const store = () => page.evaluate(key => navigator.locks.request(key, () => JSON.parse(localStorage.getItem(key))), CONVERSATIONS_KEY);
   // Resolves once the stored message at that place has the field, which is when its reply has ended that way.
   const storedMessageHas = (conversation, message, field) => page.waitForFunction(
     ([key, c, m, f]) => JSON.parse(localStorage.getItem(key)).conversations[c]?.messages[m]?.[f],
@@ -642,10 +631,13 @@ test('a first run walks from no engine to choosing what to share, and the models
   await answered(page, page.locator('#s-share_new_models').check());
   assert.equal((await stored()).share_new_models, true);
 
+  assert.equal((await request(node, 'POST', '/api/groups', { name: 'Team' })).status, 200);
   // Shared with no known license, a model needs its owner's attention, and the filter chip shows it alone.
   await page.locator('#nav [data-filter="local"]').click();
   const idOf = async name => (await stateOf(node)).engines.flatMap(engine => engine.models).find(model => model.name === name).model_id;
   await answered(page, page.locator('#models-tbody [data-share-model="silent-stories"] [data-share-mode="swarms"]').click());
+  assert.deepEqual((await stored()).shared_models, ['open-stories']);
+  await pushedStateWhen(node, state => state.groups.some(group => group.shared_models.includes('silent-stories')));
   await page.locator('#model-filters [data-filter="attention"]').click();
   const rows = () => page.locator('#models-tbody tr[data-model-id]').evaluateAll(found => found.map(row => row.dataset.modelId));
   const unknownTerms = await idOf('silent-stories');
@@ -1329,4 +1321,26 @@ test('the built app starts, updates enabled but not checking when told not to, a
   // Linux); with automatic checks off it has not gone looking.
   assert.deepEqual([shell.can_start_at_login, shell.updates], [process.platform !== 'linux', { status: 'idle', version: null }]);
   assert.deepEqual(await quitFromMenu(app), { code: 0, signal: null });
+});
+
+test('turning sharing off reloads the node after a group disappears during the save and still revokes the others', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const { page, node } = await launchApp(t, { ...ALONE, engines: [engine.url] });
+  await acceptNotice(page);
+  for (const name of ['First', 'Second']) {
+    const { body } = await request(node, 'POST', '/api/groups', { name });
+    const { group_id } = body.groups.find(group => group.name === name);
+    assert.equal((await request(node, 'PUT', '/api/groups/models', { group_id, shared_models: [engine.model] })).status, 200);
+  }
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.route('**/api/groups/models', async route => {
+    const { group_id } = route.request().postDataJSON();
+    assert.equal((await request(node, 'POST', '/api/groups/leave', { group_id })).status, 200);
+    await route.continue();
+  }, { times: 1 });
+  const reloaded = page.waitForResponse(response => response.url().endsWith('/api/state'));
+  await page.locator('#models-tbody [data-share-mode="off"]').click();
+  const { groups } = await (await reloaded).json();
+  assert.deepEqual(groups.map(group => group.shared_models), [[]]);
+  await page.locator('#models-alert').waitFor();
 });

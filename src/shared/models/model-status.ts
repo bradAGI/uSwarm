@@ -16,8 +16,8 @@ const unknownTerms = model => model.license.sharing === 'unknown';
 
 const SERVES_NOTHING = 'It answered none of a chat, a completion or an embedding';
 const LICENSE_FORBIDS = 'Its license does not let you share it with peers';
-const LICENSE_UNKNOWN = 'Its license is not known to allow sharing: shared, it reaches only your groups';
-const LICENSE_UNCLEAR = 'Its license doesn’t clearly allow public sharing, so only your groups are offered it';
+const LICENSE_UNKNOWN = 'The license is unclear. Checking this model requests public sharing once permitted.';
+const LICENSE_UNCLEAR = 'The license is unclear. Public sharing requires permission or your override.';
 const OVERRIDE_WARNING = 'You offer it publicly although its license doesn’t clearly allow that: you are responsible for having the right to';
 
 // A model's one share state: `box` is whether the owner's choice shows as a ticked (true) or an
@@ -35,7 +35,7 @@ export function shareState(model) {
   if (model.share_requested && servesNothing(model)) return state({ box: null, tone: 'err', text: 'Can’t share: can’t chat', reason: SERVES_NOTHING });
   if (!model.share_requested) return state({ box: false, tone: offered ? 'ok' : '', text: offered ? 'Groups only' : 'Private', reason: null });
   // Before the check below: a model kept from the public network and shared with no group is never asked what it can do.
-  if (overridable && !model.public_override) return state({ box: true, tone: offered ? 'ok' : 'kept', text: 'Groups only', reason: LICENSE_UNCLEAR });
+  if (overridable && !model.public_override) return state({ box: true, tone: offered ? 'ok' : 'kept', text: offered ? 'Groups only' : 'Public sharing blocked', reason: LICENSE_UNCLEAR });
   if (model.capabilities === null) return state({ box: true, tone: 'kept', text: 'Checking', reason: 'Asking it what it can do before peers are offered it' });
   if (model.shared_publicly) {
     return unknownTerms(model)
@@ -59,14 +59,15 @@ export function shareChoice(model) {
 // What needs the owner's attention, from the engines in the node's state: each model they share
 // that cannot be shared or has no known license, by model id with the reasons, and each engine
 // in error. `count` is how many things that is. A model kept private needs nothing, whatever its license.
-export function needsAttention(engines) {
+export function needsAttention(engines, groups: { shared_models: string[] }[] = []) {
+  const privateShares = new Set(groups.flatMap(group => group.shared_models));
   const models = new Map();
   for (const model of engines.flatMap(engine => engine.models)) {
-    if (!model.share_requested) continue;
+    if (!model.share_requested && !privateShares.has(model.name)) continue;
     const reasons = [
       !model.shareable && LICENSE_FORBIDS,
       model.shareable && servesNothing(model) && SERVES_NOTHING,
-      model.shareable && unknownTerms(model) && (model.public_override ? OVERRIDE_WARNING : LICENSE_UNCLEAR),
+      model.shareable && unknownTerms(model) && (model.share_requested && model.public_override ? OVERRIDE_WARNING : LICENSE_UNCLEAR),
     ].filter(Boolean);
     if (reasons.length) models.set(model.model_id, reasons);
   }

@@ -12,7 +12,7 @@ import { $, drawnParts, part } from '../../components/dom.ts';
 import { placeOf } from '../models/model-facts.ts';
 import { fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import { inFlight, renderConversations, SAMPLE_PROMPTS } from './conversation-list.ts';
-import { renderModelPicker } from './model-picker.ts';
+import { offDeviceDestination, renderModelPicker } from './model-picker.ts';
 
 // --- Messages ---
 const chatNote = (tone, text, title = '') => `<span class="state chat-note" data-tone="${tone}"${title && ` title="${esc(title)}"`}>${esc(text)}</span>`;
@@ -31,7 +31,7 @@ function answerNote(answer, model) {
   if (answer.mode === 'local') {
     // A reply can be drawn before the node's first state arrives, or be kept from before replies named their model.
     const own = getState().node && answer.model_id && allModels().find(candidate => candidate.local && candidate.model_id === answer.model_id);
-    return chatNote('ok', [`Answered by ${own ? placeOf(own) : 'your engine'}`, ...figures].filter(Boolean).join(' · '), model);
+    return chatNote('ok', [`Answered by ${own ? offDeviceDestination(own) ?? placeOf(own) : 'your engine'}`, ...figures].filter(Boolean).join(' · '), model);
   }
   const who = `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })}`;
   // A reply kept from before credit took its present size has no `cost`, and its figure in the old unit is not shown.

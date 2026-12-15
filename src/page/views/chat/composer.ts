@@ -14,7 +14,7 @@ import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
 import { conversationChanged, drawReply, followNewText, renderComposer, renderSystemPrompt, renderThinkingSwitch } from './messages.ts';
-import { chatModel, sanitizeMaxTokens } from './model-picker.ts';
+import { chatModel, offDeviceDestination, sanitizeMaxTokens } from './model-picker.ts';
 
 // A reply as it is written into the conversation.
 interface ReplyMessage {
@@ -39,8 +39,23 @@ const creditNotice = (maxTokens, retry) => (retry
 // conversation in place and redraws the messages as it goes, all in this one function. A framework
 // would keep the reply being written in the store and let the message list draw it.
 // Has the conversation's model answer its messages as they stand.
-async function requestReply(conversation) {
+async function requestReply(conversation, prompt = '') {
   const model = chatModel(conversation);
+  const destination = model && offDeviceDestination(model);
+  if (destination && (conversation.messages.length || conversation.system.trim())
+    && (conversation.approved_destination !== destination || conversation.approved_model !== model.model_id)
+    && !confirm(`Use ${destination} for this conversation? This includes previous messages and your system prompt. Future replies may use the same route.`)) return;
+
+  // Canceling must leave the draft and any reply being edited or regenerated intact.
+  if (prompt) {
+    if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
+    update({ editingLastMessage: false });
+    conversation.messages.push({ role: 'user', content: prompt });
+    ($('chat-prompt') as HTMLTextAreaElement).value = '';
+  } else conversation.messages.length = lastUserIndex(conversation) + 1;
+  update({ pinnedToEnd: true });
+  conversation.approved_destination = destination;
+  conversation.approved_model = destination ? model.model_id : null;
   if (!model) {
     conversation.messages.push({ role: 'error', content: NO_MODEL_NOTICE });
     return conversationChanged(conversation);
@@ -51,7 +66,7 @@ async function requestReply(conversation) {
   const body = {
     model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
-    ...requestRouting(conversation, getState().node.route_sorts),
+    ...requestRouting(conversation, getState().node.route_sorts, model),
   };
   const reply: ReplyMessage = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, thinking: conversation.thinking !== false, pending: true };
   conversation.messages.push(reply);
@@ -95,12 +110,7 @@ function sendChat() {
   const conversation = currentChat();
   const prompt = ($('chat-prompt') as HTMLTextAreaElement).value.trim();
   if (!prompt || inFlight.has(conversation.id)) return;
-  if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
-  update({ editingLastMessage: false });
-  conversation.messages.push({ role: 'user', content: prompt });
-  ($('chat-prompt') as HTMLTextAreaElement).value = '';
-  update({ pinnedToEnd: true });
-  requestReply(conversation);
+  requestReply(conversation, prompt);
 }
 
 function stopEditing() {
@@ -112,8 +122,6 @@ function stopEditing() {
 const MESSAGE_ACTIONS = {
   copy: (conversation, message, button) => copyText(button, message.content),
   regenerate(conversation) {
-    conversation.messages.length = lastUserIndex(conversation) + 1;
-    update({ pinnedToEnd: true });
     requestReply(conversation);
   },
   // The two ways out of a reply that was all thinking: room to finish, or no thinking at all.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
-  conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
+  conversationModel, conversationTitle, mergeConversations, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
 } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
 import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
@@ -126,16 +126,45 @@ test('a conversation keeps its model by id, follows it by name when the id has c
 });
 
 test('a conversation asks its peers for the route it chose, when the node offers it, and for the least bits per weight chosen for a listing, as the node reads a request', () => {
-  const routed = fields => requestRouting({ ...newConversation(), ...fields } as Parameters<typeof requestRouting>[0], ROUTE_SORTS);
+  const routed = fields => requestRouting({ ...newConversation(), ...fields } as Parameters<typeof requestRouting>[0], ROUTE_SORTS, { local: false });
   const read = fields => routePreferences(routed(fields));
   // Balanced is no route at all: the node's own order.
-  assert.deepEqual([routed({}), routed({ route: null })], [{}, {}]);
+  assert.deepEqual([routed({}), routed({ route: null })], [{ mode: 'p2p' }, { mode: 'p2p' }]);
   assert.deepEqual(read({}), DEFAULT_ROUTE);
   for (const sort of ROUTE_SORTS) assert.deepEqual(read({ route: sort }), { ...DEFAULT_ROUTE, sort });
   // A route the node does not offer, such as one a newer page stored, is not sent.
-  assert.deepEqual(requestRouting({ ...newConversation(), route: 'latency' } as unknown as Parameters<typeof requestRouting>[0], ['price']), {});
+  assert.deepEqual(requestRouting({ ...newConversation(), route: 'latency' } as unknown as Parameters<typeof requestRouting>[0], ['price'], { local: false }), { mode: 'p2p' });
   assert.deepEqual(read({ route: 'price', min_bits_per_weight: 8.5 }), { ...DEFAULT_ROUTE, sort: 'price', min_bits_per_weight: 8.5 });
   // A new conversation keeps the route of the one it was started from, and not a listing's least bits per weight.
   const next = newConversation({ ...newConversation({ model_id: 'hf:a/b', model_name: 'a/b' }), route: 'price', min_bits_per_weight: 8 } as NewConversation);
   assert.deepEqual([next.model_id, next.route, (next as { min_bits_per_weight?: number }).min_bits_per_weight], ['hf:a/b', 'price', undefined]);
+});
+
+test('an engine selection cannot fall through to a peer if the model disappears between selection and inference', () => {
+  for (const local of [true, false]) {
+    const request = requestRouting({ route: null, min_bits_per_weight: 8 }, ROUTE_SORTS, { local });
+    assert.equal(request.mode, local ? 'local' : 'p2p');
+    assert.equal(routePreferences(request).min_bits_per_weight, 8);
+  }
+});
+
+test('saving a tab preserves unrelated changes and rejects concurrent edits or deletion of the same chat', () => {
+  const a = newConversation();
+  const b = newConversation();
+  const created = newConversation();
+  const base = { current: a.id, conversations: [a, b] };
+  const remote = { ...a, title: 'Saved elsewhere' };
+  const local = { ...b, title: 'Edited here' };
+  const latest = { current: created.id, conversations: [created, remote, b] };
+  assert.deepEqual(mergeConversations(base, { ...base, conversations: [a, local] }, latest),
+    { current: created.id, conversations: [created, remote, local] });
+  const edited = { ...base, conversations: [{ ...a, title: 'Conflict' }, b] };
+  assert.equal(mergeConversations(base, edited, latest), null);
+  assert.equal(mergeConversations(base, edited, { current: b.id, conversations: [b] }), null);
+  assert.equal(mergeConversations(base, { current: b.id, conversations: [b] }, latest), null);
+});
+
+test('the request stays within the turn limit when longer history is awaiting export', () => {
+  const messages = Array.from({ length: MAX_MESSAGES + 1 }, (_, i) => turn('user', String(i)));
+  assert.deepEqual(requestMessages({ system: '', messages }), messages.slice(1));
 });

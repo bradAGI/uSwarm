@@ -5,6 +5,8 @@
 Key facts for working with this repository:
 
 - Node.js 22.18+, ES modules, no build step: `.ts` files run by type stripping (TypeScript 7, `npm run typecheck`). `npm start` runs the CLI node (page and API on :8000); `npm run desktop` runs the Electron app (:47600). `npm run test:setup` fetches the engines the tests use.
+- Chat pins requests to configured engines or peers. Off-device approval for existing history covers a route and model, potentially multiple providers. Chat saves per browser profile and offers JSON export on conflicts or storage limits.
+- Library's Swarms choice grants access to current private groups and clears public requests. Review Public pending after upgrades. Off also removes per-group access.
 - Layout: `src/server/` (the node, in domain folders), `src/shared/` (pure logic shared with the page: `protocol/`, `economy/`, `models/`, `ui/`), `src/page/` (the page), `src/desktop/` (Electron shell), `workers/pipeline/` (Python GPU workers), `tests/` (node:test suites laid out like `src/`).
 - Conventions: a file is named after its main export in kebab-case, error classes end in `Error`, exports are named. Strings that cross the wire or derive keys (`sidecar_v9`, `'sidecar iroh key'`) never change.
 - One typed client for the HTTP API, `src/shared/protocol/api-client.ts` (`ApiClient`, a method per `operationId`), is generated from `docs/openapi.yaml` by `npm run api:client` and committed; the state it and the node share is `NodeState` in `src/shared/protocol/node-state.ts`.

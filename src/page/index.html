@@ -120,6 +120,7 @@
     <aside class="chat-list" id="chat-list" aria-label="Conversations">
       <div class="chat-list-head"><h3>Conversations</h3><button class="btn" id="chat-new">＋ New</button></div>
       <ul id="conversations"></ul>
+      <button type="button" class="btn" id="chat-export">Export chats as JSON</button>
     </aside>
     <div class="chat-main">
       <div class="strip">
@@ -132,6 +133,10 @@
         <label class="field"><span>Route</span><select id="chat-route" aria-label="How peers are chosen to answer"></select></label>
         <span class="spacer"></span>
         <button class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row">System prompt</button>
+      </div>
+      <div class="chat-editing" role="alert" id="chat-save-issue" hidden>
+        <span id="chat-save-reason"></span>
+        <button type="button" class="btn btn-sm" id="chat-trim" hidden>Trim oldest and save</button>
       </div>
       <div class="chat-system" id="chat-system-row" hidden>
         <textarea id="chat-system" rows="2" maxlength="8000" aria-label="System prompt for this conversation" placeholder="Optional. Instructions the model is given before this conversation, such as a role or a tone."></textarea>
@@ -870,8 +875,8 @@
   <div class="welcome-main">
   <img class="welcome-art art-dark" src="images/splash-hero.jpg" alt="" aria-hidden="true">
   <img class="welcome-art art-light" src="images/splash-hero-light.jpg" alt="" aria-hidden="true">
-  <h1 class="welcome-title" id="welcome-heading">Peer-to-peer AI<br>on your computer.</h1>
-  <p class="welcome-lede">Run models on this device, or share encrypted inference with peers.</p>
+  <h1 class="welcome-title" id="welcome-heading">Run AI on the<br>computers you own.</h1>
+  <p class="welcome-lede">Start with one computer. Connect more devices when you need a larger model.</p>
   <button type="button" class="welcome-cta" id="disclaimer-accept-btn">Get Started →</button>
   </div>
   <div class="welcome-foot">
@@ -894,29 +899,29 @@
   <div class="welcome-main">
   <img class="welcome-emblem art-dark" src="images/splash-how.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" alt="" aria-hidden="true">
-  <h1 class="welcome-title">How µSwarm works</h1>
-  <p class="welcome-lede">Run open-weight models locally, seed verified files over BitTorrent, and pool GPUs privately across your devices or the swarm.</p>
+  <h1 class="welcome-title">Chat and sharing</h1>
+  <p class="welcome-lede">Check the destination in Chat. A peer running the whole model can read your prompt and prior messages.</p>
   <div class="welcome-pillars" id="welcome-how-pillars">
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon gold" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5m0 0L3 9m4-4l4 4M17 7v12m0 0l4-4m-4 4l-4-4"/></svg>
       </span>
       <strong>Free swarm ratio</strong>
-      <p>Share permissively licensed models or lend idle GPU layers to build your swarm ratio. No central billing or wallet required.</p>
+      <p>Earn credit by answering requests from peers. You can chat locally without sharing anything.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon green" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
       </span>
       <strong>Verified open-weight seeding</strong>
-      <p>Downloaded open-weight files are verified by SHA-256 (never running remote code) and seeded over standard BitTorrent.</p>
+      <p>Seeding lets peers download verified model files from your computer. Choose whether to allow it in Settings.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
       </span>
       <strong>Shielded GPU pooling</strong>
-      <p>Split large open-weight models across Macs, Linux, and Windows GPUs while keeping prompts and outputs on your own device.</p>
+      <p>Pair devices in Friends &amp; Devices. Shielded mode keeps text on your computer. All-Cloud sends it to remote GPUs.</p>
     </div>
   </div>
   <button type="button" class="welcome-cta" id="welcome-how-next-btn">Continue →</button>
@@ -933,7 +938,7 @@
   <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Engine &amp; first model</h1>
-  <p class="welcome-lede">µSwarm needs a local engine and a model to run on this device or share with peers.</p>
+  <p class="welcome-lede">For local chat, install the engine and download the model below. Already have an engine? Continue without downloading.</p>
   <div class="welcome-card">
     <div class="welcome-card-section" id="welcome-engine"></div>
     <div class="welcome-card-section">
@@ -961,7 +966,7 @@
   <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Preferences &amp; privacy</h1>
-  <p class="welcome-lede">Choose how µSwarm connects to peers and runs on this device.</p>
+  <p class="welcome-lede">Automatic sharing lets public peers use eligible new models. File sharing lets peers download weights. You can change both in Settings.</p>
   <div class="welcome-card" id="welcome-toggles"></div>
   <p class="welcome-status" id="welcome-downloading" data-tone="ok" hidden></p>
   <button type="button" class="welcome-cta" id="welcome-finish-btn">Continue to µSwarm →</button>
