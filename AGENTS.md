@@ -60,6 +60,9 @@ API replies) as part of a rename.
   Python GPU workers are in `workers/`; scripts in `scripts/`. A new file goes in the folder of its domain; no loose files at a folder's top.
 - **Tests mirror `src/`:** `tests/shared/`, `tests/server/<domain>/`, `tests/desktop/`, `tests/regressions/`, `tests/fuzz/`, `tests/packaging/` (docs, spec and packaging checks); shared helpers in `tests/support/`, Docker suites in `tests/docker/`. A test file is named after the module it tests.
 - **Names:** a file is named after its main export, in kebab-case; classes are named for what they are; every error class ends in `Error`; exports are named, never default; a module exports only what another module uses.
+- **The core imports no adapter:** `src/server/facade/` and the domain logic in the other `src/server/<domain>/` folders import nothing from `src/server/http/`, `src/server/cli/` or `src/desktop/`, and no Electron. Adapters call the core; the core reaches them only through what it is handed (`NodeShell`, events).
+- **Errors:** every error class extends `UswarmError`, which arrives with phase B2 of `docs/21-architecture.md`. Until it lands, write a new error class so that it can: a `status` where the HTTP layer answers with one, and a stable message.
+- **Logging:** no bare `console` call outside the logger once it exists (phase B4). Until then a log line goes to stderr (`console.warn`, `console.error`), never stdout, which `uswarm start` keeps for its `ready` line.
 - **TypeScript only**, except `workers/`, `scripts/install.sh` and the launchers in `tests/support/cluster/bin/`: erasable syntax only, `import type` for types, `.ts` import extensions, and `npm run typecheck` at **0 errors**.
 
 ## Before you call a change done

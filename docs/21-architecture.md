@@ -248,7 +248,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Fix stale headers: `pipeline-tuner.ts:6,8`, `pipeline-cluster.ts:4`, `hf-download.ts:1-7`, `path-picker.ts:2`; add headers to the files that started with imports
 
 **B1 Rules**
-- [ ] AGENTS.md: the core imports no adapter; errors extend `UswarmError`; no bare `console`
+- [x] AGENTS.md: the core imports no adapter; errors extend `UswarmError`; no bare `console`
 
 **B2 Errors and routes** (changes what the API answers: confirm first)
 - [ ] `core/uswarm-error.ts` and `core/error-codes.ts`; all 23 error classes extend `UswarmError`
