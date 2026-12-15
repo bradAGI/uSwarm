@@ -1,4 +1,4 @@
-// Zero-CLI managed Python GPU worker runtime for Sidecar Pipeline Clusters.
+// Zero-CLI managed Python GPU worker runtime for µSwarm's GPU Pools.
 //
 // Automatically detects the machine's GPU (Apple Silicon MLX, NVIDIA CUDA including RTX 3090/4090/5090,
 // AMD ROCm, or CPU), bootstraps standalone `uv` (verified by GitHub Releases SHA-256 digest),
@@ -422,7 +422,7 @@ export class PipelineEnvManager extends EventEmitter {
 
   async #findOrInstallUv() {
     const binName = this.#platform === 'win32' ? 'uv.exe' : 'uv';
-    // 1. Check previously downloaded Sidecar-managed uv.
+    // 1. Check previously downloaded µSwarm-managed uv.
     const managed = await findFileRecursive(this.uvDir, binName);
     if (managed) return managed;
 

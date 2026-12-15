@@ -1,4 +1,4 @@
-"""Auto-discovered EAGLE-3 & Native MTP speculative draft heads for ÂµSwarm's pipeline workers.
+"""Auto-discovered EAGLE-3 & Native MTP speculative draft heads for µSwarm's pipeline workers.
 
 Supports:
   1. Automatic discovery of verified EAGLE-3 checkpoints on Hugging Face (curated official map +

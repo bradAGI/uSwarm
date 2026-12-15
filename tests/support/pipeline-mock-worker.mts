@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic zero-dependency mock stage worker for fast CI testing of Sidecar's
+// Deterministic zero-dependency mock stage worker for fast CI testing of µSwarm's
 // multi-peer pipeline cluster (binary UDS framing, proportional layer splitting,
 // speculative draft verification, piggybacked truncate_to, and iroh QUIC transport).
 

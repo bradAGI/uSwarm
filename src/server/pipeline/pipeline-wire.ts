@@ -1,6 +1,6 @@
-// Binary wire protocol for Sidecar's multi-peer pipeline-parallel inference transport.
+// Binary wire protocol for µSwarm's multi-peer pipeline-parallel inference transport.
 // Used identically over secondary iroh QUIC streams (between peers) and local Unix domain sockets
-// (between Sidecar and a local MLX / PyTorch / native stage worker).
+// (between µSwarm and a local MLX / PyTorch / native stage worker).
 //
 // Frame layout (big-endian):
 //   [op: uint8] [flags: uint8] [meta_len: uint32BE] [payload_len: uint32BE] [meta: utf8 JSON] [payload: raw bytes]

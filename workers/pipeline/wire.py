@@ -1,5 +1,5 @@
 """Shared binary frame codec, OCP MXFP8 wire conversion, and shared-seed coupled sampling
-for ÂµSwarm's multi-peer pipeline-parallel stage workers.
+for µSwarm's multi-peer pipeline-parallel stage workers.
 
 Binary frame layout matches src/server/pipeline/pipeline-wire.ts byte-for-byte:
     [op: uint8] [flags: uint8] [meta_len: uint32BE] [payload_len: uint32BE] [meta: utf8 JSON] [payload: raw bytes]

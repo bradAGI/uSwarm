@@ -1,10 +1,10 @@
-// Native 100% P2P BitTorrent + PirateFace magnet index integration for Sidecar.
+// Native 100% P2P BitTorrent + PirateFace magnet index integration for µSwarm.
 //
 // Syncs the weekly magnet index directly over BitTorrent Mainline DHT (zero external CLI,
 // zero Python, and zero HTTP calls to pirateface.co), discovers live seeders & leechers
 // purely via BitTorrent Mainline DHT BEP-33 (`get_peers` bloom-filter scrape), and
 // downloads/seeds models via native WebTorrent + direct Hugging Face HTTP web-seeds (BEP-19)
-// straight into Sidecar's `models_dir` with strict static-file safety and SHA-256 verification.
+// straight into µSwarm's `models_dir` with strict static-file safety and SHA-256 verification.
 //
 // TorrentIndex is the facade the node uses; each part lives in `torrent/`: the index
 // (`magnet-index.ts`, `magnet-links.ts`), live swarm counts (`swarm-scrape.ts`,
