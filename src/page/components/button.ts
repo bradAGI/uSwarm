@@ -1,0 +1,50 @@
+// Button: https://www.w3.org/WAI/ARIA/apg/patterns/button/
+// A native <button> (or a link drawn as one), with the page's kinds and sizes. Every value is
+// escaped; `html` takes markup another component built (an icon), never text from data.
+// Looks: styles/components/buttons.css.
+import { esc } from '../shared/ui/escape-html.ts';
+import { attrs, classes, dataAttrs } from './dom.ts';
+
+export type ButtonKind = 'default' | 'primary' | 'danger' | 'warn' | 'inline';
+
+export interface ButtonOptions {
+  label?: string;
+  // Markup drawn before the label, such as an icon (components/icon.ts).
+  html?: string;
+  kind?: ButtonKind;
+  small?: boolean;
+  type?: 'button' | 'submit';
+  id?: string;
+  className?: string;
+  title?: string;
+  // The accessible name, where the visible label is not enough.
+  ariaLabel?: string;
+  disabled?: boolean;
+  hidden?: boolean;
+  pressed?: boolean;
+  expanded?: boolean;
+  controls?: string;
+  // `data-` attributes, by name in camelCase (`{ rowAct: 'chat' }` is `data-row-act="chat"`).
+  data?: Record<string, unknown>;
+  // A link drawn as a button.
+  href?: string;
+  newTab?: boolean;
+  // Other attributes, written as they are named.
+  attributes?: Record<string, unknown>;
+}
+
+const KIND_CLASS: Record<ButtonKind, string> = { default: '', primary: 'btn-primary', danger: 'btn-danger', warn: 'btn-warn', inline: '' };
+
+export function buttonClass({ kind = 'default', small = false, className = '' }: Pick<ButtonOptions, 'kind' | 'small' | 'className'> = {}) {
+  return kind === 'inline' ? classes('chat-action', className) : classes('btn', small && 'btn-sm', KIND_CLASS[kind], className);
+}
+
+export function button(options: ButtonOptions): string {
+  const { label = '', html = '', type = 'button', id, title, ariaLabel, disabled, hidden, pressed, expanded, controls, data, href, newTab, attributes } = options;
+  const common = attrs({ id, class: buttonClass(options), title, 'aria-label': ariaLabel, hidden }) + dataAttrs(data) + attrs(attributes);
+  const content = `${html}${html && label ? ' ' : ''}${esc(label)}`;
+  if (href !== undefined) {
+    return `<a${common}${attrs({ href, target: newTab ? '_blank' : null, rel: newTab ? 'noopener noreferrer' : null })}>${content}</a>`;
+  }
+  return `<button${attrs({ type })}${common}${attrs({ disabled, 'aria-pressed': pressed === undefined ? null : String(pressed), 'aria-expanded': expanded === undefined ? null : String(expanded), 'aria-controls': controls })}>${content}</button>`;
+}

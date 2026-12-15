@@ -3,6 +3,8 @@ import { shareState } from '../../shared/models/model-status.ts';
 import * as client from '../../node-api/client.ts';
 import { filteredCatalog, sortedCatalog } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
+import { alertContent, alertMessage, showAlertStrip } from '../../components/alert-strip.ts';
+import { button } from '../../components/button.ts';
 import { creditsTyped } from '../../lib/format.ts';
 import { cancelStarter, saveGroupModels, startStarter } from '../../store/actions/models.ts';
 import { refreshNode, sendCommand } from '../../store/actions/node.ts';
@@ -10,8 +12,8 @@ import { saveSettings } from '../../store/actions/settings.ts';
 import { allModels, chatTargetOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
-import { copyText } from '../../components/clipboard.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
 import { openDiscover } from '../discover/discover-list.ts';
 import { renderNetworkFilters } from './network-filters.ts';
@@ -32,14 +34,11 @@ import { parseMbpsToBps, promptTorrentLimits, saveTorrentLimit, setModelSeeding 
 export function renderModelsAlert() {
   const modErr = getState().node.moderation.error && (getState().modelFilter === 'attention' || getState().modelFilter === 'all' || getState().modelFilter === 'local');
   const html = [
-    modErr ? `<span class="state" data-tone="err">Serving paused by content check: ${esc(getState().node.moderation.error)}</span><span class="spacer"></span><button type="button" class="btn btn-sm" data-fix-moderation>Fix in Sharing settings</button>` : '',
-    getState().modelsError ? `<span class="state" data-tone="err">${esc(getState().modelsError)}</span>` : '',
-    getState().modelsNotice ? `<span class="state" data-tone="peer">${esc(getState().modelsNotice)}</span>` : '',
+    modErr ? alertContent([alertMessage(`Serving paused by content check: ${getState().node.moderation.error}`)], button({ label: 'Fix in Sharing settings', small: true, data: { fixModeration: true } })) : '',
+    getState().modelsError ? alertMessage(getState().modelsError) : '',
+    getState().modelsNotice ? alertMessage(getState().modelsNotice, 'peer') : '',
   ].filter(Boolean).join('');
-  const alertEl = $('models-alert');
-  alertEl.className = (modErr || getState().modelsError) ? 'strip strip-alert' : 'strip strip-info';
-  alertEl.hidden = !html;
-  part('models-alert').html = html;
+  showAlertStrip($('models-alert'), html, (modErr || getState().modelsError) ? 'err' : 'info');
 }
 
 // Under Needs attention, the engines in error are listed above the models, which they are not.

@@ -5,6 +5,7 @@ import { modelName } from '../../shared/models/model-name.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { apiKindOf, apiSnippet } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
+import { downloadStrip, progressBar } from '../../components/download-strip.ts';
 import { fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
 import { allModels, copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
@@ -84,7 +85,7 @@ function downloadControl(model) {
     const detail = dl.status === 'verifying'
       ? 'Verifying SHA-256…'
       : `${pct}% · ${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'}${dl.bytes_per_second ? ` · ${fmtSize(dl.bytes_per_second)}/s` : ''} · ${via}`;
-    return `<span class="bar download-bar" title="${esc(detail)}"><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i></span><span class="mono">${esc(detail)}</span><button type="button" class="btn btn-sm" data-download-cancel="${esc(model.model_id)}">Cancel</button>`;
+    return downloadStrip({ modelId: model.model_id, pct, status: dl.status, detail });
   }
   if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
@@ -128,7 +129,7 @@ function listingFacts(row) {
     ['Copies', `${copies.length}: ${copies.map(copy => esc(`${copy.name} (${copyLabel(copy)})`)).join(', ')}`],
     ...downloadsRow,
     ['Runs on', local ? `${capitalized([...new Set(listing.copies.map(copy => placeOf(allModels().find(model => model.model_id === copy.model_id) ?? {})))].join(', '))}. Share and price each copy from its own row` : `${plural(listing.providers, 'peer')} on the network, by their account of it`],
-    ['Prices', ['input', 'output'].map(part => `${rangeText(listing.price_range, part, local)} ${part}`).join(' · ') + ' per million tokens'],
+    ['Prices', esc(['input', 'output'].map(part => `${rangeText(listing.price_range, part, local)} ${part}`).join(' · ') + ' per million tokens')],
     ...(local ? [] : [['Best speed', `${fmtSpeed(listing.best_tokens_per_second)}${listing.best_tokens_per_second === null ? '. Nobody has answered you yet' : ', the fastest any provider answered you'}`]]),
     ['License', esc(licenses.join(', ')) || 'None declared'],
     ['Ask for it as', `<span class="mono">${esc(listing.listing_id)}</span> <button class="chat-action" data-copy="${esc(listing.listing_id)}">Copy</button>`],
@@ -229,8 +230,7 @@ export function transfersPanel(row) {
       : '';
     if (isActiveDownload(dl)) {
       const label = dl.status === 'verifying' ? 'Verifying…' : `${pct}%`;
-      const tone = dl.status === 'verifying' ? ' data-tone="warn"' : '';
-      progress = `<span class="bar"${tone}><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i><span>${esc(label)}</span></span>`;
+      progress = progressBar({ value: dl.status === 'verifying' ? 100 : pct, label, tone: dl.status === 'verifying' ? 'warn' : undefined });
       action = `${limitBtn}<button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
     } else if (dl.status === 'completed') {
       const canLoad = typeof dl.path === 'string' && dl.path.toLowerCase().endsWith('.gguf');

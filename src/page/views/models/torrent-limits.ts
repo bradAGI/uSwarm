@@ -4,8 +4,9 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
+import { button } from '../../components/button.ts';
+import { closeDialog, openDialog } from '../../components/dialog.ts';
 import { $ } from '../../components/dom.ts';
-import { closeModal, openModal } from '../shell/dialogs.ts';
 import { saveSharing } from './models-view.ts';
 
 // Per-model BitTorrent & P2P file seeding toggle (`unseeded_models` opt-out list).
@@ -90,8 +91,7 @@ export async function saveTorrentLimit(control, target, { download_bps = null, u
   await saveSharing(control, { torrent_limits: next });
 }
 export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = null) {
-  openModal(`
-    <h2>Torrent speed limits</h2>
+  openDialog({ title: 'Torrent speed limits', body: `
     <p class="muted torrent-limits__intro">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
     <div class="torrent-limits__fields">
       <label class="field"><span>↓ Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
@@ -99,16 +99,16 @@ export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = n
     </div>
     <p id="m-tor-err" class="state" data-tone="err" hidden></p>
     <div class="modal-actions">
-      <button type="button" class="btn" id="m-tor-cancel">Cancel</button>
-      <button type="button" class="btn" id="m-tor-clear">Unlimited</button>
-      <button type="button" class="btn btn-primary" id="m-tor-save">Save caps</button>
+      ${button({ label: 'Cancel', id: 'm-tor-cancel' })}
+      ${button({ label: 'Unlimited', id: 'm-tor-clear' })}
+      ${button({ label: 'Save caps', kind: 'primary', id: 'm-tor-save' })}
     </div>
-  `, true);
+  ` });
   $('m-tor-dl')?.focus();
-  $('m-tor-cancel')?.addEventListener('click', () => closeModal());
+  $('m-tor-cancel')?.addEventListener('click', () => closeDialog());
   $('m-tor-clear')?.addEventListener('click', async () => {
     await saveTorrentLimit($('m-tor-clear'), key, { download_bps: null, upload_bps: null });
-    closeModal();
+    closeDialog();
   });
   $('m-tor-save')?.addEventListener('click', async () => {
     const dlBps = parseMbpsToBps(($('m-tor-dl') as HTMLInputElement)?.value);
@@ -119,6 +119,6 @@ export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = n
       return;
     }
     await saveTorrentLimit($('m-tor-save'), key, { download_bps: dlBps, upload_bps: ulBps });
-    closeModal();
+    closeDialog();
   });
 }

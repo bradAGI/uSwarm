@@ -4,6 +4,7 @@ import { UNKNOWN_LEVEL } from '../../shared/models/quantization.ts';
 import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { getState, update } from '../../store/store.ts';
+import { placeMenu } from '../../components/context-menu.ts';
 import { $, part } from '../../components/dom.ts';
 import { BYTES_PER_GB } from './model-facts.ts';
 import { changeModelView, closeAllMenus } from './model-table.ts';
@@ -81,10 +82,8 @@ export function mountNetworkFilters() {
       closeAllMenus();
       if (opening) {
         closeFilterPopovers(id);
-        const menu = $(id);
         const rect = pop.getBoundingClientRect();
-        menu.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - menu.offsetWidth - 4))}px`;
-        menu.style.top = `${Math.max(4, Math.min(rect.bottom + 4, innerHeight - menu.offsetHeight - 4))}px`;
+        placeMenu($(id), rect.left, rect.bottom + 4);
       }
       return;
     }

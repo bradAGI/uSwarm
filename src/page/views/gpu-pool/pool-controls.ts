@@ -7,7 +7,9 @@ import { saveSettings } from '../../store/actions/settings.ts';
 import { chatModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
+import { menuItem, menuSeparator, openContextMenu } from '../../components/context-menu.ts';
 import { $, drawnParts } from '../../components/dom.ts';
+import { showStatus } from '../../components/toast.ts';
 import { closeAllMenus } from '../models/model-table.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { savingCluster } from './pool-models.ts';
@@ -15,10 +17,7 @@ import { renderGpuPool } from './gpu-pool-view.ts';
 
 export function showStatusMessage(message, tone) {
   const targetId = getState().currentView === 'pool' ? 'pool-status' : 'swarms-status';
-  const el = $(targetId);
-  if (!el) return;
-  el.textContent = message;
-  el.className = `status-msg ${tone}`;
+  showStatus($(targetId), message, tone);
 }
 
 export async function saveCluster(patch, keys = Object.keys(patch)) {
@@ -71,20 +70,16 @@ function showPoolRowMenu(x, y, repo) {
   const isActive = repo === activeRepo && (pipeline?.status === 'running' || pipeline?.status === 'starting' || pipeline?.status === 'waiting');
   const isRunning = repo === activeRepo && pipeline?.status === 'running';
   const items = [
-    `<button type="button" class="ctx-item${isRunning ? ' primary' : ''}" role="menuitem" data-pool-act="chat"><span>💬 Chat with this model</span></button>`,
+    menuItem({ label: '💬 Chat with this model', tone: isRunning ? 'primary' : undefined, data: { poolAct: 'chat' } }),
     isActive
-      ? '<button type="button" class="ctx-item" role="menuitem" data-pool-act="stop"><span>■ Stop</span></button>'
-      : '<button type="button" class="ctx-item primary" role="menuitem" data-pool-act="start"><span>▶ Start</span></button>',
-    '<button type="button" class="ctx-item" role="menuitem" data-pool-act="copy"><span>Copy model ID</span></button>',
-    '<div class="ctx-sep" role="separator"></div>',
-    `<button type="button" class="ctx-item danger" role="menuitem" data-pool-act="remove"${isActive ? ' disabled title="Stop this model before removing"' : ''}><span>Remove from GPU Pool</span><span class="ctx-kbd">⌫</span></button>`,
+      ? menuItem({ label: '■ Stop', data: { poolAct: 'stop' } })
+      : menuItem({ label: '▶ Start', tone: 'primary', data: { poolAct: 'start' } }),
+    menuItem({ label: 'Copy model ID', data: { poolAct: 'copy' } }),
+    menuSeparator(),
+    menuItem({ label: 'Remove from GPU Pool', shortcut: '⌫', tone: 'danger', data: { poolAct: 'remove' }, disabled: isActive, title: isActive ? 'Stop this model before removing' : undefined }),
   ];
-  menu.innerHTML = items.join('');
   menu.dataset.repo = repo;
-  menu.hidden = false;
-  menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 8)}px`;
-  menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 8)}px`;
-  menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  openContextMenu(menu, items.join(''), x, y, 8);
 }
 
 async function removeSelectedPoolModel(repo) {

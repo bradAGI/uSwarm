@@ -6,9 +6,13 @@ import { paymentsExportUrl } from '../../node-api/client.ts';
 import { acceptPaymentDisclosure, fetchBindingStatement, fetchRecoveryKey, fetchWallet, withdraw } from '../../store/actions/payments.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState } from '../../store/store.ts';
-import { copyText } from '../../components/clipboard.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { button } from '../../components/button.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
+import { closeDialog, openDialog } from '../../components/dialog.ts';
 import { $, part } from '../../components/dom.ts';
-import { closeModal, openModal } from '../shell/dialogs.ts';
+import { statusLine } from '../../components/toast.ts';
+import { formField, textInput } from '../../components/form-field.ts';
 import { clearRefusal, explainRefusal, nameOf } from './settings-form.ts';
 
 // Amounts of the payment token, real money: shown in whole tokens and kept by the node in its base units (src/shared/economy/money.ts).
@@ -118,12 +122,6 @@ function paymentsPatch({ forKey = null } = {}) {
   return patch;
 }
 
-function dismissInlineDisclosure() {
-  const box = $('payment-disclosure-inline');
-  box.hidden = true;
-  box.innerHTML = '';
-}
-
 // Saves `patch`; `fromForm` says it holds every field, which are then shown as the node stored them.
 async function savePayments(patch, fromForm) {
   clearRefusal($('wallet-form'));
@@ -143,26 +141,22 @@ async function savePayments(patch, fromForm) {
   showPaymentsStatus('Payment settings saved', 'ok');
 }
 
-// Inline 2-line confirmation the first time the owner switches Earn USDC or Auto-pay on.
-function showPaymentDisclosure(patch) {
+// A confirmation the first time the owner switches Earn USDC or Auto-pay on, with the full notice to open.
+async function showPaymentDisclosure(patch) {
   const { version, statements } = getState().node.payments.disclosure;
-  const box = $('payment-disclosure-inline');
-  box.hidden = false;
-  box.innerHTML = `<div class="wallet-inline-confirm">
-    <p><strong>Enable USDC payments on Base?</strong> µSwarm will create a local hot wallet on this machine. Peer payments are final and non-refundable, and whoever can read your data directory can spend this wallet.</p>
-    <details><summary>Read full payment notice</summary><div class="prose">${statements.map(s => `<p>${esc(s)}</p>`).join('')}</div></details>
-    <div class="inline"><button type="button" class="btn btn-primary" id="payment-disclosure-accept">Confirm &amp; turn on</button><button type="button" class="btn" id="payment-disclosure-cancel">Cancel</button></div>
-  </div>`;
-  $('payment-disclosure-cancel').onclick = dismissInlineDisclosure;
-  $('payment-disclosure-accept').onclick = async () => {
-    dismissInlineDisclosure();
-    try {
-      await acceptPaymentDisclosure({ version });
-    } catch (err) {
-      return showPaymentsStatus(err.message, 'err');
-    }
-    await savePayments(patch, true);
-  };
+  const accepted = await confirmDialog({
+    title: 'Enable USDC payments on Base?',
+    message: 'µSwarm will create a local hot wallet on this machine. Peer payments are final and non-refundable, and whoever can read your data directory can spend this wallet.',
+    confirmLabel: 'Confirm & turn on',
+    details: { summary: 'Read full payment notice', paragraphs: statements },
+  });
+  if (!accepted) return;
+  try {
+    await acceptPaymentDisclosure({ version });
+  } catch (err) {
+    return showPaymentsStatus(err.message, 'err');
+  }
+  await savePayments(patch, true);
 }
 
 function showPaymentsFieldError(err) {
@@ -178,7 +172,6 @@ function showPaymentsFieldError(err) {
 // Turning a switch on saves defaults + fields with it so 1-click works out of the box; turning it off saves the switch alone.
 function setPaymentSwitch(key, on) {
   if (!on) {
-    dismissInlineDisclosure();
     return savePayments({ [key]: false }, false);
   }
   let patch;
@@ -238,21 +231,20 @@ function showWithdrawModal() {
   const balStr = fromBaseUnits(Number(balUnits), TOKEN_DECIMALS);
   const noGas = wallet.eth_balance !== null && BigInt(wallet.eth_balance) === 0n;
   const networkName = getState().node.payments.networks[getState().node.settings.payment_network]?.name ?? getState().node.settings.payment_network;
-  openModal(`<h3>Withdraw USDC (${esc(networkName)})</h3>
+  openDialog({ title: `Withdraw USDC (${networkName})`, titleTag: 'h3', body: `
     <div class="prose">
       <p>Send USDC from this node's wallet to any ${esc(networkName)} address. Available: <strong>${esc(balStr)} USDC</strong>.</p>
       ${noGas ? '<p class="text-warn"><strong>Gas note:</strong> This wallet currently has 0 ETH on Base. Send ~$0.01 of ETH on Base to this wallet address to pay network gas for a withdrawal.</p>' : ''}
     </div>
     <div class="form withdraw__form">
-      <label for="withdraw-to">Destination address (0x…)</label>
-      <input type="text" id="withdraw-to" placeholder="0x…" spellcheck="false" autocomplete="off">
+      ${formField({ id: 'withdraw-to', label: 'Destination address (0x…)', control: textInput({ id: 'withdraw-to', placeholder: '0x…', code: true }) })}
       <label for="withdraw-amount">Amount (USDC)</label>
-      <div class="inline"><input type="text" inputmode="decimal" id="withdraw-amount" placeholder="${esc(balStr)}" spellcheck="false"><button type="button" class="btn" id="withdraw-max">Max</button></div>
+      <div class="inline"><input type="text" inputmode="decimal" id="withdraw-amount" placeholder="${esc(balStr)}" spellcheck="false">${button({ label: 'Max', id: 'withdraw-max' })}</div>
     </div>
-    <p class="status-msg err" id="withdraw-error" hidden></p>
-    <p class="status-msg ok" id="withdraw-ok" hidden></p>
-    <div class="inline withdraw__actions"><button type="button" class="btn btn-primary" id="withdraw-confirm">Send withdrawal</button><button type="button" class="btn" id="withdraw-close">Close</button></div>`, true);
-  $('withdraw-close').onclick = closeModal;
+    ${statusLine({ id: 'withdraw-error' })}
+    ${statusLine({ id: 'withdraw-ok', tone: 'ok' })}
+    <div class="inline withdraw__actions">${button({ label: 'Send withdrawal', kind: 'primary', id: 'withdraw-confirm' })}${button({ label: 'Close', id: 'withdraw-close' })}</div>` });
+  $('withdraw-close').onclick = closeDialog;
   $('withdraw-max').onclick = () => { $<HTMLInputElement>('withdraw-amount').value = balStr; };
   $('withdraw-confirm').onclick = async () => {
     $('withdraw-error').hidden = true;
@@ -311,15 +303,15 @@ export function renderPayments() {
 
 // The key is shown only to an owner who asked for it and was told what showing it means.
 function showRecoveryKey() {
-  openModal(`<h3>Show the recovery key?</h3>
+  openDialog({ title: 'Show the recovery key?', titleTag: 'h3', body: `
     <div class="prose">
       <p>The recovery key is the wallet. <strong>Anyone who sees it can take everything in it</strong>, and nobody can take that back.</p>
       <p>Show it only where nobody else can see your screen, write it down or keep it in a password manager, and never paste it into a website or a message.</p>
     </div>
     <textarea id="recovery-key" rows="3" readonly hidden></textarea>
-    <p class="status-msg err" id="recovery-error" hidden></p>
-    <div class="inline"><button class="btn" id="recovery-confirm">Show the key</button><button class="btn btn-primary" id="recovery-close">Close</button></div>`, true);
-  $('recovery-close').onclick = closeModal;
+    ${statusLine({ id: 'recovery-error' })}
+    <div class="inline">${button({ label: 'Show the key', id: 'recovery-confirm' })}${button({ label: 'Close', kind: 'primary', id: 'recovery-close' })}</div>` });
+  $('recovery-close').onclick = closeDialog;
   $('recovery-confirm').onclick = async () => {
     $('recovery-error').hidden = true;
     $<HTMLButtonElement>('recovery-confirm').disabled = true;
@@ -376,7 +368,7 @@ export function mountPayments() {
 
   $('wallet-panel').addEventListener('click', e => {
     if ((e.target as HTMLElement).id === 'wallet-recovery') showRecoveryKey();
-    if ((e.target as HTMLElement).id === 'wallet-copy') copyText(e.target, $<HTMLInputElement>('wallet-address').value);
+    if ((e.target as HTMLElement).id === 'wallet-copy') copyText(e.target as HTMLElement, $<HTMLInputElement>('wallet-address').value);
     if ((e.target as HTMLElement).id === 'wallet-withdraw') showWithdrawModal();
   });
 }

@@ -4,7 +4,8 @@ import { fmtSize, peerName } from '../../lib/format.ts';
 import { fetchLocalModels } from '../../store/actions/models.ts';
 import { getState } from '../../store/store.ts';
 import { POOL_PANE_KEY, GROUPS_PANE_KEY } from '../../store/storage.ts';
-import { wirePaneSplitter, wireTablistKeys } from '../../components/controls.ts';
+import { wirePaneSplitter } from '../../components/splitter.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
 
 export const ENGINE_STATES = { stopped: ['', 'Stopped'], waiting: ['kept', 'Waiting for GPUs'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };

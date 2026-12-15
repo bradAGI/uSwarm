@@ -9,8 +9,8 @@ import { openGroupsConnect } from '../cluster/pairing.ts';
 import { saveCluster, showStatusMessage } from '../gpu-pool/pool-controls.ts';
 import { machineName, groupsPaneControl } from '../gpu-pool/pool-models.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
-import { copyText } from '../../components/clipboard.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
 import { nameHtml, shownName } from '../models/model-table.ts';
 import { fmtSigned } from '../peers/peers-view.ts';
@@ -266,8 +266,8 @@ export function mountGroups() {
   });
   wireTablistKeys($('swarms-pane-tabs'), btn => { showGroupsPaneTab(btn.dataset.swarmsPane); groupsPaneControl.expand(); });
 
-  $('s-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
-  $('g-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
+  $('s-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget as HTMLElement, getState().node.peer_id));
+  $('g-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget as HTMLElement, getState().node.peer_id));
   $('g-create').addEventListener('click', async () => {
     const created = await groupAction(client.createGroup, { name: $<HTMLInputElement>('g-new-name').value }, 'Swarm created — click + Invite peer below');
     if (created) {

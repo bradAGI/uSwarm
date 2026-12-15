@@ -1,10 +1,11 @@
 // Discover: the selected repository's files, downloads and transfers.
 import { esc } from '../../shared/ui/escape-html.ts';
+import { downloadStrip } from '../../components/download-strip.ts';
 import { FILES_COLUMNS, FORMAT_LABELS, sortedBy } from '../../shared/ui/table-sort.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/tables.ts';
+import { headerCells } from '../../components/data-table.ts';
 import { facts } from '../models/model-facts.ts';
 import { isActiveDownload, transfersPanel } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
@@ -57,7 +58,7 @@ export function renderDiscoverDetail() {
     const detail = dl.status === 'verifying'
       ? 'Verifying files…'
       : `${pct}% · ${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'}${dl.bytes_per_second ? ` · ${fmtSize(dl.bytes_per_second)}/s` : ''} · ${via}`;
-    dlStrip = `<div class="strip"><span class="bar download-bar"><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i></span><span class="mono">${esc(detail)}</span><button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button></div>`;
+    dlStrip = `<div class="strip">${downloadStrip({ modelId: dl.model_id, pct, status: dl.status, detail })}</div>`;
   } else if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
     const serveBtn = mlxCmd ? `<button type="button" class="btn btn-sm" data-copy="${esc(mlxCmd)}">Copy MLX cmd</button>` : '';
@@ -152,12 +153,12 @@ export function renderDiscoverDetail() {
       const existingLocal = (getState().node?.managed_engine?.available_models ?? []).find(m => m.name === f.name);
       if (isActiveDownload(fileDl)) {
         const pct = fileDl.total_bytes ? Math.min(100, Math.round(100 * fileDl.downloaded_bytes / fileDl.total_bytes)) : 0;
-        fileAct = `<td class="fit"><span class="mono">${pct}%</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(fileDl.model_id)}">Cancel</button></td>`;
+        fileAct = `<td class="fit"><span class="mono">${esc(pct)}%</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(fileDl.model_id)}">Cancel</button></td>`;
       } else if (fileDl?.status === 'completed' || existingLocal) {
         const localPath = fileDl?.path || existingLocal?.path;
         const isGguf = f.name.toLowerCase().endsWith('.gguf');
         const runningThis = isGguf && getState().node?.managed_engine?.status === 'running' && getState().node?.managed_engine?.model_path === localPath;
-        const delFileBtn = localPath ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(localPath)}" data-delete-model-label="${esc(f.name)}" data-delete-model-size="${f.size || 0}" title="Delete model file from disk">Delete</button>` : '';
+        const delFileBtn = localPath ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(localPath)}" data-delete-model-label="${esc(f.name)}" data-delete-model-size="${esc(f.size || 0)}" title="Delete model file from disk">Delete</button>` : '';
         fileAct = isGguf
           ? `<td class="fit">${runningThis ? '<span class="state" data-tone="ok">Running</span>' : `<button type="button" class="btn btn-sm btn-primary" data-discover-run="${esc(localPath)}">▶ Run</button>`}${delFileBtn}</td>`
           : `<td class="fit"><span class="state" data-tone="ok">Saved</span>${delFileBtn}</td>`;

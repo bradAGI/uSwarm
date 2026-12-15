@@ -11,7 +11,8 @@ import { renderSetup } from '../chat/messages.ts';
 import { renderModelPicker } from '../chat/model-picker.ts';
 import { refreshLocalModels } from '../gpu-pool/pool-models.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
-import { wirePaneSplitter, wireTablistKeys } from '../../components/controls.ts';
+import { wirePaneSplitter } from '../../components/splitter.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
 import { loadDiscover, openDiscover, renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
@@ -91,18 +92,18 @@ let peersTopTab = 'list';
 
 export function renderNav() {
   part('nav').html = NAV.map((item, index) => {
-    if (item.heading) return `<h3>${item.heading}</h3>`;
+    if (item.heading) return `<h3>${esc(item.heading)}</h3>`;
     if (item.divider) return '<div class="nav-divider" aria-hidden="true"></div>';
     const current = item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter;
     const n = getState().node && item.count ? item.count() : null;
     const statusText = getState().node && item.status ? item.status() : '';
-    const count = n !== null ? `<span class="count">${n}</span>`
+    const count = n !== null ? `<span class="count">${esc(n)}</span>`
       : statusText ? `<span class="count status">${esc(statusText)}</span>` : '';
     const alertN = getState().node && item.badgeAlert ? item.badgeAlert() : 0;
-    const alertBadge = alertN > 0 ? `<span class="nav-alert" title="${plural(alertN, 'item')} need attention">${alertN}</span>` : '';
-    const label = item.short ? `<span class="nav-label"><span class="long">${item.label}</span><span class="short">${item.short}</span></span>` : `<span class="nav-label">${item.label}</span>`;
-    const attrs = `data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''}`;
-    return `<button data-nav="${index}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}${alertBadge}</button>`;
+    const alertBadge = alertN > 0 ? `<span class="nav-alert" title="${esc(plural(alertN, 'item'))} need attention">${esc(alertN)}</span>` : '';
+    const label = item.short ? `<span class="nav-label"><span class="long">${esc(item.label)}</span><span class="short">${esc(item.short)}</span></span>` : `<span class="nav-label">${esc(item.label)}</span>`;
+    const attrs = `data-view="${esc(item.view)}"${item.filter ? ` data-filter="${esc(item.filter)}"` : ''}`;
+    return `<button data-nav="${esc(index)}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}${alertBadge}</button>`;
   }).join('');
 }
 

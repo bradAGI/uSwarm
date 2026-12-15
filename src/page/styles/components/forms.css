@@ -51,8 +51,6 @@
   /* Save and its outcome, under the form and always in view. */
   .form-actions { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg-surface); border-top: 1px solid var(--border); }
   .form-actions .status-msg { min-width: 0; font-size: var(--text-12); overflow-wrap: anywhere; }
-  .status-msg.ok { color: var(--green); }
-  .status-msg.err { color: var(--red); }
   @media (max-width: 700px) {
     .form { grid-template-columns: minmax(0, 1fr); }
     .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }

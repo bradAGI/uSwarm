@@ -5,7 +5,7 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { plural } from '../../lib/format.ts';
 import { reloadNodeState, sendRequest } from '../../store/actions/node.ts';
 import { getState } from '../../store/store.ts';
-import { copyText } from '../../components/clipboard.ts';
+import { copyText } from '../../components/copy-button.ts';
 import { $, part } from '../../components/dom.ts';
 import { AS_SOME_CREDITS, lines } from './setting-readers.ts';
 import { showSettingsStatus } from './settings-form.ts';
@@ -83,9 +83,9 @@ export function mountApiKeys() {
       try { await reloadNodeState(); } catch {}
     }
   });
-  $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-secret').value));
-  $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-local-openai').value));
-  $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-local-anthropic').value));
+  $('k-copy').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-secret').value));
+  $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-local-openai').value));
+  $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-local-anthropic').value));
   $('k-list').addEventListener('click', e => {
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-key-revoke]')?.dataset.keyRevoke;
     if (id) keyAction(client.revokeApiKey, { id }, 'Key revoked: it opens nothing from now on');

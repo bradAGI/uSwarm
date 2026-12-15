@@ -7,9 +7,11 @@ import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
 import { getState, update } from '../../store/store.ts';
-import { copyText } from '../../components/clipboard.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { button } from '../../components/button.ts';
+import { openDialog } from '../../components/dialog.ts';
 import { $ } from '../../components/dom.ts';
-import { openModal, openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
+import { openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
@@ -190,7 +192,7 @@ export function mountComposer() {
         } catch (err) {
           quickStartBtn.disabled = false;
           quickStartBtn.textContent = '▶ Start & Chat';
-          openModal(`<h2>Could not start model</h2><p class="hint">${esc(err.message)}</p><div class="modal-actions"><button type="button" class="btn btn-primary" data-close>OK</button></div>`, undefined);
+          openDialog({ title: 'Could not start model', body: `<p class="hint">${esc(err.message)}</p><div class="modal-actions">${button({ label: 'OK', kind: 'primary', data: { close: true } })}</div>`, dismissable: false });
         }
       })();
       return;

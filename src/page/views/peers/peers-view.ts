@@ -9,10 +9,15 @@ import { PEER_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { modelLabel } from '../activity/activity-view.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
-import { copyText } from '../../components/clipboard.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/tables.ts';
+import { openContextMenu } from '../../components/context-menu.ts';
+import { alertContent, alertMessage, showAlertStrip } from '../../components/alert-strip.ts';
+import { button } from '../../components/button.ts';
+import { emptyState } from '../../components/empty-state.ts';
+import { progressBar } from '../../components/download-strip.ts';
+import { columnMenuHtml, columnsGearCell, headerCells } from '../../components/data-table.ts';
 import { checkedText, facts, offerChecks, quantText } from '../models/model-facts.ts';
 import { closeAllMenus, nameHtml, nameText } from '../models/model-table.ts';
 import { chatWith } from '../models/models-view.ts';
@@ -94,28 +99,28 @@ const PEER_COLUMNS = [
       return `<td class="wide" title="${esc(list.map(nameText).join('; '))}">${esc(preview || '—')}</td>`;
     },
   },
-  { key: 'served', label: 'Served', head: 'fit num', title: 'Credits for the work you did for this peer', sort: peer => peer.served, cell: peer => `<td class="fit num">${formatCredits(peer.served)}</td>` },
-  { key: 'used', label: 'Used', head: 'fit num', title: 'Credits for the work this peer did for you', sort: peer => peer.used, cell: peer => `<td class="fit num">${formatCredits(peer.used)}</td>` },
+  { key: 'served', label: 'Served', head: 'fit num', title: 'Credits for the work you did for this peer', sort: peer => peer.served, cell: peer => `<td class="fit num">${esc(formatCredits(peer.served))}</td>` },
+  { key: 'used', label: 'Used', head: 'fit num', title: 'Credits for the work this peer did for you', sort: peer => peer.used, cell: peer => `<td class="fit num">${esc(formatCredits(peer.used))}</td>` },
   {
     key: 'ratio', label: 'Share served', head: 'fit wide', sort: peer => (peer.served + peer.used ? peer.served / (peer.served + peer.used) : -1),
     cell: peer => {
       const exchanged = peer.served + peer.used;
       if (!exchanged) return '<td class="fit wide muted">—</td>';
-      return `<td class="fit wide"><span class="bar"><i style="width:${(peer.served / exchanged) * 100}%"></i></span></td>`;
+      return `<td class="fit wide">${progressBar({ value: (peer.served / exchanged) * 100, name: 'Share served' })}</td>`;
     },
   },
   {
     key: 'standing', label: 'Standing', head: 'fit num', title: 'Credits it earned by serving you, or a peer that served you, less what you served it', sort: peer => peer.standing,
     cell: peer => {
-      const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${plural(peer.unsigned_receipts, 'receipt')} in a row left unsigned"` : '';
-      return `<td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)}</span></td>`;
+      const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${esc(plural(peer.unsigned_receipts, 'receipt'))} in a row left unsigned"` : '';
+      return `<td class="fit num"><span class="standing"${unsigned}>${esc(fmtSigned(peer.standing))}</span></td>`;
     },
   },
-  { key: 'credit', label: 'Credit left', head: 'fit num wide', title: 'Credits your node would extend it right now', sort: peer => peer.credit, cell: peer => `<td class="fit num wide">${formatCredits(peer.credit)}</td>` },
-  { key: 'prepaid', label: 'Prepaid', head: 'fit num wide', title: 'Credits it bought from you with a payment and has not used yet', sort: peer => peer.prepaid, cell: peer => `<td class="fit num wide">${formatCredits(peer.prepaid)}</td>` },
-  { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests this peer answered', sort: peer => peer.success_rate ?? -1, cell: peer => `<td class="fit num wide">${fmtRate(peer.success_rate)}</td>` },
-  { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers', sort: peer => peer.tokens_per_second ?? -1, cell: peer => `<td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>` },
-  { key: 'latency', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token, from your request', sort: peer => peer.first_token_ms ?? Infinity, cell: peer => `<td class="fit num wide">${fmtSeconds(peer.first_token_ms)}</td>` },
+  { key: 'credit', label: 'Credit left', head: 'fit num wide', title: 'Credits your node would extend it right now', sort: peer => peer.credit, cell: peer => `<td class="fit num wide">${esc(formatCredits(peer.credit))}</td>` },
+  { key: 'prepaid', label: 'Prepaid', head: 'fit num wide', title: 'Credits it bought from you with a payment and has not used yet', sort: peer => peer.prepaid, cell: peer => `<td class="fit num wide">${esc(formatCredits(peer.prepaid))}</td>` },
+  { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests this peer answered', sort: peer => peer.success_rate ?? -1, cell: peer => `<td class="fit num wide">${esc(fmtRate(peer.success_rate))}</td>` },
+  { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers', sort: peer => peer.tokens_per_second ?? -1, cell: peer => `<td class="fit num wide">${esc(fmtSpeed(peer.tokens_per_second))}</td>` },
+  { key: 'latency', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token, from your request', sort: peer => peer.first_token_ms ?? Infinity, cell: peer => `<td class="fit num wide">${esc(fmtSeconds(peer.first_token_ms))}</td>` },
   { key: 'found_by', label: 'Found by', head: 'fit wide', title: 'How your node came to be connected to this peer', sort: peer => FOUND_BY[peer.found_by] ?? '', cell: peer => `<td class="fit wide">${esc(FOUND_BY[peer.found_by] ?? peer.found_by ?? '—')}</td>` },
   { key: 'connection', label: 'Connection', head: 'fit wide', title: 'Whether your traffic with this peer goes straight to it or through a relay', sort: peer => peer.connection?.kind ?? '', cell: peer => connectionCell(peer.connection) },
 ];
@@ -150,10 +155,7 @@ function sortedPeers(peers) {
 }
 
 function renderPeerColumns() {
-  part('peers-columns').html = shownPeerColumns().map(column => {
-    const order = peerView.sort !== column.key ? 'none' : peerView.descending ? 'descending' : 'ascending';
-    return `<th class="${column.head ?? ''}" aria-sort="${order}"${column.title ? ` title="${column.title}"` : ''}><button type="button" class="sort" data-peer-sort="${column.key}">${column.label}</button></th>`;
-  }).join('') + '<th class="col-gear"><button type="button" id="peers-col-gear" title="Choose columns" aria-label="Choose peer columns">⚙</button></th>';
+  part('peers-columns').html = headerCells(shownPeerColumns(), peerView, 'data-peer-sort') + columnsGearCell('peers-col-gear', 'Choose peer columns');
 }
 
 let peerColumnMenuOpener = '';
@@ -161,13 +163,7 @@ let peerColumnMenuOpener = '';
 function showPeerColumnMenu(x, y, column = '') {
   closeAllMenus();
   peerColumnMenuOpener = column;
-  const menu = $('peer-column-menu');
-  menu.innerHTML = PEER_COLUMNS.map(col => `<label><input type="checkbox" data-peer-column="${col.key}"${shownPeerColumns().includes(col) ? ' checked' : ''}${col.always ? ' disabled' : ''}><span>${col.label}</span></label>`).join('')
-    + '<div class="ctx-sep"></div><button type="button" class="ctx-item" data-reset-peer-columns>Reset to default columns</button>';
-  menu.hidden = false;
-  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector<HTMLInputElement>('input:not([disabled])')?.focus();
+  openContextMenu($('peer-column-menu'), columnMenuHtml(PEER_COLUMNS, shownPeerColumns(), 'peer-column', 'data-reset-peer-columns'), x, y);
 }
 
 export function hidePeerColumnMenu(restoreFocus = false) {
@@ -177,7 +173,7 @@ export function hidePeerColumnMenu(restoreFocus = false) {
 }
 
 const selectedPeer = () => getState().node?.peers.find(peer => peer.peer_id === selectedPeerId) ?? null;
-const NO_PEER_SELECTION = '<p class="empty">Select a peer to inspect its models, connection, spot checks and exchanges.</p>';
+const NO_PEER_SELECTION = emptyState('Select a peer to inspect its models, connection, spot checks and exchanges.');
 
 const PEER_TABS = {
   general() {
@@ -237,8 +233,8 @@ const PEER_TABS = {
     return `<table><thead><tr><th>Model</th><th class="fit">Result</th><th class="fit num">Agreed / Probes</th><th class="fit num">Spent</th></tr></thead><tbody>${peer.spot_checks.map(check => `<tr>
       <td>${modelLabel(check.model_id)}</td>
       <td class="fit"><span class="state" data-tone="${check.failed ? 'err' : 'ok'}">${check.failed ? 'Failed (skipped)' : 'Passed'}</span></td>
-      <td class="fit num">${check.agreed} / ${check.probes}</td>
-      <td class="fit num">${creditsText(check.spent)}</td>
+      <td class="fit num">${esc(check.agreed)} / ${esc(check.probes)}</td>
+      <td class="fit num">${esc(creditsText(check.spent))}</td>
     </tr>`).join('')}</tbody></table>`;
   },
   exchanges() {
@@ -303,10 +299,9 @@ export function renderModeration() {
   const tally = total
     ? `Content check: ${plural(total, 'peer request')} refused since the node started (${counted.map(([category, count]) => `${count} ${REFUSAL_CAUSES[category]}`).join(', ')}).`
     : '';
-  $('peers-alert').hidden = !error;
-  part('peers-alert').html = error
-    ? `<span class="state" data-tone="err">Serving paused by content check: ${esc(error)}</span><span class="spacer"></span><button type="button" class="btn btn-sm" data-fix-moderation>Fix in Sharing settings</button>`
-    : '';
+  showAlertStrip($('peers-alert'), error
+    ? alertContent([alertMessage(`Serving paused by content check: ${error}`)], button({ label: 'Fix in Sharing settings', small: true, data: { fixModeration: true } }))
+    : '');
   $('moderation-note').hidden = !tally;
   part('moderation-note').html = tally;
 }
@@ -329,11 +324,11 @@ export function renderLeaderboard() {
   part('leaderboard-columns').html = headerCells(LEADERBOARD_COLUMNS, leaderboardView, 'data-lb-sort');
   part('leaderboard-tbody').html = sorted.length
     ? sorted.map(row => `<tr${row.is_self ? ' data-self' : ''}>
-      <td class="fit num">${row.rank}</td>
+      <td class="fit num">${esc(row.rank)}</td>
       <td>${esc(row.label)}${row.is_self ? '<span class="tag">you</span>' : ''}</td>
-      <td class="fit num">${formatCredits(row.reached)}</td>
-      <td class="fit num wide muted">${formatCredits(row.served)}</td>
-      <td class="fit num wide muted">${formatCredits(row.used)}</td>
+      <td class="fit num">${esc(formatCredits(row.reached))}</td>
+      <td class="fit num wide muted">${esc(formatCredits(row.served))}</td>
+      <td class="fit num wide muted">${esc(formatCredits(row.used))}</td>
     </tr>`).join('')
     : `<tr><td colspan="5" class="muted leaderboard-empty">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
   $('leaderboard-note').textContent = getState().node.leaderboard.length <= 1

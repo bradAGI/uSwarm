@@ -2,7 +2,7 @@
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState, update } from '../../store/store.ts';
 import { setFolderPill } from '../gpu-pool/pool-models.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
 import { renderNav, switchView } from '../shell/sidebar.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';

@@ -7,7 +7,7 @@ import { receiveNodeState } from '../../store/actions/node.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/tables.ts';
+import { headerCells } from '../../components/data-table.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
 import { renderWanted } from '../models/wanted.ts';
