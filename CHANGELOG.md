@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Changed
+- **The OpenAPI spec is written for people and for agents.** Every operation, parameter, tag, schema and field is described, with units, limits, defaults, side effects and the statuses the code really returns. It also gains statuses it lacked, and seven wrong facts are corrected (limits, nullable fields, where the disclosure version is). The lint now fails on any missing description or error response. `openapi-quality.test.ts` checks schema and field descriptions, and `api-contract.test.ts` checks real answers from a node against the spec: status and body.
 - **No module exports what nothing else uses.** 39 constants and functions that only their own file used are no longer exported, and `PROBE_TOKENS`, which nothing read since probes pick a random budget, is gone. Exported types stay, since they describe the parameters and results of exported functions. Exports that only tests import stay too: their own module uses them, and the tests check them.
 - **Downloads and update checks name the app as `uSwarm/<version>`** instead of `Sidecar/3.1` and similar fixed strings. License lookups still send only a bare name, which says as little as possible.
 - **`startApp` is typed.** It takes a `NodeShell` (`src/server/system/node-shell.ts`) instead of `any`, and resolves to a `StartedApp`: `{ facade, url, close }`. `sidecar` stays as a deprecated alias of `facade`.
@@ -28,6 +29,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
 
 ### Added
+- **`GEMINI.md`, and one guide for every coding agent.** `AGENTS.md` now holds all the guidance: commands, what to keep in step with each change, structure and naming, the checklist for a finished change, and the codebase notes. `CLAUDE.md` and `GEMINI.md` load it with the same import. `tests/packaging/agent-docs.test.ts` keeps the three in parity, and checks that every file AGENTS.md names exists and every command it gives is a real script.
 - **Typed peer messages and a protocol reference.** Each of the 23 message types is typed as `PeerMessage<'type'>`, derived from the normalizer that checks it on arrival. Sending a message the protocol does not define, or with a field it does not have, is now a type error. `docs/protocol.md` lists every frame and message, and a test keeps it complete. Nothing on the wire changed.
 - **The `uswarm` command has commands** ([docs/cli.md](docs/cli.md)):
   - `start` runs a node, as `uswarm` with only options still does. On a terminal it prints a uSwarm banner and where the page and the APIs are; for programs its first line is still the JSON `ready` object.

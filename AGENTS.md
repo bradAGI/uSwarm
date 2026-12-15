@@ -1,24 +1,76 @@
-# AGENTS.md - Operational Guidance for Ralph Workers
+# AGENTS.md
 
-This file is loaded by every Ralph iteration. Update it with learnings.
+How to work in this repository, for every coding agent and every person. This file is the one
+source: Claude Code reads it through `CLAUDE.md`, Gemini CLI through `GEMINI.md`, and Codex, Cursor
+and other agents read it directly. Change the guidance here, never in those two files;
+`tests/packaging/agent-docs.test.ts` keeps them in step.
 
-**Every change keeps the docs, tests, OpenAPI spec, CLI help, SDK docs, README, llms.txt and the structure and naming in step with the code, in the same commit:** the checklist is in [CLAUDE.md](CLAUDE.md).
+## Commands
 
-## Project Commands
+| What | Command |
+|---|---|
+| Install | `npm ci` (Node 22.18 or newer) |
+| Run a node (page and API on http://localhost:8000) | `npm start`, or `npm start -- <command>` for the other `uswarm` commands ([docs/cli.md](docs/cli.md)) |
+| Run the desktop app | `npm run desktop` |
+| Type check (must report 0 errors) | `npm run typecheck` |
+| All tests | `npm test` |
+| One test file | `node --test tests/server/http/api-contract.test.ts` |
+| Lint the OpenAPI spec | `npm run docs:api:lint` |
+| Build the API reference page | `npm run docs:api` (writes `docs/api-reference.html`, not committed) |
+| Docker suites (installer, starter) | `npm run test:install`, `npm run test:starter` |
+| Desktop installers | `npm run dist` |
+| Remake the tray icons from `build/icon.png` | `npm run icons:tray` |
 
-```bash
-test_cmd="npm test"
-run_cmd="npm start"
-```
+Many suites need real engines and services: `llama-server`, Python for the pipeline, the relay's
+`better-sqlite3`, Hardhat's binary. Without them those tests fail the same way on `main`; compare
+with `main` before calling a failure yours.
 
-## Patterns That Work
+## Keep everything in step with the code, in the same change
 
-## Patterns to Avoid
+A change is not done until every place that describes it says the same thing. Update them **in
+the same commit** as the code, never "later".
 
-## Codebase Notes
- - Sidecar runs no models. A node (`server/`, Node 22.18+) talks to OpenAI-compatible inference servers ("engines") and joins a peer network; `index.html` is a thin page that draws the state the node pushes over `/api/events` and posts chats and settings back.
+| When you change… | Also update |
+|---|---|
+| **An HTTP route, request or response field, status, error or limit** (`src/server/http/`, `src/shared/protocol/protocol.ts`) | `docs/openapi.yaml`, with a description on everything you add (then `npm run docs:api:lint` and `node --test tests/packaging/openapi-quality.test.ts`); the row in `docs/api.md`'s "Every route" (`tests/packaging/api-docs.test.ts` checks it); the page's client if it calls the route (`src/page/node-api/`); its tests (`tests/server/http/`, and `api-contract.test.ts` when a node with no engine can answer it); `CHANGELOG.md` |
+| **A CLI command, flag, setting or environment variable** (`src/server/cli/`, `src/server/config/settings-store.ts`) | the command's help text, `docs/cli.md`, `docs/settings.md`, `docs/server.md` and `docs/install.md` where they show it, `scripts/install.sh` and `docker-compose.yml` if they pass it, `CHANGELOG.md` |
+| **Exported API** (`startApp`, `StartedApp`, `NodeShell`, `NodeFacade`, `src/shared/**` exports, types) | its doc comment, `skills/uswarm/SKILL.md` and `llms.txt` if they describe it, the samples in `docs/api.md`, the tests that cover it |
+| **A peer message, frame or one of their fields** (`MESSAGES` and `FRAMES` in `src/shared/protocol/protocol.ts`) | `docs/protocol.md` (its test lists every type), and nothing else: `PeerMessage` is typed from the normalizer |
+| **A file's place or name** | every import and test, `STATIC_FILES` (for page files), this file, `docs/` (including the trees in `docs/development.md` and `docs/typescript-migration.md`), `llms.txt`, `src/page/README.md` |
+| **What a user, operator or agent sees** (UI, install, behaviour) | `README.md`, the matching page in `docs/`, `CHANGELOG.md` (Unreleased), `llms.txt` |
+| **The page's served files** | `STATIC_FILES` in `src/server/http/http-server.ts`; keep `src/page/robots.txt`, `src/page/manifest.webmanifest` and the icons in `src/page/icons/` consistent with the page |
+| **The app's icons** (`build/`) | `npm run icons:tray` after changing `build/icon.png`; `tests/desktop/environment.test.ts` checks the sizes |
+| **A rule or invariant** | this file, and `CONTRIBUTING.md` if contributors must follow it |
+
+Never change a string that crosses the wire or derives keys (`sidecar_v9`, `'sidecar iroh key'`,
+refusal texts, signing contexts, the `type` and fields of a peer message, the `sidecar` fields of
+API replies) as part of a rename.
+
+## Structure and naming
+
+- **Layout:** all code is in `src/`:
+  - `src/server/<domain>/`, with `src/server/app.ts` (wiring) and `src/server/cli.ts` (the `uswarm` entry point), the commands in `src/server/cli/`;
+  - `src/shared/{protocol,economy,models,ui}/`;
+  - `src/page/` (layers `node-api/`, `store/`, `views/`: see `src/page/README.md`);
+  - `src/desktop/`.
+
+  Python GPU workers are in `workers/`; scripts in `scripts/`. A new file goes in the folder of its domain; no loose files at a folder's top.
+- **Tests mirror `src/`:** `tests/shared/`, `tests/server/<domain>/`, `tests/desktop/`, `tests/regressions/`, `tests/fuzz/`, `tests/packaging/` (docs, spec and packaging checks); shared helpers in `tests/support/`, Docker suites in `tests/docker/`. A test file is named after the module it tests.
+- **Names:** a file is named after its main export, in kebab-case; classes are named for what they are; every error class ends in `Error`; exports are named, never default; a module exports only what another module uses.
+- **TypeScript only**, except `workers/`, `scripts/install.sh` and the launchers in `tests/support/cluster/bin/`: erasable syntax only, `import type` for types, `.ts` import extensions, and `npm run typecheck` at **0 errors**.
+
+## Before you call a change done
+
+1. `npm run typecheck` reports 0 errors.
+2. The tests for what you touched pass (`node --test <file>`), or fail exactly as on `main`, with the reason stated.
+3. `npm run docs:api:lint` passes if you touched the API.
+4. `git grep` finds no old path, name or `.js` reference to what you renamed or moved.
+5. The pull request's title and its "Status (kept current)" checklist describe what is now in it. Keep one PR per effort, and check it is still open before pushing.
+
+## Codebase notes
+ - µSwarm (formerly Sidecar) runs no models. A node (`src/server/`, Node 22.18+) talks to OpenAI-compatible inference servers ("engines") and joins a peer network; `src/page/index.html` is a thin page that draws the state the node pushes over `/api/events` and posts chats and settings back.
  - Every file is TypeScript (`docs/typescript-migration.md`, `docs/typescript-version.md`), run with no build step: Node and Electron strip types, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`). Write only syntax that strips away (`erasableSyntaxOnly`: no `enum`, `namespace` or constructor parameter properties), import types with `import type`, and import a `.ts` file by its `.ts` name; the page imports `lib/` at its URL (`/lib/...`), which `rootDirs` in `tsconfig.json` resolves. `npm run typecheck` must report zero errors (CI's `typecheck` job). A new page file needs its line in `STATIC_FILES`. The programs in `tests/support/cluster/bin/` are extensionless launchers of `tests/support/cluster/stand-ins/*.ts`.
- - Layout and naming: `server/` is in folders by domain (`docs/typescript-migration.md`, section 3), `src/shared/` in `protocol/`, `economy/`, `models/` and `ui/`. A file is named after its main export in kebab-case, every error class ends in `Error`, exports are named, and a test file is named after its module. A new file goes in the folder of its domain; strings that cross the wire or derive keys never change with a rename.
+ - The history of the layout is in `docs/typescript-migration.md`, section 3; the rules are under Structure and naming above.
  - `src/server/app.ts` wires a node together and starts it; `src/server/facade/node-facade.ts` is the facade the HTTP layer uses. `src/server/cli.ts` is the `uswarm` command, whose commands are in `src/server/cli/` (`cli-commands.ts`: `start`, `status`, `models`, `chat`, `version`, `help`; `start-options.ts`: what `start` takes; `node-client.ts`: how the others reach a running node over its HTTP API, and nothing private), `src/desktop/main.ts` the Electron shell that runs the same node in-process: a composition root over `src/desktop/lifecycle/` (environment, process setup, shutdown), `window/`, `system/` (OS links, the shell bridge the node sees as `shell`), `menus/` and `updates/`.
  - `src/server/network/swarm.ts` is the only file that knows how nodes connect. The rest of the node sees links (`remotePeerId`, `send`) and messages already authenticated as coming from that peer.
  - `src/server/http/http-server.ts` serves only the files in `STATIC_FILES`, answers only requests addressed to localhost, and accepts only JSON bodies. Add a file there if the page needs a new one.
