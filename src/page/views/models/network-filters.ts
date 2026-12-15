@@ -11,7 +11,7 @@ import { renderModels } from './models-view.ts';
 
 const EXPLORE_SORT_NAMES = {
   popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
-  cheapest: ['Lowest cost', 'Lowest ratio weight per million tokens written, then read'],
+  cheapest: ['Lowest cost', 'Lowest price in credits per million tokens written, then read'],
   fastest: ['Fastest', 'Most tokens per second any provider wrote for you, then the quickest first token'],
 };
 const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images' };
@@ -58,7 +58,7 @@ export function renderNetworkFilters() {
   };
   setPopLabel('pop-capabilities', 'Capabilities', getState().exploreFilters.capabilities.length ? getState().exploreFilters.capabilities.length : '');
   setPopLabel('pop-quant', 'Quant', getState().exploreFilters.quantizations.length ? getState().exploreFilters.quantizations.map(levelName).join(', ') : '');
-  setPopLabel('pop-price', 'Ratio cost', getState().exploreFilters.maxOutputPrice !== null ? `≤ ${compactCredits(getState().exploreFilters.maxOutputPrice)}` : '');
+  setPopLabel('pop-price', 'Price', getState().exploreFilters.maxOutputPrice !== null ? `≤ ${compactCredits(getState().exploreFilters.maxOutputPrice)}` : '');
   setPopLabel('pop-size', 'Size', getState().exploreFilters.sizes.length ? getState().exploreFilters.sizes.length : '');
   const licActive = getState().exploreFilters.sharing || getState().exploreFilters.paidServing || !getState().exploreFilters.unknownLicense;
   setPopLabel('pop-license', 'License', licActive ? 'Filtered' : '');

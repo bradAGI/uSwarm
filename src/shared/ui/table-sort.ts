@@ -90,16 +90,16 @@ export const WANTED_DESCENDING_FIRST = new Set(['wanted_by', 'requests', 'last_a
 export const LEADERBOARD_COLUMNS = [
   { key: 'rank', label: '#', head: 'fit num', sort: row => row.rank },
   { key: 'peer', label: 'Peer', sort: row => row.label.toLowerCase() },
-  { key: 'reached', label: 'Reached you (ratio)', head: 'fit num', title: 'Service that reached you directly or through peers you used, in ratio units', sort: row => row.reached },
-  { key: 'served', label: 'Shared (ratio)', head: 'fit num', title: 'Total ratio units shared with peers', sort: row => row.served },
-  { key: 'used', label: 'Used (ratio)', head: 'fit num', title: 'Total ratio units used from peers', sort: row => row.used },
+  { key: 'reached', label: 'Reached you (credits)', head: 'fit num', title: 'Service that reached you directly or through peers you used, in credits', sort: row => row.reached },
+  { key: 'served', label: 'Shared (credits)', head: 'fit num', title: 'Total credits shared with peers', sort: row => row.served },
+  { key: 'used', label: 'Used (credits)', head: 'fit num', title: 'Total credits used from peers', sort: row => row.used },
 ];
 export const LEADERBOARD_DESCENDING_FIRST = new Set(['reached', 'served', 'used']);
 
 export const ACTIVITY_COLUMNS = [
   { key: 'label', label: 'Item', sort: row => row.label.toLowerCase() },
-  { key: 'served', label: 'Shared (ratio)', head: 'fit num', sort: row => row.served },
-  { key: 'used', label: 'Used (ratio)', head: 'fit num', sort: row => row.used },
+  { key: 'served', label: 'Shared (credits)', head: 'fit num', sort: row => row.served },
+  { key: 'used', label: 'Used (credits)', head: 'fit num', sort: row => row.used },
   { key: 'received', label: 'Received (USDC)', head: 'fit num wide', sort: row => row.received ?? 0 },
   { key: 'paid', label: 'Paid (USDC)', head: 'fit num wide', sort: row => row.paid ?? 0 },
 ];

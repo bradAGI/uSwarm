@@ -92,7 +92,7 @@ export function renderStatusBar() {
   ].filter(Boolean);
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
-  // Swarm Ratio status bar pill (full breakdown in hover tooltip & Activity).
+  // Swarm ratio pill: credits shared against credits used (full breakdown in the tooltip and Activity).
   const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = getState().node.totals;
@@ -102,13 +102,13 @@ export function renderStatusBar() {
   const isContributing = sharedCount > 0 || btSeeds > 0 || lendingGpu;
   const newcomerGrace = used < 50_000;
   const ratioTag = used > 0
-    ? (isContributing && served < used ? `Ratio ${(served / used).toFixed(2)}× · Seeding` : `Ratio ${(served / used).toFixed(2)}×`)
-    : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
+    ? (isContributing && served < used ? `Shared ${(served / used).toFixed(2)}× used · Seeding` : `Shared ${(served / used).toFixed(2)}× used`)
+    : (served > 0 ? 'Shared, none used' : 'No credit used');
   $('ratio').textContent = ratioTag;
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
-  $('ratio').title = `Swarm ratio — shared ${formatCredits(served)} · used ${formatCredits(used)}`
+  $('ratio').title = `Swarm ratio — credits shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
   $('ratio').dataset.state = (used === 0 || served >= used || isContributing || newcomerGrace) ? 'ok' : 'low';

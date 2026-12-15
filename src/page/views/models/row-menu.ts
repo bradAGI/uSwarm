@@ -72,7 +72,7 @@ export function showRowMenu(x, y, row) {
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-id" data-val="${esc(target)}"><span>Copy API model ID</span></button>`,
     !row.listing && row.verified ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-fp" data-val="${esc(fullFingerprint(row.fingerprint))}"><span>Copy fingerprint</span></button>` : '',
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="api"><span>Show API snippet</span></button>`,
-    row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit ratio cost…</span></button>` : '',
+    row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit price…</span></button>` : '',
     !row.local ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="providers"><span>Inspect providers</span></button>` : '',
     hubRepo ? `<div class="ctx-sep"></div><a class="ctx-item" role="menuitem" href="${HUGGING_FACE}/${esc(hubRepo)}" target="_blank" rel="noopener noreferrer"><span>Open on Hugging Face ↗</span></a>` : '',
     row.local && !row.listing && row.deletable ? `<div class="ctx-sep"></div><button type="button" class="ctx-item danger" role="menuitem" data-row-act="delete"><span>Delete model files…${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',

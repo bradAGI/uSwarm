@@ -63,7 +63,7 @@ function renderSwarmDetail() {
       </div>
       ${devRows
         ? `<table><thead><tr><th>Device</th><th>Peer ID</th><th class="fit">Status</th><th class="fit">Action</th></tr></thead><tbody>${devRows}</tbody></table>`
-        : '<div class="empty"><p>No other devices paired yet. Pair your own Mac, Windows PC, or Linux GPU rig once with a 6-digit code to pool GPUs with zero limits.</p></div>'}`;
+        : '<div class="empty"><p>No other devices paired yet. Pair your own Mac, Windows PC, or Linux GPU rig once with a pairing code to pool GPUs with zero limits.</p></div>'}`;
     return;
   }
 
@@ -171,10 +171,10 @@ export function renderGroups() {
       </tr>`,
     },
     {
-      search: 'my devices paired 6-digit code',
+      search: 'my devices paired pairing code',
       html: `<tr data-swarm-id="devices" aria-selected="${getState().selectedSwarmId === 'devices'}">
         <td>My Devices</td>
-        <td class="fit">6-digit code</td>
+        <td class="fit">8-character pairing code</td>
         <td class="fit"><span class="muted">—</span></td>
         <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
         <td class="fit num">All</td>

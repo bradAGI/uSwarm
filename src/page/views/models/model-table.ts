@@ -177,11 +177,11 @@ const MODEL_COLUMNS = [
     cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
   },
   {
-    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Ratio weight per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
+    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Credits per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
     cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'output', label: 'Ratio / M', head: 'fit num', title: 'Ratio weight per million tokens written (used under load)', sort: row => priceRangeOf(row).output.min,
+    key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written (used under load)', sort: row => priceRangeOf(row).output.min,
     cell: row => priceCell(row, 'output'),
   },
   {

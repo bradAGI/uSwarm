@@ -170,9 +170,9 @@
         <div class="filter-pop-menu" id="pop-quant" hidden><div id="explore-quantizations"></div></div>
       </div>
       <div class="filter-pop">
-        <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false">Ratio cost ▾</button>
+        <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false">Price ▾</button>
         <div class="filter-pop-menu" id="pop-price" hidden>
-          <span class="hint">Max ratio cost per M tokens (used under load)</span>
+          <span class="hint">Most credits per M tokens written (used under load)</span>
           <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value">
           <div class="explore-range"><span>0</span><output id="explore-price-value" for="explore-price"></output></div>
         </div>
@@ -211,7 +211,7 @@
     <div class="pane" id="models-pane">
       <div class="tabs" id="model-tabs" role="tablist" aria-label="Model details">
         <button type="button" role="tab" data-tab="general">General</button>
-        <button type="button" role="tab" data-tab="pricing">Ratio cost</button>
+        <button type="button" role="tab" data-tab="pricing">Price</button>
         <button type="button" role="tab" data-tab="providers">Providers</button>
         <button type="button" role="tab" data-tab="api">API</button>
         <button type="button" class="pane-toggle" id="models-pane-toggle" title="Hide or show details pane (Ctrl/Cmd+J)">▾ Hide</button>
@@ -296,11 +296,11 @@
         <button type="button" data-connect-mode="invite" aria-pressed="false">Paste invite</button>
       </span>
       <span class="inline" id="cluster-pair-drawer">
-        <button type="button" class="btn btn-sm" id="cluster-show-code">Show 6-digit code</button>
+        <button type="button" class="btn btn-sm" id="cluster-show-code">Show pairing code</button>
         <strong class="mono" id="cluster-code"></strong>
         <span class="toolbar-sep"></span>
         <select id="cluster-pair-peer" class="select-sm" aria-label="Connected machine"></select>
-        <input type="text" id="cluster-pair-code" placeholder="6-digit code" spellcheck="false" autocomplete="off">
+        <input type="text" id="cluster-pair-code" placeholder="XXXX-XXXX" spellcheck="false" autocomplete="off">
         <button type="button" class="btn btn-sm btn-primary" id="cluster-pair">Pair</button>
       </span>
       <span class="inline" id="swarms-join-bar" hidden>
@@ -577,7 +577,7 @@
       <div class="kpi"><small>Shared</small><strong id="credits-kpi-earned">0</strong></div>
       <div class="kpi"><small>Used</small><strong id="credits-kpi-spent">0</strong></div>
     </div>
-    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Swarm ratio sections">
+    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Activity sections">
       <button type="button" role="tab" data-credits-tab="activity" aria-selected="true">Swarm Activity</button>
       <button type="button" role="tab" data-credits-tab="wallet" id="credits-wallet-tab" hidden>USDC Settlement (optional)</button>
     </div>
@@ -777,7 +777,7 @@
         <p class="hint">Makes prompts and outputs much harder to reconstruct from middle-layer activations during GPU pooling.</p>
 
         <details class="form-disclosure form-disclosure--spaced" id="settings-network-advanced">
-          <summary class="form-disclosure__summary">Advanced network &amp; ratio settings (limits, ratio rules, discovery servers)</summary>
+          <summary class="form-disclosure__summary">Advanced network &amp; credit settings (limits, prices, discovery servers)</summary>
           <div class="form form-disclosure__body">
             <h3 class="form__heading--flush">Limits</h3>
             <label for="s-max_tokens">Longest reply, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
@@ -788,17 +788,17 @@
             <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
             <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until restart.</p>
 
-            <h3>Ratio rules</h3>
+            <h3>Prices and credit</h3>
             <label for="s-price_floor">When idle, drop to</label>
-            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× baseline ratio weight</span></div>
+            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× base price</span></div>
             <label for="s-price_ceiling">When busy, rise to</label>
-            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× baseline ratio weight</span></div>
-            <label for="s-max_price">Highest ratio cost vs. others</label>
-            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer weight</span></div>
-            <label for="s-price_cap_per_million">Highest ratio cost per million tokens</label>
-            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">units / M tokens</span></div>
+            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× base price</span></div>
+            <label for="s-max_price">Highest price vs. others</label>
+            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer price</span></div>
+            <label for="s-price_cap_per_million">Highest price per million tokens</label>
+            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits / M tokens</span></div>
             <label for="s-newcomer_credit">Starter allowance for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
-            <label for="s-receipt_credit_cap">Max ratio credit from work for others</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
+            <label for="s-receipt_credit_cap">Most credit from others' receipts</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
             <label for="s-newcomer_credit_budget">Max starter allowance across new peers</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
 
             <h3>Discovery servers</h3>
@@ -829,7 +829,7 @@
         <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
         <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
         <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
-        <label for="k-max_price_per_million">Max ratio cost per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
+        <label for="k-max_price_per_million">Most credits per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
         <label for="k-models">Allowed models, one per line</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
         <div class="inline form__value"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>

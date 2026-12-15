@@ -186,7 +186,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.locator('#chat-send').click();
   await page.waitForFunction(() => document.querySelectorAll('#chat-messages .chat-message').length >= 2);
 
-  // Bug 8 & 10: Library row context menu ("Edit ratio cost…") + styled public-override checkbox.
+  // Bug 8 & 10: Library row context menu ("Edit price…") + styled public-override checkbox.
   await page.locator('#nav button[data-view="models"]').first().click();
   const firstRow = page.locator('#models-tbody tr').first();
   await firstRow.waitFor({ state: 'visible' });
@@ -202,7 +202,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   }
   await firstRow.click({ button: 'right' });
   const menuText = await page.locator('#row-menu').textContent();
-  assert.match(menuText ?? '', /Edit ratio cost…/);
+  assert.match(menuText ?? '', /Edit price…/);
   assert.doesNotMatch(menuText ?? '', /Edit price…/);
   await page.keyboard.press('Escape');
 
@@ -223,7 +223,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.equal(await page.locator('#pool-add-bar').isVisible(), true, 'add bar should stay open on validation error');
   await page.locator('#pool-add-cancel').click();
 
-  // Bug 4: Friends & Devices "Done" closes pairing bar while a 6-digit code is live, and pool error did not leak here.
+  // Bug 4: Friends & Devices "Done" closes pairing bar while a pairing code is live, and pool error did not leak here.
   await page.locator('#nav button[data-view="swarms"]').click();
   assert.equal((await page.locator('#swarms-status').textContent() ?? '').trim(), '', 'pool error must not leak into Friends & Devices');
   await page.locator('#swarms-tb-connect').click();
@@ -244,7 +244,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.waitForFunction(() => (document.getElementById('leaderboard-tbody')?.textContent || '').includes('No peers match your filter.'));
   await page.locator('#list-search').fill('');
 
-  // Bug 7 & 10: New API key secret field sits in full-width column 2 with label to its left, sk-uswarm- prefix, and "ratio units at peers".
+  // Bug 7 & 10: New API key secret field sits in full-width column 2 with label to its left, sk-uswarm- prefix, and usage "credits at peers".
   await page.locator('#nav button[data-view="settings"]').click();
   await page.locator('#settings-tabs [data-section="keys"]').click();
   await page.locator('#k-name').fill('QA Key');
@@ -261,8 +261,8 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.ok(keyLayout.inputW >= 300, `expected wide #k-secret input >=300px, got ${keyLayout.inputW}`);
   await page.locator('#k-list .group-card').first().waitFor({ state: 'visible' });
   const keyListText = await page.locator('#k-list').textContent();
-  assert.match(keyListText ?? '', /ratio units at peers/);
-  assert.doesNotMatch(keyListText ?? '', /credits at peers/);
+  assert.match(keyListText ?? '', /credits at peers/);
+  assert.doesNotMatch(keyListText ?? '', /ratio units/);
 
   // GPU Pool table includes a dedicated "Time left" column and shows "—" when idle.
   await page.locator('#nav button[data-view="pool"]').click();

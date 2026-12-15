@@ -45,7 +45,7 @@ function activityChart(days) {
     return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${creditsText(value)} ${kind}</title></rect>` : '';
   };
   const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
-  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Swarm ratio shared and used per day">
+  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credits shared and used per day">
       <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
     <div class="chart-legend"><span class="key served">Shared</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${formatCredits(busiest)}</span></div>`;
 }
@@ -102,7 +102,7 @@ export function renderActivity() {
   const unreceipted = { served: ledger.served - receipted.served, used: ledger.used - receipted.used };
   $('activity-note').textContent = [
     rows.length ? '' : `Nothing shared or used in the last ${activityDays} days.`,
-    money ? 'Swarm ratio is counted from signed receipts; optional USDC settlements appear once confirmed.' : 'Swarm ratio is counted from the receipts both sides signed.',
+    money ? 'Credit is counted from signed receipts; optional USDC settlements appear once confirmed.' : 'Credit is counted from the receipts both sides signed.',
     unreceipted.served || unreceipted.used
       ? `Your ledger also holds ${formatCredits(unreceipted.served)} shared and ${formatCredits(unreceipted.used)} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
       : '',

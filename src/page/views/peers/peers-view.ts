@@ -200,8 +200,8 @@ const PEER_TABS = {
       ['GPU Pool', poolAction],
       ['Found by', esc(FOUND_BY[peer.found_by] ?? peer.found_by)],
       ['Groups', esc(groups)],
-      ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (ratio units)`],
-      ['Standing', `${fmtSigned(peer.standing)} ratio units`],
+      ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (credits)`],
+      ['Standing', `${fmtSigned(peer.standing)} credits`],
       ['Priority left here', `${formatCredits(peer.credit)}${peer.prepaid ? ` · ${formatCredits(peer.prepaid)} prepaid` : ''}`],
       ['Can spend there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
       ['Performance', peer.success_rate === null && peer.tokens_per_second === null && peer.first_token_ms === null
@@ -338,7 +338,7 @@ export function renderLeaderboard() {
     : `<tr><td colspan="5" class="muted leaderboard-empty">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
   $('leaderboard-note').textContent = getState().node.leaderboard.length <= 1
     ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
-    : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;
+    : `Ranked in credits by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
