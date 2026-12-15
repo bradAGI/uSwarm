@@ -1,5 +1,5 @@
 // Chat: asking for a reply and writing it as it streams in, and the composer and message actions.
-import { requestMessages, requestRouting } from '../../shared/ui/conversations.ts';
+import { needsChatApproval, requestMessages, requestRouting, revokeChatApproval } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { streamChat } from '../../store/actions/chat.ts';
 import { startPipeline, stopPipeline } from '../../store/actions/gpu-pool.ts';
@@ -42,9 +42,10 @@ const creditNotice = (maxTokens, retry) => (retry
 async function requestReply(conversation, prompt = '') {
   const model = chatModel(conversation);
   const destination = model && offDeviceDestination(model);
-  if (destination && (conversation.messages.length || conversation.system.trim())
-    && (conversation.approved_destination !== destination || conversation.approved_model !== model.model_id)
-    && !confirm(`Use ${destination} for this conversation? This includes previous messages and your system prompt. Future replies may use the same route.`)) return;
+  if (model && needsChatApproval(conversation, model.model_id, destination)) {
+    const recipient = model.local ? destination : 'any peer serving this model';
+    if (!confirm(`Use ${recipient} for this conversation with ${model.name}? This includes your prompt, earlier messages and system prompt. Approval covers future turns with this model on this route.`)) return;
+  }
 
   // Canceling must leave the draft and any reply being edited or regenerated intact.
   if (prompt) {
@@ -54,8 +55,10 @@ async function requestReply(conversation, prompt = '') {
     ($('chat-prompt') as HTMLTextAreaElement).value = '';
   } else conversation.messages.length = lastUserIndex(conversation) + 1;
   update({ pinnedToEnd: true });
-  conversation.approved_destination = destination;
-  conversation.approved_model = destination ? model.model_id : null;
+  if (destination && model.model_id) {
+    conversation.approved_destination = destination;
+    conversation.approved_model = model.model_id;
+  } else revokeChatApproval(conversation);
   if (!model) {
     conversation.messages.push({ role: 'error', content: NO_MODEL_NOTICE });
     return conversationChanged(conversation);
@@ -170,6 +173,7 @@ export function mountComposer() {
     const conversation = currentChat();
     inFlight.get(conversation.id)?.abort();
     conversation.messages = [];
+    revokeChatApproval(conversation);
     update({ editingLastMessage: false });
     conversationChanged(conversation);
   });

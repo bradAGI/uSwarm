@@ -4,7 +4,7 @@ import * as client from '../../node-api/client.ts';
 import { filteredCatalog, sortedCatalog } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { creditsTyped } from '../../lib/format.ts';
-import { cancelStarter, saveGroupModels, startStarter } from '../../store/actions/models.ts';
+import { cancelStarter, changeSharing, saveGroupModels, startStarter } from '../../store/actions/models.ts';
 import { refreshNode, reloadNodeState, sendCommand } from '../../store/actions/node.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { allModels, chatTargetOf, modelRows, rowKey } from '../../store/selectors.ts';
@@ -23,7 +23,7 @@ import { BYTES_PER_GB, licenseName, PRICE_PARTS, quantText } from './model-facts
 import { leastBits, MODEL_TABS, selectedRow } from './model-pane.ts';
 import {
   commonText, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn,
-  shareableCopies, shownColumns, sortedModels,
+  shownColumns, sortedModels,
 } from './model-table.ts';
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
 import { loadStarter, needsStarter, pullStarterModel, starterAction, starterPanel } from './starter.ts';
@@ -135,6 +135,7 @@ export function renderModelSelection() {
     tab.tabIndex = selected ? 0 : -1;
   }
   part('model-pane').html = MODEL_TABS[getState().modelTab]();
+  for (const control of $('model-pane').querySelectorAll<HTMLInputElement>('[data-public-override], [data-unshare]')) control.disabled = getState().sharingBusy;
 }
 
 // Opens a chat with a model or a listing (`target`, its id).
@@ -146,41 +147,41 @@ export function chatWith(target) {
 // Saves how models are offered to peers, with the control that asked held still until the
 // node has answered. A refused change puts the controls back as the node has them.
 export async function saveSharing(control, patch, privateChange?: { names: string[]; mode: 'off' | 'swarms' }) {
-  update({ modelsError: '' });
-  if (control) control.disabled = true;
-  const errors: string[] = [];
-  try {
-    await saveSettings(patch);
-  } catch (err) {
-    errors.push(err.message);
-  }
-  // Don't grant access if we couldn't revoke the public setting. Off still tries every revocation.
-  if (privateChange && (!errors.length || privateChange.mode === 'off')) {
-    const { names, mode } = privateChange;
-    for (const group of getState().node.groups) {
-      const current = group.shared_models;
-      const next = mode === 'off' ? current.filter(name => !names.includes(name)) : [...new Set([...current, ...names])];
-      if (next.length === current.length) continue;
-      try {
-        await saveGroupModels({ group_id: group.group_id, shared_models: next });
-      } catch (err) {
-        errors.push(`${group.name}: ${err.message}`);
+  await changeSharing(async () => {
+    update({ modelsError: '' });
+    if (control) control.disabled = true;
+    const errors: string[] = [];
+    try {
+      await saveSettings(patch);
+    } catch (err) {
+      errors.push(err.message);
+    }
+    // Don't grant access if we couldn't revoke the public setting. Off still tries every revocation.
+    if (privateChange && (!errors.length || privateChange.mode === 'off')) {
+      const { names, mode } = privateChange;
+      for (const group of getState().node.groups) {
+        const current = group.shared_models;
+        const next = mode === 'off' ? current.filter(name => !names.includes(name)) : [...new Set([...current, ...names])];
+        if (next.length === current.length) continue;
+        try {
+          await saveGroupModels({ group_id: group.group_id, shared_models: next });
+        } catch (err) {
+          errors.push(`${group.name}: ${err.message}`);
+        }
       }
     }
-  }
-  if (errors.length) {
-    try {
-      await reloadNodeState();
-    } catch (err) {
-      errors.push(`Could not verify sharing: ${err.message}`);
+    if (errors.length) {
+      try {
+        await reloadNodeState();
+      } catch (err) {
+        errors.push(`Could not verify sharing: ${err.message}`);
+      }
+      update({ modelsError: `Could not update sharing: ${errors.join('. ')}` });
+      drawnParts.delete('models-tbody');
+      drawnParts.delete('model-pane');
     }
-    update({ modelsError: `Could not update sharing: ${errors.join('. ')}` });
-    drawnParts.delete('models-tbody');
-    drawnParts.delete('model-pane');
-    renderModels();
-    renderModelSelection();
-  }
-  if (control) control.disabled = false;
+    if (control) control.disabled = false;
+  });
 }
 
 export function restrictSharing(control, names: string[], mode: 'off' | 'swarms') {
@@ -192,7 +193,6 @@ export function restrictSharing(control, names: string[], mode: 'off' | 'swarms'
   }, { names, mode });
 }
 
-export const shareModels = (control, names) => saveSharing(control, { shared_models: names });
 // Saves one model's entry in a per-model setting from its fields in the details pane: `entry`
 // is what the fields say, or undefined when they are empty, which removes the entry.
 async function setPerModel(button, setting, fields, name, entry, invalid?: string) {
@@ -372,9 +372,7 @@ export function mountModelsView() {
       }
     } else if (e.key === ' ' && getState().selectedKey && !onDisclosure) {
       const row = selectedRow();
-      const tr = rows[at];
-      const box = tr?.querySelector('[data-share], [data-share-group]') ?? null;
-      if (toggleRowSharing(row, box)) e.preventDefault();
+      if (toggleRowSharing(row)) e.preventDefault();
     } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && getState().selectedKey) {
       const tr = rows[at];
       const btn = tr?.querySelector<HTMLElement>('[data-expand]');
@@ -408,15 +406,7 @@ export function mountModelsView() {
   });
   $('models-tbody').addEventListener('change', (e: Event & { target: HTMLElement }) => {
     const group = e.target.closest<HTMLInputElement>('[data-share-group]');
-    if (group) {
-      const names = shareableCopies(modelRows().find(row => row.key === group.dataset.shareGroup)).map(copy => copy.name);
-      const others = getState().node.settings.shared_models.filter(name => !names.includes(name));
-      return group.checked ? shareModels(group, [...others, ...names]) : restrictSharing(group, names, 'off');
-    }
-    const box = e.target.closest<HTMLInputElement>('[data-share]');
-    if (!box) return;
-    const others = getState().node.settings.shared_models.filter(name => name !== box.dataset.share);
-    shareModels(box, box.checked ? [...others, box.dataset.share] : others);
+    if (group) toggleRowSharing(modelRows().find(row => row.key === group.dataset.shareGroup));
   });
 
   $('model-pane').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
@@ -516,10 +506,5 @@ export function mountModelsView() {
       const gigabytes = numberIn(field);
       return setPerModel(size, 'model_sizes', [field], size.dataset.setSize, gigabytes === undefined ? undefined : Math.round(gigabytes * BYTES_PER_GB));
     }
-    const button = e.target.closest<HTMLElement>('[data-share-all]');
-    if (!button) return;
-    const engine = getState().node.engines.find(listed => listed.url === button.dataset.shareAll);
-    const shareable = engine.models.filter(model => model.shareable).map(model => model.name);
-    shareModels(button, [...new Set([...getState().node.settings.shared_models, ...shareable])]);
   });
 }

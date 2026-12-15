@@ -64,9 +64,10 @@ export interface PageState {
   discoverView: TableView;
   filesView: TableView;
   modelsError: string;
+  sharingBusy: boolean;
   exploreFilters: any;
   exploreSort: any;
-  chatSaveIssue: 'limit' | 'conflict' | 'storage' | null;
+  chatSaveIssue: 'limit' | 'changed' | 'unreadable' | 'conflict' | 'storage' | null;
   rowEdit: RowEdit | null;
   editingLastMessage: boolean;
   pinnedToEnd: boolean;
@@ -135,6 +136,7 @@ const state: PageState = {
   filesView: { sort: 'name', descending: false },
   // Transient sharing error banner on Models, alongside moderation halt alerts.
   modelsError: '',
+  sharingBusy: false,
   exploreFilters: { ...DEFAULT_FILTERS },
   exploreSort: EXPLORE_SORTS[0],
   // The row of the list being renamed or waiting for its delete to be confirmed: { id, mode }.

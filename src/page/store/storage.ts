@@ -1,6 +1,14 @@
 // Everything the page keeps in localStorage goes through `storage`, under one of these keys.
 // A value that cannot be read gives the fallback; one that cannot be written is left unwritten.
 export const storage = {
+  keysStartingWith(prefix: string) {
+    try {
+      return Object.keys(localStorage).filter(key => key.startsWith(prefix));
+    } catch (error) {
+      console.warn('[storage] could not list saved changes:', error);
+      return [];
+    }
+  },
   read(key, fallback, unreadable = fallback) {
     try {
       const raw = localStorage.getItem(key);

@@ -47,6 +47,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Dead code, including the unused hybrid topology planner.
 
 ### Fixed
+- Chat asks before sending a local first draft to a replacement peer. Clearing the chat revokes prior consent. Empty replies and errors no longer displace real turns from the prompt.
+- Pending edits can recover on reopen. Chat preserves unreadable history and applies trimming only after a successful write. Exports include independent changes from other tabs.
+- Bulk sharing and keyboard shortcuts preserve group-only access. Sharing controls wait for pending updates in the same window.
 - Library keeps private group choices separate from public requests and reports failed group changes.
 - Chat pins local requests to configured engines and asks before sending existing history to a changed off-device route or model. Canceling keeps the draft.
 - Chat merges independent edits across tabs, warns when changes cannot be saved and offers JSON export before trimming history.

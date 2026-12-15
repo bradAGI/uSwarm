@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
-  conversationModel, conversationTitle, mergeConversations, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
+  chatChanges, conversationModel, conversationTitle, needsChatApproval, mergeConversations, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
 } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
 import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
@@ -125,6 +125,21 @@ test('a conversation keeps its model by id, follows it by name when the id has c
   assert.deepEqual([next.model_id, next.model_name, next.messages], ['c', 'beta', []]);
 });
 
+test('off-device approval is specific to the current model and route and cannot survive a reset', () => {
+  const fresh = newConversation();
+  const peer = 'a network peer';
+  const approved = { ...fresh, model_id: 'm', approved_model: 'm', approved_destination: peer, messages: [turn('user', 'history')] };
+  assert.equal(needsChatApproval(fresh, 'm', peer), false);
+  assert.equal(needsChatApproval({ ...fresh, model_id: 'gone' }, 'm', peer), true);
+  assert.equal(needsChatApproval({ ...fresh, system: 'private' }, 'm', peer), true);
+  assert.equal(needsChatApproval(approved, 'm', peer), false);
+  assert.equal(needsChatApproval(approved, 'other', peer), true);
+  assert.equal(needsChatApproval(approved, 'm', 'an engine on a LAN'), true);
+  assert.equal(needsChatApproval({ ...approved, model_id: 'other' }, 'm', peer), true);
+  assert.equal(needsChatApproval({ ...approved, messages: [] }, 'm', peer), true);
+  assert.equal(needsChatApproval({ ...fresh, approved_destination: null }, 'm', peer), true);
+});
+
 test('a conversation asks its peers for the route it chose, when the node offers it, and for the least bits per weight chosen for a listing, as the node reads a request', () => {
   const routed = fields => requestRouting({ ...newConversation(), ...fields } as Parameters<typeof requestRouting>[0], ROUTE_SORTS, { local: false });
   const read = fields => routePreferences(routed(fields));
@@ -167,4 +182,37 @@ test('saving a tab preserves unrelated changes and rejects concurrent edits or d
 test('the request stays within the turn limit when longer history is awaiting export', () => {
   const messages = Array.from({ length: MAX_MESSAGES + 1 }, (_, i) => turn('user', String(i)));
   assert.deepEqual(requestMessages({ system: '', messages }), messages.slice(1));
+});
+
+test('empty answers and error notices do not evict real turns from the prompt', () => {
+  const turns = Array.from({ length: MAX_MESSAGES }, (_, i) => turn('user', String(i)));
+  const messages = [...turns, turn('error', 'Unavailable'), turn('assistant', '')];
+  assert.deepEqual(requestMessages({ system: '', messages }), turns);
+});
+
+test('unreadable chat data never enters the live message list', () => {
+  const chat = newConversation();
+  for (const broken of [
+    [], { conversations: {} }, { conversations: [null] }, { conversations: [chat, chat] },
+    { conversations: [{ ...chat, system: 42 }] },
+    { conversations: [{ ...chat, messages: [null] }] },
+    { conversations: [{ ...chat, messages: [{ role: 'user', content: [] }] }] },
+    { conversations: [{ ...chat, messages: [{ role: 'invalid', content: 'message' }] }] },
+  ]) {
+    const recovered = restoreConversations(broken, null);
+    assert.equal(recovered.conversations.length, 1);
+    assert.notEqual(recovered.current, chat.id);
+    assert.deepEqual(recovered.conversations[0].messages, []);
+  }
+  assert.deepEqual(restoreConversations(null, [null]).conversations[0].messages, []);
+});
+
+test('a closing tab records only changed chats and can replay additions, edits and removals', () => {
+  const [kept, changed, removed, added] = Array.from({ length: 4 }, () => newConversation());
+  const base = { current: removed.id, conversations: [kept, changed, removed] };
+  const local = { current: added.id, conversations: [added, kept, { ...changed, title: 'Saved' }] };
+  const { before, after } = chatChanges(base, local);
+  assert.ok(!JSON.stringify({ before, after }).includes(kept.id));
+  assert.deepEqual(mergeConversations(before, after, base), local);
+  assert.deepEqual(mergeConversations(before, after, local), local);
 });

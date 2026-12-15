@@ -1,7 +1,7 @@
 // Chat: the list of conversations.
-import { conversationTitle, newConversation, trimConversations } from '../../shared/ui/conversations.ts';
+import { conversationTitle, newConversation } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import { chats, currentChat, saveChats } from '../../store/conversations.ts';
+import { chats, currentChat, exportHistory, preservePendingChats, resumeChats, saveChats, trimChats } from '../../store/conversations.ts';
 import { getState, subscribe, update } from '../../store/store.ts';
 import { $ } from '../../components/dom.ts';
 import { renderChat } from './messages.ts';
@@ -84,9 +84,11 @@ export function mountConversationList() {
   subscribe(({ chatSaveIssue }, patch) => {
     if (!('chatSaveIssue' in patch)) return;
     $('chat-save-issue').hidden = !chatSaveIssue;
-    $('chat-trim').hidden = chatSaveIssue !== 'limit' || inFlight.size > 0;
+    $('chat-trim').hidden = (chatSaveIssue !== 'limit' && chatSaveIssue !== 'changed') || inFlight.size > 0;
     if (chatSaveIssue) $('chat-save-reason').textContent = {
       limit: 'Changes unsaved. Chat history is full. Export chats from Conversations before trimming older chats and messages.',
+      changed: 'History changed after the warning. Export the updated chats before trimming.',
+      unreadable: 'Saved history could not be read. It was left untouched. Export this tab’s chats before leaving.',
       storage: 'Changes unsaved. Check browser storage and export chats from Conversations before leaving.',
       conflict: 'Changes unsaved. Another tab changed this history. Export chats from Conversations before reloading.',
     }[chatSaveIssue];
@@ -96,15 +98,15 @@ export function mountConversationList() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && inFlight.size) saveChats();
   });
-  $('chat-trim').addEventListener('click', () => {
-    trimConversations(chats);
-    saveChats();
-    renderChat();
+  addEventListener('pagehide', preservePendingChats);
+  addEventListener('pageshow', event => { if (event.persisted) resumeChats(); });
+  $('chat-trim').addEventListener('click', async () => {
+    if (!inFlight.size && await trimChats()) renderChat();
   });
   $('chat-export').addEventListener('click', () => {
     const link = document.createElement('a');
     link.download = 'uswarm-chats.json';
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(chats)], { type: 'application/json' }));
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(exportHistory())], { type: 'application/json' }));
     link.click();
     URL.revokeObjectURL(link.href);
   });

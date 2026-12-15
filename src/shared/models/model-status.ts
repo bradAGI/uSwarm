@@ -16,7 +16,7 @@ const unknownTerms = model => model.license.sharing === 'unknown';
 
 const SERVES_NOTHING = 'It answered none of a chat, a completion or an embedding';
 const LICENSE_FORBIDS = 'Its license does not let you share it with peers';
-const LICENSE_UNKNOWN = 'The license is unclear. Checking this model requests public sharing once permitted.';
+const LICENSE_UNKNOWN = 'The license is unclear. Review public sharing for this model individually in Library.';
 const LICENSE_UNCLEAR = 'The license is unclear. Public sharing requires permission or your override.';
 const OVERRIDE_WARNING = 'You offer it publicly although its license doesn’t clearly allow that: you are responsible for having the right to';
 
@@ -46,13 +46,16 @@ export function shareState(model) {
   return state({ box: true, tone: 'ok', text: 'Groups only', reason: 'You are out of the public network, so only your groups are offered it' });
 }
 
-// How a model is offered where the owner chooses what to share: ticked to begin with only when
-// its license is known to allow sharing and it did not show it can do nothing; `selectable`
-// unless its license forbids it; `reason` why it is not ticked.
-export function shareChoice(model) {
-  if (!model.shareable) return { selectable: false, preselected: false, reason: LICENSE_FORBIDS };
-  if (servesNothing(model)) return { selectable: true, preselected: false, reason: SERVES_NOTHING };
-  if (model.license.sharing !== 'allowed') return { selectable: true, preselected: false, reason: LICENSE_UNKNOWN };
+// Bulk actions only add usable models with known permission and no private-only grant.
+// The chooser still lets the owner withdraw an existing request if permission changes.
+export function shareChoice(model, groups: { shared_models: string[] }[] = []) {
+  const blocked = (reason: string) => ({ selectable: model.share_requested, preselected: false, reason });
+  if (!model.shareable) return blocked(LICENSE_FORBIDS);
+  if (!model.share_requested && groups.some(group => group.shared_models.includes(model.name))) {
+    return blocked('Private group access only. Choose Public on this model in Library to change it.');
+  }
+  if (servesNothing(model)) return blocked(SERVES_NOTHING);
+  if (model.license.sharing !== 'allowed') return blocked(LICENSE_UNKNOWN);
   return { selectable: true, preselected: true, reason: null };
 }
 

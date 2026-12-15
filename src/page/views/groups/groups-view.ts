@@ -2,6 +2,7 @@
 import { esc } from '../../shared/ui/escape-html.ts';
 import * as client from '../../node-api/client.ts';
 import { peerName, plural } from '../../lib/format.ts';
+import { changeSharing } from '../../store/actions/models.ts';
 import { sendRequest } from '../../store/actions/node.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
@@ -101,7 +102,7 @@ function renderSwarmDetail() {
   // Selected private swarm
   const shareable = getState().node.engines.flatMap(engine => engine.models).filter(model => model.shareable);
   if (groupsPaneTab === 'models') {
-    const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(shownName(model).full)}</strong></span></label>`).join('');
+    const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${getState().sharingBusy ? ' disabled' : ''}${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(shownName(model).full)}</strong></span></label>`).join('');
     part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
       <div class="strip"><span class="muted">Models checked below are shared with <strong>${esc(group.name)}</strong> members even if kept off the public swarm.</span></div>
       ${models ? `<div class="choices swarm-models">${models}</div>` : '<div class="empty"><p>No shareable local model running yet.</p></div>'}
@@ -355,7 +356,9 @@ export function mountGroups() {
     const card = (e.target as HTMLElement).closest<HTMLElement>('[data-group]');
     if (!card || !(e.target as HTMLElement).dataset.groupModel) return;
     const names = [...card.querySelectorAll<HTMLInputElement>('[data-group-model]:checked')].map(box => box.dataset.groupModel);
-    await groupAction(client.putGroupModels, { group_id: card.dataset.group, shared_models: names }, 'Swarm sharing updated');
+    await changeSharing(async () => {
+      await groupAction(client.putGroupModels, { group_id: card.dataset.group, shared_models: names }, 'Swarm sharing updated');
+    });
     drawnParts.delete('swarms-detail');
     renderGroups();
   });

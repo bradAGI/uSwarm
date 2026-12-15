@@ -1,7 +1,7 @@
 // Chat: choosing the model a conversation talks to, and the chat's options.
 import { isListingId } from '../../shared/models/listings.ts';
 import { engineHost, shareState } from '../../shared/models/model-status.ts';
-import { conversationModel } from '../../shared/ui/conversations.ts';
+import { conversationModel, revokeChatApproval } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural, priceText } from '../../lib/format.ts';
 import { currentChat, saveChats } from '../../store/conversations.ts';
@@ -60,6 +60,12 @@ export function renderModelPicker() {
   const conversation = currentChat();
   const models = chatModels();
   const selected = chatModel();
+  // The first local choice may be automatic, so a click handler alone misses it.
+  if (selected && conversation.approved_destination !== null && (!offDeviceDestination(selected)
+    || (conversation.approved_model && conversation.approved_model !== selected.model_id))) {
+    revokeChatApproval(conversation);
+    saveChats();
+  }
   $('chat-model-name').textContent = selected ? shownName(selected).title : 'No model yet';
   $('chat-model').title = selected ? nameText(selected) : '';
 

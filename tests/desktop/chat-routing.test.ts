@@ -46,4 +46,37 @@ test('sending a saved local conversation to a replacement peer requires approval
   const refused = await request(node, 'POST', '/v1/chat/completions', { ...body, stream: false, mode: 'local' });
   assert.equal(refused.status, 404);
   assert.deepEqual(body.messages.map(message => message.content), ['private history', 'local reply', 'follow-up']);
+
+  await page.locator('#chat-clear').click();
+  await prompt.fill('start over');
+  page.once('dialog', dialog => dialog.dismiss());
+  await prompt.press('Enter');
+  assert.equal(await prompt.inputValue(), 'start over');
+  assert.equal(sent.length, 1);
+});
+
+test('the first draft stays local if a peer replaces the automatically selected engine before send', { skip: await absent('chromium') }, async t => {
+  const relay = await startRelay(t);
+  const engine = await startKeyedEngine(t, '', 'same-model');
+  await startNode(t, { ...pinned(relay), ...sharing(engine) });
+  const node = await startNode(t, { ...pinned(relay), engines: [engine.url], max_price: TOKEN_MAX_PRICE });
+  await pushedStateWhen(node, state => state.engines.some(e => e.models.length) && state.peers.length > 0);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(node.url);
+  await acceptNotice(page);
+  await page.locator('#model-menu [data-model-id][aria-selected="true"]').waitFor({ state: 'attached' });
+  const prompt = page.locator('#chat-prompt');
+  await prompt.fill('private first draft');
+  assert.equal((await request(node, 'PUT', '/api/settings', { engines: [] })).status, 200);
+  await page.locator('#chat-route:not([disabled])').waitFor();
+  const sent = [];
+  page.on('request', req => {
+    if (req.url().endsWith('/v1/chat/completions')) sent.push(req.postDataJSON());
+  });
+  page.once('dialog', dialog => dialog.dismiss());
+  await prompt.press('Enter');
+  assert.equal(await prompt.inputValue(), 'private first draft');
+  assert.deepEqual(sent, []);
 });

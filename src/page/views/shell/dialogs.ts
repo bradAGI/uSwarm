@@ -2,7 +2,7 @@
 import { shareChoice } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { startPipeline } from '../../store/actions/gpu-pool.ts';
-import { pirateFaceDownload } from '../../store/actions/models.ts';
+import { changeSharing, pirateFaceDownload } from '../../store/actions/models.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { clearExternalLink, saveSettings } from '../../store/actions/settings.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
@@ -158,23 +158,33 @@ export function handlePendingLink() {
 export function openShareChooser() {
   const models: any[] = localModels();
   const rows = models.map(model => {
-    const choice = shareChoice(model);
+    const choice = shareChoice(model, getState().node.groups);
     const ticked = model.share_requested || choice.preselected;
     return `<label class="choice"><input type="checkbox" data-choose="${esc(model.name)}"${ticked ? ' checked' : ''}${choice.selectable ? '' : ' disabled'}>
       <span class="choice-main"><strong>${esc(model.name)}</strong>${choice.reason ? `<span>${esc(choice.reason)}</span>` : ''}</span></label>`;
   }).join('');
   openModal(`<h3>Choose what to share</h3>
-    <div class="prose"><p>Checked models can become available to public peers when their licenses allow it. Review the preselected models before saving. Manage private access separately in Swarms.</p></div>
+    <div class="prose"><p>Checked models can become available to public peers. Review the preselected models before saving. To change private or unclear-license models, choose Public individually in Library.</p></div>
     <div class="choices">${rows}</div>
     <p class="status-msg err" id="share-error" hidden></p>
     <div class="inline"><button class="btn btn-primary" id="share-confirm">Share the ticked models</button><button class="btn" id="share-cancel">Cancel</button></div>`, true);
   $('share-cancel').onclick = closeModal;
-  $('share-confirm').onclick = async () => {
-    const listed = models.map(model => model.name);
-    const ticked = [...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose);
+  const confirm = $<HTMLButtonElement>('share-confirm');
+  confirm.onclick = () => changeSharing(async () => {
+    confirm.disabled = true;
+    const { settings, groups } = getState().node;
+    const ticked = new Set([...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose));
+    const removed = new Set(models.filter(model => model.share_requested && !ticked.has(model.name)).map(model => model.name));
+    // A model may have become private while the chooser was open.
+    const added = localModels().filter(model => ticked.has(model.name) && shareChoice(model, groups).preselected);
+    const keep = name => !removed.has(name);
     try {
-      await saveSettings({ shared_models: [...getState().node.settings.shared_models.filter(name => !listed.includes(name)), ...ticked] });
+      await saveSettings({
+        shared_models: [...new Set([...settings.shared_models.filter(keep), ...added.map(model => model.name)])],
+        public_override: settings.public_override.filter(keep),
+      });
     } catch (err) {
+      confirm.disabled = false;
       $('share-error').textContent = Object.values(err.errors ?? {}).join('; ') || err.message;
       $('share-error').hidden = false;
       return;
@@ -182,7 +192,7 @@ export function openShareChooser() {
     storage.write(SHARE_CHOSEN_KEY, true);
     closeModal();
     renderSetup();
-  };
+  });
 }
 
 // What earns credit, for an owner whose request was refused for lack of it, with the way to start.

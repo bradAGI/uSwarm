@@ -95,6 +95,11 @@ access. If any update fails, check the reported groups and retry. **Public pendi
 public access was requested but is currently blocked. It can take effect later. A license
 that forbids sharing blocks it everywhere. See [Model licenses](12-safety-and-licenses.md#model-licenses).
 
+The listing checkbox, row menu and Space shortcut can add eligible copies to public
+sharing. They skip copies already reserved for private groups and models with unclear
+terms. To make one of those public, expand the listing and choose **Public** on that
+copy. Wait for a sharing change to finish before starting another in the same window.
+
 Peers pay for answers in credits. A peer may run below zero up to its credit line: what its
 standing with you allows, plus a small allowance for newcomers ([Economy](10-economy.md)). Three
 cases are served without that limit:
@@ -157,9 +162,11 @@ thinking. Replies are drawn as Markdown that cannot become markup or script.
 Check the destination beside the model. Chat pins a local selection to the node's engines,
 including any configured LAN engines or pools. If no eligible local copy is available, the
 request fails. A peer running the whole model receives prior turns and your system prompt.
-Before moving existing history to a different off-device route or model, Chat asks for approval.
-Canceling keeps your draft. Approval covers the conversation and model on that route, so the
-answering peer may vary between turns. A local turn clears the approval.
+A fresh chat can start directly with a displayed peer. If a local engine disappears before
+you send the first message, Chat asks before sending the draft to a peer. It also asks
+before moving history or a system prompt to a different off-device route or model.
+Canceling keeps your draft. Peer approval covers any provider serving that model in the
+conversation. Returning to this device or clearing the chat revokes approval.
 
 The picker lists model families under **Any copy**, then exact files. **Route** picks the peer:
 **Balanced**, **Cheapest**, **Fastest** or **Quickest first token**
@@ -172,12 +179,21 @@ reply the credit those peers last reported allows. A new node's empty chat lists
 
 Chat saves history in the browser profile's `localStorage`. Changes to different conversations
 merge across tabs. If two tabs change the same conversation, saving can pause. Export the
-unsaved version before reloading. Each tab exports its own copy, including system prompts,
-so keep the JSON file private.
+unsaved version before reloading. Exports merge independent edits from other tabs. When
+there is a conflict or unreadable history, the export contains this tab’s copy. Keep the
+JSON file private because it includes system prompts.
+
+On normal page exit, pending edits are recorded separately for recovery the next time
+the page opens. If a closed tab and another writer changed the same chat, recovery keeps
+a separate copy without prior peer approval. Recovery depends on available browser storage.
+If recovery cannot finish saving, export the recovered copy before closing the page.
+A crash or forced quit can prevent the browser from recording pending edits.
 
 At 50 conversations, 200 messages per conversation or four million characters in total,
 further changes that exceed the limit stay in memory. Use **Export chats as JSON** in
-Conversations before choosing **Trim oldest and save**. Closing the tab loses unsaved edits.
+Conversations before choosing **Trim oldest and save**. Trimming takes effect only after a successful save. If another tab changes the history
+after the warning, review the updated export before trying again. Chat sends at most
+the latest 200 nonempty user and assistant messages plus the system prompt.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

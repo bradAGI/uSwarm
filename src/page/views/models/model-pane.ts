@@ -362,13 +362,4 @@ export const MODEL_TABS = {
   transfers() {
     return transfersPanel(selectedRow());
   },
-  engines() {
-    if (!getState().node.engines.length) return '<p class="empty">No engine is connected. Use Add engine.</p>';
-    return `<table><thead><tr><th>Address</th><th class="fit">Status</th><th class="fit num">Models</th><th class="fit"></th></tr></thead><tbody>${getState().node.engines.map(engine => `<tr data-engine="${esc(engine.url)}">
-        <td class="mono" title="${esc(engine.error ?? '')}">${esc(engine.url)}</td>
-        <td class="fit"><span class="state" data-tone="${engine.error ? 'err' : 'ok'}">${engine.error ? esc(engine.error) : 'Connected'}</span></td>
-        <td class="fit num">${engine.models.length}</td>
-        <td class="fit"><button class="btn" data-share-all="${esc(engine.url)}"${engine.models.some(model => model.shareable && !model.share_requested) ? '' : ' disabled'}>Share all</button></td>
-      </tr>`).join('')}</tbody></table>`;
-  },
 };

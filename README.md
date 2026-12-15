@@ -48,7 +48,7 @@ For your first chat, download the suggested model during setup or add an existin
 
 **Before sending**, check where Chat will run. A peer serving the whole model receives your prompt and prior turns. Sharing your own models is optional. Use **Swarms** for private groups and **Public** for public access.
 
-Chat asks before moving existing history to a new off-device route or model. Peer approval can cover several providers. If a save fails or history fills up, [export chats](docs/01-how-it-works.md#the-chat) before closing the tab.
+Chat asks before moving a local draft or existing history off device. Peer approval covers any peer serving the selected model. Clear the chat to revoke approval. Bulk sharing skips group-only models and models with unclear terms. If a save fails or history fills up, [export chats](docs/01-how-it-works.md#the-chat) before closing the tab.
 
 ### 2. Call any local or swarm model
 

@@ -690,6 +690,23 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   const retry = page.locator('#chat-messages [data-act="retry-shorter"]');
   await retry.waitFor({ timeout: TIMEOUT_MS });
   await page.locator('#chat-messages [data-act="earn-credit"]').waitFor();
+
+  // Choosing public models to earn credit must leave an existing private grant alone.
+  const file = await rewrittenGguf(MODEL, join(await scratchDir(), 'private.gguf'), { 'general.license': 'apache-2.0' });
+  const local = await startKeyedEngine(t, '', 'private', file);
+  assert.equal((await request(node, 'PUT', '/api/settings', { engines: [local.url] })).status, 200);
+  const created = await request(node, 'POST', '/api/groups', { name: 'Team' });
+  const { group_id } = created.body.groups[0];
+  assert.equal((await request(node, 'PUT', '/api/groups/models', { group_id, shared_models: [local.model] })).status, 200);
+  await pushedStateWhen(node, state => state.engines[0].models.some(model => model.shared));
+  await page.locator('#chat-messages [data-act="earn-credit"]').click();
+  await page.locator('#earn-share').click();
+  await answered(page, page.locator('#share-confirm').click());
+  const after = await stateOf(node);
+  assert.deepEqual(after.settings.shared_models, []);
+  assert.deepEqual(after.groups[0].shared_models, [local.model]);
+
+
   // The retry asks for a reply the credit holds, and the peer answers it.
   const retried = nextChatRequest();
   await retry.click();
@@ -832,7 +849,7 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   const source = { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` };
   await promisify(execFile)('llama-quantize', [MODEL, join(dir, 'q8-bare.gguf'), 'Q8_0']);
   const [fullCopy, q8Copy] = await Promise.all([
-    rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
+    rewrittenGguf(MODEL, join(dir, 'full.gguf'), { ...source, 'general.license': 'apache-2.0' }), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
   ]);
   const [fullEngine, q8Engine, relay] = await Promise.all([
     ENGINES['llama-server'](t, fullCopy, { alias: 'full' } as any), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' } as any), startRelay(t),
@@ -885,6 +902,28 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   assert.equal(await page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').getAttribute('aria-pressed'), 'true');
   await answered(page, page.locator('#models-tbody [data-share-group]').check());
   assert.deepEqual((await sharedModels()).sort(), ['full', 'q8']);
+
+  // A mixed listing's bulk action must leave private grants alone and skip unclear licenses.
+  const listing = page.locator('#models-tbody [data-share-group]');
+  await answered(page, listing.uncheck());
+  const created = await request(node, 'POST', '/api/groups', { name: 'Private' });
+  assert.equal(created.status, 200);
+  const privateCopy = page.locator('#models-tbody [data-share-model="q8"] [data-share-mode="swarms"]');
+  await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/groups/models')), privateCopy.click()]);
+  await answered(page, listing.check());
+  assert.deepEqual(await sharedModels(), ['full']);
+  assert.deepEqual((await stateOf(node)).groups[0].shared_models, ['q8']);
+  await answered(page, page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').click());
+  await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click();
+  await answered(page, page.locator('#models-tbody').press('Space'));
+  assert.deepEqual(await sharedModels(), ['full']);
+  assert.deepEqual((await stateOf(node)).groups[0].shared_models, ['q8']);
+  await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/groups/models')), listing.uncheck()]);
+  await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click({ button: 'right' });
+  await answered(page, page.locator('[data-row-act="toggle-share"]').click());
+  assert.deepEqual(await sharedModels(), ['full']);
+  assert.deepEqual((await stateOf(node)).settings.public_override, []);
+  assert.equal(await listing.isDisabled(), true);
 });
 
 // Resolves once the network rows shown in Models are exactly the entries `ids`, in that order.
@@ -1343,4 +1382,30 @@ test('turning sharing off reloads the node after a group disappears during the s
   const { groups } = await (await reloaded).json();
   assert.deepEqual(groups.map(group => group.shared_models), [[]]);
   await page.locator('#models-alert').waitFor();
+});
+
+test('a pending group write blocks another sharing mode even after the settings response redraws the table', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const { page, node } = await launchApp(t, { ...ALONE, ...publicly(engine), engines: [engine.url] });
+  await acceptNotice(page);
+  assert.equal((await request(node, 'POST', '/api/groups', { name: 'Team' })).status, 200);
+  await page.locator('#nav [data-filter="local"]').click();
+  const held = page.waitForRequest(request => request.url().endsWith('/api/groups/models'));
+  let release: () => void;
+  const resumed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/groups/models', async route => {
+    await resumed;
+    await route.continue();
+  }, { times: 1 });
+  await page.locator('#models-tbody [data-share-mode="swarms"]').click();
+  await held;
+  const publicButton = page.locator('#models-tbody [data-share-mode="public"]');
+  const blocked = await publicButton.isDisabled();
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/groups/models'));
+  release();
+  await saved;
+  assert.equal(blocked, true);
+  assert.deepEqual((await stateOf(node)).settings.shared_models, []);
+  await answered(page, publicButton.click());
+  assert.deepEqual((await stateOf(node)).settings.shared_models, [engine.model]);
 });

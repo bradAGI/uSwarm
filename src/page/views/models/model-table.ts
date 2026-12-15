@@ -1,7 +1,7 @@
 // The Models list's columns, sorting, column menu, sharing cells and filters.
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName, titleOf } from '../../shared/models/model-name.ts';
-import { shareState } from '../../shared/models/model-status.ts';
+import { shareChoice, shareState } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { restoredColumns } from '../../shared/ui/model-view.ts';
 import { compareValues } from '../../shared/ui/table-sort.ts';
@@ -20,7 +20,7 @@ import { rangeText, rowTransferTag } from './model-pane.ts';
 import { renderModels } from './models-view.ts';
 import { hideRowMenu } from './row-menu.ts';
 
-export const sharingRequested = model => model.share_requested || getState().node.groups.some(group => group.shared_models.includes(model.name));
+const sharingRequested = model => model.share_requested || getState().node.groups.some(group => group.shared_models.includes(model.name));
 
 function shareCell(model) {
   if (!model.local) return '<span class="muted">—</span>';
@@ -45,6 +45,7 @@ function shareCell(model) {
   }
   const mode = model.share_requested ? 'public' : sharingRequested(model) ? 'swarms' : 'off';
   const canSwarms = getState().node.groups.length > 0;
+  const busy = getState().sharingBusy;
   const swarmsTitle = canSwarms
     ? 'Share only with all your current private swarms'
     : 'Create a private swarm in Swarms to share privately';
@@ -53,25 +54,29 @@ function shareCell(model) {
     ? 'License unclear. Click to explicitly allow sharing on the public swarm.'
     : pending ? sharing.reason : 'Offer this model to public peers';
   return `<span class="share-seg" data-share-model="${esc(model.name)}" role="group" aria-label="Sharing for ${esc(model.name)}">
-    <button type="button" data-share-mode="off" aria-pressed="${mode === 'off'}">Off</button>
-    <button type="button" data-share-mode="swarms" aria-pressed="${mode === 'swarms'}" data-tone="peer" title="${esc(swarmsTitle)}"${canSwarms ? '' : ' disabled'}>Swarms</button>
-    <button type="button" data-share-mode="public" aria-pressed="${mode === 'public'}" data-tone="${pending ? 'unverified' : 'ok'}" title="${esc(pubTitle)}">${pending ? 'Public pending' : 'Public'}</button>
+    <button type="button" data-share-mode="off"${busy ? ' disabled' : ''} aria-pressed="${mode === 'off'}">Off</button>
+    <button type="button" data-share-mode="swarms" aria-pressed="${mode === 'swarms'}" data-tone="peer" title="${esc(swarmsTitle)}"${canSwarms && !busy ? '' : ' disabled'}>Swarms</button>
+    <button type="button" data-share-mode="public"${busy ? ' disabled' : ''} aria-pressed="${mode === 'public'}" data-tone="${pending ? 'unverified' : 'ok'}" title="${esc(pubTitle)}">${pending ? 'Public pending' : 'Public'}</button>
   </span>`;
 }
 
-// The copies of a listing of this device that could be shared, by their one share state.
-export const shareableCopies = row => row.copies.filter(copy => shareState(copy).box !== null);
+// Bulk actions can add eligible copies but must never promote an existing private grant.
+export function rowSharing(row) {
+  const copies = row.local && !row.seeded_only ? copiesOf(row).filter(copy => shareState(copy).box !== null) : [];
+  const requested = copies.filter(sharingRequested).map(copy => copy.name);
+  const additions = copies.filter(copy => !copy.share_requested && shareChoice(copy, getState().node.groups).preselected).map(copy => copy.name);
+  return { requested, additions, total: copies.length, all: copies.length > 0 && requested.length === copies.length };
+}
 
-// A listing of this device's copies: one box that shares every copy that can be, or takes them
-// all back, marked as mixed while only some are shared. Each copy keeps its own box in its row.
 function shareAllCell(row) {
   if (!row.local) return '';
-  const copies = shareableCopies(row);
-  if (!copies.length) return '<span class="state" data-tone="kept">Can’t share</span>';
-  const requested = copies.filter(sharingRequested).length;
-  const text = requested === copies.length ? 'All shared' : requested ? `${requested} of ${copies.length} shared` : 'Private';
+  const { requested, additions, total, all } = rowSharing(row);
+  if (!total) return '<span class="state" data-tone="kept">Can’t share</span>';
+  const text = all ? 'All shared' : requested.length ? `${requested.length} of ${total} shared` : 'Private';
   const tone = row.copies.some(copy => copy.shared) ? 'ok' : '';
-  return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}><span class="state wide" data-tone="${tone}">${text}</span></label>`;
+  const action = all ? 'Remove all public and private grants' : additions.length ? 'Share eligible copies publicly, keeping private groups unchanged' : 'Expand the listing to change each copy individually';
+  const disabled = getState().sharingBusy || (!all && !additions.length);
+  return `<label class="share" title="${esc(action)}"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="${esc(action)}"${disabled ? ' disabled' : ''}${all ? ' checked' : ''}${requested.length && !all ? ' data-mixed' : ''}><span class="state wide" data-tone="${esc(tone)}">${esc(text)}</span></label>`;
 }
 
 // A listing of several copies is named by the repository they declare, as a model is by src/shared/models/model-name.ts.
@@ -198,7 +203,7 @@ const MODEL_COLUMNS = [
     cell: row => `<td class="fit wide">${esc(commonText(row, licenseName)) || '<span class="muted">unknown</span>'}</td>`,
   },
   {
-    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: row => (!row.local ? '' : row.listing ? (shareableCopies(row).some(sharingRequested) ? 'Shared' : 'Private') : shareState(row).text),
+    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: row => (!row.local ? '' : row.listing ? (row.copies.some(sharingRequested) ? 'Shared' : 'Private') : shareState(row).text),
     cell: row => `<td class="fit">${row.listing ? shareAllCell(row) : shareCell(row)}</td>`,
   },
 ];
