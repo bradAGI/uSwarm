@@ -13,6 +13,7 @@ import {
   PeerWantsPaymentError,
 } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';
+import { log } from '../core/logger.ts';
 
 // A spot check compares the first words two copies write (src/shared/economy/spot-check.ts), which holds only
 // at temperature 0, and only for an answer: a thinking model's first words would be reasoning.
@@ -152,7 +153,7 @@ export class PeerAsker {
         const expectedAmount = BigInt(quotes.get(session)?.required?.accepts?.[0]?.amount ?? '0');
         const paidEnough = paid.has(session) && boughtAmount >= expectedAmount;
         if (paidEnough && (e instanceof PeerShortOfCreditError || e instanceof PeerDeclinedContentError || e instanceof PeerRepricedError)) {
-          console.warn(`[p2p] ${peerId} was paid and did not serve the request; it is not paid again until this node restarts`);
+          log.warn(`[p2p] ${peerId} was paid and did not serve the request; it is not paid again until this node restarts`);
           this.#cashier.notServedBy(peerId);
         }
         // A peer that declined the content did what it is there to do, and the next one may judge
@@ -217,7 +218,7 @@ export class PeerAsker {
     } else if (!signal?.aborted) {
       // A reply that stopped midway is a failure however much of it arrived.
       this.observe(peerId, modelId, seen => afterFailure(seen, performance.now()));
-      console.warn('[p2p] reply cut short:', failure.message);
+      log.warn('[p2p] reply cut short:', failure.message);
     }
     // A reply that cost nothing leaves no trace: nothing is booked and no receipt is expected.
     if (credits > 0) await this.#accounting.used({ peer: partyOf(session), jobId, modelId, price, nonce }, billed);

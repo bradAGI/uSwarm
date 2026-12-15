@@ -8,6 +8,7 @@ import { maySell } from '../models/licenses.ts';
 import { CANCELED } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';
 import type { PeerSession } from './peer-session.ts';
+import { log } from '../core/logger.ts';
 
 const HEX_MODEL_ID = /^[0-9a-f]{64}$/;
 const GENERIC_ENGINE_FAILURE = 'The inference server could not complete the request';
@@ -102,7 +103,7 @@ export class PeerServer {
   async serve(session: PeerSession, { job_id, model_id, price, nonce, request }) {
     const peerId = session.remotePeerId;
     const refuse = reason => {
-      console.warn('[p2p] request not served:', reason);
+      log.warn('[p2p] request not served:', reason);
       session.send({ type: 'response', job_id, error: reason });
     };
     if (this.#accounting.withholdsReceipts(peerId)) return refuse(COUNTERSIGN_REFUSAL);
@@ -148,7 +149,7 @@ export class PeerServer {
         try {
           await this.#payments.offerCredit(session, job_id, worstCase);
         } catch (e) {
-          console.warn('[p2p] could not quote credit for peer:', e.message);
+          log.warn('[p2p] could not quote credit for peer:', e.message);
         }
       }
       this.#tellCredit(session);
@@ -211,7 +212,7 @@ export class PeerServer {
     // node's limit is lower, a reply that stopped early can cost a little more than was set
     // aside for it, because its text is billed at its bound and not at the engine's count.
     const billed = billedRequest(request, sent, failure ? { error: failure } : { usage });
-    if (failure) console.warn('[p2p] reply not finished:', failure);
+    if (failure) log.warn('[p2p] reply not finished:', failure);
     const hasCost = cost(billed, price) > 0;
     // Book and prepare the receipt offer BEFORE sending `response` so `response` and `receipt_offer`
     // go out back-to-back, and a peer cannot dodge receipt accountability by disconnecting in the gap.

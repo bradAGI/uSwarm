@@ -69,8 +69,8 @@ below adopts it).
 
 | Pattern | Where it applies here | Status |
 |---|---|---|
-| [Structured logging](https://12factor.net/logs) | Levels and JSON lines instead of `console` text | Planned (B4) |
-| [Correlation id](https://microservices.io/patterns/observability/distributed-tracing.html) | `x-request-id` in replies, errors and logs | Planned (B4) |
+| [Structured logging](https://12factor.net/logs) | Levels and JSON lines instead of `console` text | In use |
+| [Correlation id](https://microservices.io/patterns/observability/distributed-tracing.html) | `x-request-id` in replies, errors and logs | In use |
 | [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) | Names for `/metrics` and later traces | Planned (B5) |
 
 ### Front end
@@ -262,8 +262,8 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] `GET /healthz` and `GET /readyz`, in the spec and the contract test; the Docker health check uses `/healthz`
 
 **B4 Logging** (confirm first)
-- [ ] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 today)
-- [ ] `x-request-id` accepted or made, returned and logged; `--log-level`, `--log-format` on the CLI
+- [x] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 in `src/server` and 6 in `src/desktop` replaced; the macOS updater's swap script, which runs in another process from a string, keeps its own)
+- [x] `x-request-id` accepted or made, returned and logged; `--log-level`, `--log-format` on the CLI
 
 **B5 Events and metrics** (confirm first)
 - [ ] Typed facade events (peer, engine, download, request served) and typed events on `/api/events`
@@ -507,7 +507,7 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `app.ts` | Composition root | Composition root | Takes an injectable logger (B4) |
+| `app.ts` | Composition root | Composition root | Takes an injectable logger (done, B4) |
 | `cli.ts` | Driving adapter | Entry point | Keep |
 
 ### `src/server/core/`
@@ -515,6 +515,8 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `error-codes.ts` | Shared kernel | Error code registry (mirrored by `ErrorCode` in `openapi.yaml`) | Keep |
+| `logger.ts` | Shared kernel | Structured logging (levels, text or JSON lines, one logger per node) | Keep |
+| `request-id.ts` | Shared kernel | Correlation id | Keep |
 | `uswarm-error.ts` | Shared kernel | Typed error hierarchy (base) | Keep |
 
 ### `src/server/cli/`
@@ -611,7 +613,7 @@ the plan still changes. "Keep" means it already fits.
 | `answer-inference.ts` | Driving adapter | Inference route runner (streamed or whole) | Keep |
 | `health-routes.ts` | Driving adapter | Health endpoints (liveness, readiness) | Keep |
 | `http-error.ts` | Driving adapter | Typed error (the HTTP layer's own refusals) | Keep |
-| `http-server.ts` | Driving adapter | HTTP adapter: guards, router, error mapper | Problem Details for `/api/*` (done, B2); `/healthz`, `/readyz` (done, B3); request ids (B4) |
+| `http-server.ts` | Driving adapter | HTTP adapter: guards, router, error mapper | Problem Details for `/api/*` (done, B2); `/healthz`, `/readyz` (done, B3); request ids (done, B4) |
 | `problem-details.ts` | Driving adapter | RFC 9457 Problem Details | Keep |
 | `read-json.ts` | Driving adapter | Guard (JSON bodies only) | Keep |
 | `routes/<tag>-routes.ts` | Driving adapter | Routes of one OpenAPI tag (`route.ts`: their type) | Keep |

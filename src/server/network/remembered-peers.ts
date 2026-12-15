@@ -1,6 +1,7 @@
 // Peers this node reached before, kept in `peers.json` so that it can dial them first on the
 // next start.
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import { log } from '../core/logger.ts';
 
 // Enough to find a way back into a large network, and a bound on what strangers can make us keep.
 export const MAX_REMEMBERED_PEERS = 256;
@@ -43,10 +44,10 @@ export class RememberedPeers {
     try {
       const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed as Record<string, unknown>;
-      else console.warn(`[p2p] ignoring malformed remembered peers in ${path}`);
+      else log.warn(`[p2p] ignoring malformed remembered peers in ${path}`);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') stored = {};
-      else if (e instanceof SyntaxError) console.warn(`[p2p] ignoring corrupt remembered peers in ${path}: ${e.message}`);
+      else if (e instanceof SyntaxError) log.warn(`[p2p] ignoring corrupt remembered peers in ${path}: ${e.message}`);
       else throw e;
     }
     const oldest = Date.now() - MAX_AGE_MS;

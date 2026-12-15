@@ -24,6 +24,7 @@ info:
 
     - **JSON only.** Every `POST`/`PUT`/`DELETE` body must be `Content-Type: application/json` (415 otherwise) and a JSON object, at most 8 MiB.
     - **Own page only.** A non-GET request carrying an `Origin` other than the node's own is refused with 403, as is any cross-site browser request to `/api/*` or `/v1/*`. Programs that send no `Origin` (SDKs, curl) are let through.
+    - **Request ids.** Every answer carries `x-request-id`: the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, else a new UUID. The node's log lines about the request carry it too, and a Problem Details body names it as `request_id`.
     - **Errors in the route's own shape.** The `/v1/*` routes answer OpenAI's `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`. The node's own routes (`/api/*` and the rest) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details as `application/problem+json` (the `Problem` schema): `type` (`https://uswarm.dev/problems/<code>`, an identifier, not a page), `title`, `status`, `detail`, `instance`, a stable `code` from `ErrorCode`, and, for clients written before, the same OpenAI-style `error` object they read then.
 
     ## Credit
@@ -2362,6 +2363,7 @@ components:
         status: { type: integer, description: 'The HTTP status of this answer, repeated.' }
         detail: { type: string, description: 'What went wrong this time, in words meant for a person.' }
         instance: { type: string, description: 'The path that was asked.' }
+        request_id: { type: string, description: 'The request''s id, as in its `x-request-id` header and the node''s log lines about it.' }
         code: { $ref: '#/components/schemas/ErrorCode' }
         reason: { type: string, description: 'With `payment_refused`: the payment core''s own reason, such as `rpc_unavailable` or `wrong_amount`.' }
         error:

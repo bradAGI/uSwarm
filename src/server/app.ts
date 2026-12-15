@@ -40,6 +40,8 @@ import { NodeFacade } from './facade/node-facade.ts';
 import { SpotChecks } from './economy/spot-checks.ts';
 import { Starter } from './engines/starter.ts';
 import type { NodeShell } from './system/node-shell.ts';
+import { currentLogger, log, runWithLogger } from './core/logger.ts';
+import type { Logger } from './core/logger.ts';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
@@ -54,7 +56,9 @@ const MODERATION_TIMEOUT_MS = 30_000;
 // `paymentConfirmationMs` (how long the chain has to show a payment a provider reported) and
 // `sanctionsRefreshMs` (how often the sanctions list is fetched afresh) are the node's own
 // defaults unless given. `shell` is what a desktop app around the node offers it, and is
-// absent for a node on its own (src/server/system/node-shell.ts).
+// absent for a node on its own (src/server/system/node-shell.ts). `logger` is where the node
+// logs (src/server/core/logger.ts): every line it writes, from whichever part, goes through it;
+// by default the current one, which is info and text to stderr unless the process set another.
 // Resolves to a StartedApp.
 // What `startApp` takes. Every part but `dataDir` and `port` is optional.
 export interface StartAppOptions {
@@ -75,6 +79,7 @@ export interface StartAppOptions {
   pipelineWorkerCommand?: string[] | null;
   hfCacheDir?: string;
   shell?: NodeShell | null;
+  logger?: Logger;
 }
 
 // What `startApp` resolves to.
@@ -89,7 +94,15 @@ export interface StartedApp {
   close(): Promise<void>;
 }
 
-export async function startApp({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: StartAppOptions): Promise<StartedApp> {
+export function startApp({ logger = currentLogger(), ...options }: StartAppOptions): Promise<StartedApp> {
+  // Everything the node starts logs through `logger`, its closing too, whoever asks for it.
+  return runWithLogger(logger, async () => {
+    const started = await start(options);
+    return { ...started, close: () => runWithLogger(logger, started.close) };
+  });
+}
+
+async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: Omit<StartAppOptions, 'logger'>): Promise<StartedApp> {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
@@ -192,11 +205,11 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     getTorrentLimits: () => settings.get('torrent_limits') ?? {},
     onModelReady: async dl => {
       await Promise.allSettled([
-        library.scan().catch(e => console.error('[library] could not rescan after PirateFace download:', e)),
-        managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after PirateFace download:', e)),
+        library.scan().catch(e => log.error('[library] could not rescan after PirateFace download:', e)),
+        managedEngine.refresh().catch(e => log.error('[managed-engine] could not rescan after PirateFace download:', e)),
       ]);
       if (dl?.model_id && dl?.path && facade) {
-        await facade.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start after BitTorrent failed:', e));
+        await facade.onDownloadCompleted(dl).catch(e => log.error('[managed-engine] auto-start after BitTorrent failed:', e));
       }
     },
   });
@@ -210,8 +223,8 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
   const reidentify = () => Promise.all([
-    facade.refreshEngines().catch(e => console.error('[models] could not refresh engines:', e)),
-    library.scan().catch(e => console.error('[library] could not scan models folder:', e)),
+    facade.refreshEngines().catch(e => log.error('[models] could not refresh engines:', e)),
+    library.scan().catch(e => log.error('[library] could not scan models folder:', e)),
   ]);
   const completedDownloads = new Set();
   const onTransferChanged = () => {
@@ -223,10 +236,10 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
       }
     }
     if (newlyCompleted.length) {
-      library.scan().catch(e => console.error('[library] could not rescan after download:', e));
-      managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after download:', e));
+      library.scan().catch(e => log.error('[library] could not rescan after download:', e));
+      managedEngine.refresh().catch(e => log.error('[managed-engine] could not rescan after download:', e));
       for (const dl of newlyCompleted) {
-        facade.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start failed:', e));
+        facade.onDownloadCompleted(dl).catch(e => log.error('[managed-engine] auto-start failed:', e));
       }
     }
   };
@@ -270,14 +283,14 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     syncBitTorrentSeeds();
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     if (controlToken !== null) {
-      console.error(`[control] listening on ${host}: from another machine, open http://<this machine>:${(server.address() as AddressInfo).port}/?token=${controlToken} once (the token is also in ${join(dataDir, 'control-token')})`);
+      log.info(`[control] listening on ${host}: from another machine, open http://<this machine>:${(server.address() as AddressInfo).port}/?token=${controlToken} once (the token is also in ${join(dataDir, 'control-token')})`);
     }
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {
       await keyListener.listen(settings.get('api_listen'));
     } catch (e) {
       if (e.syscall !== 'listen') throw e;
-      console.error(`[api keys] the keyed API is not listening: ${e.message}`);
+      log.error(`[api keys] the keyed API is not listening: ${e.message}`);
     }
   } catch (e) {
     await (closing ??= shutDown());

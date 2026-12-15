@@ -11,6 +11,7 @@ import { ACTIVITY_PERIODS, dayOf } from '../../shared/economy/activity.ts';
 import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 import { UswarmError } from '../core/uswarm-error.ts';
 import type { ErrorCode } from '../core/error-codes.ts';
+import { log } from '../core/logger.ts';
 
 const KEY_PREFIX = 'sk-uswarm-';
 const SECRET_BYTES = 32;
@@ -111,7 +112,7 @@ export class ApiKeys extends EventEmitter {
     const keys = (Array.isArray(stored.keys) ? stored.keys : []).map(storedKey).filter(Boolean).slice(-MAX_KEYS);
     const usage = new Map(keys.map(key => [key.id, new Map(Object.entries(stored.usage?.[key.id] ?? {}).filter(([day, used]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && isUsage(used)))]));
     const dropped = (stored.keys?.length ?? 0) - keys.length;
-    if (dropped) console.warn(`[api keys] dropped ${dropped} stored keys that do not hold up`);
+    if (dropped) log.warn(`[api keys] dropped ${dropped} stored keys that do not hold up`);
     return new ApiKeys(path, keys, usage);
   }
 
@@ -293,7 +294,7 @@ export class ApiKeys extends EventEmitter {
     const oldest = dayOf(now - (USAGE_DAYS - 1) * DAY_MS);
     for (const kept of days.keys()) if (kept < oldest) days.delete(kept);
     this.emit('changed');
-    this.#timer ??= setTimeout(() => this.#write().catch(e => console.error(`[api keys] could not save ${this.#path}:`, e.message)), SAVE_DELAY_MS).unref();
+    this.#timer ??= setTimeout(() => this.#write().catch(e => log.error(`[api keys] could not save ${this.#path}:`, e.message)), SAVE_DELAY_MS).unref();
   }
 
   // Chained so writes land in order, and through a rename so a crash never leaves half a file.

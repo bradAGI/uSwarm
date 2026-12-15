@@ -7,6 +7,7 @@ import DHT from 'bittorrent-dht';
 import krpc from 'k-rpc';
 
 import { PUBLIC_CHANNEL, REFRESH_MS, announcedAddress, healthLog } from './discovery.ts';
+import { log } from '../core/logger.ts';
 
 // Long-standing entry points to the BitTorrent Mainline DHT, each run by a different project.
 // They only introduce a node to the DHT; what is stored there lives on the nodes it then finds.
@@ -90,7 +91,7 @@ const isLocalBootstrap = bootstrap => bootstrap.some(entry => {
 
 export async function joinDht({ bootstrap, port, places, onAddress, modelTopics = () => [], refreshMs = REFRESH_MS }) {
   const { rpc, dht } = await openDht(bootstrap, port);
-  console.warn(`[discovery] in the DHT on UDP port ${dht.address().port}`);
+  log.info(`[discovery] in the DHT on UDP port ${dht.address().port}`);
   const report = healthLog();
   const allowNonGlobal = isLocalBootstrap(bootstrap);
   // Per-channel budgets so a flood on the public topic cannot eclipse private groups.
@@ -178,14 +179,14 @@ export async function joinDht({ bootstrap, port, places, onAddress, modelTopics 
       if (event === null) return;
       announcedAddress(event, place.channel, place.self)
         .then(address => address && !stopped && onAddress(address))
-        .catch(e => console.error('[discovery] reading an announcement failed:', e));
+        .catch(e => log.error('[discovery] reading an announcement failed:', e));
     });
   }
 
   dht.on('peer', (peer, infoHash) => ask(peer, infoHash.toString('hex'), askedLookup));
   // A node that announces to this one directly is asked at once, using a separate budget from lookups.
   dht.on('announce', (peer, infoHash) => ask(peer, infoHash.toString('hex'), askedDirect));
-  dht.on('error', e => console.error('[discovery] DHT error:', e));
+  dht.on('error', e => log.error('[discovery] DHT error:', e));
 
   // Reads who has announced on each channel, then announces this node to the DHT nodes each lookup found.
   async function refresh() {
@@ -222,8 +223,8 @@ export async function joinDht({ bootstrap, port, places, onAddress, modelTopics 
     return true;
   }
 
-  const refreshed = () => refresh().catch(e => console.error('[discovery] DHT refresh failed:', e));
-  const signed = () => sign().catch(e => console.error('[discovery] signing an announcement failed:', e));
+  const refreshed = () => refresh().catch(e => log.error('[discovery] DHT refresh failed:', e));
+  const signed = () => sign().catch(e => log.error('[discovery] signing an announcement failed:', e));
   if (dht.ready) refreshed();
   else dht.once('ready', refreshed);
   const timer = setInterval(refreshed, refreshMs);

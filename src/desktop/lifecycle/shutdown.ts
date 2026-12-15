@@ -3,6 +3,7 @@
 // then does `leave` end the app.
 
 import { app, powerSaveBlocker } from 'electron';
+import { log } from '../../server/core/logger.ts';
 
 export class Shutdown {
   #node;
@@ -31,7 +32,7 @@ export class Shutdown {
     if (powerSaveBlocker.isStarted(this.#appNapBlockerId)) powerSaveBlocker.stop(this.#appNapBlockerId);
     this.#updates.stopSchedule();
     this.#closing ??= this.#node.close()
-      .catch(e => console.error('[desktop] node close failed:', e))
+      .catch(e => log.error('[desktop] node close failed:', e))
       .finally(() => {
         this.#nodeClosed = true;
         leave();

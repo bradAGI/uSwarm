@@ -6,6 +6,7 @@ import { cost } from '../../shared/economy/pricing.ts';
 import { countersign, receiptBody, receiptId, signAsProvider } from '../../shared/economy/receipts.ts';
 import { creditLine, leaderboard, standing, unbacked } from '../../shared/economy/standing.ts';
 import type { Ledger } from './ledger.ts';
+import { log } from '../core/logger.ts';
 
 // How long a consumer has to return a receipt offer with its signature.
 const COUNTERSIGN_TIMEOUT_MS = 30_000;
@@ -292,7 +293,7 @@ export class Accounting extends EventEmitter {
     clearTimeout(this.#awaited.get(key).timer);
     this.#awaited.delete(key);
     this.#unsigned.set(peerId, (this.#unsigned.get(peerId) ?? 0) + 1);
-    console.warn(`[p2p] ${peerId} did not sign the receipt for a reply it was given`);
+    log.warn(`[p2p] ${peerId} did not sign the receipt for a reply it was given`);
     this.emit('changed');
   }
 

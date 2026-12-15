@@ -8,6 +8,7 @@ import { importPeerKey } from '../../shared/protocol/identity.ts';
 import { MAX_GROUP_MEMBERS, normalizeRoster } from '../../shared/protocol/protocol.ts';
 import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 import { UswarmError } from '../core/uswarm-error.ts';
+import { log } from '../core/logger.ts';
 
 // Private groups: invite-only networks of named peers that need no server.
 //
@@ -244,7 +245,7 @@ export class Groups extends EventEmitter {
     const group = this.#groups.get(roster.group_id);
     if (!group || roster.version <= group.roster.version || !(await signedByOwner(roster, group.owner_key))) return false;
     if (!roster.members.includes(this.#identity.peerId)) {
-      console.warn(`[groups] removed from "${group.name}" by its owner`);
+      log.warn(`[groups] removed from "${group.name}" by its owner`);
       this.#groups.delete(group.group_id);
     } else {
       group.roster = roster;

@@ -95,6 +95,8 @@ The node's own routes (`/api/*`, `/healthz`, `/readyz` and the page) answer [RFC
 }
 ```
 
+Every answer, error or not, on every route and on the keyed listener, carries an `x-request-id` header: the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, otherwise a new UUID. A Problem Details body names it as `request_id`, and every line the node logs while answering the request carries it, so an error a client reports can be found in the log.
+
 `code` is the one to act on: a stable word that never changes once given out, from the list in the spec's `ErrorCode` (`src/server/core/error-codes.ts` holds the same list). `type` is the code as a URI, `https://uswarm.dev/problems/<code>`: an identifier, not a page to fetch. `title` names the kind of problem, `detail` says what went wrong this time, `instance` is the path asked. An error's own details sit beside them: `errors` for a refused settings change, `reason` for a refused payment. The `error` object is the OpenAI-style one these routes answered with before, with the same message and fields, so a client that reads `error.message` or `error.errors` keeps working. A failure inside the node is `internal_error`, 500, with nothing of what went wrong; the log has the rest.
 
 ## Authentication

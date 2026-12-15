@@ -11,6 +11,7 @@ import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 import { isLoopbackAddress } from '../system/loopback.ts';
 import { joinDht } from './dht.ts';
 import { PUBLIC_CHANNEL, announcer, joinBulletin, modelTopicKey, seedAnnouncer } from './discovery.ts';
+import { log } from '../core/logger.ts';
 
 // The relays iroh's makers run for everyone. A relay helps two endpoints connect
 // directly and carries their (encrypted) traffic for as long as they cannot.
@@ -218,7 +219,7 @@ class Link {
         this.#activeStreams++;
         Promise.resolve()
           .then(() => onStream(this, stream))
-          .catch(e => console.error('[p2p] data stream handler failed:', e))
+          .catch(e => log.error('[p2p] data stream handler failed:', e))
           .finally(() => { this.#activeStreams--; });
       }
     })().catch(e => {
@@ -267,12 +268,12 @@ class Link {
   // Reading and writing both end with an error when the connection closes; that is how a link ends, not a failure.
   #failed(action, e) {
     if (this.closed) return;
-    console.error(`[p2p] ${action} failed on the link to ${this.#connection.remoteId().fmtShort()}:`, e);
+    log.error(`[p2p] ${action} failed on the link to ${this.#connection.remoteId().fmtShort()}:`, e);
     this.close(`${action} failed`);
   }
 
   #run(label, handler) {
-    Promise.resolve().then(handler).catch(e => console.error(`[p2p] ${label} handler failed:`, e));
+    Promise.resolve().then(handler).catch(e => log.error(`[p2p] ${label} handler failed:`, e));
   }
 }
 
@@ -343,7 +344,7 @@ export async function joinSwarm({
   const endpoint = await bind([`0.0.0.0:${port}`, `[::]:${port}`])
     .catch(e => ifIrohFailure(e, () => bind([`0.0.0.0:${port}`])))
     .catch(e => ifIrohFailure(e, () => bind([])));
-  console.warn(`[p2p] listening for peers on UDP ${endpoint.boundSockets().join(' and ')}`);
+  log.info(`[p2p] listening for peers on UDP ${endpoint.boundSockets().join(' and ')}`);
 
   const selfId = endpoint.id().toString();
   const allowedRelayOrigins = new Set(irohRelays.flatMap(url => {
@@ -385,7 +386,7 @@ export async function joinSwarm({
     const address = peers.has(link) && link.address();
     if (!address) return;
     saving = remembered.record(link.endpointId, { address, peer_id: link.remotePeerId })
-      .catch(e => console.error('[p2p] could not save the remembered peers:', e));
+      .catch(e => log.error('[p2p] could not save the remembered peers:', e));
   }
 
   function introduce(link, others) {
@@ -475,7 +476,7 @@ export async function joinSwarm({
     // and what the layer above shows of the connection, follows.
     const pathWatch = connection.watchPaths(e => {
       if (e) {
-        console.error('[p2p] path watch failed:', e);
+        log.error('[p2p] path watch failed:', e);
         return;
       }
       remember(link);
@@ -488,7 +489,7 @@ export async function joinSwarm({
       // A link that closed before authenticating was never announced as a peer.
       if (peers.delete(link)) onPeerGone(link);
       return pathWatch.stop();
-    }).catch(e => console.error('[p2p] closing a link failed:', e));
+    }).catch(e => log.error('[p2p] closing a link failed:', e));
     link.start();
   }
 
@@ -501,7 +502,7 @@ export async function joinSwarm({
       } catch (e) {
         ifIrohFailure(e, () => {
           // A remembered peer that is no longer there is the usual case and worth no line.
-          if (!left && !links.has(remoteId) && attempt.foundBy !== 'remembered') console.warn(`[p2p] could not reach ${attempt.address.id().fmtShort()}: ${e.message}`);
+          if (!left && !links.has(remoteId) && attempt.foundBy !== 'remembered') log.warn(`[p2p] could not reach ${attempt.address.id().fmtShort()}: ${e.message}`);
         });
       }
       if (!attempt.newer || left || links.has(remoteId)) return;
@@ -542,7 +543,7 @@ export async function joinSwarm({
       address = sanitizeAddress(EndpointTicket.fromString(ticket).endpointAddr(), foundBy);
     } catch (e) {
       return ifIrohFailure(e, () => {
-        console.warn(`[p2p] ignored something that is not an address (${foundBy})`);
+        log.warn(`[p2p] ignored something that is not an address (${foundBy})`);
         return false;
       });
     }
@@ -558,7 +559,7 @@ export async function joinSwarm({
     if (dialing.size >= MAX_DIALING) return false;
     const attempt: { address: any; newer: any; foundBy: string; claimedPeerId?: string | null; done?: Promise<void> } = { address, newer: null, foundBy, claimedPeerId };
     attempt.done = reach(remoteId, attempt)
-      .catch(e => console.error('[p2p] dial failed:', e))
+      .catch(e => log.error('[p2p] dial failed:', e))
       .finally(() => dialing.delete(remoteId));
     dialing.set(remoteId, attempt);
     return true;
@@ -587,7 +588,7 @@ export async function joinSwarm({
       ifIrohFailure(e, () => {
         // The other end drops its connection the same way once ours has become the link.
         if (!left && (!connection || !links.has(connection.remoteId().toString()))) {
-          console.warn(`[p2p] an incoming connection ended before ready: ${e.message}`);
+          log.warn(`[p2p] an incoming connection ended before ready: ${e.message}`);
         }
       });
     } finally {
@@ -597,7 +598,7 @@ export async function joinSwarm({
 
   async function accept() {
     for (let incoming; (incoming = await endpoint.acceptNext());) {
-      welcome(incoming).catch(e => ifIrohFailure(e, () => console.warn(`[p2p] an incoming connection failed: ${e.message}`)));
+      welcome(incoming).catch(e => ifIrohFailure(e, () => log.warn(`[p2p] an incoming connection failed: ${e.message}`)));
     }
   }
 
@@ -657,7 +658,7 @@ export async function joinSwarm({
       services.push(dhtService);
     }
     // Reports the address at once, and again whenever the endpoint learns a new way to be reached.
-    addressWatch = endpoint.watchAddr(e => (e ? console.error('[p2p] address watch failed:', e) : services.forEach(service => service.announce())));
+    addressWatch = endpoint.watchAddr(e => (e ? log.error('[p2p] address watch failed:', e) : services.forEach(service => service.announce())));
   } catch (e) {
     left = true;
     await Promise.allSettled(services.map(service => service.stop()));

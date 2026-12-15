@@ -18,6 +18,7 @@ import type { AnsweredBy, ChatTurn } from './node-client.ts';
 import { ENGINE_KEYS_VARIABLE, readStartOptions, START_USAGE } from './start-options.ts';
 import { columns } from './terminal-style.ts';
 import type { TerminalStyle } from './terminal-style.ts';
+import { createLogger, log, setDefaultLogger } from '../core/logger.ts';
 
 // --- What the commands print, kept apart from the asking so the tests can read it ---
 
@@ -72,7 +73,7 @@ export const COMMANDS: Record<string, CliCommand> = {
       let node = null;
       let stopping = false;
       const stop = () => node.close().then(() => process.exit(0), e => {
-        console.error(e);
+        log.error(e);
         process.exit(1);
       });
       for (const signal of ['SIGINT', 'SIGTERM'] as const) {
@@ -83,7 +84,11 @@ export const COMMANDS: Record<string, CliCommand> = {
         });
       }
       const { startApp } = await import('../app.ts');
-      node = await startApp(options);
+      const { logLevel, logFormat, help, ...startOptions } = options;
+      // The command's own lines, and the node's, go through the logger asked for.
+      const logger = createLogger({ level: logLevel, format: logFormat });
+      setDefaultLogger(logger);
+      node = await startApp({ ...startOptions, logger });
       if (stopping) {
         stop();
         return 'running';

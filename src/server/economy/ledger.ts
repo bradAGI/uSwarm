@@ -1,6 +1,7 @@
 // This node's own dealings with each peer, in base units of credit, kept in `ledger.json`: the
 // truth for what it served and was served, from which standing is read.
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import { log } from '../core/logger.ts';
 
 // What the amounts in the file count: credits of the size they have now, a base unit of the
 // payment token each, under the name that size was first stored with, so ledgers kept since
@@ -48,7 +49,7 @@ export class Ledger {
     }
     if (stored.unit === LEDGER_UNIT) return new Ledger(path, new Map(Object.entries(stored.accounts as Record<string, StoredAccount>)));
     if (Object.hasOwn(stored, 'unit')) throw new Error(`${path} counts in ${stored.unit}, which this version does not know`);
-    console.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again`);
+    log.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again`);
     const ledger = new Ledger(path, new Map());
     await ledger.#save();
     return ledger;

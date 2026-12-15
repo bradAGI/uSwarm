@@ -9,6 +9,7 @@ import { ClusterError } from './cluster-error.ts';
 import { LOOPBACK, findProgram } from './cluster-programs.ts';
 import { openTunnel } from './cluster-tunnel.ts';
 import { OwnedProgram, ProgramFailedError } from '../system/owned-program.ts';
+import { log } from '../core/logger.ts';
 
 const TOKEN_BYTES = 32;
 // What llama-server logs once the model is loaded and it answers requests.
@@ -133,7 +134,7 @@ export class ClusterEngine {
       run.url = `${base}/v1`;
       program.exited.then(() => this.#serially(async () => {
         if (this.#run?.program === program) await this.#stopNow(`llama-server stopped: ${program.reason}`);
-      })).catch(e => console.error('[cluster] could not stop the engine:', e));
+      })).catch(e => log.error('[cluster] could not stop the engine:', e));
       this.#change(STATUS.running, null);
     } catch (e) {
       if (run.canceled) {
@@ -176,9 +177,9 @@ export class ClusterEngine {
     await run.program?.stop();
     await Promise.all(run.tunnels.map(tunnel => tunnel.close()));
     await Promise.all(run.helpers.map(({ peer_id: peerId }) => this.#ask(peerId, { action: 'stop' }, timeoutMs ? { timeoutMs } : undefined).then(
-      reply => reply.error && console.warn(`[cluster] helper ${peerId.slice(0, 8)} did not stop: ${reply.error}`),
+      reply => reply.error && log.warn(`[cluster] helper ${peerId.slice(0, 8)} did not stop: ${reply.error}`),
       // A helper that cannot be asked stops by itself once this node is gone from its peers.
-      e => console.warn(`[cluster] could not ask helper ${peerId.slice(0, 8)} to stop: ${e.message}`),
+      e => log.warn(`[cluster] could not ask helper ${peerId.slice(0, 8)} to stop: ${e.message}`),
     )));
     this.#run = null;
     this.#change(error ? STATUS.failed : STATUS.stopped, error);

@@ -22,6 +22,7 @@ export {
   PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError,
 } from './peer-errors.ts';
 import type { PeerSession } from './peer-session.ts';
+import { log } from '../core/logger.ts';
 
 // A peer may stay silent this long: before its first fragment, which a long prompt delays, and between fragments.
 const REPLY_INACTIVITY_TIMEOUT_MS = 120_000;
@@ -439,7 +440,7 @@ export class PeerNetwork extends EventEmitter {
       try {
         await handler(session.remotePeerId, stream, link);
       } catch (e) {
-        console.error('[p2p] binary stream handler failed:', e);
+        log.error('[p2p] binary stream handler failed:', e);
         stream.recv.stop(0n).catch(() => {});
         stream.send.reset(0n).catch(() => {});
       }
@@ -605,7 +606,7 @@ export class PeerNetwork extends EventEmitter {
     if (!answer) return;
     if (answer.refused) {
       // What this node booked stands. A provider that claims something else is one to ask less often for that model.
-      console.warn(`[p2p] receipt from ${peerId} not signed: its ${answer.refused} is not what this node worked out`);
+      log.warn(`[p2p] receipt from ${peerId} not signed: its ${answer.refused} is not what this node worked out`);
       this.#asker.observe(peerId, answer.modelId, seen => afterFailure(seen, performance.now()));
       return;
     }

@@ -12,6 +12,7 @@ import {
 } from '../../network/peer-errors.ts';
 import { ChatError } from '../chat-error.ts';
 import { MODEL_ID } from '../model-id.ts';
+import { log } from '../../core/logger.ts';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -175,7 +176,7 @@ export class InferenceService {
       return { reply, usage, finish_reason, truncated: false, ...timing(usage?.completion_tokens) };
     } catch (e) {
       if (!(e instanceof EngineError) || reply.empty) throw e;
-      console.warn('[engine] reply cut short:', e.message);
+      log.warn('[engine] reply cut short:', e.message);
       return { reply, usage: null, finish_reason: null, truncated: true, ...timing() };
     }
   }

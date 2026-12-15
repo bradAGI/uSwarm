@@ -36,6 +36,8 @@ import type { Routes } from './routes/route.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { starterRoutes } from './routes/starter-routes.ts';
 import { stateRoutes } from './routes/state-routes.ts';
+import { currentLogger, log, runWithLogger } from '../core/logger.ts';
+import { REQUEST_ID_HEADER, requestIdOf } from '../core/request-id.ts';
 
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
 const LOCAL_HOST_HEADER = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
@@ -76,6 +78,23 @@ async function runRoute(routes: Routes, request: IncomingMessage, response: Serv
   if (!Object.hasOwn(routes, key)) throw new HttpError(404, 'not_found', 'Not found');
   const body = await routes[key](request, response, url);
   if (!response.headersSent && !response.writableEnded) sendJson(response, 200, body);
+}
+
+// A server that answers each request with `handle`, under its request id: returned as
+// `x-request-id`, put in an error's body, and on every line logged while it is answered (at
+// debug, one line when it is done, with its path but never its query, which can hold a token).
+function answering(handle: (request: IncomingMessage, response: ServerResponse) => Promise<unknown>, { problems = true } = {}) {
+  return createServer((request, response) => {
+    const requestId = requestIdOf(request.headers[REQUEST_ID_HEADER]);
+    response.setHeader('X-Request-Id', requestId);
+    const started = performance.now();
+    runWithLogger(currentLogger().child({ request_id: requestId }), () => {
+      response.once('finish', () => {
+        log.debug(`[http] ${request.method} ${request.url?.split('?')[0]} ${response.statusCode} ${Math.round(performance.now() - started)} ms`);
+      });
+      handle(request, response).catch(e => answerError(request, response, e, { problems, requestId }));
+    });
+  });
 }
 
 // The local server: the page, the OpenAI-compatible API, and the page's own API.
@@ -124,9 +143,7 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     return runRoute(routes, request, response, url);
   }
 
-  const server = createServer((request, response) => {
-    handle(request, response).catch(e => answerError(request, response, e));
-  });
+  const server = answering(handle);
   server.on('close', () => events.close());
   return server;
 }
@@ -158,9 +175,7 @@ export function createKeyServer(facade) {
     return runRoute(routes, request, response, url);
   }
 
-  return createServer((request, response) => {
-    handle(request, response).catch(e => answerError(request, response, e, { problems: false }));
-  });
+  return answering(handle, { problems: false });
 }
 
 // The error a client may be shown, or null for one it may not (answered as `internal_error`).
@@ -169,10 +184,10 @@ const shownError = (e): UswarmError | null => (e instanceof UswarmError && e.exp
 
 // Answers a request that failed with the status that says why: in Anthropic's shape to its
 // clients, in OpenAI's on `/v1/*`, and as Problem Details everywhere else (problem-details.ts).
-function answerError(request: IncomingMessage, response: ServerResponse, e, { problems = true } = {}) {
+function answerError(request: IncomingMessage, response: ServerResponse, e, { problems = true, requestId }: { problems?: boolean; requestId?: string } = {}) {
   const shown = shownError(e);
   const status = shown?.status ?? 500;
-  if (status === 500) console.error('[http]', e);
+  if (status === 500) log.error('[http]', e);
   // A reply that has begun, or a client that has left, cannot be given an error status any more.
   if (response.headersSent || response.destroyed) return response.destroy();
   const message = shown?.message ?? 'Internal error';
@@ -186,6 +201,6 @@ function answerError(request: IncomingMessage, response: ServerResponse, e, { pr
   const legacy = e instanceof InvalidSettingsError ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
   if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message, legacy));
   if (!problems || pathname.startsWith('/v1/')) return sendJson(response, status, openai.errorBody(status, message, legacy));
-  const problem = { status, code: shown?.code ?? 'internal_error', detail: message, instance: pathname, extensions: shown?.details, legacy } as const;
+  const problem = { status, code: shown?.code ?? 'internal_error', detail: message, instance: pathname, requestId, extensions: shown?.details, legacy } as const;
   sendJson(response, status, problemBody(problem), PROBLEM_CONTENT_TYPE);
 }

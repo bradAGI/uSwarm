@@ -5,6 +5,7 @@ import type { ServerResponse } from 'node:http';
 
 import { HttpError } from './http-error.ts';
 import { EVENT_STREAM_HEADERS } from './send-json.ts';
+import { log } from '../core/logger.ts';
 
 const MAX_SSE_CLIENTS = 32;
 const MAX_SSE_BACKLOG_BYTES = 2 * 1024 * 1024;
@@ -21,7 +22,7 @@ export function createStateStream(facade) {
     try {
       payload = `data: ${JSON.stringify(facade.state())}\n\n`;
     } catch (e) {
-      console.error('[http] could not serialize state:', e);
+      log.error('[http] could not serialize state:', e);
       return;
     }
     for (const res of [...clients]) {

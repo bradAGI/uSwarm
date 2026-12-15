@@ -24,6 +24,7 @@ import { ExternalLinks, extractProtocolUrl, registerProtocolClient } from './sys
 import { createShellBridge } from './system/shell-bridge.ts';
 import { AppUpdates } from './updates/app-updates.ts';
 import { MainWindow } from './window/main-window.ts';
+import { log } from '../server/core/logger.ts';
 
 guardBrokenStdio();
 keepRendererAwake(app);
@@ -75,7 +76,7 @@ async function run() {
     try {
       facade.receiveExternalLink(url);
     } catch (err) {
-      console.warn('[desktop] ignored external link:', err.message);
+      log.warn('[desktop] ignored external link:', err.message);
     }
     openWindow();
   });
@@ -104,7 +105,7 @@ async function run() {
 // One node per profile: a second launch hands over to the first, which shows its window.
 if (app.requestSingleInstanceLock()) {
   run().catch(e => {
-    console.error(e);
+    log.error(e);
     app.exit(1);
   });
 } else {

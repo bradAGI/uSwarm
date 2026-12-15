@@ -21,6 +21,7 @@
 // read; a failure is kept with its reason and tried again after a wait that doubles
 // each time.
 import { EventEmitter } from 'node:events';
+import { log } from '../core/logger.ts';
 
 export const HUB_URL = 'https://huggingface.co';
 // The revision asked for of a repository none of whose revisions this device holds.
@@ -220,7 +221,7 @@ export class HubCards extends EventEmitter {
       // A rate limit says itself when to come back; any other failure waits twice as long each time.
       const wait = retryIn ?? Math.min(RETRY_BASE_MS * 2 ** (attempts - 1), RETRY_MAX_MS);
       this.#keep(key, { failure, ...kept, attempts, retry_at: new Date(now + wait).toISOString() });
-      console.warn(`[licenses] could not look up ${repo} on Hugging Face: ${failure}`);
+      log.warn(`[licenses] could not look up ${repo} on Hugging Face: ${failure}`);
       // Tried again by itself, so that a node that was offline at start still learns the license.
       this.#pending.add(key);
       this.#after(wait, () => this.#enqueue({ key, repo, revision }));

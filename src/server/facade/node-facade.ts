@@ -17,6 +17,7 @@ import { SeedingService } from './services/seeding-service.ts';
 import { SettingsService } from './services/settings-service.ts';
 import { StarterService } from './services/starter-service.ts';
 import { StateAssembler } from './services/state-assembler.ts';
+import { log } from '../core/logger.ts';
 
 export { ChatError } from './chat-error.ts';
 export { CHAT_MODES, INSUFFICIENT_CREDIT } from './services/inference-service.ts';
@@ -128,9 +129,9 @@ export class NodeFacade extends EventEmitter {
     registry.on('due', () => this.#engines.askCapabilities());
   }
 
-  #clusterEnginesChanged = () => this.refreshEngines().catch(e => console.error('[cluster] could not list the engines again:', e));
-  #pipelineEnginesChanged = () => this.refreshEngines().catch(e => console.error('[pipeline] could not list the engines again:', e));
-  #managedEngineChanged = () => this.refreshEngines().catch(e => console.error('[managed-engine] could not list the engines again:', e));
+  #clusterEnginesChanged = () => this.refreshEngines().catch(e => log.error('[cluster] could not list the engines again:', e));
+  #pipelineEnginesChanged = () => this.refreshEngines().catch(e => log.error('[pipeline] could not list the engines again:', e));
+  #managedEngineChanged = () => this.refreshEngines().catch(e => log.error('[managed-engine] could not list the engines again:', e));
 
   get peerId() {
     return this.#identity.peerId;

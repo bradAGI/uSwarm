@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { NO_PROBES, afterProbe, firstWord, probeMaxTokens, probeMessages, sameAnswer } from '../../shared/economy/spot-check.ts';
+import { log } from '../core/logger.ts';
 
 const MINUTE_MS = 60_000;
 // Consecutive probe refusals before a refusal counts as a failed probe (defeating selective probe dodging).
@@ -42,16 +43,16 @@ export class SpotChecks extends EventEmitter {
     try {
       const parsed = JSON.parse(await readFile(path, 'utf8'));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed;
-      else console.warn(`[spot check] ignoring malformed records in ${path}`);
+      else log.warn(`[spot check] ignoring malformed records in ${path}`);
     } catch (e) {
       if (e.code === 'ENOENT') stored = {};
-      else if (e instanceof SyntaxError) console.warn(`[spot check] ignoring corrupt records in ${path}: ${e.message}`);
+      else if (e instanceof SyntaxError) log.warn(`[spot check] ignoring corrupt records in ${path}: ${e.message}`);
       else throw e;
     }
     // A record from before credit took its present size counts what its probes cost in `credits` of
     // an earlier size. What the probes found still holds; what they cost starts again.
     const earlier = Object.values(stored).filter(record => Object.hasOwn(record, 'credits')).length;
-    if (earlier) console.warn(`[spot check] ${earlier} records in ${path} counted what probes cost in credits of an earlier size; that count starts again`);
+    if (earlier) log.warn(`[spot check] ${earlier} records in ${path} counted what probes cost in credits of an earlier size; that count starts again`);
     const records = Object.entries(stored).map(([key, { credits, ...record }]): [string, any] => [key, { spent: 0, ...record }]);
     return new SpotChecks(path, settings, new Map(records));
   }
@@ -84,7 +85,7 @@ export class SpotChecks extends EventEmitter {
     const sources = providers.length + (own ? 1 : 0);
     if (!every || sources < 2 || randomInt(every) !== 0 || this.#started.length >= this.#settings.get('spot_checks_per_minute')) return;
     this.#started.push(now);
-    this.#probe(modelId, providers, own).catch(e => console.error('[spot check] a probe failed:', e));
+    this.#probe(modelId, providers, own).catch(e => log.error('[spot check] a probe failed:', e));
   }
 
   async #probe(modelId, providers, own) {
@@ -148,7 +149,7 @@ export class SpotChecks extends EventEmitter {
   async #record({ peerId }, modelId, agreed) {
     const record = this.#recordOf(peerId, modelId);
     const judged = afterProbe(record, agreed);
-    if (judged.failed !== record.failed) console.warn(`[spot check] ${peerId} ${judged.failed ? 'failed its checks' : 'passes its checks again'} for model ${modelId}`);
+    if (judged.failed !== record.failed) log.warn(`[spot check] ${peerId} ${judged.failed ? 'failed its checks' : 'passes its checks again'} for model ${modelId}`);
     this.#records.set(keyOf(peerId, modelId), { ...judged, spent: record.spent });
     // Through a rename, so a crash never leaves half a file, and chained, so writes land in order.
     const snapshot = JSON.stringify(Object.fromEntries(this.#records));

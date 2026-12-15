@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { estimateBloom, mergeBloom256 } from './bep33-bloom.ts';
 import { HEX_40, normalizeInfohash } from './magnet-links.ts';
 import { UDP_SCRAPE_BATCH_SIZE, UdpTrackerScraper } from './udp-tracker-scraper.ts';
+import { log } from '../../core/logger.ts';
 
 const DHT_SCRAPE_TTL_MS = 10 * 60 * 1000;
 const DHT_STORED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -112,7 +113,7 @@ export class SwarmScrape {
           const { default: DHT } = await import('bittorrent-dht');
           dht = new DHT({ concurrency: 128 });
           dht.on('error', err => {
-            console.warn('[pirateface] Mainline DHT warning:', err?.message || err);
+            log.warn('[pirateface] Mainline DHT warning:', err?.message || err);
           });
           await new Promise<void>(resolvePromise => {
             const timer = setTimeout(resolvePromise, 4_000);

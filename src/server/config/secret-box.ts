@@ -2,6 +2,7 @@
 // When running inside Electron with `safeStorage` available (macOS Keychain, Windows DPAPI,
 // Linux Secret Service / KWallet), secrets are encrypted at rest as `enc:v1:<base64>`.
 // Headless CLI runs and legacy plaintext files continue to work transparently.
+import { log } from '../core/logger.ts';
 
 export const ENC_PREFIX = 'enc:v1:';
 
@@ -40,14 +41,14 @@ export function createSecretBox(provider: SecretProvider | null = null): SecretB
     unseal(value) {
       if (typeof value !== 'string' || !value.startsWith(ENC_PREFIX)) return value;
       if (!provider || !available()) {
-        console.warn('[secret-box] stored secret is OS-keychain encrypted, but keychain decryption is unavailable in this environment');
+        log.warn('[secret-box] stored secret is OS-keychain encrypted, but keychain decryption is unavailable in this environment');
         return '';
       }
       try {
         const buf = Buffer.from(value.slice(ENC_PREFIX.length), 'base64');
         return provider.decryptString(buf);
       } catch (err) {
-        console.warn('[secret-box] failed to decrypt stored secret:', (err as Error).message);
+        log.warn('[secret-box] failed to decrypt stored secret:', (err as Error).message);
         return '';
       }
     },

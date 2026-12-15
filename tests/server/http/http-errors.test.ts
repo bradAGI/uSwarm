@@ -90,3 +90,17 @@ async function withThrow(base) {
   assert.equal(body.detail, 'Internal error');
   return body.code;
 }
+
+test('every answer carries its request id, the client\'s own when it is sane, and an error\'s body names it', async () => {
+  await withServer({ state: () => ({}) }, async base => {
+    const own = await fetch(`${base}/api/state`, { headers: { 'x-request-id': 'trace-42' } });
+    assert.equal(own.headers.get('x-request-id'), 'trace-42');
+    const made = await fetch(`${base}/api/state`, { headers: { 'x-request-id': 'not sane' } });
+    assert.match(made.headers.get('x-request-id'), /^[0-9a-f-]{36}$/);
+    const missing = await fetch(`${base}/api/nothing`, { headers: { 'x-request-id': 'trace-43' } });
+    assert.equal((await missing.json()).request_id, 'trace-43');
+    const chat = await fetch(`${base}/v1/nothing`, { headers: { 'x-request-id': 'trace-44' } });
+    assert.equal(chat.headers.get('x-request-id'), 'trace-44');
+    assert.deepEqual(Object.keys(await chat.json()), ['error'], 'OpenAI\'s shape gains nothing');
+  });
+});
