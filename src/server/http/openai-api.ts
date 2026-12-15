@@ -21,7 +21,7 @@ function refuse(message) {
   throw new InvalidRequestError(message);
 }
 
-// What every route reads beside the request itself: which model, through what (`mode`, Sidecar's
+// What every route reads beside the request itself: which model, through what (`mode`, µSwarm's
 // own field), what is asked of its providers (`route`, src/shared/protocol/inference-request.ts), and whether to stream. A field that asks for what this node does not do is refused,
 // so no client gets an answer to another question than the one it asked.
 function routing(body) {

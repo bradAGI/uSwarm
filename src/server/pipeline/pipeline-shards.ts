@@ -527,7 +527,7 @@ export async function listCachedShardRepos(dirs, limit = 16) {
     .map(item => item.repo);
 }
 
-// Automatically enforces an LRU disk cap on Sidecar's own auto-downloaded layer shard cache
+// Automatically enforces an LRU disk cap on µSwarm's own auto-downloaded layer shard cache
 // (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`) without ever touching the user's
 // `~/.cache/huggingface` or standalone `.gguf` files.
 export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = null }) {

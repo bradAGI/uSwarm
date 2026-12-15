@@ -1413,13 +1413,13 @@ test('the local server answers only local, well-formed requests for what it publ
   assert.match(page.headers.get('content-type'), /^text\/html/);
 });
 
-test('engines running on this machine are found, and other Sidecar nodes are not mistaken for one', { timeout: TIMEOUT_MS }, async t => {
+test('engines running on this machine are found, and other µSwarm nodes are not mistaken for one', { timeout: TIMEOUT_MS }, async t => {
   const engine = await llamaServerOrStandIn(t);
   const node = await startNode(t, { ...ALONE, engines: [engine.url] });
   const candidates = [
     { name: 'running', url: engine.url },
     { name: 'nothing there', url: 'http://127.0.0.1:9/v1' },
-    { name: 'a Sidecar node', url: `${node.url}/v1` },
+    { name: 'a µSwarm node', url: `${node.url}/v1` },
     { name: 'not an engine', url: node.url },
   ];
   assert.deepEqual(await detectEngines({ candidates }), [{ name: 'running', url: engine.url, models: [engine.model] }]);

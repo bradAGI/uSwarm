@@ -333,7 +333,7 @@ export function inferenceRequest(raw): InferenceRequest {
 }
 
 // What a client asks of the providers that answer it, read from OpenRouter's `provider` object,
-// its `models` list of fallbacks, and Sidecar's own `sidecar` object. It is the asker's alone:
+// its `models` list of fallbacks, and µSwarm's own `sidecar` object. It is the asker's alone:
 // none of it is sent to a peer. Peers are named by peer id, since a nickname is not unique.
 //   models               more models to try, in order, when the one asked for finds no provider that answers
 //   sort                 one of ROUTE_SORTS (src/shared/economy/provider-score.ts), or null for the balanced order

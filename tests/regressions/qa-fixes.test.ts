@@ -127,7 +127,7 @@ test('backend QA regressions: one-word discover, CSV filenames, µSwarm invite e
   const fabricated = (disc.body.results ?? []).find(r => r.repo?.toLowerCase() === 'zzqxjvnonezz');
   assert.equal(fabricated, undefined, 'one-word search must not fabricate a fake HF repo row');
 
-  // Bug 10: invite errors use µSwarm copy, not Sidecar.
+  // Bug 10: invite errors use µSwarm copy.
   const emptyInv = await request(node, 'POST', '/api/groups/join', { invite: '' });
   assert.equal(emptyInv.status, 400);
   const emptyMsg = emptyInv.body.error?.message ?? String(emptyInv.body.error ?? '');

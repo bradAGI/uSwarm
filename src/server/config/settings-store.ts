@@ -264,7 +264,7 @@ export const DEFAULT_SETTINGS = {
   //   'maximum'  — deepest local split (6+ head / 3+ tail), length bucketing, stronger activation perturbation (sigma=0.035), relay-only transport.
   pipeline_privacy_shield: 'standard',
   // Symmetric Co-op Access: peers contributing layers to a cluster automatically get access to chat
-  // with the pooled model through their own Sidecar Chat & local OpenAI endpoint.
+  // with the pooled model through their own µSwarm Chat & local OpenAI endpoint.
   pipeline_symmetric_access: true,
 };
 

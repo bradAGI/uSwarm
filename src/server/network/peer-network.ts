@@ -398,7 +398,7 @@ export class PeerNetwork extends EventEmitter {
     return new Map([...this.#sessions.values()].map(session => [session.remotePeerId, session]));
   }
 
-  // Models discovered across the public Sidecar swarm via Nostr seed announcements (including unconnected peers).
+  // Models discovered across the public µSwarm swarm via Nostr seed announcements (including unconnected peers).
   swarmModels() {
     return this.#seeds.models();
   }

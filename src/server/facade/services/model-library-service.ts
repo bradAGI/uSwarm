@@ -58,7 +58,7 @@ export class ModelLibraryService {
   }
 
   // Starts a verified multi-peer P2P download of a network model file over iroh QUIC.
-  // When `allowHfFallback` is true and no Sidecar peer is sharing the files yet, falls back to
+  // When `allowHfFallback` is true and no µSwarm peer is sharing the files yet, falls back to
   // pulling the Hugging Face repository directly over HTTPS and seeding it to the swarm.
   async downloadModel(modelId, { allowHfFallback = false } = {}) {
     if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
@@ -130,7 +130,7 @@ export class ModelLibraryService {
     return { ...hf, pirateface: pf };
   }
 
-  // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this
+  // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a µSwarm peer already seeds this
   // repository/revision, otherwise pulls directly from Hugging Face over HTTPS into `models_dir`
   // (where ModelLibrary immediately hashes and seeds it P2P to the swarm).
   async pullFromHuggingFace({ repo, revision = 'main', file = null, autoStart = false, autoShare = false }: { repo?: string; revision?: string; file?: string | null; autoStart?: boolean; autoShare?: boolean } = {}) {
@@ -142,7 +142,7 @@ export class ModelLibraryService {
     const cleanRev = validateRevision(revision);
     const cleanFile = typeof file === 'string' && file.trim() ? file.trim() : null;
 
-    // Try Sidecar P2P swarm first whenever pulling a full bundle (or exact hf-revision).
+    // Try µSwarm P2P swarm first whenever pulling a full bundle (or exact hf-revision).
     if (!cleanFile) {
       const lowerRepo = cleanRepo.toLowerCase();
       const exactRev = cleanRev !== 'main' ? `${lowerRepo}@${cleanRev}` : null;
@@ -250,7 +250,7 @@ export class ModelLibraryService {
   }
 
   // Returns the top-level file/folder inside `models_dir` that owns `model`'s weights, or null
-  // for models served from external engines/folders outside Sidecar's managed `models_dir`.
+  // for models served from external engines/folders outside µSwarm's managed `models_dir`.
   managedPathOf(model) {
     const modelsDir = this.#library?.modelsDir() ?? this.#transfers?.modelsDir() ?? null;
     if (!modelsDir || !model) return null;

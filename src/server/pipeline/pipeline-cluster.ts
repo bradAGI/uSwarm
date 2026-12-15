@@ -60,7 +60,7 @@ type StartRequest = Record<string, any>;
 const STATUS = { stopped: 'stopped', waiting: 'waiting', starting: 'starting', running: 'running', failed: 'failed' };
 
 // Coordinates both the Helper side (answering "SP01" iroh QUIC streams from paired peers) and the
-// Head side (orchestrating 2..N stages + exposing a local OpenAI engine URL to Sidecar).
+// Head side (orchestrating 2..N stages + exposing a local OpenAI engine URL to µSwarm).
 export class PipelineCluster extends EventEmitter {
   #settings;
   #network;

@@ -383,7 +383,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS, skip: await absent('ha
     // A thousand credits for a thousand base units of USDC.
     const quoteFor = (overrides?) => ({
       x402Version: 2,
-      resource: { url: `sidecar://${peer.identity.peerId}/credits/1000`, description: '$0.001 of Sidecar credit' },
+      resource: { url: `sidecar://${peer.identity.peerId}/credits/1000`, description: '$0.001 of µSwarm credit' },
       accepts: [{
         scheme: 'exact', network: terms.network, asset: terms.asset.address, amount: '1000', payTo: terms.payTo,
         maxTimeoutSeconds: terms.maxTimeoutSeconds, extra: { name: terms.asset.name, version: terms.asset.version }, ...overrides,

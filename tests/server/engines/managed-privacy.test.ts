@@ -157,7 +157,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
   assert.equal(stopped.status, 'ready');
   assert.deepEqual(engine.engineUrls(), []);
 
-  // Uninstall removes Sidecar-managed binary cleanly.
+  // Uninstall removes µSwarm-managed binary cleanly.
   const removed = await engine.uninstall();
   assert.equal(removed.installed, false);
   assert.equal(removed.status, 'not_installed');

@@ -736,7 +736,7 @@ test('an engine of several models in one process names at /props the file of onl
 
 test('an engine with nothing to tell a model by, an unreachable one and one on another machine all yield no fingerprint', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
   const engine = await ENGINES['llama-server'](t);
-  // A Sidecar node answers the OpenAI API and nothing an engine would be recognized by.
+  // A µSwarm node answers the OpenAI API and nothing an engine would be recognized by.
   const node = await startNode(t, { ...ALONE, engines: [engine.url] });
   const facts = await openFacts({ hubCache: await scratchDir() });
   assert.deepEqual(await namesOf({ url: `${node.url}/v1` }), [engine.model]);

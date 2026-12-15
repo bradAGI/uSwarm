@@ -5,7 +5,7 @@ import { isRepoId } from '../../models/hf-snapshot.ts';
 import { parseRawMagnet } from '../../transfer/torrent/torrent-index.ts';
 import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
 
-// Search across where models can be had: the live Sidecar P2P swarm, the local PirateFace
+// Search across where models can be had: the live µSwarm P2P swarm, the local PirateFace
 // BitTorrent magnet index (`torrentIndex`) with its live DHT counts, and Hugging Face.
 export class ModelDiscoveryService {
   #settings;
@@ -24,7 +24,7 @@ export class ModelDiscoveryService {
     this.#hubUrl = hubUrl;
   }
 
-  // Discovers available models across the live Sidecar P2P swarm, the local PirateFace BitTorrent
+  // Discovers available models across the live µSwarm P2P swarm, the local PirateFace BitTorrent
   // magnet index (~139k models), and Hugging Face — plus direct raw `magnet:?` link paste support.
   async discover({ query = '', format = 'all', source = 'all', sort = 'downloads', direction = 'desc', limit = 50, offset = 0, signal = null } = {}) {
     const cleanQuery = typeof query === 'string' ? query.trim() : '';
@@ -185,7 +185,7 @@ export class ModelDiscoveryService {
     const seenRepos = new Set();
     const results = [];
 
-    // Prepend any matching live Sidecar P2P swarm models so P2P-seeded models are always surfaced first.
+    // Prepend any matching live µSwarm P2P swarm models so P2P-seeded models are always surfaced first.
     const matchesFilter = item => {
       if (format && format !== 'all' && item.format !== format && !(format === 'safetensors' && item.format === 'mlx')) return false;
       if (!lowerQuery) return true;

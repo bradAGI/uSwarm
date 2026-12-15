@@ -73,7 +73,7 @@ async function probe(url) {
       ? listing.models
       : null;
   if (!items) return null;
-  // Another Sidecar node answers the same API; using it as an engine would relay requests in a loop.
+  // Another µSwarm node answers the same API; using it as an engine would relay requests in a loop.
   if (items.some(model => model?.sidecar)) return null;
   return items
     .map(model => (typeof model?.id === 'string' ? model.id : typeof model?.name === 'string' ? model.name : null))
@@ -81,7 +81,7 @@ async function probe(url) {
 }
 
 // Inspects local listening TCP ports of known inference engine processes (such as `llama-server.exe`
-// started on any custom `--port`) so Sidecar detects running servers even off default ports.
+// started on any custom `--port`) so µSwarm detects running servers even off default ports.
 export async function discoverRunningEngineCandidates({
   platform = process.platform,
   exec = execFileAsync,

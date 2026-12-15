@@ -13,7 +13,7 @@ const STOP_GRACE_MS = 5_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 const PROBE_CONNECT_TIMEOUT_MS = 1_000;
 
-// Never leak Sidecar's own secret env vars (e.g. SIDECAR_ENGINE_KEYS) to child processes.
+// Never leak µSwarm's own secret env vars (e.g. SIDECAR_ENGINE_KEYS) to child processes.
 export function childEnv(env) {
   if (!env) return env;
   const clean = { ...env };

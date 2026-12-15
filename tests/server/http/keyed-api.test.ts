@@ -20,7 +20,7 @@ const TIMEOUT_MS = 300_000;
 // A PNG of one pixel.
 const ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 // What the node adds to an OpenAI answer.
-interface SidecarAnswer { sidecar: { mode?: string; peer?: string; cost?: number } }
+interface RoutingAnswer { sidecar: { mode?: string; peer?: string; cost?: number } }
 const NOTHING = { requests: 0, prompt_tokens: 0, completion_tokens: 0, credits: 0 };
 
 // A node whose engine serves the test model, its keyed API on a free port of this machine. Resolves to the node and that API's address.
@@ -50,7 +50,7 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
   const { id, key } = await newKey(node, 'friend');
   assert.deepEqual(usageOf(node, id).today, NOTHING);
 
-  const answer = await openai(keyed, key).chat.completions.create(chat(engine.model)) as OpenAI.ChatCompletion & SidecarAnswer;
+  const answer = await openai(keyed, key).chat.completions.create(chat(engine.model)) as OpenAI.ChatCompletion & RoutingAnswer;
   assert.ok(answer.choices[0].message.content.length > 0);
   assert.equal(answer.sidecar.mode, 'local');
   let streamed = '';
@@ -214,7 +214,7 @@ test('a key\'s request goes to a peer as the owner\'s would, its credit is count
   assert.equal(consumer.sidecar.state().totals.used, 0);
 
   const friend = await newKey(consumer, 'friend', { max_price_per_million: TOKEN_PRICE.output });
-  const answer = await openai(keyed, friend.key).chat.completions.create(chat(MODEL_ID)) as OpenAI.ChatCompletion & SidecarAnswer;
+  const answer = await openai(keyed, friend.key).chat.completions.create(chat(MODEL_ID)) as OpenAI.ChatCompletion & RoutingAnswer;
   assert.equal(answer.sidecar.peer, provider.sidecar.peerId);
   assert.ok(answer.sidecar.cost > 0);
   const { today } = usageOf(consumer, friend.id);

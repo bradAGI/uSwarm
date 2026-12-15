@@ -342,7 +342,7 @@ export class TorrentDownloads {
           job.verified = 'huggingface';
         }
 
-        // Move verified model into `models_dir` so Sidecar's ModelLibrary & engines pick it up immediately.
+        // Move verified model into `models_dir` so µSwarm's ModelLibrary & engines pick it up immediately.
         let savedPath;
         if (files.length === 1 && /\.(?:gguf|rad)$/i.test(files[0].name)) {
           const fmt = /\.rad$/i.test(files[0].name) ? 'rad' : 'gguf';

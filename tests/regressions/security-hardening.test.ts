@@ -188,8 +188,8 @@ test('Ed25519 release manifest signature verification accepts authentic feed and
 });
 
 test('HTTP server serves strict CSP without unsafe-inline scripts and serves /boot.ts and /app.ts', async () => {
-  const fakeSidecar = { on() {}, off() {}, state: () => ({}) };
-  const server = createHttpServer(fakeSidecar);
+  const fakeFacade = { on() {}, off() {}, state: () => ({}) };
+  const server = createHttpServer(fakeFacade);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
     const { port } = server.address() as AddressInfo;
@@ -216,14 +216,14 @@ test('HTTP server serves strict CSP without unsafe-inline scripts and serves /bo
 test('POST /api/external-link holds a magnet: or uswarm://model/ link, refuses any other with 400, and DELETE clears it by id', async () => {
   let held = null;
   const links = new ExternalLinkService({ settings: {}, torrentIndex: null, state: () => ({ pending_link: links.pending }), changed: () => { held = links.pending; } });
-  const fakeSidecar = {
+  const fakeFacade = {
     on() {},
     off() {},
     state: () => ({ pending_link: links.pending }),
     receiveExternalLink: url => links.receive(url),
     clearExternalLink: id => links.clear(id),
   };
-  const server = createHttpServer(fakeSidecar);
+  const server = createHttpServer(fakeFacade);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
     const { port } = server.address() as AddressInfo;

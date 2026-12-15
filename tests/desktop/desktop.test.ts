@@ -35,7 +35,7 @@ const TIMEOUT_MS = 300_000;
 const APP_ENV = { ...process.env, SIDECAR_PORT: '0', SIDECAR_IN_BACKGROUND: '1' };
 // An idle time no machine reaches, so the idle rule holds peers off however long this one has sat untouched.
 const NEVER_IDLE_MINUTES = 10_000_000;
-// A built app to test as well, e.g. dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar after `npm run dist -- --dir`.
+// A built app to test as well, e.g. dist/mac-arm64/uSwarm.app/Contents/MacOS/uSwarm after `npm run dist -- --dir`.
 const BUILT_APP = process.env.SIDECAR_BUILT_APP;
 
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));

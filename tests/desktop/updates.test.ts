@@ -54,15 +54,15 @@ test('isAllowedReleaseUrl enforces HTTPS and trusted GitHub hosts', () => {
   assert.equal(isAllowedReleaseUrl('https://objects.githubusercontent.com/github-production-release-asset-2e65be/asset.zip', base), true);
   assert.equal(isAllowedReleaseUrl('https://release-assets.githubusercontent.com/sidecar.zip', base), true);
   assert.equal(isAllowedReleaseUrl('http://github.com/bradAGI/uswarm/releases/latest/download/latest-mac.yml', base), false);
-  assert.equal(isAllowedReleaseUrl('https://evil.example/Sidecar.zip', base), false);
+  assert.equal(isAllowedReleaseUrl('https://evil.example/uSwarm.zip', base), false);
   assert.equal(isAllowedReleaseUrl('file:///etc/passwd', base), false);
   assert.equal(isAllowedReleaseUrl('http://127.0.0.1:4567/latest-mac.yml', 'http://127.0.0.1:4567', false), false);
   assert.equal(isAllowedReleaseUrl('http://127.0.0.1:4567/latest-mac.yml', 'http://127.0.0.1:4567', true), true);
 });
 
 test('bundlePathOf extracts .app bundle path safely', () => {
-  assert.equal(bundlePathOf('/Applications/Sidecar.app/Contents/MacOS/Sidecar'), '/Applications/Sidecar.app');
-  assert.equal(bundlePathOf('/Users/alice/Apps/Sidecar.app/Contents/MacOS/Sidecar'), '/Users/alice/Apps/Sidecar.app');
+  assert.equal(bundlePathOf('/Applications/uSwarm.app/Contents/MacOS/uSwarm'), '/Applications/uSwarm.app');
+  assert.equal(bundlePathOf('/Users/alice/Apps/uSwarm.app/Contents/MacOS/uSwarm'), '/Users/alice/Apps/uSwarm.app');
   assert.equal(bundlePathOf('/usr/local/bin/node'), null);
   assert.equal(bundlePathOf(null), null);
 });
@@ -73,26 +73,26 @@ test('parseMacFeed picks matching architecture zip and rejects unsafe entries', 
   const feed = [
     'version: 3.2.0',
     'files:',
-    '  - url: Sidecar-3.2.0-arm64-mac.zip',
+    '  - url: uSwarm-3.2.0-arm64-mac.zip',
     `    sha512: ${armSha}`,
     '    size: 9',
-    '  - url: Sidecar-3.2.0-x64-mac.zip',
+    '  - url: uSwarm-3.2.0-x64-mac.zip',
     `    sha512: ${x64Sha}`,
     '    size: 7',
-    '  - url: Sidecar-3.2.0-arm64.dmg',
+    '  - url: uSwarm-3.2.0-arm64.dmg',
     `    sha512: ${armSha}`,
     '    size: 9',
   ].join('\n');
 
   assert.deepEqual(parseMacFeed(feed, 'arm64'), {
     version: '3.2.0',
-    file: 'Sidecar-3.2.0-arm64-mac.zip',
+    file: 'uSwarm-3.2.0-arm64-mac.zip',
     sha512: armSha,
     size: 9,
   });
   assert.deepEqual(parseMacFeed(feed, 'x64'), {
     version: '3.2.0',
-    file: 'Sidecar-3.2.0-x64-mac.zip',
+    file: 'uSwarm-3.2.0-x64-mac.zip',
     sha512: x64Sha,
     size: 7,
   });
@@ -108,7 +108,7 @@ test('parseMacFeed picks matching architecture zip and rejects unsafe entries', 
   const badShaFeed = [
     'version: 3.2.0',
     'files:',
-    '  - url: Sidecar-3.2.0-arm64-mac.zip',
+    '  - url: uSwarm-3.2.0-arm64-mac.zip',
     '    sha512: not-a-sha512',
   ].join('\n');
   assert.throws(() => parseMacFeed(badShaFeed, 'arm64'), /No matching macOS arm64 zip asset/);
@@ -124,7 +124,7 @@ test('checkAndDownloadMacUpdate downloads, verifies SHA-512, caches, and rejects
   const feedYaml = [
     'version: 3.2.0',
     'files:',
-    '  - url: Sidecar-3.2.0-arm64-mac.zip',
+    '  - url: uSwarm-3.2.0-arm64-mac.zip',
     `    sha512: ${digest}`,
     `    size: ${payload.length}`,
   ].join('\n');
@@ -133,10 +133,10 @@ test('checkAndDownloadMacUpdate downloads, verifies SHA-512, caches, and rejects
     '/latest-mac.yml': (_req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/yaml' }).end(feedYaml);
     },
-    '/Sidecar-3.2.0-arm64-mac.zip': (_req, res) => {
+    '/uSwarm-3.2.0-arm64-mac.zip': (_req, res) => {
       assetHits++;
       if (redirectEvil) {
-        res.writeHead(302, { Location: 'https://evil.example/Sidecar.zip' }).end();
+        res.writeHead(302, { Location: 'https://evil.example/uSwarm.zip' }).end();
         return;
       }
       const body = tamper ? Buffer.from('X'.repeat(payload.length)) : payload;
@@ -306,7 +306,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   assert.equal(installed, 1);
 });
 
-test('4-screen onboarding steps through Welcome, How Sidecar Works, Engine & First Model, and Preferences & Privacy', { skip: await absent('chromium') }, async t => {
+test('4-screen onboarding steps through Welcome, How µSwarm Works, Engine & First Model, and Preferences & Privacy', { skip: await absent('chromium') }, async t => {
   const shell = {
     version: '3.1.0',
     canStartAtLogin: true,

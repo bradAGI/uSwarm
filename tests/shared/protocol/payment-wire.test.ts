@@ -8,7 +8,7 @@ test('payment messages cross the wire whole, and anything that is not exactly an
   const address = fill => `0x${fill.repeat(40)}`;
   const hash = fill => `0x${fill.repeat(64)}`;
   const accepted = { scheme: 'exact', network: 'eip155:8453', asset: address('a'), amount: '3150', payTo: address('b'), maxTimeoutSeconds: 120, extra: { name: 'USD Coin', version: '2' } };
-  const resource = { url: `sidecar://${'c'.repeat(32)}/credits/63`, description: '63 Sidecar credits' };
+  const resource = { url: `sidecar://${'c'.repeat(32)}/credits/63`, description: '63 µSwarm credits' };
   const required = { x402Version: 2, resource, accepts: [accepted] };
   const authorization = { from: address('d'), to: address('b'), value: '3150', validAfter: '0', validBefore: '1795000000', nonce: hash('e') };
   const payload = { x402Version: 2, resource, accepted, payload: { signature: `0x${'f'.repeat(130)}`, authorization } };

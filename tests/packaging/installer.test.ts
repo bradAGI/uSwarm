@@ -120,7 +120,7 @@ test('the sidecar command left by a moved install runs uswarm, with a note on st
 // file lay it out, in the prefix $P (by default its own). Written by the shell, in its own paths.
 const PREVIOUS = `p="\${P:-$HOME/.local/share/sidecar}"; l="$HOME/.local/bin/sidecar"; c="$HOME/.config/sidecar/sidecar.env"
 mkdir -p "$p/app" "$HOME/.local/bin" "$HOME/.config/sidecar" "$HOME/.sidecar"
-printf '#!/bin/sh\\n# Starts the Sidecar node installed in %s with the options in %s.\\n' "$p" "$c" > "$l"
+printf '#!/bin/sh\\n# Starts the µSwarm node installed in %s with the options in %s.\\n' "$p" "$c" > "$l"
 printf 'SIDECAR_NICKNAME="kept"\\n' > "$c"
 printf '{"the":"identity"}' > "$HOME/.sidecar/identity.json"
 printf 'file %s\\nfile %s\\ndir %s\\n' "$l" "$c" "$HOME/.config/sidecar" > "$p/manifest"

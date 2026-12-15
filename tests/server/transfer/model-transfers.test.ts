@@ -765,7 +765,7 @@ test('HF HTTPS pull rejects tampered LFS checksums and requires explicit file pi
   assert.ok(!entries.some(name => name.includes('tampered-mlx')));
 });
 
-test('pull-hf prefers the Sidecar P2P swarm over Hugging Face HTTPS and supports allow_hf_fallback', { timeout: TIMEOUT_MS }, async t => {
+test('pull-hf prefers the µSwarm P2P swarm over Hugging Face HTTPS and supports allow_hf_fallback', { timeout: TIMEOUT_MS }, async t => {
   const repo = 'mlx-community/swarm-first-mlx';
   const commit = 'e'.repeat(40);
   const configBytes = Buffer.from(JSON.stringify({ model_type: 'llama', max_position_embeddings: 4096, quantization: { group_size: 64, bits: 4 } }));
@@ -820,7 +820,7 @@ test('pull-hf prefers the Sidecar P2P swarm over Hugging Face HTTPS and supports
   const fetchesBeforeP2p = hub.resolveRequests();
   assert.ok(fetchesBeforeP2p >= 3);
 
-  // Now Seeder turns share_model_files back on; Node C calls pull-hf -> gets it from the Sidecar P2P swarm with 0 HF file fetches!
+  // Now Seeder turns share_model_files back on; Node C calls pull-hf -> gets it from the µSwarm P2P swarm with 0 HF file fetches!
   await seeder.sidecar.updateSettings({ share_model_files: true });
   const swarmNode = await startNode(t, { ...pinned(relay), engines: [], models_dir: modelsDirSwarm }, undefined, { hubUrl: hub.url });
   await stateWhen(swarmNode, s => s.network_models.some(m => m.model_id === modelId && m.downloadable));
@@ -836,7 +836,7 @@ test('pull-hf prefers the Sidecar P2P swarm over Hugging Face HTTPS and supports
   assert.equal(hub.resolveRequests(), fetchesBeforeP2p, 'Swarm-first pull should not fetch weights from Hugging Face');
 });
 
-test('GET /api/models/discover merges live Sidecar P2P swarm seeders with Hugging Face search', { timeout: TIMEOUT_MS }, async t => {
+test('GET /api/models/discover merges live µSwarm P2P swarm seeders with Hugging Face search', { timeout: TIMEOUT_MS }, async t => {
   const repo = 'mlx-community/discover-mlx';
   const commit = 'f'.repeat(40);
   const configBytes = Buffer.from(JSON.stringify({ model_type: 'llama', max_position_embeddings: 4096 }));
@@ -901,7 +901,7 @@ test('GET /api/models/discover merges live Sidecar P2P swarm seeders with Huggin
   const ggufOnly = await (await fetch(`${browser.url}/api/models/discover?format=gguf`)).json();
   assert.deepEqual(ggufOnly.items.map(i => i.repo), ['unsloth/Qwen3-8B-GGUF']);
 
-  // Filtering by source=swarm returns only live Sidecar P2P swarm models (skipping HF).
+  // Filtering by source=swarm returns only live µSwarm P2P swarm models (skipping HF).
   const swarmOnly = await (await fetch(`${browser.url}/api/models/discover?source=swarm`)).json();
   assert.deepEqual(swarmOnly.items.map(i => i.repo), [repo]);
   assert.equal(swarmOnly.items[0].swarm_downloadable, true);

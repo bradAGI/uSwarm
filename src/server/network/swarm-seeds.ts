@@ -31,7 +31,7 @@ export class SwarmSeeds {
     this.#changed();
   }
 
-  // Models discovered across the public Sidecar swarm via Nostr seed announcements (including unconnected peers).
+  // Models discovered across the public µSwarm swarm via Nostr seed announcements (including unconnected peers).
   models() {
     const now = Date.now();
     const byId = new Map();

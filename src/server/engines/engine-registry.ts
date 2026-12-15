@@ -262,7 +262,7 @@ export class EngineRegistry extends EventEmitter {
   }
 
   // Engines found running at their default addresses. `ownPort` is left out: this node
-  // answers the same API there, and an empty Sidecar node looks just like an empty engine.
+  // answers the same API there, and an empty µSwarm node looks just like an empty engine.
   // No key is sent: a key belongs to an engine the owner chose, and these are only candidates.
   detect(ownPort) {
     const candidates = KNOWN_ENGINES.filter(({ url }) => Number(new URL(url).port) !== ownPort);

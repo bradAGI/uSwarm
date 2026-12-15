@@ -107,7 +107,7 @@ test('pipeline-wire keeps its wire magic and chunk size, turns a buffer into its
   assert.equal(frame.readUInt32BE(6), payload.length);
 });
 
-test('two paired Sidecar nodes run a 2-stage pipeline over iroh QUIC with streaming SSE, speculative verify, and clean teardown', async t => {
+test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with streaming SSE, speculative verify, and clean teardown', async t => {
   const relay = await startRelay(t);
   const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pipeline-cache-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
@@ -129,7 +129,7 @@ test('two paired Sidecar nodes run a 2-stage pipeline over iroh QUIC with stream
   const badStart = await request(head, 'POST', '/api/pipeline/start', { helpers: [helperId] });
   assert.equal(badStart.status, 403);
 
-  // Pair helper and head using Sidecar's existing HMAC pairing flow.
+  // Pair helper and head using µSwarm's existing HMAC pairing flow.
   await request(helper, 'POST', '/api/cluster/pairing', {});
   const code = helper.sidecar.state().cluster.pairing.code;
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
@@ -146,13 +146,13 @@ test('two paired Sidecar nodes run a 2-stage pipeline over iroh QUIC with stream
   assert.equal(pState.stages[0].end_layer, pState.stages[1].start_layer);
   assert.equal(helper.sidecar.state().pipeline.helping.length, 1);
 
-  // Verify Sidecar's EngineRegistry automatically discovered the pipeline engine & its model!
+  // Verify µSwarm's EngineRegistry automatically discovered the pipeline engine & its model!
   await stateWhen(head, s => s.engines.some(e => e.url === pState.url && e.models.length > 0));
   const listedEngine = head.sidecar.state().engines.find(e => e.url === pState.url);
   assert.equal(listedEngine.cluster?.mode, 'pipeline');
   assert.equal(listedEngine.models[0].name, 'TestOrg/TestModel-32B');
 
-  // Stream a real chat completion through Sidecar's OpenAI-compatible pipeline engine!
+  // Stream a real chat completion through µSwarm's OpenAI-compatible pipeline engine!
   const chatRes = await fetch(`${pState.url}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -173,7 +173,7 @@ test('two paired Sidecar nodes run a 2-stage pipeline over iroh QUIC with stream
     assembled += chunk.choices?.[0]?.delta?.content ?? '';
     if (chunk.usage) usage = chunk.usage;
   }
-  assert.equal(assembled, 'Sidecar runs fast across GPUs!');
+  assert.equal(assembled, 'µSwarm runs fast across GPUs!');
   assert.equal(usage.completion_tokens, 6);
 
   // Also test with speculative head-node drafting enabled (draft_dir)!
@@ -196,16 +196,16 @@ test('two paired Sidecar nodes run a 2-stage pipeline over iroh QUIC with stream
   });
   assert.equal(specRes.status, 200);
   const specJson = await specRes.json();
-  assert.equal(specJson.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(specJson.choices[0].message.content, 'µSwarm runs fast across GPUs!');
 
-  // Clean stop removes the engine from Sidecar.
+  // Clean stop removes the engine from µSwarm.
   const stopped = await request(head, 'POST', '/api/pipeline/stop', {});
   assert.equal(stopped.status, 200);
   assert.equal(stopped.body.pipeline.status, 'stopped');
   assert.ok(!stopped.body.engines.some(e => e.url === startedSpec.body.pipeline.url));
 });
 
-test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and tears down cleanly when a helper drops', async t => {
+test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and tears down cleanly when a helper drops', async t => {
   const relay = await startRelay(t);
   const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pipeline3-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
@@ -251,7 +251,7 @@ test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and
   });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(body.choices[0].message.content, 'µSwarm runs fast across GPUs!');
 
   // Also verify parallel multi-replica scale-out: 2 helpers with stagesPerReplica=2 run 2 parallel 2-stage replicas!
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
@@ -270,8 +270,8 @@ test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and
       body: JSON.stringify({ model: 'TestOrg/Giant-70B', messages: [{ role: 'user', content: 'req 2' }], max_tokens: 16 }),
     }).then(r => r.json()),
   ]);
-  assert.equal(r1.choices[0].message.content, 'Sidecar runs fast across GPUs!');
-  assert.equal(r2.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(r1.choices[0].message.content, 'µSwarm runs fast across GPUs!');
+  assert.equal(r2.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   assert.ok(head.sidecar.state().pipeline.metrics?.tokens_per_second > 0);
 
   // Dropping helper2 triggers Petals-style hot failover onto surviving helper1 (failover_count = 1)!
@@ -283,7 +283,7 @@ test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: 'TestOrg/Giant-70B', messages: [{ role: 'user', content: 'after failover' }], max_tokens: 16 }),
   }).then(r => r.json());
-  assert.equal(afterFailover.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(afterFailover.choices[0].message.content, 'µSwarm runs fast across GPUs!');
 
   // Dropping the last surviving helper (helper1) tears down cleanly with a clear status.
   await helper1.close();
@@ -441,7 +441,7 @@ test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 
     ),
   );
   for (const r of resps) {
-    assert.equal(r.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+    assert.equal(r.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   }
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
 });
@@ -508,7 +508,7 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
     ),
   );
   for (const r of headReplies) {
-    assert.equal(r.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+    assert.equal(r.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   }
 
   // Verify Symmetric Co-op Access: Helper's OWN EngineRegistry automatically discovers the pooled model!
@@ -525,7 +525,7 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: p.model, messages: [{ role: 'user', content: 'hi from helper' }], max_tokens: 16 }),
   }).then(r => r.json());
-  assert.equal(coopJson.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(coopJson.choices[0].message.content, 'µSwarm runs fast across GPUs!');
 
   const coopStreamRes = await fetch(`${helperHelping.coop_url}/chat/completions`, {
     method: 'POST',
@@ -534,7 +534,7 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   });
   assert.equal(coopStreamRes.status, 200);
   const sseText = await coopStreamRes.text();
-  assert.match(sseText, /Sidecar/);
+  assert.match(sseText, /µSwarm/);
   assert.match(sseText, /\[DONE\]/);
 
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
@@ -545,7 +545,7 @@ const LIVE_MLX_PY = process.env.SIDECAR_PIPELINE_MLX_PYTHON;
 const LIVE_TORCH_PY = process.env.SIDECAR_PIPELINE_TORCH_PYTHON;
 const LIVE_MODEL_DIR = process.env.SIDECAR_PIPELINE_MODEL;
 
-test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real Sidecar nodes (iroh QUIC)', {
+test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwarm nodes (iroh QUIC)', {
   skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
@@ -583,7 +583,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real Sidec
   assert.equal(stages[0].backend, 'mlx');
   assert.equal(stages[1].backend, 'torch');
 
-  // Call through Sidecar's own /v1/chat/completions or directly against the pipeline engine!
+  // Call through µSwarm's own /v1/chat/completions or directly against the pipeline engine!
   const chatRes = await fetch(`${url}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -668,7 +668,7 @@ test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user 
   assert.equal(p.ring_chained, true, 'Expected 3-node direct ring chaining');
   assert.equal(p.direct_transport, true, 'Expected zero-copy Direct TLS 1.3 across all 3 nodes!');
 
-  // 4 concurrent users across 3 real Sidecar nodes (MLX -> Direct TLS 1.3 -> MLX -> Direct TLS 1.3 -> PyTorch MPS)!
+  // 4 concurrent users across 3 real µSwarm nodes (MLX -> Direct TLS 1.3 -> MLX -> Direct TLS 1.3 -> PyTorch MPS)!
   const t0 = performance.now();
   const resps = await Promise.all(
     [
@@ -1034,7 +1034,7 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
   // Head automatically discovers Helper's public GPU Pool advertisement with zero pairing and zero checkboxes!
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true && p.gpu_pool?.busy === false));
 
-  // Even if Head passes shielded: false, Sidecar enforces Shielded Head-and-Tail Privacy on public swarm helpers!
+  // Even if Head passes shielded: false, µSwarm enforces Shielded Head-and-Tail Privacy on public swarm helpers!
   const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   assert.equal(started.body.pipeline.swarm, 'auto');
@@ -1049,7 +1049,7 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
   });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(body.choices[0].message.content, 'µSwarm runs fast across GPUs!');
 
   // Turning off pipeline_public_helper stops helping and removes the Public Swarm GPU advertisement.
   await request(helper, 'PUT', '/api/settings', { pipeline_public_helper: false });
@@ -1128,7 +1128,7 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
   });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(body.choices[0].message.content, 'µSwarm runs fast across GPUs!');
 });
 
 test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by group members, hidden from strangers', async t => {
@@ -1229,7 +1229,7 @@ test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fi
   });
   assert.equal(chatRes.status, 200);
   const chatBody = await chatRes.json();
-  assert.equal(chatBody.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(chatBody.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   await request(solo, 'POST', '/api/pipeline/stop', {});
 
   // 2) Oversized model (e.g. 120 GB > 4 GB cap) with ZERO other GPUs online -> opens a waiting swarm (no 400 error!)
@@ -1738,7 +1738,7 @@ test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stag
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: 'TestOrg/Cloud-70B', messages: [{ role: 'user', content: 'hi cloud' }], max_tokens: 16 }),
   }).then(r => r.json());
-  assert.equal(resp.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.equal(resp.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   assert.ok(resp.usage.completion_tokens > 0);
   assert.equal((await request(local, 'POST', '/api/pipeline/stop', {})).status, 200);
 });

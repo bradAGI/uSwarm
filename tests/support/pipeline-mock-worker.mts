@@ -38,7 +38,7 @@ const bandwidthGbps = Number(process.env.MOCK_STAGE_BANDWIDTH_GBPS || 400);
 const vramMb = Number(process.env.MOCK_STAGE_VRAM_MB || 16384);
 
 // Tiny vocabulary for deterministic token-by-token verification.
-const VOCAB = ['<eos>', 'Sidecar', ' runs', ' fast', ' across', ' GPUs', '!'];
+const VOCAB = ['<eos>', 'µSwarm', ' runs', ' fast', ' across', ' GPUs', '!'];
 const EOS = 0;
 
 let state = {
