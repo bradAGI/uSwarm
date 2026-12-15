@@ -19,7 +19,7 @@ before; the old name stays wherever it crosses the wire or names a file, a varia
 | **Disclosure** | The statement about payments that the owner must accept before either payment switch works. | [Payments](11-payments.md) |
 | **Embedded node** | A node run inside another program with `startApp` (`src/server/app.ts`), as the desktop app runs one. The program gets the node (`facade`), its address and `close()`. | [Build on µSwarm](07-build-on-uswarm.md#a-program-that-embeds-a-node) |
 | **Engine** | An OpenAI-compatible inference server the node uses: llama-server, Ollama, MLX, vLLM, LM Studio or radiance. The node runs no model itself. | [Engines](04-engines.md) |
-| **Error code** | The stable word in an error from the node's own routes (`code`, as `invalid_settings`): what a client acts on. It never changes once given out; the message beside it may. | [Errors](07-build-on-uswarm.md#errors) |
+| **Error code** | The stable word in an error from the node's own routes (`code`, as `invalid_settings`): what a client acts on. It never changes once given out; the message beside it may. | [Errors](06-api.md#errors) |
 | **Facilitator** | The x402 service that settles the payments a node receives, or `self` to settle them itself. | [Payments](11-payments.md) |
 | **Fingerprint** | A hash of a model's exact weights. A model's id follows from it, so no peer can pass one model off as another. | [How it works](01-how-it-works.md) |
 | **GPU Pool** | One large model split by layers across several machines' GPUs (Apple MLX, NVIDIA CUDA, AMD ROCm), with shielded privacy. Also called a pipeline cluster. | [GPU Pools](16-pipeline-cluster.md) |
