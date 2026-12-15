@@ -17,6 +17,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 - **`npm test` passing**, plus `npm run test:install` for a change to `scripts/install.sh`, and `npm run typecheck` reporting 0 errors (CI's `typecheck` job fails otherwise).
 - **A line in [CHANGELOG.md](CHANGELOG.md)** under Unreleased for anything a user or operator would notice.
 - **The repository's layout and naming**: a file goes in the folder of its domain and is named after its main export, in kebab-case; error classes end in `Error` (see section 3 of [docs/22-typescript-migration.md](docs/22-typescript-migration.md)). `.editorconfig` and `.gitattributes` keep formatting and line endings the same on every platform.
+- **The page's rules** (`src/page/`): build a new button, chip, menu, dialog or table from the shared component for it rather than by hand; pass every value you write into HTML through `esc()`; put looks in the stylesheets under `src/page/styles/` as classes, never in a `style` attribute; use the color tokens of `tokens.css` instead of writing a color; and name new classes in BEM (`block__element--modifier`). AGENTS.md has the full list.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 

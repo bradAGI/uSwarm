@@ -61,6 +61,18 @@ API replies) as part of a rename.
 - **Tests mirror `src/`:** `tests/shared/`, `tests/server/<domain>/`, `tests/desktop/`, `tests/regressions/`, `tests/fuzz/`, `tests/packaging/` (docs, spec and packaging checks); shared helpers in `tests/support/`, Docker suites in `tests/docker/`. A test file is named after the module it tests.
 - **Names:** a file is named after its main export, in kebab-case; classes are named for what they are; every error class ends in `Error`; exports are named, never default; a module exports only what another module uses.
 - **TypeScript only**, except `workers/`, `scripts/install.sh` and the launchers in `tests/support/cluster/bin/`: erasable syntax only, `import type` for types, `.ts` import extensions, and `npm run typecheck` at **0 errors**.
+- **The page** (`src/page/`, layers in `src/page/README.md`, plan in `docs/21-architecture.md`):
+  - a new UI element (button, chip, badge, menu, dialog, tabs, table, form field...) starts from the
+    component for it in the page's `components/` folder, and a missing one is added there with its
+    stylesheet and tests, never written by hand in a view;
+  - every value written into HTML goes through `esc()` (`src/shared/ui/html.ts`), numbers and
+    labels included, in text and in attributes alike;
+  - no inline `style=""` attribute and no `<style>` block: a look is a class in a stylesheet under
+    the page's `styles/` folder, served through `STATIC_FILES`;
+  - no color outside `styles/tokens.css`: every other stylesheet uses its custom properties
+    (`var(--accent)`, `color-mix()` of them), and sizes come from its spacing and type scales;
+  - new class names follow BEM (`block__element--modifier`); older names are renamed only when
+    their component is.
 
 ## Before you call a change done
 

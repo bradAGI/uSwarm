@@ -192,7 +192,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Fix stale headers: `app.ts`, `store/store.ts:10`, `peer-wire.ts`, `credits.ts`, `html.ts`, `desktop/updates/mac-updater.ts:92,353`
 
 **F1 Rules**
-- [ ] AGENTS.md: a new widget starts from a component; every value is escaped; no inline styles; no color outside `tokens.css`; class names follow BEM
+- [x] AGENTS.md: a new widget starts from a component; every value is escaped; no inline styles; no color outside `tokens.css`; class names follow BEM (and the contributor-facing part in CONTRIBUTING.md)
 
 **F2 Styles**
 - [ ] `src/page/styles/tokens.css`, `base.css`, `components/`, `views/`, each in its `@layer`, served through `STATIC_FILES`
