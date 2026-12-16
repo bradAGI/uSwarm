@@ -436,6 +436,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/tabs.ts` | Tab lists tied to their panels, horizontal or vertical, with arrow keys (Tabs pattern) |
 | `src/page/components/toast.ts` | Status lines that say how an action went |
 | `src/page/components/tooltip.ts` | The page's one tooltip: every control's `data-tip`, shown on hover and focus, hidden on Escape, kept inside the window (Tooltip pattern) |
+| `src/page/components/chart.ts` | A bar chart of a few series over days, drawn as SVG from figures the page has, with a text equivalent; shown by Studio only (Activity) |
 
 ### Views, one folder per screen
 
@@ -487,6 +488,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/shell/sidebar.ts` | The sidebar, switching views, the toolbar search and resizable panes |
 | `src/page/views/shell/status-bar.ts` | The status bar: sharing switch, peers, privacy, transfers, credit, engines, updates |
 | `src/page/views/shell/theme.ts` | The light, dark or system theme switch |
+| `src/page/views/shell/design.ts` | The page's design, Classic or Studio: applied to the root as `data-design`, kept per browser, chosen in Settings › General |
 | `src/page/views/welcome/welcome-screen.ts` | The full-window welcome screen of the first run |
 
 ### Stylesheets
@@ -516,6 +518,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/components/toast.css` | Status lines and their tones |
 | `src/page/styles/components/toolbar.css` | The toolbar and its search and select controls |
 | `src/page/styles/components/tooltip.css` | The tooltip bubble, in the theme's surface colours |
+| `src/page/styles/components/chart.css` | The bar chart hidden, for Classic; Studio's design stylesheets draw it |
 | `src/page/styles/components/update-banner.css` | The banner offering an app update |
 | `src/page/styles/components/utilities.css` | Small shared utilities (monospace numbers, muted text) |
 | `src/page/styles/views/activity.css` | The Activity view |
@@ -524,6 +527,13 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/views/gpu-pool.css` | The GPU Pool view |
 | `src/page/styles/views/groups.css` | The Friends & Devices view |
 | `src/page/styles/views/layout.css` | Per-view overrides of the shell and narrow-window rules |
+| `src/page/styles/design/studio-shell.css` | Studio's window: Geist, controls, the rail, section list, header line and system card grid from 1024 px |
+| `src/page/styles/design/studio-tables.css` | Studio's lists: mono caption headers, 48 px rows, the selected row's blue edge, the two-line model cell |
+| `src/page/styles/design/studio-panes.css` | Studio's detail panes: the right inspector from 1024 px, its header, tabs, facts and pinned actions |
+| `src/page/styles/design/studio-chat.css` | Studio's chat, Settings cards and Activity tiles and bar chart |
+| `src/page/fonts/Geist-Variable.woff2` | Geist, the variable text face Studio uses (from the `geist` npm package 1.10.0, SIL Open Font License) |
+| `src/page/fonts/GeistMono-Variable.woff2` | Geist Mono, the variable monospace face Studio uses (from the `geist` npm package 1.10.0, SIL Open Font License) |
+| `src/page/fonts/OFL.txt` | The SIL Open Font License of the bundled Geist fonts |
 | `src/page/styles/views/models.css` | The Models view |
 | `src/page/styles/views/peers.css` | The Peers view |
 | `src/page/styles/views/settings.css` | The Settings view |
@@ -698,6 +708,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/tabs.test.ts` | Tab lists move with the arrow keys and name their panels |
 | `tests/page/components/toast.test.ts` | Status lines write text, never markup |
 | `tests/page/components/tooltip.test.ts` | Tooltips: placement inside the window, hover delay, focus, Escape and blur, and every control in the page's markup having one |
+| `tests/page/components/chart.test.ts` | The bar chart: bar heights, a titled bar per figure, the figures in words, an empty run |
+| `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 
 ### tests/server
 

@@ -6,7 +6,7 @@ The page puts them in these places:
 
 | Place | What is there |
 |---|---|
-| Settings → General | nickname, models folder, license lookup, desktop start and updates |
+| Settings → General | nickname, models folder, the page's design, license lookup, desktop start and updates |
 | Settings → Engines | engines, their keys and folders, the built-in engine, the GPU Pool backend |
 | Settings → Sharing & seeding | sharing switches, desktop sharing rules |
 | Settings → Privacy | relay-only mode, the prompt and output shield |
@@ -16,6 +16,8 @@ The page puts them in these places:
 | Library, a model's details | sharing, prices, stated facts, seeding |
 | Friends & Devices | the public network switch, groups, pairing |
 | GPU Pool | pool, lending and cluster settings (cluster under **Tuning**) |
+
+**The page's design.** Settings → General → **Design** picks how the window is laid out: **Classic**, a compact torrent-client layout with details under each list and a status bar, or **Studio**, roomier, with an icon rail, a section list, details on the right and a system card in place of the status bar. It applies at once, is kept in this browser or desktop window only (like the theme, under `sidecar_design` in `localStorage`), and is not a node setting: it is never saved in `settings.json` or sent to the API. Studio uses the Geist fonts, bundled with the page under the SIL Open Font License (`src/page/fonts/OFL.txt`); nothing is fetched from the web.
 
 **Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). The defaults below are in stored units, with credits in parentheses.
 

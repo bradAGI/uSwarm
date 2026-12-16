@@ -24,6 +24,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Asker** | The node that sends a request to a peer. The peer that answers is the provider. | [Choosing a peer](09-choosing-peers.md) |
 | **Base unit** | One ten-thousandth of a credit. Every amount of credit the node stores, signs and sends, and the API takes or gives, is a whole number of base units. | [Economy](10-economy.md) |
 | **Catalog** | The message in which a node tells its peers which models it serves, at what price, and what it read from their weights. All of it is the sender's claim. | [Peer protocol](17-protocol.md) |
+| **Classic** | The page's first design, a compact torrent-client layout: a dense list, details in a pane under it, a status bar. The default. Compare Studio. | [Settings](16-settings.md) |
 | **Cluster** | One GGUF model run across the owner's own paired machines with llama.cpp's `rpc-server`, through an authenticated tunnel that does not encrypt. Compare GPU Pool. | [Cluster](14-cluster.md) |
 | **Control listener** | The node's main HTTP server: the page and the whole API, on `127.0.0.1:8000` (CLI) or `127.0.0.1:47600` (desktop app). Compare keyed listener. | [API](06-api.md) |
 | **Control token** | What a request from another machine must carry when the node listens beyond loopback (`--host 0.0.0.0`). It opens everything on the node. Kept in `control-token` in the data directory. | [Authentication](06-api.md#authentication) |
@@ -65,6 +66,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Receipt** | The record of what a reply cost, signed by the provider and countersigned by the asker. Receipts let a third node honour credit earned elsewhere. | [Economy](10-economy.md) |
 | **Relay** | An iroh relay helps two nodes connect when they cannot reach each other directly. A Nostr relay helps nodes find each other. Neither sees a request's text. | [Network](08-network.md) |
 | **Relay-only mode** | `privacy_relay_only`: the node announces and dials no direct address and hides its nickname, at the cost of speed. | [Settings](16-settings.md) |
+| **Studio** | The page's second design, chosen in Settings → General: an icon rail, a section list, roomy rows, details on the right and a system card, in the bundled Geist fonts. It changes the page's styles, never its views or data. Compare Classic. | [Settings](16-settings.md) |
 | **Shell** | What a program around an embedded node tells it about the machine (`NodeShell`): its version, idle time, battery, updates. The desktop app is one; a CLI node has none. | [Build on µSwarm](07-build-on-uswarm.md#a-program-that-embeds-a-node) |
 | **Shielded privacy** | In a GPU Pool, the head keeps the first and last layers and the sampling, so helpers get activations, not the prompt or reply as text. On by default and forced on with public or group helpers, except in All-Cloud, which turns it off. | [GPU Pool](15-pipeline-cluster.md) |
 | **Spot check** | Asking another copy of a model the same question, to check that a peer serves what it claims. A peer that fails is no longer asked. | [Choosing a peer](09-choosing-peers.md) |

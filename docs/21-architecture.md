@@ -83,7 +83,7 @@ below adopts it).
 | [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | In use (F3) |
 | [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | In use (F4): every view draws its controls through the components |
 | [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | In use (colors and font sizes; spacing used by new rules) |
-| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | In use |
+| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views, design` decides which rule wins | In use |
 | [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | In use for new classes (`settings-card__title`, `setting-row--stacked`, `btn-row`); older names change with their component |
 | [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | In use (F4); a dialog's controls answer through `actions` in `components/dialog.ts` |
 
@@ -130,6 +130,7 @@ writes, and has its own stylesheet and tests.
 | `base.css` | Element defaults, layout, the page shell |
 | `components/<name>.css` | One stylesheet per component, in `@layer components` |
 | `views/<name>.css` | What a single view still needs, in `@layer views`; `layout.css` last, for the narrow window |
+| `design/<design>-<area>.css` | A design other than Classic, in `@layer design`, every rule under `:root[data-design="<design>"]`: it restyles and places the views' own parts and never changes a view. `views/shell/design.ts` sets the attribute (and `boot.ts` before the first paint); a pane's splitter reads `--pane-axis` to size a pane under its list or beside it |
 
 The `<style>` block that was in `index.html` and its 43 inline `style` attributes, plus the fixed
 ones in the views, are in these files, each with its line in `STATIC_FILES` and its `<link>` in
