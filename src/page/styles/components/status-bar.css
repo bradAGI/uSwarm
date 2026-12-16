@@ -32,5 +32,7 @@
   @media (max-width: 599px) {
     #statusbar { height: 32px; font-size: var(--text-12); }
     #statusbar > span, #statusbar > button { padding: 0 var(--space-4); }
+    /* The gap before your own name is space, not an empty cell between two dividers. */
+    #statusbar > :last-child { border-left: 0; }
   }
 }
