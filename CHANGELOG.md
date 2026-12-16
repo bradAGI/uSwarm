@@ -71,7 +71,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Dependencies:** js-yaml 5, ws 8.23.2, Electron 45.7, Playwright 1.66. Packages that run install scripts are approved by name and version in `allowScripts`.
 - **Internal:** the codebase is TypeScript with `npm run typecheck` at zero errors in CI; code is in `src/` in folders by domain, files are named after what they hold, the page is split into layers and its styles into layered stylesheets, the HTTP routes are split by tag, and the test suite has one file per module with real waits instead of sleeps. Nothing a client sees changed beyond what is listed here.
 
+### Deprecated
+- `SIDECAR_<NAME>` environment variables and options-file entries, read for this release only where `USWARM_<NAME>` is not set, with a warning. Use `USWARM_<NAME>`.
+- A request's `sidecar` routing object (`sidecar.min_bits_per_weight`), read for this release only where `uswarm` is not given. Use `uswarm`.
+
 ### Removed
+- `StartedApp.sidecar`, the deprecated alias of `facade`, and the `sidecar` command an in-between installer left to run `uswarm`.
 - **Optional USDC / x402 payments and built-in EVM wallet** (`src/server/payments/`, `/api/wallet*`, `/api/payments*`, `payment_*` settings/flags, `payment_*` wire messages, and `@x402/*`, `viem`, `hardhat`, `solc` dependencies). Archived on branch `archive/x402-payments`. Existing local `wallet.json` files are left untouched on disk.
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 - Dead code, including the unused hybrid topology planner.
