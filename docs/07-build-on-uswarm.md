@@ -88,7 +88,7 @@ try {
     max_tokens: 256,
     messages: [{ role: 'user', content: 'Say hello in five words.' }],
   });
-  console.log(message.content, message.sidecar);
+  console.log(message.content, message.uswarm);
 } catch (e) {
   if (e instanceof Anthropic.APIError) console.log(e.status, e.error);
   else throw e;
@@ -109,7 +109,7 @@ What the node adds to these APIs:
 
 - `model` is a name or id from `/v1/models`, or a listing, `hf:<repository>` ([Listings](06-api.md#listings)). Without `model`, the first model on this device answers.
 - `mode` is `auto` (default: this device, else a peer), `local` or `p2p`. OpenRouter's `provider` and `models` fields choose among peers ([Routing](06-api.md#routing)).
-- Every answer carries a `sidecar` object: who answered (`mode`, `peer`, `nickname`), its `price`, what the request `cost` in base units of credit, `model_id`, `first_token_ms`, `tokens_per_second` and `truncated`. A stream carries it in its last chunk (OpenAI) or its `message_delta` event (Anthropic). The name `sidecar` and its fields cross the wire and keep the old name.
+- Every answer carries a `uswarm` object: who answered (`mode`, `peer`, `nickname`), its `price`, what the request `cost` in base units of credit, `model_id`, `first_token_ms`, `tokens_per_second` and `truncated`. A stream carries it in its last chunk (OpenAI) or its `message_delta` event (Anthropic). Its fields cross the wire and keep their names.
 - Closing the connection cancels the request, on this device or at the peer.
 
 ## A tool on the typed client

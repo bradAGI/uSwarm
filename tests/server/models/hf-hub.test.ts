@@ -524,7 +524,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   assert.deepEqual(await hub.seen(), []);
 
   // On: every model's own card is read, then the card of the base it names.
-  await node.sidecar.updateSettings({ license_lookup: true });
+  await node.facade.updateSettings({ license_lookup: true });
   const on = modelsOf(await stateWhen(node, state => fromMlx.every(repo => !pending(modelsOf(state)[repo]))));
   const found = (name, status) => ({ ...NO_CHECK, status, source: 'hugging-face', url: lookedUpUrl(name), checked_at: on[repoOf(name)].license.provenance.checked_at });
   const summary = model => [model.license.license, model.license.base_check?.verdict ?? null, model.license.sharing, model.license.paid_serving, model.shareable];
@@ -563,7 +563,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   for (const repo of fromMlx.filter(repo => repo !== repoOf('relabeled-forbidding'))) assert.deepEqual(kept[repo].license, on[repo].license, repo);
   const owned = kept[repoOf('relabeled-forbidding')].license;
   assert.deepEqual([owned.license, owned.sharing, owned.provenance.source, owned.base_check], ['Terms agreed with Mistral AI', 'allowed', 'owner', null]);
-  await again.sidecar.refreshEngines();
+  await again.facade.refreshEngines();
   assert.equal((await hub.seen()).length, asked.length);
 });
 

@@ -30,7 +30,7 @@ echo "µSwarm: ${USWARM_URL:-not running}"
 
 ```bash
 # Standard OpenAI model list
-curl -s "${USWARM_URL}/v1/models" | jq '.data[] | {id, capabilities: .sidecar.capabilities}'
+curl -s "${USWARM_URL}/v1/models" | jq '.data[] | {id, capabilities: .uswarm.capabilities}'
 
 # Full node state (local engines, active GPU pool, connected peers, network listings)
 curl -s "${USWARM_URL}/api/state" | jq '{
@@ -43,7 +43,7 @@ curl -s "${USWARM_URL}/api/state" | jq '{
 
 **Model naming rules:**
 - Omit `model` to use a model on this machine; with none there, the request is refused.
-- Pass a model's name (`id` in `/v1/models`) or its exact `model_id` (`sidecar.model_id` there) to target one exact set of weights.
+- Pass a model's name (`id` in `/v1/models`) or its exact `model_id` (`uswarm.model_id` there) to target one exact set of weights.
 - Pass a listing ID (`hf:org/repo`, e.g. `hf:Qwen/Qwen3-32B`) to route across any peer serving that model.
 
 ## 3. Run inference
@@ -110,7 +110,7 @@ curl -s "${USWARM_URL}/v1/embeddings" \
 | `provider.allow_fallbacks` | `false`: only the peers in `order`, or only the best-ranked one when it names none |
 | `provider.max_price` | `{ "prompt", "completion" }` per million tokens: the most this request pays a peer |
 | `provider.quantizations` | Filter copies by precision: `["int4", "fp4", "fp8", "bf16", "fp16", ...]` |
-| `sidecar.min_bits_per_weight` | Minimum effective weight precision (e.g. `4` or `8`) |
+| `uswarm.min_bits_per_weight` | Minimum effective weight precision (e.g. `4` or `8`) |
 | `models` | Ordered fallback list of up to 8 model/listing IDs |
 | `reasoning_effort` | `"none"` disables thinking on reasoning models (Anthropic: `"thinking": {"type": "disabled"}`) |
 
@@ -141,7 +141,7 @@ curl -s -X POST "${USWARM_URL}/api/pipeline/stop" -H "Content-Type: application/
 
 ## 6. Read the answer and handle errors
 
-Every answer carries a `sidecar` object (the name crosses the wire and stays): `mode` (`local` or
+Every answer carries a `uswarm` object (its fields cross the wire and keep their names): `mode` (`local` or
 `p2p`), `peer` and `nickname` of who answered, `model_id`, `price`, `cost` in base units of credit
 (10,000 to a credit), `first_token_ms`, `tokens_per_second` and `truncated`. A stream carries it in
 its last chunk (OpenAI) or its `message_delta` event (Anthropic).
@@ -155,7 +155,7 @@ its last chunk (OpenAI) or its `message_delta` event (Anthropic).
 | 502 | Any other engine or peer failure | Retry later |
 | 503 | Every peer was busy | Retry later |
 
-A reply cut short after it began has `finish_reason` `"length"` and `sidecar.truncated` `true`.
+A reply cut short after it began has `finish_reason` `"length"` and `uswarm.truncated` `true`.
 Details: [Errors](https://github.com/bradAGI/uswarm/blob/main/docs/06-api.md#errors).
 
 ## 7. A node on another machine

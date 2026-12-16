@@ -116,7 +116,7 @@ function message(result) {
     stop_reason: stopReasonOf(result),
     stop_sequence: null,
     usage: usageOf(result.usage),
-    sidecar: answeredBy(result),
+    uswarm: answeredBy(result),
   };
 }
 
@@ -159,7 +159,7 @@ function messageEvents(send) {
     end(result) {
       open(result.model);
       close();
-      event('message_delta', { delta: { stop_reason: stopReasonOf(result), stop_sequence: null }, usage: usageOf(result.usage), sidecar: answeredBy(result) });
+      event('message_delta', { delta: { stop_reason: stopReasonOf(result), stop_sequence: null }, usage: usageOf(result.usage), uswarm: answeredBy(result) });
       event('message_stop', {});
     },
   };

@@ -81,8 +81,6 @@ export interface StartAppOptions {
 export interface StartedApp {
   // The node, as its HTTP routes and the desktop app use it.
   facade: NodeFacade;
-  /** @deprecated The same object as `facade`, under the project's old name. */
-  sidecar: NodeFacade;
   // The page's address, on localhost.
   url: string;
   // Stops the node. Safe to call more than once: every caller waits for the same shutdown.
@@ -281,7 +279,6 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
   }
   return {
     facade,
-    sidecar: facade,
     url: `http://localhost:${(server.address() as AddressInfo).port}`,
     close: () => (closing ??= shutDown()),
   };

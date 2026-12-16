@@ -87,7 +87,7 @@ tags:
     kind: nav
     description: |
       `/v1/chat/completions`, `/v1/completions` and `/v1/embeddings` in OpenAI's formats, with OpenRouter's
-      routing fields (`provider`, `models`) and µSwarm's own `mode` and `sidecar` extensions.
+      routing fields (`provider`, `models`) and µSwarm's own `mode` and `uswarm` extensions.
       Use `base_url="http://localhost:8000/v1"` and any API key (none is checked on the control listener from this machine).
   - name: Anthropic
     summary: Anthropic-compatible
@@ -220,15 +220,15 @@ paths:
       description: |
         Generates the assistant's next message for a conversation, in OpenAI's Chat Completions format.
         In `auto` mode an engine on this device answers when it has the model, else the best peer that
-        serves it. A peer answer costs credit (`sidecar.cost`); a local one is free.
+        serves it. A peer answer costs credit (`uswarm.cost`); a local one is free.
 
         Failover to the next peer, or to the next of `models`, happens only before the first token.
-        A reply that stops midway ends with `finish_reason: "length"` and `sidecar.truncated: true`.
+        A reply that stops midway ends with `finish_reason: "length"` and `uswarm.truncated: true`.
         Closing the connection cancels generation, locally or on the peer. Fields this node does not
         know are ignored; `n` above 1 and `logprobs` are refused with 400.
 
         With `stream: true` the reply is a server-sent event stream of `chat.completion.chunk`
-        objects, ending with `data: [DONE]`. The closing chunk carries the `sidecar` object, and a
+        objects, ending with `data: [DONE]`. The closing chunk carries the `uswarm` object, and a
         usage chunk follows when `stream_options.include_usage` is true.
       security: &keyedOptional
         - {}
@@ -251,7 +251,7 @@ paths:
                   model: hf:Qwen/Qwen3-32B
                   messages: [{ role: user, content: Explain pipelined LLM inference in one sentence. }]
                   provider: { sort: price, quantizations: [int4, int8] }
-                  sidecar: { min_bits_per_weight: 4 }
+                  uswarm: { min_bits_per_weight: 4 }
       responses:
         '200':
           summary: The completion, whole or streamed
@@ -363,7 +363,7 @@ paths:
 
         With `stream: true` the reply follows Anthropic's event sequence: `message_start`,
         `content_block_start`, `content_block_delta` (`text_delta`, `input_json_delta` or
-        `thinking_delta`), `content_block_stop`, `message_delta` (carrying the `sidecar` object) and `message_stop`.
+        `thinking_delta`), `content_block_stop`, `message_delta` (carrying the `uswarm` object) and `message_stop`.
       parameters:
         - $ref: '#/components/parameters/AnthropicVersion'
       security: *keyedOptional
@@ -1919,7 +1919,7 @@ components:
             OpenRouter's fallback models, tried in order when the one before finds nobody to answer before
             any reply arrives. With no `model`, the first of them is asked first. Duplicates are dropped.
         provider: { $ref: '#/components/schemas/ProviderPreferences' }
-        sidecar:
+        uswarm:
           type: object
           additionalProperties: false
           description: µSwarm's own routing extension. Any field other than those listed is refused with 400.
@@ -1929,6 +1929,17 @@ components:
               exclusiveMinimum: 0
               maximum: 64
               description: The fewest bits per weight a provider's copy may have. A copy that states none is left out.
+        sidecar:
+          type: object
+          deprecated: true
+          additionalProperties: false
+          description: The `uswarm` object under its name from before the rename, read for one release where `uswarm` is not given. Use `uswarm`.
+          properties:
+            min_bits_per_weight:
+              type: number
+              exclusiveMinimum: 0
+              maximum: 64
+              description: As `uswarm.min_bits_per_weight`.
     ProviderPreferences:
       type: object
       additionalProperties: false
@@ -1971,7 +1982,7 @@ components:
     AnsweredBy:
       type: object
       description: |
-        µSwarm's own `sidecar` extension on every reply: who answered, what it cost and how fast. In a
+        µSwarm's own `uswarm` extension on every reply: who answered, what it cost and how fast. In a
         stream it rides on the closing chunk, or on `message_delta` for Anthropic's events.
       properties:
         mode: { type: string, enum: [local, p2p], description: '`local` when an engine on this device answered, `p2p` when a peer did.' }
@@ -2124,8 +2135,8 @@ components:
       description: '`length` also ends a reply that was cut short.'
     ChatCompletion:
       type: object
-      required: [id, object, created, model, choices, sidecar]
-      description: A whole chat reply in OpenAI's format, with µSwarm's `sidecar` object.
+      required: [id, object, created, model, choices, uswarm]
+      description: A whole chat reply in OpenAI's format, with µSwarm's `uswarm` object.
       properties:
         id: { type: string, description: 'An id for this reply, `chatcmpl-` and a UUID.' }
         object: { const: chat.completion, description: 'Always `chat.completion`.' }
@@ -2148,10 +2159,10 @@ components:
                   reasoning_content: { type: string, description: 'A thinking model''s reasoning.' }
                   tool_calls: { type: array, items: { $ref: '#/components/schemas/ToolCall' }, description: 'The tools the model called, when it called any.' }
         usage: { $ref: '#/components/schemas/Usage' }
-        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+        uswarm: { $ref: '#/components/schemas/AnsweredBy' }
     ChatCompletionChunk:
       type: object
-      description: One piece of a streamed chat reply in OpenAI's format. The closing chunk carries `finish_reason` and `sidecar`.
+      description: One piece of a streamed chat reply in OpenAI's format. The closing chunk carries `finish_reason` and `uswarm`.
       properties:
         id: { type: string, description: 'The stream''s id, the same on every chunk: `chatcmpl-` and a UUID.' }
         object: { const: chat.completion.chunk, description: 'Always `chat.completion.chunk`.' }
@@ -2174,7 +2185,7 @@ components:
                   reasoning_content: { type: string, description: 'More of a thinking model''s reasoning.' }
                   tool_calls: { type: array, items: { type: object, additionalProperties: true }, description: 'Part of a tool call. Its first part carries `id`, `type` and the name; later parts more `arguments`.' }
         usage: { $ref: '#/components/schemas/Usage' }
-        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+        uswarm: { $ref: '#/components/schemas/AnsweredBy' }
     ChatStreamEvent:
       type: object
       required: [data]
@@ -2237,7 +2248,7 @@ components:
               logprobs: { type: 'null', description: 'Always null: log probabilities are not supported.' }
               finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }], description: 'Null until a stream''s closing chunk.' }
         usage: { $ref: '#/components/schemas/Usage' }
-        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+        uswarm: { $ref: '#/components/schemas/AnsweredBy' }
     EmbeddingRequest:
       description: OpenAI's Embeddings request, plus µSwarm's and OpenRouter's routing fields. Fields not listed here are ignored.
       allOf:
@@ -2277,12 +2288,12 @@ components:
           properties:
             prompt_tokens: { type: integer, description: 'Tokens read from the inputs.' }
             total_tokens: { type: integer, description: 'The same as `prompt_tokens`.' }
-        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+        uswarm: { $ref: '#/components/schemas/AnsweredBy' }
 
     # ──────────── OpenAI & Anthropic: models ────────────
     OpenAIModelList:
       type: object
-      description: The models a request can name, in OpenAI's list format, with µSwarm's `sidecar` object on each.
+      description: The models a request can name, in OpenAI's list format, with µSwarm's `uswarm` object on each.
       properties:
         object: { const: list, description: 'Always `list`.' }
         data:
@@ -2295,7 +2306,7 @@ components:
               object: { const: model, description: 'Always `model`.' }
               created: { type: integer, description: 'Always 0: nothing records when a model was made.' }
               owned_by: { type: string, enum: [local, network], description: '`local` for an engine on this device, `network` for a model peers serve.' }
-              sidecar:
+              uswarm:
                 type: object
                 description: µSwarm's own facts about the model.
                 properties:
@@ -2425,7 +2436,7 @@ components:
           properties: { type: { type: string, enum: [thinking, redacted_thinking] } }
     Message:
       type: object
-      description: A whole reply in Anthropic's Messages format, with µSwarm's `sidecar` object.
+      description: A whole reply in Anthropic's Messages format, with µSwarm's `uswarm` object.
       properties:
         id: { type: string, description: 'An id for this reply, `msg_` and 32 hexadecimal digits.' }
         type: { const: message, description: 'Always `message`.' }
@@ -2453,7 +2464,7 @@ components:
           properties:
             input_tokens: { type: integer, description: 'Tokens read.' }
             output_tokens: { type: integer, description: 'Tokens written.' }
-        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+        uswarm: { $ref: '#/components/schemas/AnsweredBy' }
     AnthropicStreamEvent:
       type: object
       required: [event, data]
@@ -2466,7 +2477,7 @@ components:
         data:
           type: string
           contentMediaType: application/json
-          description: The event's JSON, in Anthropic's shape. `message_delta` also carries `sidecar`.
+          description: The event's JSON, in Anthropic's shape. `message_delta` also carries `uswarm`.
 
     # ──────────── Errors ────────────
     OpenAIError:

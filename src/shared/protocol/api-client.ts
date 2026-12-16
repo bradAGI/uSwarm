@@ -42,8 +42,13 @@ export type RoutingFields = {
   models?: string[];
   provider?: ProviderPreferences;
   /** µSwarm's own routing extension. */
-  sidecar?: {
+  uswarm?: {
     /** The fewest bits per weight a provider's copy may have. */
+    min_bits_per_weight?: number;
+  };
+  /** The `uswarm` object under its name from before the rename, read for one release where `uswarm` is not given. */
+  sidecar?: {
+    /** As `uswarm.min_bits_per_weight`. */
     min_bits_per_weight?: number;
   };
 };
@@ -84,7 +89,7 @@ export type ProviderPreferences = {
   enforce_distillable_text?: false;
 };
 
-// µSwarm's own `sidecar` extension on every reply: who answered, what it cost and how fast.
+// µSwarm's own `uswarm` extension on every reply: who answered, what it cost and how fast.
 export type AnsweredBy = {
   /** `local` when an engine on this device answered, `p2p` when a peer did. */
   mode?: "local" | "p2p";
@@ -252,7 +257,7 @@ export type Usage = {
 // `length` also ends a reply that was cut short.
 export type FinishReason = "stop" | "length" | "tool_calls";
 
-// A whole chat reply in OpenAI's format, with µSwarm's `sidecar` object.
+// A whole chat reply in OpenAI's format, with µSwarm's `uswarm` object.
 export type ChatCompletion = {
   /** An id for this reply, `chatcmpl-` and a UUID. */
   id: string;
@@ -280,7 +285,7 @@ export type ChatCompletion = {
     };
   }[];
   usage?: Usage;
-  sidecar: AnsweredBy;
+  uswarm: AnsweredBy;
 };
 
 // One piece of a streamed chat reply in OpenAI's format.
@@ -312,7 +317,7 @@ export type ChatCompletionChunk = {
     };
   }[];
   usage?: Usage;
-  sidecar?: AnsweredBy;
+  uswarm?: AnsweredBy;
 };
 
 // One chat stream event.
@@ -377,7 +382,7 @@ export type TextCompletion = {
     finish_reason?: FinishReason | null;
   }[];
   usage?: Usage;
-  sidecar?: AnsweredBy;
+  uswarm?: AnsweredBy;
 };
 
 // OpenAI's Embeddings request, plus µSwarm's and OpenRouter's routing fields.
@@ -412,10 +417,10 @@ export type EmbeddingList = {
     /** The same as `prompt_tokens`. */
     total_tokens?: number;
   };
-  sidecar?: AnsweredBy;
+  uswarm?: AnsweredBy;
 };
 
-// The models a request can name, in OpenAI's list format, with µSwarm's `sidecar` object on each.
+// The models a request can name, in OpenAI's list format, with µSwarm's `uswarm` object on each.
 export type OpenAIModelList = {
   /** Always `list`. */
   object?: "list";
@@ -430,7 +435,7 @@ export type OpenAIModelList = {
     /** `local` for an engine on this device, `network` for a model peers serve. */
     owned_by?: "local" | "network";
     /** µSwarm's own facts about the model. */
-    sidecar?: {
+    uswarm?: {
       model_id?: ModelId;
       /** False for a model with no fingerprint. */
       verified?: boolean;
@@ -541,7 +546,7 @@ export type AnthropicContentBlock = {
   type: "thinking" | "redacted_thinking";
 };
 
-// A whole reply in Anthropic's Messages format, with µSwarm's `sidecar` object.
+// A whole reply in Anthropic's Messages format, with µSwarm's `uswarm` object.
 export type Message = {
   /** An id for this reply, `msg_` and 32 hexadecimal digits. */
   id?: string;
@@ -577,7 +582,7 @@ export type Message = {
     /** Tokens written. */
     output_tokens?: number;
   };
-  sidecar?: AnsweredBy;
+  uswarm?: AnsweredBy;
 };
 
 // One server-sent event of an Anthropic stream, named by `event`.

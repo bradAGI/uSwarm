@@ -43,10 +43,10 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   ]);
   const consumer = await startNode(t, pinned(relay));
   await offering(consumer, fast, slowStart, slowWriter, untried);
-  const ask = async (provider, sidecar?) => {
-    const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p', provider, sidecar });
+  const ask = async (provider, uswarm?) => {
+    const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p', provider, uswarm });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
-    return answer.body.sidecar;
+    return answer.body.uswarm;
   };
   const ids = (...nodes) => nodes.map(idOf);
 
@@ -92,13 +92,13 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   assert.deepEqual(cheapOnly.price, TOKEN_PRICE);
   // A request whose rules leave nobody is refused as finding no provider, and nobody is asked.
   const before = (await request(consumer, 'GET', '/api/state')).body.totals.used;
-  for (const [provider, sidecar] of [
+  for (const [provider, uswarm] of [
     [{ ignore: ids(fast, slowStart, slowWriter, untried) }, undefined],
     [{ only: [] }, undefined],
     [{ max_price: { completion: perMillion(TOKEN_PRICE.output - 1) } }, undefined],
     [{ max_price: { prompt: perMillion(TOKEN_PRICE.input - 1) } }, undefined],
   ]) {
-    const refused = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p', provider, sidecar });
+    const refused = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p', provider, uswarm });
     assert.equal(refused.status, 404, JSON.stringify(refused.body));
   }
   assert.equal((await request(consumer, 'GET', '/api/state')).body.totals.used, before);
@@ -135,13 +135,13 @@ test('copies that declare the same source are one listing, which routes across t
   // The fixture declares no source: its own listing, under its own id.
   assert.deepEqual(listings.find(entry => entry.listing_id !== listingId).copies.map(copy => copy.model_id), [MODEL_ID]);
   // A provider lists its own copy under the same listing.
-  assert.deepEqual(full.sidecar.state().local_listings.map(entry => [entry.listing_id, entry.copies.length]), [[listingId, 1]]);
+  assert.deepEqual(full.facade.state().local_listings.map(entry => [entry.listing_id, entry.copies.length]), [[listingId, 1]]);
 
-  const ask = (model, provider?, sidecar?) => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider, sidecar });
+  const ask = (model, provider?, uswarm?) => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider, uswarm });
   const answeredBy = async (...asked: Parameters<typeof ask>) => {
     const answer = await ask(...asked);
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
-    return [answer.body.sidecar.model_id, answer.body.sidecar.peer];
+    return [answer.body.uswarm.model_id, answer.body.uswarm.peer];
   };
   // The cheapest copy answers a listing asked for by price; a least bits per weight leaves it out.
   assert.deepEqual(await answeredBy(listingId, { sort: 'price' }), [q8Id, idOf(q8)]);
@@ -150,11 +150,11 @@ test('copies that declare the same source are one listing, which routes across t
   // One exact file can still be asked for.
   assert.deepEqual(await answeredBy(q8Id, { sort: 'price' }), [q8Id, idOf(q8)]);
   // When one copy's provider refuses, another copy answers.
-  q8.sidecar.toggleSharing();
+  q8.facade.toggleSharing();
   assert.deepEqual(await answeredBy(listingId, { sort: 'price' }), [fullId, idOf(full)]);
   // A node that holds a copy answers a listing from it, whatever case the repository is asked for in.
   const own = await request(full, 'POST', '/v1/chat/completions', { ...CHAT, model: `hf:${SOURCE_REPO}` });
-  assert.deepEqual([own.status, own.body.sidecar.mode, own.body.sidecar.model_id], [200, 'local', fullId]);
+  assert.deepEqual([own.status, own.body.uswarm.mode, own.body.uswarm.model_id], [200, 'local', fullId]);
 
   // Each reply was billed and receipted as the exact file that gave it.
   await stateWhen(consumer, state => state.receipts_held === 4);
@@ -186,7 +186,7 @@ test('a request takes only the copies in the quantization levels it names, by wh
 
   // Each provider tells what its copy is stored as: the fixture's 32-bit floats and llama-quantize's Q8_0 as their
   // files have them, and the custom weights as their owner states them, which nothing checks.
-  assert.deepEqual([stated.sidecar.state().engines[0].models[0].facts.quantization_stated], [true]);
+  assert.deepEqual([stated.facade.state().engines[0].models[0].facts.quantization_stated], [true]);
   const { network_models: models } = await stateWhen(consumer, state => state.network_models.length === 3);
   const claimed = Object.fromEntries(models.map(model => [model.model_id, model.quantization]));
   assert.deepEqual([claimed[fullId], claimed[q8Id], claimed[customId]], [
@@ -197,7 +197,7 @@ test('a request takes only the copies in the quantization levels it names, by wh
   const answeredBy = async (...asked: Parameters<typeof ask>) => {
     const answer = await ask(...asked);
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
-    return [answer.body.sidecar.model_id, answer.body.sidecar.peer];
+    return [answer.body.uswarm.model_id, answer.body.uswarm.peer];
   };
   // OpenRouter's levels, as a client of it writes them, choose among the copies of the listing.
   assert.deepEqual(await answeredBy(consumer, listingId, { sort: 'price' }), [q8Id, idOf(q8)]);
@@ -229,9 +229,9 @@ test('weights nothing can be read of join the listing of the source their owner 
   const listingId = `hf:${SOURCE_REPO.toLowerCase()}`;
   const customId = modelIdOf(null, 'flashnext');
 
-  const ownFacts = node => node.sidecar.state().engines[0].models[0].facts;
+  const ownFacts = node => node.facade.state().engines[0].models[0].facts;
   assert.deepEqual([ownFacts(owner).converted_from, ownFacts(owner).source_stated], [SOURCE_REPO, true]);
-  assert.deepEqual(owner.sidecar.state().local_listings.map(listing => [listing.listing_id, listing.base]), [[listingId, SOURCE_REPO]]);
+  assert.deepEqual(owner.facade.state().local_listings.map(listing => [listing.listing_id, listing.base]), [[listingId, SOURCE_REPO]]);
   // Peers are told the source as a claim like any other, marked as its owner's statement, and group the model with the copies that declare it.
   const { network_models: models, network_listings: listings } = await stateWhen(consumer, state => state.network_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2));
   const offered = models.find(model => model.model_id === customId);
@@ -242,7 +242,7 @@ test('weights nothing can be read of join the listing of the source their owner 
   // Asked for by the listing, it answers as itself, and is billed and receipted as itself.
   const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: listingId, mode: 'p2p', provider: { only: [idOf(owner)] } });
   assert.equal(answer.status, 200, JSON.stringify(answer.body));
-  assert.deepEqual([answer.body.sidecar.model_id, answer.body.sidecar.peer], [customId, idOf(owner)]);
+  assert.deepEqual([answer.body.uswarm.model_id, answer.body.uswarm.peer], [customId, idOf(owner)]);
   await stateWhen(consumer, state => state.receipts_held === 1);
   await consumer.close();
   const [receipt] = (await readFile(join(consumerDir, 'receipts.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
@@ -265,13 +265,13 @@ test('a request falls back on the models it lists, in order, when one finds no p
     startNode(t, { ...pinned(relay), engines: [unmeteredUrl], shared_models: ['unmetered-stories'], public_override: ['unmetered-stories'] }),
   ]);
   // Its owner has stopped serving peers: it still lists the model, and refuses every request as busy.
-  busy.sidecar.toggleSharing();
+  busy.facade.toggleSharing();
   const consumer = await startNode(t, pinned(relay));
   await offering(consumer, stories, busy, unmetered);
   const otherId = modelIdOf({ kind: 'sha256', value: await sha256OfFile(otherFile) });
   const unmeteredId = modelIdOf(null, 'unmetered-stories');
   const ask = body => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, mode: 'p2p', ...body });
-  const answered = ({ status, body }) => [status, body.model, body.sidecar?.model_id, body.sidecar?.peer];
+  const answered = ({ status, body }) => [status, body.model, body.uswarm?.model_id, body.uswarm?.peer];
   const storiesName = (await stateWhen(consumer, state => state.network_models.length === 3)).network_models.find(model => model.model_id === MODEL_ID).name;
 
   // A model nobody serves, and one whose only provider refuses, give way to the next; the reply says which answered.
@@ -283,7 +283,7 @@ test('a request falls back on the models it lists, in order, when one finds no p
   // A reply that began is that model's, even cut short.
   const cut = await ask({ model: unmeteredId, models: [MODEL_ID] });
   assert.deepEqual(answered(cut), [200, 'unmetered-stories', unmeteredId, idOf(unmetered)]);
-  assert.equal(cut.body.sidecar.truncated, true);
+  assert.equal(cut.body.uswarm.truncated, true);
   // When every model fails, the last one's failure is the answer.
   const none = await ask({ model: MODEL_ID, models: [otherId], provider: { ignore: [idOf(stories)] } });
   assert.equal(none.status, 503, JSON.stringify(none.body));
@@ -318,7 +318,7 @@ test('what a provider answered is kept per model: each offer has its own speed a
   const ask = async (model, provider) => {
     const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
-    return answer.body.sidecar.peer;
+    return answer.body.uswarm.peer;
   };
   const state = async () => (await request(consumer, 'GET', '/api/state')).body;
   const offer = (seen, modelId, node) => seen.network_models.find(model => model.model_id === modelId).offers.find(entry => entry.peer_id === idOf(node));

@@ -37,7 +37,7 @@ const WEATHER_TOOL = {
 const WEATHER_QUESTION = { role: 'user', content: 'What is the weather in Paris right now? Use the tool.' };
 const WEATHER_REPORT = JSON.stringify({ temperature_c: 18, sky: 'clear' });
 
-// The node's answers carry fields the SDKs' types do not name (`sidecar`, `reasoning_content`), and the
+// The node's answers carry fields the SDKs' types do not name (`uswarm`, `reasoning_content`), and the
 // requests here carry OpenRouter's and the node's own, so the clients are untyped.
 const openai = (node): any => new OpenAI({ baseURL: `${node.url}/v1`, apiKey: 'unused' });
 // Anthropic's SDK adds /v1 itself.
@@ -93,7 +93,7 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
   const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] } as any);
   const nodes = await pair(t, engine);
   const listed = await openai(nodes.consumer).models.list();
-  assert.deepEqual(listed.data.map(model => [model.id, model.owned_by, model.sidecar.capabilities]), [[engine.model, 'network', ['chat', 'completions', 'tools']]]);
+  assert.deepEqual(listed.data.map(model => [model.id, model.owned_by, model.uswarm.capabilities]), [[engine.model, 'network', ['chat', 'completions', 'tools']]]);
 
   for (const [where, node] of routes(nodes)) {
     const client = openai(node);
@@ -106,8 +106,8 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
     assert.equal(typeof JSON.parse(call.function.arguments).city, 'string');
     // The arguments the model wrote are reply text, billed as such on both sides.
     if (where === 'peer') {
-      assert.equal(called.sidecar.cost, billedChat(nodes, asked, { text: choice.message.content ?? '', calls: [call] }, called.usage));
-      await agreed(nodes, called.sidecar.cost);
+      assert.equal(called.uswarm.cost, billedChat(nodes, asked, { text: choice.message.content ?? '', calls: [call] }, called.usage));
+      await agreed(nodes, called.uswarm.cost);
     }
 
     // The SDK puts the streamed deltas back together into the same call.
@@ -124,17 +124,17 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
     });
     assert.ok(answer.choices[0].message.content.length > 0, where);
     assert.equal(answer.choices[0].message.tool_calls, undefined);
-    if (where === 'peer') await agreed(nodes, answer.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, answer.uswarm.cost);
 
     // A legacy completion, whole and streamed.
     const completion = await client.completions.create({ model: engine.model, prompt: 'The capital of France is', max_tokens: 8, temperature: 0, stop: ['\n'] });
     assert.equal(completion.object, 'text_completion');
     assert.ok(completion.choices[0].text.length > 0, where);
-    if (where === 'peer') await agreed(nodes, completion.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, completion.uswarm.cost);
     let streamedText = '';
     for await (const chunk of await client.completions.create({ model: engine.model, prompt: 'The capital of France is', max_tokens: 8, temperature: 0, stop: ['\n'], stream: true, stream_options: { include_usage: true } })) {
       streamedText += chunk.choices[0]?.text ?? '';
-      if (chunk.sidecar && where === 'peer') await agreed(nodes, chunk.sidecar.cost);
+      if (chunk.uswarm && where === 'peer') await agreed(nodes, chunk.uswarm.cost);
     }
     assert.equal(streamedText, completion.choices[0].text);
 
@@ -145,7 +145,7 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
       response_format: { type: 'json_schema', json_schema: { name: 'legs', schema: { type: 'object', properties: { legs: { type: 'integer' } }, required: ['legs'] } } },
     });
     assert.equal(typeof JSON.parse(json.choices[0].message.content).legs, 'number');
-    if (where === 'peer') await agreed(nodes, json.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, json.uswarm.cost);
   }
 
   // Asking for more than one choice is refused plainly, in OpenAI's error shape.
@@ -166,7 +166,7 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     const use = called.content.find(block => block.type === 'tool_use');
     assert.deepEqual([use.name, typeof use.input.city], ['get_weather', 'string']);
     assert.ok(called.usage.input_tokens > 0 && called.usage.output_tokens > 0, `${where}: ${JSON.stringify(called.usage)}`);
-    if (where === 'peer') await agreed(nodes, called.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, called.uswarm.cost);
 
     const answered = await client.messages.create({
       model: engine.model, max_tokens: 48, temperature: 0, tools: [tool], tool_choice: { type: 'none' },
@@ -174,7 +174,7 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     });
     assert.ok(['end_turn', 'max_tokens'].includes(answered.stop_reason), `${where}: ${answered.stop_reason}`);
     assert.ok(answered.content.some(block => block.type === 'text' && block.text.length > 0), where);
-    if (where === 'peer') await agreed(nodes, answered.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, answered.uswarm.cost);
 
     // The stream is exactly Anthropic's sequence: the message opens, each block opens, grows and
     // closes, and the message closes. The SDK assembles the same tool use from it.
@@ -187,7 +187,7 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     const final = await stream.finalMessage();
     assert.equal(final.stop_reason, 'tool_use');
     assert.equal(typeof final.content.find(block => block.type === 'tool_use').input.city, 'string');
-    if (where === 'peer') await agreed(nodes, events.find(event => event.type === 'message_delta').sidecar.cost);
+    if (where === 'peer') await agreed(nodes, events.find(event => event.type === 'message_delta').uswarm.cost);
   }
 
   // Models are listed in Anthropic's shape for an Anthropic client, and in OpenAI's for anyone else.
@@ -223,7 +223,7 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
   const nodes = await pair(t, engine);
   const input = ['Once upon a time', 'there was a little dog'];
   const [listed] = (await openai(nodes.consumer).models.list()).data;
-  assert.ok(listed.sidecar.capabilities.includes('embeddings'), JSON.stringify(listed.sidecar));
+  assert.ok(listed.uswarm.capabilities.includes('embeddings'), JSON.stringify(listed.uswarm));
 
   const vectors: Record<string, number[][]> = {};
   for (const [where, node] of routes(nodes)) {
@@ -234,8 +234,8 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
       if (where === 'peer') {
         const reply = new Reply();
         answer.data.forEach((_, index) => reply.add({ embedding: { index, vector: [0] } }));
-        assert.equal(answer.sidecar.cost, cost(billedRequest({ kind: 'embedding', input }, reply, { usage: { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 } }), nodes.price));
-        await agreed(nodes, answer.sidecar.cost);
+        assert.equal(answer.uswarm.cost, cost(billedRequest({ kind: 'embedding', input }, reply, { usage: { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 } }), nodes.price));
+        await agreed(nodes, answer.uswarm.cost);
       }
       return answer;
     };
@@ -254,36 +254,36 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
 test('both SDKs pass OpenRouter\'s routing fields and fallback models through, refuse the ones the node cannot honor, and are told who answered and how fast', { timeout: TIMEOUT_MS }, async t => {
   const engine = await llamaServerOrStandIn(t);
   const nodes = await pair(t, engine);
-  const providerId = nodes.provider.sidecar.peerId;
+  const providerId = nodes.provider.facade.peerId;
   // The SDKs send fields they do not know as they are. The first model is served by nobody, so the
   // next answers: by id, the one name the node and its peer share.
   const routing = {
-    models: [MODEL_ID], provider: { sort: 'latency', only: [providerId], require_parameters: true, max_price: atThePeg(nodes.price) }, sidecar: { min_bits_per_weight: 1 },
+    models: [MODEL_ID], provider: { sort: 'latency', only: [providerId], require_parameters: true, max_price: atThePeg(nodes.price) }, uswarm: { min_bits_per_weight: 1 },
   };
   const asked = { model: 'nobody-serves-this', messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 8, temperature: 0, ...routing };
-  const answeredFast = (sidecar, where) => {
-    assert.deepEqual([sidecar.model_id, sidecar.peer], [MODEL_ID, where === 'peer' ? providerId : null], where);
-    assert.ok(Number.isInteger(sidecar.first_token_ms) && sidecar.first_token_ms >= 0 && sidecar.tokens_per_second > 0, JSON.stringify(sidecar));
+  const answeredFast = (answeredBy, where) => {
+    assert.deepEqual([answeredBy.model_id, answeredBy.peer], [MODEL_ID, where === 'peer' ? providerId : null], where);
+    assert.ok(Number.isInteger(answeredBy.first_token_ms) && answeredBy.first_token_ms >= 0 && answeredBy.tokens_per_second > 0, JSON.stringify(answeredBy));
   };
 
   for (const [where, node] of routes(nodes)) {
     const whole = await openai(node).chat.completions.create(asked);
-    answeredFast(whole.sidecar, where);
-    if (where === 'peer') await agreed(nodes, whole.sidecar.cost);
+    answeredFast(whole.uswarm, where);
+    if (where === 'peer') await agreed(nodes, whole.uswarm.cost);
     let closing;
-    for await (const chunk of await openai(node).chat.completions.create({ ...asked, stream: true })) closing = chunk.sidecar ?? closing;
+    for await (const chunk of await openai(node).chat.completions.create({ ...asked, stream: true })) closing = chunk.uswarm ?? closing;
     answeredFast(closing, where);
     if (where === 'peer') await agreed(nodes, closing.cost);
 
     const message = await anthropic(node).messages.create({ ...asked, system: 'Tell a story.' });
     assert.equal(message.model, whole.model);
-    answeredFast(message.sidecar, where);
-    if (where === 'peer') await agreed(nodes, message.sidecar.cost);
+    answeredFast(message.uswarm, where);
+    if (where === 'peer') await agreed(nodes, message.uswarm.cost);
     const events = [];
     for await (const event of anthropic(node).messages.stream({ ...asked, system: 'Tell a story.' })) events.push(event);
     const delta = events.find(event => event.type === 'message_delta');
-    answeredFast(delta.sidecar, where);
-    if (where === 'peer') await agreed(nodes, delta.sidecar.cost);
+    answeredFast(delta.uswarm, where);
+    if (where === 'peer') await agreed(nodes, delta.uswarm.cost);
   }
 
   // A per-image limit of OpenRouter's has nothing here to hold to: refused, never ignored.
@@ -309,8 +309,8 @@ test('a provider refuses what its model cannot do with a typed refusal, and the 
 
   // A peer that sends one anyway is told why, in words the asker matches.
   const peer = await joinAsPeer(t, relay.url);
-  await peer.until(() => [...peer.links as Set<any>].some(link => link.remotePeerId === provider.sidecar.peerId));
-  const link = [...peer.links as Set<any>].find(each => each.remotePeerId === provider.sidecar.peerId);
+  await peer.until(() => [...peer.links as Set<any>].some(link => link.remotePeerId === provider.facade.peerId));
+  const link = [...peer.links as Set<any>].find(each => each.remotePeerId === provider.facade.peerId);
   await peer.until(() => peer.inbox.some(message => message.type === 'catalog' && message.models.length));
   const { model_id, price } = peer.inbox.findLast(message => message.type === 'catalog').models[0];
   const answerTo = async (job_id, asked) => {
@@ -320,7 +320,7 @@ test('a provider refuses what its model cannot do with a typed refusal, and the 
   };
   assert.equal(await answerTo('embed', { kind: 'embedding', input: ['x'] }), CAPABILITY_REFUSAL);
   assert.equal(await answerTo('look', { kind: 'chat', max_tokens: 4, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: pngDataUrl(2) } }] }] }), CAPABILITY_REFUSAL);
-  assert.equal(provider.sidecar.state().totals.served, 0);
+  assert.equal(provider.facade.state().totals.served, 0);
 
   // Images past the limits are refused before anything is asked of anyone.
   const tooBig = `data:image/png;base64,${Buffer.alloc(MAX_IMAGE_BYTES + 3).toString('base64')}`;
@@ -359,25 +359,25 @@ test('a vision model reads an image sent through a peer that takes images, bille
   const seen = await openai(nodes.consumer).chat.completions.create(asked);
   assert.match(seen.choices[0].message.content, /red/i);
   const billed = billedChat(nodes, asked, { text: seen.choices[0].message.content }, seen.usage);
-  assert.equal(seen.sidecar.cost, billed);
+  assert.equal(seen.uswarm.cost, billed);
   assert.ok(billed >= cost({ prompt: IMAGE_PROMPT_TOKENS, reply: 0 }, nodes.price), 'the image is billed at its flat figure, as prompt tokens');
-  await agreed(nodes, seen.sidecar.cost);
+  await agreed(nodes, seen.uswarm.cost);
   const [, data] = red.split(',');
   const described = await anthropic(nodes.consumer).messages.create({
     model: engine.model, max_tokens: 8, temperature: 0,
     messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }, { type: 'text', text: 'What color is this image? One word.' }] }],
   });
   assert.match(described.content[0].text, /red/i);
-  await agreed(nodes, described.sidecar.cost);
+  await agreed(nodes, described.uswarm.cost);
 
   // Images off: the provider stops offering them, and refuses a peer that sends one all the same.
-  await nodes.provider.sidecar.updateSettings({ peer_images: false });
+  await nodes.provider.facade.updateSettings({ peer_images: false });
   await stateWhen(nodes.consumer, state => state.network_models[0]?.capabilities.includes('images') === false);
   const refused = await request(nodes.consumer, 'POST', '/v1/chat/completions', asked);
   assert.deepEqual([refused.status, refused.body.error.message], [400, 'No peer that serves this model says it can do what the request needs (chat, images)']);
-  const peer = await joinAsPeer(t, nodes.consumer.sidecar.state().settings.nostr_relays[0]);
+  const peer = await joinAsPeer(t, nodes.consumer.facade.state().settings.nostr_relays[0]);
   await peer.until(() => peer.inbox.some(message => message.type === 'catalog' && message.models.length));
-  const link = [...peer.links as Set<any>].find(each => each.remotePeerId === nodes.provider.sidecar.peerId);
+  const link = [...peer.links as Set<any>].find(each => each.remotePeerId === nodes.provider.facade.peerId);
   const { model_id, price } = peer.inbox.findLast(message => message.type === 'catalog' && message.models.length).models[0];
   link.send({ type: 'request', job_id: 'look', model_id, price, nonce: 'nonce-look', request: inferenceRequest({ kind: 'chat', ...asked }) });
   await peer.until(() => peer.inbox.some(message => message.type === 'response' && message.job_id === 'look'));
@@ -399,8 +399,8 @@ async function thinksApart(t, engine) {
     assert.match(message.content, /5/);
     assert.doesNotMatch(message.content, /<think>/);
     if (where === 'peer') {
-      assert.equal(whole.sidecar.cost, billedChat(nodes, asked, { text: message.content, reasoning: message.reasoning_content }, whole.usage));
-      await agreed(nodes, whole.sidecar.cost);
+      assert.equal(whole.uswarm.cost, billedChat(nodes, asked, { text: message.content, reasoning: message.reasoning_content }, whole.usage));
+      await agreed(nodes, whole.uswarm.cost);
     }
 
     // Streamed, the reasoning comes first, then the answer.
@@ -409,7 +409,7 @@ async function thinksApart(t, engine) {
       const delta = chunk.choices[0]?.delta ?? {};
       if (delta.reasoning_content && order.at(-1) !== 'reasoning') order.push('reasoning');
       if (delta.content && order.at(-1) !== 'answer') order.push('answer');
-      if (chunk.sidecar && where === 'peer') await agreed(nodes, chunk.sidecar.cost);
+      if (chunk.uswarm && where === 'peer') await agreed(nodes, chunk.uswarm.cost);
     }
     assert.deepEqual(order, ['reasoning', 'answer']);
 
@@ -417,7 +417,7 @@ async function thinksApart(t, engine) {
     const direct = await client.chat.completions.create({ ...asked, reasoning_effort: 'none' });
     assert.equal(direct.choices[0].message.reasoning_content, undefined, where);
     assert.match(direct.choices[0].message.content, /5/);
-    if (where === 'peer') await agreed(nodes, direct.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, direct.uswarm.cost);
 
     // Anthropic's client sees the reasoning as a thinking block, streamed as thinking deltas.
     const stream = anthropic(node).messages.stream(asked);
@@ -429,7 +429,7 @@ async function thinksApart(t, engine) {
     if (where === 'peer') await agreedOnNext(nodes);
     const plain = await anthropic(node).messages.create({ ...asked, thinking: { type: 'disabled' } });
     assert.deepEqual(plain.content.map(block => block.type), ['text']);
-    if (where === 'peer') await agreed(nodes, plain.sidecar.cost);
+    if (where === 'peer') await agreed(nodes, plain.uswarm.cost);
   }
 }
 

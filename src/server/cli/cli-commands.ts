@@ -217,9 +217,8 @@ Commands
 ${list}
 
 Run "uswarm help <command>" for a command's options. With no command, or options alone, uswarm
-starts a node. The installer's command is uswarm too (sidecar still works where an install
-was moved from that name); from a copy of the repository, run "npm start -- <command>" or
-"node src/server/cli.ts <command>".`;
+starts a node. The installer's command is uswarm too; from a copy of the repository, run
+"npm start -- <command>" or "node src/server/cli.ts <command>".`;
 }
 
 // Runs the command line `argv` (the arguments after the program's name).

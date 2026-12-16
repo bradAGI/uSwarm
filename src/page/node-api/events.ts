@@ -52,7 +52,7 @@ export async function streamChat(body, signal, onPiece) {
       onPiece({ ...choice.delta, live_tokens: estTokens, live_tps: liveTps });
     }
     finish = choice?.finish_reason ?? finish;
-    answer = chunk.sidecar ?? answer;
+    answer = chunk.uswarm ?? answer;
     modelName = chunk.model ?? modelName;
   }
   if (!answer) throw new Error('The node closed the reply without saying who answered');

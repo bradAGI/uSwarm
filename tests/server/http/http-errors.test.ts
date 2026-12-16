@@ -7,8 +7,8 @@ import { FeatureUnavailableError } from '../../../src/server/facade/feature-unav
 import { createHttpServer } from '../../../src/server/http/http-server.ts';
 import { PipelineEnvError } from '../../../src/server/pipeline/pipeline-env.ts';
 
-async function withServer(sidecar, run) {
-  const server = createHttpServer({ on() {}, off() {}, ...sidecar });
+async function withServer(facade, run) {
+  const server = createHttpServer({ on() {}, off() {}, ...facade });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
     await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);

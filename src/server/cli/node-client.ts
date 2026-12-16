@@ -29,7 +29,7 @@ export interface ChatTurn {
   content: string;
 }
 
-// Who answered a chat, from the `sidecar` field of the reply's last chunk.
+// Who answered a chat, from the `uswarm` field of the reply's last chunk.
 export interface AnsweredBy {
   mode: 'local' | 'p2p' | string;
   peer: string | null;
@@ -102,7 +102,7 @@ export class NodeClient {
         if (event.error) throw new NodeClientError(event.error.message ?? 'The reply failed');
         const text = event.choices?.[0]?.delta?.content;
         if (text) onText(text);
-        if (event.sidecar) answeredBy = event.sidecar;
+        if (event.uswarm) answeredBy = event.uswarm;
       }
     }
     return answeredBy;

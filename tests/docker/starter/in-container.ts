@@ -56,7 +56,7 @@ async function nodeStartsOllamaAndServesAStarterModel() {
   const stored = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
   // The download asked for the model to be shared, which is the one way a starter model reaches peers.
   assert.deepEqual([stored.engines, stored.shared_models], [[OLLAMA_URL], [MODEL.name]]);
-  const [engine] = node.sidecar.state().engines;
+  const [engine] = node.facade.state().engines;
   assert.deepEqual([engine.url, engine.error, engine.models.map(model => [model.name, model.share_requested])], [OLLAMA_URL, null, [[MODEL.name, true]]]);
   const after = (await request(node, 'GET', '/api/starter')).body;
   assert.deepEqual([after.pull, after.models.find(model => model.name === MODEL.name).pulled], [null, true]);

@@ -31,11 +31,11 @@ async function withNode(run, { token = null } = {}) {
       if (token && req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":{"message":"no"}}');
       const json = o => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(o));
       if (req.url === '/api/state') return json(STATE);
-      if (req.url === '/v1/models') return json({ object: 'list', data: [{ id: 'qwen3:8b', owned_by: 'local', sidecar: { capabilities: ['chat', 'tools'] } }, { id: 'hf:Org/Big', owned_by: 'network', sidecar: { capabilities: null } }] });
+      if (req.url === '/v1/models') return json({ object: 'list', data: [{ id: 'qwen3:8b', owned_by: 'local', uswarm: { capabilities: ['chat', 'tools'] } }, { id: 'hf:Org/Big', owned_by: 'network', uswarm: { capabilities: null } }] });
       if (req.url === '/v1/chat/completions') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         for (const text of ['Hello', ', ', 'world']) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], sidecar: { mode: 'p2p', peer: 'abcdef0123456789', nickname: 'kim', model_id: 'm0123456789', cost: 25000, tokens_per_second: 41.6 } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], uswarm: { mode: 'p2p', peer: 'abcdef0123456789', nickname: 'kim', model_id: 'm0123456789', cost: 25000, tokens_per_second: 41.6 } })}\n\n`);
         return res.end('data: [DONE]\n\n');
       }
       res.writeHead(404).end();

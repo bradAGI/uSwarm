@@ -92,7 +92,7 @@ const ROUTES = { chat: openai.chatCompletions, completion: openai.completions, e
 const ROUTING = {
   models: ['second', 'third'],
   provider: { sort: { by: 'latency', partition: 'model' }, order: ['a'.repeat(32)], only: ['a'.repeat(32), 'b'.repeat(32)], ignore: ['c'.repeat(32)], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', max_price: { prompt: 0.0001, completion: 0.0004 }, quantizations: ['int4', 'fp8', 'unknown'] },
-  sidecar: { min_bits_per_weight: 4 },
+  uswarm: { min_bits_per_weight: 4 },
 };
 const PIXEL = `data:image/png;base64,${Buffer.from('a pixel').toString('base64')}`;
 const SCHEMA = { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] };

@@ -32,7 +32,7 @@ const MODEL_PRICE = TOKEN_PRICE;
 const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 8 };
 // More requests than this and the impostor was not caught.
 const MAX_REQUESTS = 6 * MIN_PROBES;
-const idOf = node => node.sidecar.peerId;
+const idOf = node => node.facade.peerId;
 const offerOf = (state, peerId) => state.network_models.find(model => model.model_id === MODEL_ID)?.offers.find(offer => offer.peer_id === peerId);
 const peerRow = (state, peerId) => state.peers.find(peer => peer.peer_id === peerId);
 const checksOf = (state, peerId) => peerRow(state, peerId)?.spot_checks.find(check => check.model_id === MODEL_ID) ?? null;
@@ -85,17 +85,17 @@ for (const ownCopy of [true, false]) {
     // One request at a time, each followed by one probe, until the impostor is marked.
     const answeredBy = new Map();
     let requests = 0;
-    while (!checksOf(prober.sidecar.state(), liarId)?.failed) {
-      assert.ok(requests < MAX_REQUESTS, `the impostor was not caught in ${requests} requests: ${JSON.stringify(checksOf(prober.sidecar.state(), liarId))}`);
+    while (!checksOf(prober.facade.state(), liarId)?.failed) {
+      assert.ok(requests < MAX_REQUESTS, `the impostor was not caught in ${requests} requests: ${JSON.stringify(checksOf(prober.facade.state(), liarId))}`);
       const reply = await request(prober, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
       assert.ifError(liar.stopped());
       assert.equal(reply.status, 200, JSON.stringify(reply.body));
-      const { peer, cost: credits } = reply.body.sidecar;
+      const { peer, cost: credits } = reply.body.uswarm;
       answeredBy.set(peer, (answeredBy.get(peer) ?? 0) + credits);
       requests++;
       await stateWhen(prober, state => probesIn(state) >= requests || checksOf(state, liarId)?.failed);
     }
-    const marked = prober.sidecar.state();
+    const marked = prober.facade.state();
     const caught = checksOf(marked, liarId);
     t.diagnostic(`caught after ${requests} requests: ${caught.agreed} of ${caught.probes} probes agreed, ${caught.spent} credits spent on its probes`);
     assert.ok(caught.probes >= MIN_PROBES && caught.agreed / caught.probes < HONEST_AGREEMENT);
@@ -108,18 +108,18 @@ for (const ownCopy of [true, false]) {
     // The impostor is shown as failed beside its offer, and no request goes to it any more. No more
     // probes are sent either, so that the books below stand still.
     if (!ownCopy) assert.equal(offerOf(marked, liarId).checks.failed, true);
-    await prober.sidecar.updateSettings({ spot_check_every: 0 });
+    await prober.facade.updateSettings({ spot_check_every: 0 });
     for (let i = 0; i < 3; i++) {
       const reply = await request(prober, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
-      assert.notEqual(reply.body.sidecar.peer, liarId);
-      answeredBy.set(reply.body.sidecar.peer, (answeredBy.get(reply.body.sidecar.peer) ?? 0) + reply.body.sidecar.cost);
+      assert.notEqual(reply.body.uswarm.peer, liarId);
+      answeredBy.set(reply.body.uswarm.peer, (answeredBy.get(reply.body.uswarm.peer) ?? 0) + reply.body.uswarm.cost);
     }
 
     // What the prober paid an honest provider for requests and probes is what that provider booked, receipt by receipt.
     for (const node of honest) {
       const peerId = idOf(node);
-      const settled = await stateWhen(node, state => peerRow(state, idOf(prober))?.served === peerRow(prober.sidecar.state(), peerId).used);
-      const probeCredits = checksOf(prober.sidecar.state(), peerId)?.spent ?? 0;
+      const settled = await stateWhen(node, state => peerRow(state, idOf(prober))?.served === peerRow(prober.facade.state(), peerId).used);
+      const probeCredits = checksOf(prober.facade.state(), peerId)?.spent ?? 0;
       assert.equal(peerRow(settled, idOf(prober)).served, (answeredBy.get(peerId) ?? 0) + probeCredits);
     }
     assert.ifError(liar.stopped());

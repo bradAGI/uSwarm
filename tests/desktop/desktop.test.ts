@@ -318,7 +318,7 @@ test('a model its engine serves under an id of its own is listed and picked by t
   const { body, reply } = await chatIn(page, 'Once upon a time');
   assert.deepEqual([body.model, reply.answered_by.mode, reply.answered_by.model_id, reply.model_name], [model_id, 'local', model_id, engine.model]);
   const byId = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: engine.model });
-  assert.deepEqual([byId.status, byId.body.sidecar.model_id], [200, model_id]);
+  assert.deepEqual([byId.status, byId.body.uswarm.model_id], [200, model_id]);
 });
 
 test('an engine behind a key is added with its key in the settings, and its model is given a size, a price, a source and a quantization of its own', { timeout: TIMEOUT_MS }, async t => {
@@ -678,7 +678,7 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   const { page, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE, spot_check_every: 0 });
   await acceptNotice(page);
   const told = await pushedStateWhen(node, state => state.network_models.length > 0 && state.peers[0]?.credit_to_spend === allowance);
-  assert.equal(told.peers[0].peer_id, provider.sidecar.peerId);
+  assert.equal(told.peers[0].peer_id, provider.facade.peerId);
   // What the node can spend is the credit its peers say they extend to it.
   await page.locator(`#ratio[data-spendable="${allowance}"]`).waitFor();
 
@@ -715,7 +715,7 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
     const last = JSON.parse(localStorage.getItem(key)).conversations[0].messages.at(-1);
     return last?.answered_by ? last : null;
   }, CONVERSATIONS_KEY, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
-  assert.deepEqual([reply.role, reply.answered_by.peer], ['assistant', provider.sidecar.peerId]);
+  assert.deepEqual([reply.role, reply.answered_by.peer], ['assistant', provider.facade.peerId]);
   // What it cost comes off what the node can spend.
   await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.cost}"]`).waitFor({ timeout: TIMEOUT_MS });
 
@@ -724,7 +724,7 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   const { connection } = (await pushedStateWhen(node, state => state.peers[0]?.connection)).peers[0];
   assert.equal(connection.kind, 'direct');
   await page.locator('#nav [data-view="peers"]').click();
-  const peerRow = page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"]`);
+  const peerRow = page.locator(`#peers-tbody [data-peer-id="${provider.facade.peerId}"]`);
   await peerRow.locator(`[data-connection="direct"][title="${connection.address}"]`).waitFor();
   await peerRow.click();
   await page.locator('#peer-tabs [data-tab="models"]').click();
@@ -880,7 +880,7 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   await page.locator('#chat-selected').click();
   await setChatMaxTokens(page, 12);
   const { body, reply } = await chatIn(page, 'Once upon a time');
-  assert.deepEqual([body.model, body.sidecar], [listingId, { min_bits_per_weight: fullBits }]);
+  assert.deepEqual([body.model, body.uswarm], [listingId, { min_bits_per_weight: fullBits }]);
   assert.deepEqual([reply.answered_by.model_id, reply.answered_by.peer], [fullId, idOf(full)]);
   // It was billed and receipted as that exact copy.
   await pushedStateWhen(node, state => state.activity.rows.some(row => row.model_id === fullId && row.used === reply.answered_by.cost));
@@ -1051,14 +1051,14 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   const assertHeldOff = async () => {
     const price = await postedPrice();
     assert.equal((await askPeer()).status, 503);
-    assert.equal((await askOwnEngine()).body.sidecar.mode, 'local');
+    assert.equal((await askOwnEngine()).body.uswarm.mode, 'local');
     // Turning peers away by choice is not demand, and must not raise the price.
     assert.deepEqual(await postedPrice(), price);
   };
   const assertServed = async () => {
     const reply = await askPeer();
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
-    assert.equal(reply.body.sidecar.mode, 'p2p');
+    assert.equal(reply.body.uswarm.mode, 'p2p');
   };
 
   await assertServed();
@@ -1181,7 +1181,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await pushedStateWhen(node, state => state.groups[0].shared_models.includes(engine.model));
   await page.locator('#swarms-pane-tabs [data-swarms-pane="overview"]').click();
   await page.locator(`[data-group="${group.group_id}"] [data-group-invite-toggle]`).click();
-  await page.locator(`[data-group="${group.group_id}"] [data-group-invite-peer]`).fill(friend.sidecar.peerId);
+  await page.locator(`[data-group="${group.group_id}"] [data-group-invite-peer]`).fill(friend.facade.peerId);
   await page.locator(`[data-group="${group.group_id}"] [data-group-invite-make]`).click();
   const inviteOut = page.locator(`[data-group="${group.group_id}"] [data-group-invite-out]`);
   await inviteOut.waitFor();
@@ -1194,7 +1194,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await stateWhen(friend, state => state.network_models.some(model => model.model_id === MODEL_ID));
   assert.equal((await ask()).status, 200);
 
-  await page.locator(`[data-group="${group.group_id}"] [data-group-remove="${friend.sidecar.peerId}"]`).click();
+  await page.locator(`[data-group="${group.group_id}"] [data-group-remove="${friend.facade.peerId}"]`).click();
   await confirmYes(page);
   await pushedStateWhen(node, state => state.groups[0].members.length === 1);
   assert.notEqual((await ask()).status, 200);

@@ -109,7 +109,7 @@ Its version is the app's, and a change that breaks a client needs a new major ve
 | Changing a message (`detail`, `error.message`) | No. Act on `code`, which never changes once given out (`src/server/core/error-codes.ts`) |
 
 On `/v1/*` the node keeps OpenAI's and Anthropic's own shapes, and ignores fields it does not read.
-The `sidecar` object in their answers keeps its name, because clients read it. On
+Clients read the `uswarm` object in their answers, so its fields keep their names. On
 `/api/*`, `PUT /api/settings` refuses a setting it does not know, so a client written for a newer
 node can be refused by an older one.
 
@@ -125,7 +125,8 @@ with it, so it follows the spec's version and changes only when the spec does
 (`tests/packaging/api-client.test.ts`). Its methods are named by `operationId`, which is why renaming
 one is breaking. What `src/server/app.ts` and `src/shared/` export (`startApp`, `StartedApp`,
 `NodeShell`, `NodeFacade`) follows the app's version under the same rules; an old name is kept and
-marked `@deprecated` before it goes, as `StartedApp.sidecar` is for `facade`.
+marked `@deprecated` for a release before it goes, as `StartedApp.sidecar` was for `facade` before
+this release removed it.
 
 ### The peer protocol
 

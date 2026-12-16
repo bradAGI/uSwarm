@@ -43,24 +43,24 @@ test('llama-server reports its model loaded, a router reports a model it unloade
   await stateWhen(coldNode, state => loadedHere(state) === true);
   await router.unload();
   assert.equal((await request(coldNode, 'POST', '/api/refresh', {})).status, 200);
-  assert.equal(loadedHere(coldNode.sidecar.state()), false);
+  assert.equal(loadedHere(coldNode.facade.state()), false);
 
   // The cold provider is met first, so without its word on being loaded the asker would go to it.
   const asker = await startNode(t, swarm);
   await stateWhen(asker, state => offersOf(state).length === 1);
-  assert.deepEqual(offersOf(asker.sidecar.state()).map(offer => offer.loaded), [false]);
+  assert.deepEqual(offersOf(asker.facade.state()).map(offer => offer.loaded), [false]);
 
   const single = await ENGINES['llama-server'](t);
   const warmNode = await startNode(t, { ...swarm, ...sharing(single) });
   await stateWhen(warmNode, state => loadedHere(state) === true);
   const seen = await stateWhen(asker, state => offersOf(state).length === 2);
   const loadedBy = Object.fromEntries(offersOf(seen).map(offer => [offer.peer_id, offer.loaded]));
-  assert.deepEqual(loadedBy, { [coldNode.sidecar.peerId]: false, [warmNode.sidecar.peerId]: true });
+  assert.deepEqual(loadedBy, { [coldNode.facade.peerId]: false, [warmNode.facade.peerId]: true });
   assert.deepEqual(...(offersOf(seen).map(offer => offer.price) as [unknown, unknown]));
 
   const reply = await request(asker, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  assert.equal(reply.body.sidecar.peer, warmNode.sidecar.peerId);
+  assert.equal(reply.body.uswarm.peer, warmNode.facade.peerId);
 });
 
 // A server that lists one model, under `ownedBy`, and counts the times it was asked for the list.
