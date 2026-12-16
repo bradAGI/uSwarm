@@ -50,6 +50,7 @@
 <link rel="stylesheet" href="/styles/design/studio-tables.css">
 <link rel="stylesheet" href="/styles/design/studio-panes.css">
 <link rel="stylesheet" href="/styles/design/studio-chat.css">
+<link rel="stylesheet" href="/styles/design/studio-welcome.css">
 </head>
 <body>
 
@@ -959,20 +960,22 @@
     <span>µSwarm</span>
   </div>
   <div class="welcome-main">
-  <img class="welcome-art art-dark" src="images/splash-hero.jpg" alt="" aria-hidden="true">
-  <img class="welcome-art art-light" src="images/splash-hero-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-art art-dark" src="images/splash-hero.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-art art-light" src="images/splash-hero-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title" id="welcome-heading">Run AI on the<br>computers you own.</h1>
   <p class="welcome-lede">Start with one computer. Connect more devices when you need a larger model.</p>
   <button type="button" class="welcome-cta" id="disclaimer-accept-btn" data-tip="Agree to the terms and set up µSwarm">Get started<span data-icon="arrowRight"></span></button>
   </div>
   <div class="welcome-foot">
-  <div class="welcome-details" id="welcome-details" hidden>
+  <div class="welcome-details" id="welcome-details" data-open="false">
+  <div class="welcome-details__body">
     <p><strong>Neutral local software.</strong> The µSwarm project trains no models, hosts no weights, and runs no central servers; your device seeds only what you choose to share.</p>
     <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
     <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer or in All Cloud GPU Pool mode is seen by that peer. Shielded GPU Pool mode runs opening and closing layers locally so helpers receive intermediate hidden-state activations rather than raw text (a best-effort defense, not cryptographic encryption); run the full model locally for sensitive prompts. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
-  <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle" data-tip="Read the terms and privacy notice">Terms &amp; privacy notice</button>.</p>
+  </div>
+  <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle" aria-expanded="false" aria-controls="welcome-details" data-tip="Read the terms and privacy notice">Terms &amp; privacy notice</button>.</p>
   <p class="welcome-version" id="welcome-version">Version 3.2.0</p>
   </div>
   </div>
@@ -983,8 +986,8 @@
     <button type="button" id="welcome-skip-btn" data-tip="Close the welcome and go to µSwarm">Skip</button>
   </div>
   <div class="welcome-main">
-  <img class="welcome-emblem art-dark" src="images/splash-how.jpg" alt="" aria-hidden="true">
-  <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-dark" src="images/splash-how.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title">Chat and sharing</h1>
   <p class="welcome-lede">Check the destination in Chat. A peer running the whole model can read your prompt and prior messages.</p>
   <div class="welcome-pillars" id="welcome-how-pillars">
@@ -1021,8 +1024,8 @@
     <button type="button" id="welcome-skip-btn-3" data-tip="Close the welcome and go to µSwarm">Skip</button>
   </div>
   <div class="welcome-main">
-  <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" alt="" aria-hidden="true">
-  <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title">Engine &amp; first model</h1>
   <p class="welcome-lede">For local chat, install the engine and download the model below. Already have an engine? Continue without downloading.</p>
   <div class="welcome-card">
@@ -1049,8 +1052,8 @@
     <button type="button" id="welcome-skip-btn-4" data-tip="Close the welcome and go to µSwarm">Skip</button>
   </div>
   <div class="welcome-main">
-  <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" alt="" aria-hidden="true">
-  <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title">Preferences &amp; privacy</h1>
   <p class="welcome-lede">Automatic sharing lets public peers use eligible new models. File sharing lets peers download weights. You can change both in Settings.</p>
   <ul class="welcome-checks" id="welcome-checks" aria-label="What your node can do now"></ul>

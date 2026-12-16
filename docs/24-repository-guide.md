@@ -531,6 +531,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/design/studio-tables.css` | Studio's lists: mono caption headers, 48 px rows, the selected row's blue edge, the two-line model cell |
 | `src/page/styles/design/studio-panes.css` | Studio's detail panes: the right inspector from 1024 px, its header, tabs, facts and pinned actions |
 | `src/page/styles/design/studio-chat.css` | Studio's chat, Settings cards and Activity tiles and bar chart |
+| `src/page/styles/design/studio-welcome.css` | Studio's welcome screens: Geist, the canvas, panels and the inverted call to action |
 | `src/page/fonts/Geist-Variable.woff2` | Geist, the variable text face Studio uses (from the `geist` npm package 1.10.0, SIL Open Font License) |
 | `src/page/fonts/GeistMono-Variable.woff2` | Geist Mono, the variable monospace face Studio uses (from the `geist` npm package 1.10.0, SIL Open Font License) |
 | `src/page/fonts/OFL.txt` | The SIL Open Font License of the bundled Geist fonts |
@@ -784,6 +785,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
 | `tests/regressions/table-sorting.test.ts` | Every data column of every grid sorts ascending, descending, then back to its natural order, with aria-sort and a remembered sort, on a real node with two engines, two groups and a GPU pool (headless Chromium) |
 | `tests/regressions/theme-and-toolbar.test.ts` | The theme toggle says the theme the page draws on every view under both system schemes, and the toolbar keeps its controls inside its own row at every width (headless Chromium) |
+| `tests/regressions/welcome-fit.test.ts` | Each welcome step fits the window, height and width, with its call to action in view, in both designs at a phone, a short laptop and a desktop size |
 | `tests/fuzz/fuzz.test.ts` | Feeds everything a stranger can send seeded hostile input |
 | `tests/fuzz/fuzz.ts` | The seeded generator of hostile values and mutations |
 | `tests/packaging/agent-docs.test.ts` | AGENTS.md, CLAUDE.md and GEMINI.md stay in step and AGENTS.md stays true |

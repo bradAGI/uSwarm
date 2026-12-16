@@ -142,28 +142,79 @@ export function fillWelcomeToggles() {
   $('welcome-downloading').textContent = `Downloading ${FIRST_MODEL.name} in the background — Transfers will open next.`;
 }
 
+// How long a step takes to fade out as the next one comes in (views/welcome.css); none when the
+// owner asks for less motion.
+const STEP_FADE_MS = 180;
+const SCREEN_FADE_MS = 200;
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let leaving: { step: HTMLElement; timer: ReturnType<typeof setTimeout> } | null = null;
+
+// Shows `step`: it comes in with a short slide while the one shown fades out in the same place.
 function showWelcomeStep(step) {
   update({ welcomeStep: step });
   for (const id of ['welcome-error', 'welcome-error-3']) $(id).hidden = true;
   if (step === 3) renderWelcomeEngine();
   if (step === 4) fillWelcomeToggles();
-  for (const el of document.querySelectorAll<HTMLElement>('[data-welcome-step]')) {
-    el.hidden = el.dataset.welcomeStep !== String(step);
-    // The step itself takes the focus, so that Tab starts at its top and no button is ringed unasked.
-    if (!el.hidden) el.focus();
+  if (leaving) {
+    clearTimeout(leaving.timer);
+    leaving.step.hidden = true;
+    leaving.step.classList.remove('is-leaving');
+    leaving = null;
   }
+  const animate = !lessMotion.matches && !$('welcome-screen').hidden;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-welcome-step]')) {
+    const shown = el.dataset.welcomeStep === String(step);
+    el.classList.remove('is-entering');
+    if (shown) {
+      el.hidden = false;
+      if (animate) {
+        void el.offsetWidth;
+        el.classList.add('is-entering');
+      }
+      // The step itself takes the focus, so that Tab starts at its top and no button is ringed unasked.
+      el.focus({ preventScroll: true });
+    } else if (!el.hidden && animate) {
+      el.classList.add('is-leaving');
+      leaving = { step: el, timer: setTimeout(() => {
+        el.hidden = true;
+        el.classList.remove('is-leaving');
+        leaving = null;
+      }, STEP_FADE_MS) };
+    } else {
+      el.hidden = true;
+    }
+  }
+}
+
+// The terms open in place and close again (views/welcome.css moves them).
+function setTermsOpen(open: boolean) {
+  $('welcome-details').dataset.open = String(open);
+  $('welcome-terms-toggle').setAttribute('aria-expanded', String(open));
+  $('welcome-screen').classList.toggle('terms-open', open);
 }
 
 function openWelcomeScreen() {
   welcomeStartedDownload = false;
-  $('welcome-details').hidden = true;
-  $('welcome-screen').hidden = false;
+  setTermsOpen(false);
+  $('welcome-screen').classList.remove('is-closing');
   showWelcomeStep(1);
+  $('welcome-screen').hidden = false;
+  $('welcome-screen').querySelector<HTMLElement>('[data-welcome-step]:not([hidden])')?.focus({ preventScroll: true });
 }
 
+// The screen fades out, then is gone.
 function closeWelcomeScreen() {
   storage.write(DISCLAIMER_KEY, 1);
-  $('welcome-screen').hidden = true;
+  const screen = $('welcome-screen');
+  if (lessMotion.matches) {
+    screen.hidden = true;
+    return;
+  }
+  screen.classList.add('is-closing');
+  setTimeout(() => {
+    screen.hidden = true;
+    screen.classList.remove('is-closing');
+  }, SCREEN_FADE_MS);
 }
 
 export function showDisclaimer() {
@@ -188,11 +239,7 @@ export function mountWelcomeScreen() {
     storage.write(DISCLAIMER_KEY, 1);
     showWelcomeStep(2);
   });
-  $('welcome-terms-toggle').addEventListener('click', () => {
-    const details = $('welcome-details');
-    details.hidden = !details.hidden;
-    $('welcome-screen').classList.toggle('terms-open', !details.hidden);
-  });
+  $('welcome-terms-toggle').addEventListener('click', () => setTermsOpen($('welcome-details').dataset.open !== 'true'));
   $('welcome-back-btn').addEventListener('click', () => showWelcomeStep(1));
   $('welcome-how-next-btn').addEventListener('click', () => showWelcomeStep(3));
   $('welcome-back-3').addEventListener('click', () => showWelcomeStep(2));

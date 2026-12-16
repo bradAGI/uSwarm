@@ -139,6 +139,7 @@ export const STATIC_FILES = {
   '/styles/design/studio-tables.css': ['src/page/styles/design/studio-tables.css', 'text/css; charset=utf-8'],
   '/styles/design/studio-panes.css': ['src/page/styles/design/studio-panes.css', 'text/css; charset=utf-8'],
   '/styles/design/studio-chat.css': ['src/page/styles/design/studio-chat.css', 'text/css; charset=utf-8'],
+  '/styles/design/studio-welcome.css': ['src/page/styles/design/studio-welcome.css', 'text/css; charset=utf-8'],
   '/icon.svg': ['src/page/icon.svg', 'image/svg+xml'],
   '/favicon.ico': ['src/page/icons/favicon.ico', 'image/x-icon'],
   '/icons/apple-touch-icon.png': ['src/page/icons/apple-touch-icon.png', 'image/png'],

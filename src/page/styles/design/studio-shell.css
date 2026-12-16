@@ -54,7 +54,7 @@
   }
   /* Checkboxes: 16 px, rounded, filled blue when ticked. Selects cut a long choice with "…" (it
      shows whole in its tooltip, views/shell/design.ts). */
-  :root[data-design="studio"] input[type="checkbox"]:not(.switch) { width: 16px; height: 16px; border-radius: var(--studio-radius-4); accent-color: var(--studio-blue); }
+  :root[data-design="studio"] input[type="checkbox"]:not(.switch, .welcome-toggle input) { width: 16px; height: 16px; border-radius: var(--studio-radius-4); accent-color: var(--studio-blue); }
   :root[data-design="studio"] select { min-width: 0; text-overflow: ellipsis; }
   :root[data-design="studio"] .setting-row__control select { max-width: 240px; }
   /* Squircles where the engine draws them. */
@@ -132,7 +132,7 @@
       :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 600; font-size: var(--studio-text-14); color: var(--studio-text); }
     }
     :root[data-design="studio"] :is(#list-search, #discover-search) { height: var(--studio-h-32); padding: 0 var(--studio-space-12); }
-    :root[data-design="studio"] #list-search { flex: 1 1 160px; min-width: 120px; max-width: 280px; }
+    :root[data-design="studio"] #list-search { flex: 1 1 160px; min-width: 96px; max-width: 280px; }
     :root[data-design="studio"] :is(#list-search, #discover-search):hover { border-color: var(--studio-line-strong); }
   }
 
