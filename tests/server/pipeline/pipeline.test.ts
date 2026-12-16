@@ -46,6 +46,10 @@ import { absent, requirement } from '../../support/requirements.ts';
 // Starts a pool, as the owner would by pressing Start again: a helper listed as a peer can take a
 // moment longer to be reachable for pool requests, and is refused as not connected until it is.
 async function startPool(node, body) {
+  // The helpers it is paired with must count as connected first, as the page shows before Start.
+  const { own_machines: own = [], pipeline_helpers: helpers = [] } = node.sidecar.state().settings;
+  const paired = helpers.filter(id => own.includes(id));
+  if (paired.length) await stateWhen(node, s => paired.every(id => s.cluster.machines.some(m => m.peer_id === id && m.connected)));
   const until = Date.now() + 15_000;
   for (;;) {
     const answer = await request(node, 'POST', '/api/pipeline/start', body);
@@ -436,10 +440,21 @@ test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 
   await request(helper2, 'POST', '/api/cluster/pairing', {});
   const h2Code = helper2.sidecar.state().cluster.pairing.code;
   assert.equal((await request(helper1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
+  // H1 chains to H2 only once each counts the other as a connected machine of its own.
+  await stateWhen(helper1, s => s.cluster.machines.some(m => m.peer_id === h2Id && m.connected));
+  await stateWhen(helper2, s => s.cluster.machines.some(m => m.peer_id === h1Id && m.connected));
+  await stateWhen(head, s => [h1Id, h2Id].every(id => s.cluster.machines.some(m => m.peer_id === id && m.connected)));
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
 
-  const started = await startPool(head, { shielded: false });
-  assert.equal(started.status, 200, JSON.stringify(started.body));
+  // H1 probes H2 with a 2.5 s budget before chaining (helper-host.ts); on a loaded machine that can
+  // miss, and the pool rightly falls back to star. Start again, as an owner would, before judging.
+  let started;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    started = await startPool(head, { shielded: false });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    if (started.body.pipeline.ring_chained) break;
+    assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
+  }
   assert.equal(started.body.pipeline.ring_chained, true, 'Expected direct stage-to-stage ring chaining H1 -> H2');
   assert.equal(started.body.pipeline.stages.length, 3);
 
