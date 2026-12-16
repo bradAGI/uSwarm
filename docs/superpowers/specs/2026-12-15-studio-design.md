@@ -199,15 +199,28 @@ glyphs.
 
 ### Component polish and the collapsible sidebar (owner, after the review of every page)
 
-- **Sidebar with names, collapsible** (owner: "the sidebar should have names and be collapsable").
-  From 1024 px the navigation is a labelled sidebar (about 200 px: the logo and word mark with the
-  version, then each item's icon and name with its count, Settings at the foot), and a collapse button
-  at its foot (`aria-expanded`, tooltip "Collapse sidebar" / "Expand sidebar", keyboard operable)
-  narrows it to the 60 px icon rail, where every item keeps its tooltip. The choice is kept per browser
-  (`SIDEBAR_KEY`, `sidecar_sidebar` on this branch). Without a stored choice it starts expanded at
-  1280 px and wider and collapsed from 1024 to 1279 px. The section list stays beside it either way.
-  The word mark moves from the section list to the sidebar; the section list keeps the view's caption,
-  its items and the system card.
+- **One sidebar: rail + panel (owner chose option 2 of five mocks; this replaces the labelled
+  sidebar above).** The approved mock is `.loupe/references/hllm-mono/sidebar-options.html`,
+  option "2 · Rail + panel" (screenshots `sb-2-open-dark.png`, `sb-2-collapsed-dark.png`,
+  `sb-2-open-light.png`). From 1024 px:
+  - **One surface.** The icon rail (60 px) and the view's panel (about 212 px) share the chrome
+    background, with no rule between them, and one 56–58 px header line that runs across both: the
+    logo in the rail's cell, the view's name in the panel's cell. They read as one piece.
+  - **Rail**: the logo at the top; each view as an icon (40 px item, blue marker and glow on the active
+    one, the attention dot, the tooltip with the view's name); at the foot, from top to bottom, the
+    round **light/dark toggle**, the **Settings cog**, and the short version (`3.2`). The toggle is the
+    existing theme control restyled: it shows the current theme's icon (sun, moon, or monitor for
+    System), its tooltip names it, and a click moves to the next as the theme button does now.
+  - **Panel**: the view's name at the top with the **collapse chevron at the top right**; the view's
+    caption and its sections (the filters, tabs, conversations or controls already placed there); the
+    system card at the foot; and the full version (`µSwarm v3.2.0`) at the very bottom.
+  - **Collapsed**: the panel folds away (width and opacity, 220 ms, none under reduced motion) and the
+    **expand chevron sits at the top of the rail**, under the logo. The view's sections then show as
+    chips in a strip above the list, so nothing is lost.
+  - The choice is kept per browser (`SIDEBAR_KEY`) and applied before paint; without one, the panel is
+    open at 1280 px and wider and folded from 1024 to 1279 px.
+  - Settings is a **cog** in Studio (a new `cog` icon in `components/icon.ts`); Classic keeps its icon.
+  - Classic does not change: none of this exists outside `:root[data-design="studio"]`.
 - **Callouts** carry a tone: neutral (information), amber (warning), red (error), each with its icon.
   Information is never drawn as a warning.
 - **Section lists are never empty**: each view's existing controls are placed there (Get Models: sources,
