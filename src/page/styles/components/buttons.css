@@ -1,6 +1,8 @@
 /* Buttons: the default, primary, danger and warning kinds, the small size, and the text-like
    action button used beside facts and messages. */
 @layer components {
+  /* A row action's icon is drawn only by a design that shows it (Studio). */
+  .row-action__icon { display: none; }
   .btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border-active); border-radius: 4px; background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
   .btn:hover { border-color: var(--border-active); background: var(--bg-hover); }
   .btn:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, var(--bg-hover)); }

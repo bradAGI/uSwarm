@@ -77,7 +77,7 @@ test('without localStorage the design still switches for the session', t => {
 });
 
 // boot.ts is a classic script run before the first paint: run it as the browser would.
-function boot(stored: Record<string, string>, refuse = false) {
+function boot(stored: Record<string, string>, refuse = false, wide = true) {
   const root = fakeRoot();
   const source = stripTypeScriptTypes(readFileSync(join(ROOT, 'src/page/boot.ts'), 'utf8'));
   runInNewContext(source, {
@@ -85,6 +85,7 @@ function boot(stored: Record<string, string>, refuse = false) {
     document: { documentElement: root, getElementById: () => null },
     console: { warn() {} },
     addEventListener() {},
+    matchMedia: () => ({ matches: wide }),
     JSON,
   });
   return root.dataset;
@@ -98,4 +99,12 @@ test('boot.ts shows the stored design before the first paint, and Classic for an
   assert.equal('design' in boot({ sidecar_design: 'not json' }), false);
   assert.equal('design' in boot({}), false);
   assert.equal('design' in boot({}, true), false);
+});
+
+test('boot.ts shows Studio\'s stored sidebar before the first paint, else labelled from 1280 px', () => {
+  assert.equal(boot({ sidecar_sidebar: '"collapsed"' }).sidebar, 'collapsed');
+  assert.equal(boot({ sidecar_sidebar: '"expanded"' }, false, false).sidebar, 'expanded');
+  assert.equal(boot({}).sidebar, 'expanded');
+  assert.equal(boot({}, false, false).sidebar, 'collapsed');
+  assert.equal(boot({ sidecar_sidebar: '"sideways"' }, false, false).sidebar, 'collapsed');
 });

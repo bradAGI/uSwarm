@@ -19,6 +19,17 @@
     console.warn('[design] could not read the saved design:', e);
   }
   if (design === 'studio') document.documentElement.dataset.design = design;
+  // Studio's sidebar, labelled or narrowed to its rail (store/storage.ts's SIDEBAR_KEY, read the
+  // same way): the stored choice, else labelled from 1280 px. Only Studio's stylesheets read it.
+  let sidebar = null;
+  try {
+    sidebar = JSON.parse(localStorage.getItem('sidecar_sidebar'));
+  } catch (e) {
+    console.warn('[sidebar] could not read the saved sidebar:', e);
+  }
+  document.documentElement.dataset.sidebar = sidebar === 'collapsed' || sidebar === 'expanded'
+    ? sidebar
+    : (matchMedia('(min-width: 1280px)').matches ? 'expanded' : 'collapsed');
 }
 
 // A failure while the app module starts would otherwise leave the overlay up forever with no explanation.

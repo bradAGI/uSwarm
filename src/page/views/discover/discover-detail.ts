@@ -30,7 +30,7 @@ export function renderDiscoverDetail() {
   }
   const item = selectedDiscoverItem();
   if (!item) {
-    part('discover-detail').html = emptyState('Select a model above to inspect its files and download.');
+    part('discover-detail').html = emptyState('Select a model above to inspect its files and download.', { iconName: 'search', headline: 'Nothing selected' });
     return;
   }
   const dl = discoverDownloadFor(item);

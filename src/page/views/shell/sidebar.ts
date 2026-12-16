@@ -5,7 +5,8 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { plural } from '../../lib/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY } from '../../store/storage.ts';
+import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY, SIDEBAR_KEY, storage } from '../../store/storage.ts';
+import { currentDesign, onDesignChange } from './design.ts';
 import { renderActivity } from '../activity/activity-view.ts';
 import { renderSetup } from '../chat/messages.ts';
 import { renderModelPicker } from '../chat/model-picker.ts';
@@ -262,7 +263,43 @@ export function closeNavDrawer() {
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
+// Studio's sidebar: labelled, or narrowed to its icon rail by the button at its foot. The root's
+// data-sidebar says which (boot.ts sets it before the first paint); only Studio's stylesheets read
+// it, and the button exists for Studio only (hidden, so out of reach, in Classic).
+const WIDE_SIDEBAR = matchMedia('(min-width: 1280px)');
+const sidebarChoice = () => {
+  const kept = storage.read(SIDEBAR_KEY, null, null);
+  return kept === 'collapsed' || kept === 'expanded' ? kept : null;
+};
+function renderSidebarCollapse() {
+  const collapsed = document.documentElement.dataset.sidebar === 'collapsed';
+  const toggle = $('sidebar-collapse');
+  toggle.hidden = currentDesign() !== 'studio';
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  const words = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  toggle.setAttribute('aria-label', words);
+  toggle.dataset.tip = words;
+  part('sidebar-collapse').html = icon(collapsed ? 'chevronRight' : 'chevronLeft');
+}
+function mountSidebarCollapse() {
+  $('sidebar-collapse').addEventListener('click', () => {
+    const next = document.documentElement.dataset.sidebar === 'collapsed' ? 'expanded' : 'collapsed';
+    document.documentElement.dataset.sidebar = next;
+    storage.write(SIDEBAR_KEY, next);
+    renderSidebarCollapse();
+  });
+  // Without a choice of the owner's, the sidebar follows the window: labelled from 1280 px.
+  WIDE_SIDEBAR.addEventListener('change', () => {
+    if (sidebarChoice()) return;
+    document.documentElement.dataset.sidebar = WIDE_SIDEBAR.matches ? 'expanded' : 'collapsed';
+    renderSidebarCollapse();
+  });
+  onDesignChange(renderSidebarCollapse);
+  renderSidebarCollapse();
+}
+
 export function mountSidebar() {
+  mountSidebarCollapse();
   $('nav-toggle').addEventListener('click', () => {
     if (NARROW.matches) setNavDrawer(!document.body.classList.contains('nav-open'));
   });

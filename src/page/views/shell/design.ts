@@ -37,6 +37,32 @@ export function applyDesign(value: unknown) {
   for (const listener of listeners) listener(design);
 }
 
+// Studio cuts a select's long choice with "…": hovered or focused, such a select shows the whole
+// choice as its tooltip (components/tooltip.ts), given just before the tooltip looks for one.
+// Classic never cuts a choice, so it never gets one.
+let measure: CanvasRenderingContext2D | null = null;
+function choiceIsCut(select: HTMLSelectElement) {
+  const text = select.selectedOptions[0]?.textContent ?? '';
+  measure ??= document.createElement('canvas').getContext('2d');
+  if (!measure || !text) return false;
+  const style = getComputedStyle(select);
+  measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
+  return measure.measureText(text).width > room;
+}
+function tipCutChoices(e: Event) {
+  const select = (e.target as HTMLElement)?.closest?.('select');
+  if (!(select instanceof HTMLSelectElement)) return;
+  if (select.dataset.tipChoice === undefined && select.dataset.tip) return;
+  if (currentDesign() === 'studio' && choiceIsCut(select)) {
+    select.dataset.tip = select.selectedOptions[0].textContent;
+    select.dataset.tipChoice = '';
+  } else if (select.dataset.tipChoice !== undefined) {
+    delete select.dataset.tip;
+    delete select.dataset.tipChoice;
+  }
+}
+
 // Draws the Design row's switch in Settings › General, a group of pressed buttons like a model's
 // sharing control, and wires it; app.ts calls it once.
 export function mountDesign() {
@@ -46,6 +72,8 @@ export function mountDesign() {
     const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-design]');
     if (choice) applyDesign(choice.dataset.design);
   });
+  document.addEventListener('pointerover', tipCutChoices, true);
+  document.addEventListener('focusin', tipCutChoices, true);
   // boot.ts showed the stored design already; this only puts a bad stored value right.
   if (currentDesign() !== design) applyDesign(design);
 }

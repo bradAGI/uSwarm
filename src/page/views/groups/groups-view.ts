@@ -226,7 +226,7 @@ export function renderGroups() {
         <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
         <td class="fit num">All</td>
         <td class="fit">${stateChip(pairedOnline ? `${pairedOnline} online` : 'Ready', 'ok')}</td>
-        <td class="fit">${button({ tip: 'Pair another of your devices with a code', label: 'Pair', small: true, data: { devicesPairOpen: true } })}</td>
+        <td class="fit">${button({ tip: 'Pair another of your devices with a code', label: 'Pair', html: `<span class="row-action__icon">${icon('link')}</span>`, small: true, data: { devicesPairOpen: true } })}</td>
       </tr>`,
     },
     ...getState().node.groups.map(group => {
@@ -242,7 +242,7 @@ export function renderGroups() {
           <td class="fit num">${online} / ${group.members.length}</td>
           <td class="fit num">${group.shared_models.length}</td>
           <td class="fit">${stateChip('Connected', 'ok')}</td>
-          <td class="fit"${group.owner ? '' : ' data-empty'}>${group.owner ? button({ tip: 'Invite a peer to this group', label: 'Invite', small: true, data: { swarmInviteRow: group.group_id } }) : '<span class="muted">—</span>'}</td>
+          <td class="fit"${group.owner ? '' : ' data-empty'}>${group.owner ? button({ tip: 'Invite a peer to this group', label: 'Invite', html: `<span class="row-action__icon">${icon('plus')}</span>`, small: true, data: { swarmInviteRow: group.group_id } }) : '<span class="muted">—</span>'}</td>
         </tr>`,
       };
     }),

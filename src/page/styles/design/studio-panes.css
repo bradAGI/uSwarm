@@ -53,8 +53,37 @@
     :root[data-design="studio"] .pane .fact-bands { gap: 0; padding: 0 0 var(--studio-space-16); }
     :root[data-design="studio"] .pane .fact-band > h3 { margin: var(--studio-space-12) var(--studio-space-24) 0; padding: 0; background: none; color: var(--studio-text-3); }
     :root[data-design="studio"] .pane .fact-band .facts { padding: 0 var(--studio-space-24); }
-    /* Notes in a pane: a soft amber box for what needs doing, outlined boxes for choices. */
-    :root[data-design="studio"] .pane > .scroll > :is(.strip, .strip-alert) { margin: var(--studio-space-16) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-warn-edge); border-radius: var(--studio-radius-12); background: var(--studio-warn-bg); color: var(--studio-text); font-size: var(--studio-text-12); line-height: var(--studio-leading-20); }
+    /* Notes in a pane carry their tone: information in a neutral well, a warning amber, an error red,
+       each with its icon. */
+    :root[data-design="studio"] .pane .scroll > :is(.strip, .strip-alert) { gap: var(--studio-space-8); margin: var(--studio-space-16) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: var(--studio-well); color: var(--studio-text-2); font-size: var(--studio-text-12); line-height: var(--studio-leading-20); }
+    :root[data-design="studio"] .pane .scroll > .strip--warn { align-items: flex-start; border-color: var(--studio-warn-edge); background: var(--studio-warn-bg); color: var(--studio-text); }
+    :root[data-design="studio"] .pane .scroll > .strip-alert { border-color: var(--studio-err); background: var(--red-soft); color: var(--studio-text); }
+    :root[data-design="studio"] .strip__icon { display: inline-flex; flex: none; margin-top: 2px; color: var(--studio-warn); }
+    :root[data-design="studio"] .pane .scroll > .strip-alert .strip__icon { color: var(--studio-err); }
+    /* A form row in a fact: its label above its field, two fields side by side, the action on the same
+       line, the help full width under them. */
+    :root[data-design="studio"] .pane .facts > dd .inline:has(> input + .btn, > input + span + input) { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)) auto; grid-auto-flow: column; align-items: end; gap: var(--studio-space-4) var(--studio-space-8); }
+    :root[data-design="studio"] .pane .facts > dd .inline:has(#model-price-input) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-rows: auto auto; grid-auto-flow: row; }
+    :root[data-design="studio"] .pane .facts > dd .inline:has(#model-price-input) > .muted:first-child { grid-column: 1; grid-row: 1; }
+    :root[data-design="studio"] .pane .facts > dd .inline:has(#model-price-input) > #model-price-input { grid-column: 1; grid-row: 2; }
+    :root[data-design="studio"] .pane .facts > dd .inline:has(#model-price-input) > .muted:nth-of-type(2) { grid-column: 2; grid-row: 1; }
+    :root[data-design="studio"] .pane .facts > dd .inline:has(#model-price-input) > #model-price-output { grid-column: 2; grid-row: 2; }
+    :root[data-design="studio"] .pane .facts > dd .inline:has(#model-price-input) > .btn { grid-column: 3; grid-row: 2; }
+    :root[data-design="studio"] .pane .facts > dd .inline :is(input, select) { width: 100%; min-width: 0; height: var(--studio-h-32); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-8); background: var(--studio-well); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font-mono); }
+    :root[data-design="studio"] .pane .facts > dd .inline .muted { font-size: var(--studio-text-12); color: var(--studio-text-3); }
+    :root[data-design="studio"] .pane .facts > dd .inline .btn { height: var(--studio-h-32); }
+    :root[data-design="studio"] .pane .facts > dd:has(.inline) > .muted { display: block; margin-top: var(--studio-space-8); font-size: var(--studio-text-12); line-height: var(--studio-leading-16); color: var(--studio-text-3); white-space: normal; }
+    /* A code block: its header (what it is, and Copy), then a framed mono well that slides sideways
+       under a fade at its right edge. */
+    :root[data-design="studio"] .pane .scroll > .strip:has(+ pre.code) { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; font-family: var(--studio-font-mono); }
+    :root[data-design="studio"] .pane .scroll > .strip:has(+ pre.code) > .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :root[data-design="studio"] .pane pre.code { margin: 0 var(--studio-space-24) var(--studio-space-16); padding: var(--studio-space-12) var(--studio-space-16); overflow-x: auto; border: 1px solid var(--studio-line); border-top: 0; border-radius: 0 0 var(--studio-radius-12) var(--studio-radius-12); background: var(--studio-well); font: 400 var(--studio-text-12)/var(--studio-leading-20) var(--studio-font-mono); color: var(--studio-text); mask-image: linear-gradient(90deg, var(--mask-opaque) calc(100% - var(--studio-space-32)), transparent); }
+    :root[data-design="studio"] .pane .explore-note { padding: 0 var(--studio-space-24); font-size: var(--studio-text-12); color: var(--studio-text-3); }
+    /* An empty inspector: an icon in a soft circle, a short headline, one line. */
+    :root[data-design="studio"] .empty:has(.empty__icon) { display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-8); padding: var(--studio-space-32) var(--studio-space-24); text-align: center; }
+    :root[data-design="studio"] .empty:has(.empty__icon) > p { display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-8); }
+    :root[data-design="studio"] .empty__icon { display: flex; align-items: center; justify-content: center; width: var(--studio-h-40); height: var(--studio-h-40); border-radius: 50%; background: var(--studio-blue-soft); color: var(--studio-blue-hi); }
+    :root[data-design="studio"] .empty__headline { display: block; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text); }
     :root[data-design="studio"] .pane > .scroll > :is(.choice, .banner) { margin: var(--studio-space-8) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: none; }
     /* A table inside the inspector keeps its cells close, so that it fits the column's width. */
     :root[data-design="studio"] .pane .scroll table { padding: 0; }

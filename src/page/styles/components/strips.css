@@ -1,5 +1,7 @@
 /* Strips: the bars of controls and messages above and between lists, filter bars and their pills. */
 @layer components {
+  /* A note's icon is drawn only by a design that shows it (Studio). */
+  .strip__icon { display: none; }
   .filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 36px; padding: 5px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
   .filter-bar .btn { height: 24px; padding: 0 8px; font-size: var(--text-12); }
   .filter-bar .segmented { height: 26px; }

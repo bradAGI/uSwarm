@@ -26,7 +26,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
   if (genPiecesEl && genFactsEl) {
     if (!selectedEntry) {
       genPiecesEl.hidden = true;
-      part('pool-general-facts').html = emptyState('Select or add a model above to inspect its transfer, layer map, and privacy status.', { block: true });
+      part('pool-general-facts').html = emptyState('Select or add a model above to inspect its transfer, layer map, and privacy status.', { block: true, iconName: 'pool', headline: 'Nothing selected' });
     } else {
       genPiecesEl.hidden = false;
       const remoteStages = selRunning ? stages.filter(s => s.role === 'remote' || s.role === 'remote-head') : [];

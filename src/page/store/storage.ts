@@ -49,6 +49,8 @@ export const DISMISSED_POOL_MODELS_KEY = 'sidecar_dismissed_pool_models';
 export const THEME_KEY = 'sidecar_theme';
 // The page's design, Classic or Studio (views/shell/design.ts); boot.ts reads it under this name too.
 export const DESIGN_KEY = 'sidecar_design';
+// Whether Studio's sidebar is narrowed to its icon rail (views/shell/sidebar.ts); boot.ts reads it too.
+export const SIDEBAR_KEY = 'sidecar_sidebar';
 export const DISCLAIMER_KEY = 'sidecar_welcome_v3_2';
 // The sort chosen for each table that sorts through components/data-table.ts, by the table's id.
 export const TABLE_SORTS_KEY = 'sidecar_tables_view';

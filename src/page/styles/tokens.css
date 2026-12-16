@@ -108,6 +108,15 @@
      (styles/design/studio-fonts.css). Light and dark come from light-dark(), as above. Every
      colour, size, space, corner, shadow, typeface and timing Studio's stylesheets use is one of
      these; the chrome (rail, section list) recedes behind the canvas and the panels. */
+  :root[data-design="studio"][data-sidebar="collapsed"] { --studio-nav-width: var(--studio-rail); }
+  /* Under 1280 px the labelled sidebar floats over the section list rather than take its width. */
+  @media (max-width: 1279px) {
+    :root[data-design="studio"][data-sidebar] { --studio-nav-width: var(--studio-rail); }
+  }
+  /* With the sidebar labelled under 1600 px, the section list gives up a little width to the list. */
+  @media (max-width: 1599px) {
+    :root[data-design="studio"][data-sidebar="expanded"] { --studio-sections: 192px; }
+  }
   :root[data-design="studio"] {
     --studio-chrome: light-dark(#f5f5f6, #08080a);
     --studio-bg: light-dark(#fdfdfd, #0c0c0e);
@@ -181,7 +190,12 @@
     --studio-h-40: 40px;
     --studio-header: 58px;
     --studio-rail: 60px;
+    /* The navigation's width at 1024 px and wider: labelled, or its icon rail (data-sidebar). */
+    --studio-sidebar: 200px;
+    --studio-nav-width: var(--studio-sidebar);
     --studio-sections: 216px;
+    /* Where the section list's items start, under its caption on the header line. */
+    --studio-list-top: calc(var(--studio-header) + var(--studio-space-12));
     --studio-ease: cubic-bezier(0.4, 0, 0.2, 1);
     --studio-fast: 150ms;
     --studio-normal: 200ms;

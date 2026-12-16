@@ -424,7 +424,7 @@ export function renderDiscover() {
     } else if ((getState().discoverSource === 'bt_index' || getState().discoverSource === 'pirateface') && item.repo && item.pirateface) {
       action = button({ tip: 'Download it over BitTorrent, each file checked against Hugging Face', label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfRepo: item.repo } });
     } else if (item.format === 'gguf') {
-      action = button({ tip: 'Choose which of its files to download', label: 'Files…', small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
+      action = button({ tip: 'Choose which of its files to download', label: 'Files…', html: `<span class="row-action__icon">${icon('folder')}</span>`, small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
     } else if (item.repo) {
       action = button({ tip: 'Download it from Hugging Face, then seed it to peers', label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverPull: item.repo } });
     } else {
