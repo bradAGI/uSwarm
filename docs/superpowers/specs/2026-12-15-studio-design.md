@@ -197,6 +197,34 @@ above, this list wins.
 The monogram avatar from the earlier revision is dropped: in Mono, models are named by text, not
 glyphs.
 
+### Component polish and the collapsible sidebar (owner, after the review of every page)
+
+- **Sidebar with names, collapsible** (owner: "the sidebar should have names and be collapsable").
+  From 1024 px the navigation is a labelled sidebar (about 200 px: the logo and word mark with the
+  version, then each item's icon and name with its count, Settings at the foot), and a collapse button
+  at its foot (`aria-expanded`, tooltip "Collapse sidebar" / "Expand sidebar", keyboard operable)
+  narrows it to the 60 px icon rail, where every item keeps its tooltip. The choice is kept per browser
+  (`SIDEBAR_KEY`, `sidecar_sidebar` on this branch). Without a stored choice it starts expanded at
+  1280 px and wider and collapsed from 1024 to 1279 px. The section list stays beside it either way.
+  The word mark moves from the section list to the sidebar; the section list keeps the view's caption,
+  its items and the system card.
+- **Callouts** carry a tone: neutral (information), amber (warning), red (error), each with its icon.
+  Information is never drawn as a warning.
+- **Section lists are never empty**: each view's existing controls are placed there (Get Models: sources,
+  formats, Sync magnets, Paste magnet; GPU Pool: Privacy and Lend GPU; Friends & Devices: New private
+  group, Connect or join).
+- **Inspector forms**: label above field, fields side by side where there are two, the action on the
+  same line, help text full width.
+- **Code block**: a framed mono well that scrolls sideways under a fade, with Copy in its header.
+- **Actions in table rows**: quiet (icon and label, muted until the row is hovered or selected).
+- **Segmented controls in rows**: one font, 24 px high, one clear pressed pill.
+- **Menus**: raised panel, 32 px items, a soft hover wash, mono key hints at the right, dividers.
+- **Dialogs**: 16 px title, 24 px padding, actions right-aligned in a footer, blurred backdrop.
+- **Inline create forms**: a proper row, field and buttons 32 px.
+- **Checkboxes and selects**: a 16 px rounded checkbox with a blue fill; selects cut long text with
+  "…" and show it whole in their tooltip.
+- **Inspector empty state**: an icon in a soft circle, a short headline and one line.
+
 ### 600–1023 px
 
 The inspector goes back to a bottom pane (`--pane-axis: block`); the rest of Studio's skin stays.
