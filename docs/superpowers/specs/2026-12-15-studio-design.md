@@ -105,10 +105,17 @@ type 11–18 px).
 
 Studio is not Classic with more padding. Same structure and data, a stronger look:
 
+- **Rounded, squircle, modern** (owner: "rounded and squircle and modern and looking beautiful").
+  Generous, continuous corners everywhere: cards and the inspector 16 px, dialogs and the composer
+  20 px, buttons, inputs, selects and segmented controls 10 px, list rows and nav items 10 px
+  (inset from the edges, so a selected row is a rounded tile, not a full-width bar), pills fully
+  round, avatars and icon tiles squircles. Corners are squircles where the engine draws them
+  (`corner-shape: squircle`, Chromium 139+, so in Electron 45 and current Chrome and Edge), with
+  plain `border-radius` as the fallback elsewhere. Radii are tokens (`--studio-radius-*`).
 - **Depth.** Three surfaces with clear steps: the sidebar the deepest, the canvas above it, and
-  raised cards (inspector sections, settings cards, the composer, dialogs) with a soft shadow and
-  8 px radius (12 px for panels and dialogs). Hairline borders only where surfaces meet the same
-  tone. All of it as tokens in `tokens.css` (`--studio-shadow-*`, `--studio-surface-*`).
+  raised cards (inspector sections, settings cards, the composer, dialogs) with a soft, layered
+  shadow. Hairline borders only where surfaces meet the same tone. All of it as tokens in
+  `tokens.css` (`--studio-shadow-*`, `--studio-surface-*`).
 - **Hierarchy.** Each view opens with a header: the title at a larger step of the type scale, a
   count beside it, and one line saying what the view is for, from text the view already has.
   Numbers use tabular figures.
