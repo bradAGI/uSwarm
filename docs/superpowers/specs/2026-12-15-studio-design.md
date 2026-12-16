@@ -114,6 +114,57 @@ and `src/components/ui/*`; its values are copied into µSwarm's `tokens.css`, no
 - **Logo**: µSwarm's own mark (`src/page/icon.svg`) at the top of the rail, and the word "µSwarm"
   at the top of the section list. No HLLM branding.
 
+### Mono+ — the approved final look (owner: "perfect")
+
+The look was refined over four more passes into **Mono+**, which the owner approved. Its exact mock
+is `.loupe/references/hllm-mono/mono-plus.html` (local, git-ignored) with screenshots
+`s-{dark,light}-{library,chat,activity,settings}.png`. Where a number here differs from the list
+above, this list wins.
+
+- **Typeface: Geist and Geist Mono**, Vercel's open fonts (SIL Open Font License 1.1), **bundled**
+  as variable WOFF2 files in `src/page/fonts/` (`Geist-Variable.woff2`, `GeistMono-Variable.woff2`,
+  about 70 KB each) with the license beside them (`src/page/fonts/OFL.txt`). They come from the
+  `geist` npm package, version 1.10.0, `dist/fonts/`; each file is checked against that package's
+  published integrity when it is added. They are served by the node like any page file
+  (`STATIC_FILES`, `font/woff2`, read as bytes), so no font is fetched from the web, and the page's
+  CSP (`default-src 'self'`) already allows them. Only Studio uses them (`@font-face` in the
+  `design` layer); Classic keeps its fonts. Fallbacks: Inter, Segoe UI Variable, system-ui; JetBrains
+  Mono, Cascadia Code, Consolas.
+- **Type scale** (the only sizes Studio uses): 11 (mono caps labels, badges, keys), 12 (meta),
+  13 (body, controls, table cells), 14 (bar titles, chat replies, primary button), 16 (word mark),
+  20 (inspector title, stat strip figures), 28 (Activity tiles). Line heights 16 / 20 / 24 / 28 /
+  32 only. Weights 400 / 500 / 600 only. Headings track tight (−0.02 em); mono labels track +0.08 em.
+- **Spacing** 4 / 8 / 12 / 16 / 24 / 32 (2 only inside segmented controls, 20 for the word mark's
+  inset). Column padding 24 px everywhere; table rows 48 px.
+- **Radius** 4 (keys, chart bars) · 6 (segment inside) · 8 (controls, rail and list items, tooltips)
+  · 12 (cards, tiles, stat strip, note, system card, chat bubbles) · 20 (composer) · full (badges,
+  chips, dots). Nested shapes follow inner = outer − padding.
+- **Control heights** 24 (badges, keys, thinking pill) · 32 (buttons, inputs, nav and list items,
+  tabs, chips, send) · 40 (primary action and its icon button, rail items).
+- **Surfaces**: the chrome recedes. Dark: chrome (rail, section list) `#08080a`, canvas `#0c0c0e`,
+  panel (inspector, cards, system card) `#101013`, raised `#16161a`, well `#131316`. Light: chrome
+  `#f5f5f6`, canvas `#fdfdfd`, panel and raised `#ffffff`, well `#f4f4f5`. Hairlines are white or
+  black at 7% and 12%; text `#ededef` / `#a1a1aa` / `#7c7c85` / `#52525a` on dark and `#18181b` /
+  `#52525b` / `#6b6b74` / `#a1a1aa` on light (secondary text at least 4.5:1). Blue `#3b82f6`, light
+  blue `#60a5fa`; success `#22c55e`; warning `#f5b13d` (dark) / `#c2780a` (light).
+- **One header line**: the rail's logo cell, the section list's word mark (with the app's version),
+  the main bar and the inspector's "Details" bar are all 58 px with one shared bottom rule; the
+  section list's first caption sits on the same line as the table's header text.
+- **Finishing**: a 3 px blue marker with a soft glow beside the active rail item; a 2 px blue inset
+  edge and a 9% blue wash on the selected row, a 3.5% wash on hover; a chevron column that lights
+  blue on the selected and hovered rows; status dots with a 3 px halo of their own colour; gradient
+  hairlines on the tops of cards and the system card; a translucent, blurred sticky table header;
+  a soft blue light at the top of the inspector; an inverted primary button that lifts 1 px on
+  hover; a 1 px blue gradient rim on the chat composer; a quiet footer under the table with the
+  `/` filter key and the counts. No shortcut is shown that the app does not have.
+- **Inspector content**: header bar (Details, copy, collapse), the "on this device" caption, the
+  name, fingerprint with copy, fact badges, a three-figure stat strip (size, output price,
+  providers), underlined tabs, then the General facts grouped under mono captions (Model:
+  architecture, parameters, context, engine; Sharing: license, who it reaches), the warning note
+  and the pinned actions. These are facts the model pane already shows.
+- **Table columns** as the Library's defaults: Model (name; family · quantization), Runs on, Size,
+  Status, Output / M, Sharing, and the chevron. Every cell on one line, long names cut with "…".
+
 ### Layout at 1024 px and wider
 
 - **Rail** (about 56 px): the logo, then the sidebar's items as icons only, each with its tooltip
