@@ -303,4 +303,35 @@
     :root[data-design="studio"][data-sidebar="collapsed"] #activity-periods::before { display: none; }
     :root[data-design="studio"][data-sidebar="collapsed"] #activity-tabs { margin: var(--studio-space-16) var(--studio-space-32) var(--studio-space-8); }
   }
+
+  /* The view panel's right edge: dragged, or moved with the arrow keys, it sizes the panel
+     (components/splitter.ts, wireEdgeSplitter). Gone while the panel is folded and under 1024 px. */
+  :root[data-design="studio"] .sidebar__resize { display: none; }
+  @media (min-width: 1024px) {
+    :root[data-design="studio"] .sidebar__resize { z-index: 3; grid-column: 2; grid-row: 1 / -1; justify-self: end; display: block; width: 7px; height: auto; margin-right: -4px; border: 0; background: transparent; cursor: col-resize; }
+    :root[data-design="studio"] .sidebar__resize::before { content: ''; position: absolute; inset: 0 3px; background: transparent; transition: background-color var(--studio-fast) var(--studio-ease); }
+    :root[data-design="studio"] .sidebar__resize::after { display: none; }
+    :root[data-design="studio"] .sidebar__resize:is(:hover, [data-dragging], :focus-visible)::before { background: var(--studio-blue); }
+    :root[data-design="studio"] .sidebar__resize:focus-visible { outline: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .sidebar__resize { display: none; }
+    :root[data-design="studio"] body:has(.sidebar__resize[data-dragging]) { transition: none; cursor: col-resize; user-select: none; }
+    /* Everything in the panel fits whatever its width: words wrap or end with "…", nothing runs
+       past its edge. A conversation shows its actions only when hovered, focused or open. */
+    :root[data-design="studio"] :is(.view > .model-filters, .view > .chat-list, .settings__sections, #view-discover > .filter-bar) { min-width: 0; max-width: 100%; }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs, .settings__sections, #activity-tabs, #activity-periods) :is(button, [role="tab"]) { min-width: 0; }
+    :root[data-design="studio"] :is(.settings__sections [role="tab"], #activity-tabs [role="tab"]) > span:not(.icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :root[data-design="studio"] .view > .chat-list .conversation { min-width: 0; gap: var(--studio-space-2); }
+    :root[data-design="studio"] .view > .chat-list .conversation-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] .view > .chat-list .conversation > .chat-icon { display: none; flex: none; }
+    :root[data-design="studio"] .view > .chat-list .conversation:is(:hover, :focus-within, [data-current]) > .chat-icon { display: inline-flex; }
+    :root[data-design="studio"]:not([data-sidebar="collapsed"]) :is(#chat-export, #chat-new, #toolbar > .toolbar-item[data-views="swarms"] .btn, #view-discover > .filter-bar > .btn) { max-width: 100%; height: auto; min-height: var(--studio-h-32); padding-block: var(--studio-space-4); white-space: normal; text-align: left; line-height: var(--studio-leading-16); }
+    :root[data-design="studio"]:not([data-sidebar="collapsed"]) #chat-export { width: 100%; justify-content: flex-start; }
+    :root[data-design="studio"] #statusbar > #self-id { flex-wrap: nowrap; align-items: flex-start; height: auto; }
+    :root[data-design="studio"] #statusbar > #self-id > #self-id-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+    :root[data-design="studio"] #ratio .status-extra__row { flex-wrap: wrap; column-gap: var(--studio-space-8); }
+    :root[data-design="studio"] #ratio .status-extra__row > :first-child { overflow: visible; }
+    :root[data-design="studio"] #ratio .status-extra__row > :last-child { margin-left: auto; }
+    :root[data-design="studio"] #statusbar > #self-id > :not(#self-id-label) { flex: none; margin-top: var(--studio-space-4); }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap select { min-width: 0; }
+  }
 }

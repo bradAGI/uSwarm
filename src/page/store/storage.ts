@@ -51,6 +51,8 @@ export const THEME_KEY = 'sidecar_theme';
 export const DESIGN_KEY = 'sidecar_design';
 // Whether Studio's sidebar is narrowed to its icon rail (views/shell/sidebar.ts); boot.ts reads it too.
 export const SIDEBAR_KEY = 'sidecar_sidebar';
+// The width the owner dragged Studio's view panel to (views/shell/sidebar.ts), in pixels.
+export const PANEL_WIDTH_KEY = 'sidecar_panel_width';
 export const DISCLAIMER_KEY = 'sidecar_welcome_v3_2';
 // The sort chosen for each table that sorts through components/data-table.ts, by the table's id.
 export const TABLE_SORTS_KEY = 'sidecar_tables_view';

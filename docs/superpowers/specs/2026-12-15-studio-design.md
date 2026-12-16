@@ -221,6 +221,14 @@ glyphs.
     open at 1280 px and wider and folded from 1024 to 1279 px.
   - Settings is a **cog** in Studio (a new `cog` icon in `components/icon.ts`); Classic keeps its icon.
   - Classic does not change: none of this exists outside `:root[data-design="studio"]`.
+- **The panel is as wide as its owner drags it** (owner, after the desktop app: "this should fit
+  properly and the sidebar is resizeable"). Its right edge is a window splitter
+  (`wireEdgeSplitter` in `components/splitter.ts`: `role="separator"`, vertical, arrow keys step 16 px,
+  Home and End go to its narrowest and widest, a double click or Enter goes back to the default):
+  between 184 and 360 px, never so wide that the view beside it falls under 420 px, kept per
+  browser (`PANEL_WIDTH_KEY`, `sidecar_panel_width`); dragged well under its narrowest it folds.
+  Whatever its width, everything in it fits: words wrap or end with "…", a conversation shows its
+  actions only when hovered, focused or open, and no control runs past its edge. Studio only.
 - **Callouts** carry a tone: neutral (information), amber (warning), red (error), each with its icon.
   Information is never drawn as a warning.
 - **Section lists are never empty**: each view's existing controls are placed there (Get Models: sources,

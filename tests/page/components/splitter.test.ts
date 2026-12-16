@@ -40,3 +40,21 @@ test('a pane keeps its height and its width apart, and drops a size it may not h
   assert.deepEqual(paneRecord(300, 360, true), { height: 300, width: 360, collapsed: true });
   assert.deepEqual(keptPane(paneRecord(null, 360, false)), { height: null, width: 360, collapsed: false });
 });
+
+const { clampPanelWidth, keptPanelWidth } = await pageModule('components/splitter.ts');
+
+test('a side panel keeps between its narrowest and the widest the window leaves it', () => {
+  assert.equal(clampPanelWidth(100, 184, 360), 184);
+  assert.equal(clampPanelWidth(250.4, 184, 360), 250);
+  assert.equal(clampPanelWidth(500, 184, 360), 360);
+  assert.equal(clampPanelWidth(300, 184, 150), 184, 'never under its narrowest, however little room is left');
+});
+
+test('a kept panel width is read back within its bounds, and anything else is the default', () => {
+  assert.equal(keptPanelWidth(300, 184, 360), 300);
+  assert.equal(keptPanelWidth(900, 184, 360), 360);
+  assert.equal(keptPanelWidth(10, 184, 360), 184);
+  assert.equal(keptPanelWidth(null, 184, 360), null);
+  assert.equal(keptPanelWidth('wide', 184, 360), null);
+  assert.equal(keptPanelWidth(Number.NaN, 184, 360), null);
+});

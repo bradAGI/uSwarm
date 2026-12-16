@@ -73,3 +73,45 @@ test('every control on every view and tab fits, shows, is big enough and says wh
     await page.close();
   }
 });
+
+// What in Studio's view panel runs past its right edge, one line each (styles/design/studio-shell.css).
+function panelProblems() {
+  const rail = document.querySelector('#nav').getBoundingClientRect().right;
+  const edge = rail + parseFloat(getComputedStyle(document.body).gridTemplateColumns.split(' ')[1]);
+  const inPanel = '#statusbar, .view:not([hidden]) > :is(.model-filters, .chat-list, .filter-bar), .view:not([hidden]) .settings__sections, #toolbar > :is(#peers-top-tabs, .pool-lend-wrap, .toolbar-item[data-views="swarms"]):not([hidden]), .view:not([hidden]) :is(#activity-tabs, #activity-periods)';
+  const out: string[] = [];
+  for (const root of document.querySelectorAll<HTMLElement>(inPanel)) {
+    for (const el of [root, ...root.querySelectorAll<HTMLElement>('*')]) {
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height || el.closest('[hidden]') || getComputedStyle(el).visibility === 'hidden') continue;
+      if (box.left < rail - 1 || box.left >= edge) continue;
+      if (box.right > edge + 0.5) out.push(`${Math.round(box.right - edge)} px past the panel's edge: ${(el.id || el.className || el.tagName).toString().slice(0, 30)} "${(el.textContent ?? '').trim().slice(0, 24)}"`);
+    }
+  }
+  return out;
+}
+
+test('Studio\'s view panel fits every view at its narrowest, default and widest', { skip: await absent('chromium'), timeout: 300_000 }, async t => {
+  const node = await startNode(t, { ...ALONE, nickname: 'Tester' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [label, width, height, panel] of [['narrowest', 1100, 800, 184], ['default', 1440, 900, null], ['widest', 1920, 1080, 360]] as const) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    await page.addInitScript(kept => {
+      localStorage.setItem('sidecar_welcome_v3_2', '1');
+      localStorage.setItem('sidecar_design', JSON.stringify('studio'));
+      localStorage.setItem('sidecar_sidebar', JSON.stringify('expanded'));
+      if (kept) localStorage.setItem('sidecar_panel_width', String(kept));
+    }, panel);
+    await page.goto(node.url);
+    await page.locator('#toolbar').waitFor({ state: 'visible' });
+    const problems = new Set<string>();
+    for (const view of await page.$$eval('[data-nav]', items => items.map(item => (item as HTMLElement).dataset.view))) {
+      await page.evaluate(name => (document.querySelector(`[data-nav][data-view="${name}"]`) as HTMLElement).click(), view);
+      await page.waitForTimeout(300);
+      for (const problem of await page.evaluate(panelProblems)) problems.add(`${view}: ${problem}`);
+    }
+    assert.deepEqual([...problems], [], `the panel at its ${label} width (${width}x${height})`);
+    await page.close();
+  }
+});

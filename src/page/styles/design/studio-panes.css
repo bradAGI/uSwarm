@@ -97,7 +97,7 @@
   @media (min-width: 1024px) {
     :root[data-design="studio"] { --pane-axis: inline; }
     @media (max-width: 1279px) {
-      :root[data-design="studio"] { --pane-width: 288px; --studio-sections: 184px; }
+      :root[data-design="studio"] { --pane-width: 288px; --studio-sections: var(--studio-panel-width, 184px); }
       :root[data-design="studio"][data-sidebar="collapsed"] { --studio-sections: 0px; }
     }
     /* The bar and the inspector run the window's whole height, right of the header line and the list. */

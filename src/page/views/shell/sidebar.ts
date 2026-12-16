@@ -5,7 +5,7 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { plural } from '../../lib/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY, SIDEBAR_KEY, storage } from '../../store/storage.ts';
+import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PANEL_WIDTH_KEY, PEERS_PANE_KEY, SIDEBAR_KEY, storage } from '../../store/storage.ts';
 import { currentDesign, onDesignChange } from './design.ts';
 import { renderActivity } from '../activity/activity-view.ts';
 import { renderSetup } from '../chat/messages.ts';
@@ -13,7 +13,7 @@ import { renderModelPicker } from '../chat/model-picker.ts';
 import { refreshLocalModels } from '../gpu-pool/pool-models.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
 import { button } from '../../components/button.ts';
-import { wirePaneSplitter } from '../../components/splitter.ts';
+import { wireEdgeSplitter, wirePaneSplitter } from '../../components/splitter.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
 import { icon } from '../../components/icon.ts';
@@ -279,13 +279,38 @@ function renderSidebarCollapse() {
   const collapsed = document.documentElement.dataset.sidebar === 'collapsed';
   const toggle = $('sidebar-collapse');
   toggle.hidden = currentDesign() !== 'studio';
+  $('panel-splitter').hidden = currentDesign() !== 'studio';
   toggle.setAttribute('aria-expanded', String(!collapsed));
   const words = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   toggle.setAttribute('aria-label', words);
   toggle.dataset.tip = words;
   part('sidebar-collapse').html = icon(collapsed ? 'chevronRight' : 'chevronLeft');
 }
+// Studio's view panel is as wide as its owner drags its edge: between its narrowest and its widest,
+// and never so wide that the view beside it falls under its own narrowest (styles/design/studio-shell.css).
+const PANEL_MIN = 184;
+const PANEL_MAX = 360;
+const PANEL_DEFAULT = 212;
+const PANEL_DEFAULT_NARROW = 184;
+const RAIL = 60;
+const VIEW_MIN = 420;
+function panelRoom() {
+  const pane = document.querySelector<HTMLElement>('#main > .view:not([hidden]) .pane:not([data-collapsed="true"])');
+  return Math.min(PANEL_MAX, innerWidth - RAIL - (pane?.offsetWidth ?? 0) - VIEW_MIN);
+}
+
 function mountSidebarCollapse() {
+  const panel = wireEdgeSplitter({
+    handle: $('panel-splitter'),
+    target: document.documentElement,
+    property: '--studio-panel-width',
+    storageKey: PANEL_WIDTH_KEY,
+    min: PANEL_MIN,
+    max: panelRoom,
+    defaultWidth: () => (WIDE_SIDEBAR.matches ? PANEL_DEFAULT : PANEL_DEFAULT_NARROW),
+    onFold: () => $('sidebar-collapse').click(),
+  });
+  addEventListener('resize', () => panel.refresh());
   $('sidebar-collapse').addEventListener('click', () => {
     const next = document.documentElement.dataset.sidebar === 'collapsed' ? 'expanded' : 'collapsed';
     document.documentElement.dataset.sidebar = next;

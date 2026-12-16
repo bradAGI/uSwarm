@@ -245,3 +245,116 @@ export function wirePaneSplitter(splitterId: string, paneId: string, toggleId: s
     },
   };
 }
+
+// An edge splitter: the bar at the right edge of a side panel, dragged or moved with the arrow
+// keys (Home and End for its narrowest and widest), sizing the panel through a custom property on
+// `target`; a double click goes back to the default width. The width is kept under `storageKey`.
+// Dragged well below its narrowest, the panel folds (`onFold`). Window splitter pattern, vertical.
+export const PANEL_STEP = 16;
+// How far under its narrowest a drag goes before the panel folds instead.
+export const FOLD_DRAG = 48;
+
+// A width kept between `min` and `max` (and never under `min`, however small `max` is).
+export function clampPanelWidth(width: number, min: number, max: number) {
+  return Math.round(Math.max(min, Math.min(Math.max(min, max), width)));
+}
+
+// A kept width as a width the panel may have now, or null for none (the default).
+export function keptPanelWidth(saved: unknown, min: number, max: number): number | null {
+  return typeof saved === 'number' && Number.isFinite(saved) ? clampPanelWidth(saved, min, max) : null;
+}
+
+export interface EdgeSplitterOptions {
+  handle: HTMLElement;
+  // Where the width is set, and the custom property that carries it (`--panel-width`).
+  target: HTMLElement;
+  property: string;
+  storageKey: string;
+  min: number;
+  // The widest the panel may be now, given the room the rest of the window needs.
+  max: () => number;
+  // The width the panel has with nothing kept.
+  defaultWidth: () => number;
+  // Called when a drag goes well under the narrowest width.
+  onFold?: () => void;
+}
+
+export interface EdgeSplitterControl {
+  // Sizes the panel again for the window as it is now (after a resize).
+  refresh(): void;
+}
+
+export function wireEdgeSplitter({ handle, target, property, storageKey, min, max, defaultWidth, onFold }: EdgeSplitterOptions): EdgeSplitterControl {
+  let kept = keptPanelWidth(storage.read(storageKey, null), min, max());
+  const width = () => kept ?? clampPanelWidth(defaultWidth(), min, max());
+  const tell = () => {
+    handle.setAttribute('aria-valuemin', String(min));
+    handle.setAttribute('aria-valuemax', String(Math.max(min, Math.round(max()))));
+    handle.setAttribute('aria-valuenow', String(width()));
+  };
+  const apply = () => {
+    if (kept === null) target.style.removeProperty(property);
+    else target.style.setProperty(property, `${kept}px`);
+    tell();
+  };
+  const keep = (next: number | null) => {
+    kept = next === null ? null : clampPanelWidth(next, min, max());
+    if (kept === null) storage.remove(storageKey);
+    else storage.write(storageKey, kept);
+    apply();
+  };
+  handle.setAttribute('role', 'separator');
+  handle.setAttribute('aria-orientation', 'vertical');
+  handle.addEventListener('dblclick', () => keep(null));
+  handle.addEventListener('keydown', e => {
+    const steps: Record<string, () => number> = {
+      ArrowLeft: () => width() - PANEL_STEP,
+      ArrowRight: () => width() + PANEL_STEP,
+      Home: () => min,
+      End: () => max(),
+    };
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      keep(null);
+      return;
+    }
+    if (!steps[e.key]) return;
+    e.preventDefault();
+    keep(steps[e.key]());
+  });
+  handle.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    handle.dataset.dragging = 'true';
+    const startX = e.clientX;
+    const startWidth = width();
+    let raw = startWidth;
+    const onMove = (ev: PointerEvent) => {
+      raw = startWidth + (ev.clientX - startX);
+      kept = clampPanelWidth(raw, min, max());
+      apply();
+    };
+    const onUp = () => {
+      delete handle.dataset.dragging;
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      if (onFold && raw < min - FOLD_DRAG && raw !== startWidth) {
+        keep(startWidth);
+        onFold();
+        return;
+      }
+      keep(kept);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  });
+  apply();
+  return {
+    refresh: () => {
+      if (kept !== null) kept = clampPanelWidth(kept, min, max());
+      apply();
+    },
+  };
+}

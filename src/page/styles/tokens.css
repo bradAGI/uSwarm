@@ -184,7 +184,8 @@
     /* At 1024 px and wider: the icon rail, and the view's panel beside it on the same ground, folded
        to nothing when the owner closes it (data-sidebar, styles/design/studio-shell.css). */
     --studio-nav-width: var(--studio-rail);
-    --studio-sections: 212px;
+    /* Its width: the one its owner dragged it to (--studio-panel-width, views/shell/sidebar.ts), else 212 px. */
+    --studio-sections: var(--studio-panel-width, 212px);
     /* Where the section list's items start, under its caption on the header line. */
     --studio-list-top: calc(var(--studio-header) + var(--studio-space-12));
     --studio-ease: cubic-bezier(0.4, 0, 0.2, 1);
