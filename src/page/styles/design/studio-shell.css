@@ -145,7 +145,7 @@
 
   /* A narrower section list under 1280 px keeps its system card's rows on one line each. */
   @media (min-width: 1024px) and (max-width: 1279px) {
-    :root[data-design="studio"] #statusbar { margin: var(--studio-space-8); padding: var(--studio-space-8); }
+    :root[data-design="studio"] #statusbar { margin: var(--studio-space-8) var(--studio-space-8) calc(var(--studio-leading-16) + var(--studio-space-16)); padding: var(--studio-space-8); }
     :root[data-design="studio"] #ratio .status-extra__row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   }
 
@@ -156,59 +156,49 @@
 
   /* From 1024 px: the window's grid. */
   @media (min-width: 1024px) {
-    :root[data-design="studio"] body { grid-template-columns: var(--studio-nav-width) var(--studio-sections) minmax(0, 1fr) auto auto; grid-template-rows: minmax(var(--studio-header), auto) auto auto auto auto minmax(0, 1fr) auto; background: var(--studio-bg); }
+    :root[data-design="studio"] body { grid-template-columns: var(--studio-nav-width) var(--studio-sections) minmax(0, 1fr) auto auto; grid-template-rows: minmax(var(--studio-header), auto) auto auto auto auto minmax(0, 1fr) auto; background: var(--studio-bg); transition: grid-template-columns 220ms var(--studio-ease); }
+    :root[data-design="studio"][data-sidebar="collapsed"] { --studio-sections: 0px; }
     :root[data-design="studio"] :is(#sidebar, #sidebar .brand, #main) { display: contents; }
-    /* The chrome: the sidebar and the section list on the deepest ground; the section list headed
-       by the view's name on the header line, with the header line's rule under it. */
-    :root[data-design="studio"] body::before { content: ''; z-index: -1; grid-column: 1; grid-row: 1 / -1; background: var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; }
-    :root[data-design="studio"] body::after { content: attr(data-view-name); z-index: -1; grid-column: 2; grid-row: 1 / -1; padding: calc((var(--studio-header) - var(--studio-leading-16)) / 2) var(--studio-space-20) 0; background: linear-gradient(var(--studio-line), var(--studio-line)) 0 calc(var(--studio-header) - 1px) / 100% 1px no-repeat, var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
-    /* The sidebar's head: the logo, the word mark and the version, on the header line. */
-    :root[data-design="studio"] #sidebar .brand > svg { z-index: 1; grid-column: 1; grid-row: 1; align-self: center; justify-self: start; width: 32px; height: 32px; margin-left: var(--studio-space-16); filter: var(--studio-logo-shadow); }
-    :root[data-design="studio"] #sidebar .brand > span:not(.brand__version) { grid-column: 1; grid-row: 1; display: flex; align-items: center; padding: 0 0 0 calc(var(--studio-space-16) + 32px + var(--studio-space-12)); border-bottom: 1px solid var(--studio-line); font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); }
-    :root[data-design="studio"] #sidebar .brand > .brand__version { z-index: 1; grid-column: 1; grid-row: 1; display: block; align-self: center; justify-self: end; padding: 0 var(--studio-space-16); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: 0; color: var(--studio-text-3); }
-    /* The sidebar's items: icon, name and count, 32 px; the shown one on a wash with a blue marker at the edge. */
-    :root[data-design="studio"] #nav { grid-column: 1; grid-row: 2 / -1; align-items: stretch; gap: var(--studio-space-2); padding: var(--studio-space-12) var(--studio-space-12) calc(var(--studio-h-32) + 2 * var(--studio-space-12)); overflow-x: hidden; overflow-y: auto; }
-    :root[data-design="studio"] #nav .nav-divider { display: none; }
-    :root[data-design="studio"] #nav h3 { padding: var(--studio-space-12) var(--studio-space-8) var(--studio-space-4); color: var(--studio-text-3); }
-    :root[data-design="studio"] #nav button { gap: var(--studio-space-8); width: 100%; height: var(--studio-h-32); padding: 0 var(--studio-space-8); border-radius: var(--studio-radius-8); background: none; box-shadow: none; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-2); }
-    :root[data-design="studio"] #nav button.sub { padding-left: calc(var(--studio-space-8) + 18px + var(--studio-space-8)); }
-    :root[data-design="studio"] #nav button.sub .nav-ico { display: none; }
+    /* One surface: the rail and the view's panel on the chrome's ground with no rule between them,
+       one header line across both (the logo in the rail's cell, the view's name in the panel's). */
+    :root[data-design="studio"] body::before { content: ''; z-index: -1; grid-column: 1 / span 2; grid-row: 1 / -1; background: linear-gradient(var(--studio-line), var(--studio-line)) 0 calc(var(--studio-header) - 1px) / 100% 1px no-repeat, var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; }
+    :root[data-design="studio"] body::after { content: attr(data-view-name); z-index: -1; grid-column: 2; grid-row: 1; align-self: center; min-width: 0; overflow: hidden; padding: 0 calc(var(--studio-h-32) + var(--studio-space-16)) 0 var(--studio-space-12); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); transition: opacity 220ms var(--studio-ease); }
+    :root[data-design="studio"] #sidebar .brand > svg { z-index: 1; grid-column: 1; grid-row: 1; place-self: center; width: 32px; height: 32px; filter: var(--studio-logo-shadow); }
+    :root[data-design="studio"] #sidebar .brand > span:not(.brand__version) { display: none; }
+    /* The full version at the very foot of the panel. */
+    :root[data-design="studio"] #sidebar .brand > .brand__version { grid-column: 2; grid-row: 7; align-self: end; display: block; min-width: 0; overflow: hidden; padding: 0 var(--studio-space-16) var(--studio-space-12); white-space: nowrap; text-align: right; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); transition: opacity 220ms var(--studio-ease); }
+    /* The rail: each view as a 40 px icon, named by its tooltip and its hidden name; a blue marker
+       with a soft glow beside the one shown; Settings (a cog) above the theme button and version at the foot. */
+    :root[data-design="studio"] #nav { grid-column: 1; grid-row: 2 / -1; align-items: center; gap: var(--studio-space-4); padding: var(--studio-space-12) 0 calc(var(--studio-h-40) + var(--studio-leading-16) + 3 * var(--studio-space-8)); overflow: visible; }
+    /* Settings sits under the theme button, so the list of views leaves the theme's room above it. */
+    :root[data-design="studio"] #nav button[data-view="settings"] { margin-bottom: 0; }
+    :root[data-design="studio"] #nav :is(h3, .nav-divider, button.sub, .count) { display: none; }
+    :root[data-design="studio"] #nav button { justify-content: center; width: var(--studio-h-40); height: var(--studio-h-40); padding: 0; border-radius: var(--studio-radius-8); background: none; box-shadow: none; color: var(--studio-text-2); }
     :root[data-design="studio"] #nav button:hover { background: var(--studio-hover); color: var(--studio-text); }
-    :root[data-design="studio"] #nav button[aria-current="page"] { background: var(--studio-hi); color: var(--studio-text); font-weight: 500; box-shadow: inset 0 0 0 1px var(--studio-line); }
-    :root[data-design="studio"] #nav button[aria-current="page"]::before { content: ''; position: absolute; left: calc(-1 * var(--studio-space-12)); top: var(--studio-space-8); bottom: var(--studio-space-8); width: 3px; border-radius: 0 2px 2px 0; background: var(--studio-blue); box-shadow: 0 0 12px var(--studio-blue); }
-    :root[data-design="studio"] #nav button[aria-current="page"] .nav-ico { color: var(--studio-text); }
+    :root[data-design="studio"] #nav button[aria-current="page"] { background: var(--studio-hi); color: var(--studio-text); box-shadow: inset 0 0 0 1px var(--studio-line); }
+    :root[data-design="studio"] #nav button[aria-current="page"]::before { content: ''; position: absolute; left: -10px; top: var(--studio-space-12); bottom: var(--studio-space-12); width: 3px; border-radius: 0 2px 2px 0; background: var(--studio-blue); box-shadow: 0 0 12px var(--studio-blue); }
     :root[data-design="studio"] #nav .nav-ico { flex: none; width: 18px; height: 18px; color: inherit; }
-    :root[data-design="studio"] #nav .count { padding: 0; background: none; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
-    :root[data-design="studio"] #nav button[aria-current="page"] .count { color: var(--studio-blue-hi); }
-    :root[data-design="studio"] #nav .nav-alert { margin-left: var(--studio-space-4); padding: 0 var(--studio-space-4); border-radius: var(--studio-radius-full); background: var(--studio-warn-bg); box-shadow: inset 0 0 0 1px var(--studio-warn-edge); color: var(--studio-warn); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); }
+    :root[data-design="studio"] #nav .nav-ico--classic { display: none; }
+    :root[data-design="studio"] #nav .nav-ico--studio { display: block; }
+    :root[data-design="studio"] #nav .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    :root[data-design="studio"] #nav .nav-alert { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; margin: 0; padding: 0; overflow: hidden; border-radius: 50%; background: var(--studio-warn); box-shadow: 0 0 0 2px var(--studio-chrome); color: transparent; font-size: 0; }
     :root[data-design="studio"] #nav button[data-view="settings"] { margin-top: auto; }
-    /* The sidebar's foot: the button that narrows it to its rail and back. */
-    :root[data-design="studio"] .sidebar__foot { z-index: 1; grid-column: 1; grid-row: 7; align-self: end; display: flex; padding: var(--studio-space-12); }
-    :root[data-design="studio"] .sidebar__collapse { width: var(--studio-h-32); padding: 0; justify-content: center; border-color: transparent; color: var(--studio-text-3); }
+    /* The rail's foot: the round theme button under Settings' cog... held above it by the foot's own
+       order: theme, then the room Settings takes, then the short version. */
+    :root[data-design="studio"] .sidebar__foot { z-index: 1; grid-column: 1; grid-row: 7; align-self: end; display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-8); padding-bottom: var(--studio-space-12); pointer-events: none; }
+    :root[data-design="studio"] .sidebar__foot::after { content: attr(data-version); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    :root[data-design="studio"] .sidebar__theme { order: -1; width: 32px; height: 32px; margin-bottom: calc(var(--studio-h-40) + var(--studio-leading-16) + 3 * var(--studio-space-8) + var(--studio-space-12)); padding: 0; justify-content: center; border-radius: var(--studio-radius-full); pointer-events: auto; color: var(--studio-text-2); }
+    :root[data-design="studio"] .sidebar__theme:hover:not(:disabled) { color: var(--studio-text); }
+    /* The fold: at the panel's top right while it is open; at the top of the rail, under the logo,
+       once it is folded. */
+    :root[data-design="studio"] .sidebar__collapse { z-index: 2; grid-column: 2; grid-row: 1; align-self: center; justify-self: end; width: var(--studio-h-32); margin-right: var(--studio-space-12); padding: 0; justify-content: center; border-color: transparent; color: var(--studio-text-3); }
     :root[data-design="studio"] .sidebar__collapse:hover:not(:disabled) { border-color: var(--studio-line-strong); color: var(--studio-text); }
-    /* Under 1280 px the grid keeps only the rail's width: labelled, the sidebar floats over the
-       section list, on the chrome's ground with a shadow. */
-    @media (max-width: 1279px) {
-      :root[data-design="studio"][data-sidebar="expanded"] #nav { position: fixed; inset: var(--studio-header) auto 0 0; z-index: 20; width: var(--studio-sidebar); background: var(--studio-chrome); border-right: 1px solid var(--studio-line); box-shadow: var(--studio-pop-shadow); }
-      :root[data-design="studio"][data-sidebar="expanded"] #sidebar .brand > :is(svg, span) { position: fixed; top: 0; left: 0; z-index: 21; }
-      :root[data-design="studio"][data-sidebar="expanded"] #sidebar .brand > span:not(.brand__version) { width: var(--studio-sidebar); height: var(--studio-header); background: var(--studio-chrome); border-right: 1px solid var(--studio-line); }
-      :root[data-design="studio"][data-sidebar="expanded"] #sidebar .brand > svg { top: 13px; z-index: 22; }
-      :root[data-design="studio"][data-sidebar="expanded"] #sidebar .brand > .brand__version { top: 21px; left: calc(var(--studio-sidebar) - 64px); z-index: 22; margin: 0; padding: 0; }
-      :root[data-design="studio"][data-sidebar="expanded"] .sidebar__foot { position: fixed; left: 0; bottom: 0; z-index: 22; }
-      /* What the floating sidebar covers waits behind it, out of reach, until it narrows again. */
-      :root[data-design="studio"][data-sidebar="expanded"] :is(.view > .model-filters, .view > .chat-list, .settings__sections, #view-discover > .filter-bar, #statusbar, #toolbar > #peers-top-tabs, #toolbar > .pool-lend-wrap, #toolbar > .toolbar-item[data-views="swarms"], #activity-tabs, #activity-periods) { visibility: hidden; }
-    }
-    /* Narrowed to its rail: the logo and 40 px icons, named by their tooltips and hidden names. */
-    :root[data-design="studio"][data-sidebar="collapsed"] #sidebar .brand > svg { justify-self: center; margin: 0; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #sidebar .brand > span:not(.brand__version) { padding: 0; font-size: 0; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #sidebar .brand > .brand__version { display: none; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #nav { align-items: center; gap: var(--studio-space-4); padding-inline: 0; overflow: visible; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #nav :is(h3, button.sub, .count) { display: none; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #nav button { justify-content: center; width: var(--studio-h-40); height: var(--studio-h-40); padding: 0; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #nav button[aria-current="page"]::before { left: -10px; top: var(--studio-space-12); bottom: var(--studio-space-12); }
-    :root[data-design="studio"][data-sidebar="collapsed"] #nav .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    :root[data-design="studio"][data-sidebar="collapsed"] #nav .nav-alert { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; margin: 0; padding: 0; overflow: hidden; border-radius: 50%; background: var(--studio-warn); box-shadow: 0 0 0 2px var(--studio-chrome); color: transparent; font-size: 0; }
-    :root[data-design="studio"][data-sidebar="collapsed"] .sidebar__foot { justify-content: center; padding-inline: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .sidebar__collapse { grid-column: 1; grid-row: 2; align-self: start; justify-self: center; margin: var(--studio-space-12) 0 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #nav { padding-top: calc(var(--studio-space-12) + var(--studio-h-32) + var(--studio-space-8)); }
+    /* Folded, what sat in the panel fades with it. */
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#statusbar, #sidebar .brand > .brand__version) { visibility: hidden; opacity: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] body::after { opacity: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] body::before { grid-column: 1; }
     /* The header line over the view; the view's parts in the columns beside it. */
     :root[data-design="studio"] #toolbar { grid-column: 3; grid-row: 1; padding-block: var(--studio-space-12); }
     /* A narrow header line wraps rather than run under the inspector; the pool's choosers keep only their names. */
@@ -216,6 +206,8 @@
     :root[data-design="studio"] .pool-lend-pill { width: auto; }
     :root[data-design="studio"] :is(#pipeline-start, #pipeline-stop) .btn__label { display: none; }
     :root[data-design="studio"] :is(#pipeline-start, #pipeline-stop) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    /* The theme is the rail's round button from 1024 px; the header line gives its own up. */
+    :root[data-design="studio"] #toolbar > .toolbar-item:has(> #theme-toggle) { display: none; }
     :root[data-design="studio"] #theme-toggle .btn__label { display: none; }
     :root[data-design="studio"] #theme-toggle { width: var(--studio-h-32); padding: 0; justify-content: center; }
     :root[data-design="studio"] #main > :not(.view) { grid-column: 3 / -1; }
@@ -260,7 +252,7 @@
     :root[data-design="studio"] #model-filters button[aria-pressed="true"] .muted { color: var(--studio-blue-hi); }
     :root[data-design="studio"] #model-filters button[data-alert="true"] .muted { color: var(--studio-warn); }
     /* The system card: the status bar at the section list's foot, one fact a line, in mono. */
-    :root[data-design="studio"] #statusbar { position: relative; grid-column: 2; grid-row: 7; flex-direction: column; align-items: stretch; gap: var(--studio-space-4); height: auto; margin: var(--studio-space-12); padding: var(--studio-space-12); overflow: hidden; background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); font: 400 var(--studio-text-12)/var(--studio-leading-20) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
+    :root[data-design="studio"] #statusbar { position: relative; grid-column: 2; grid-row: 7; min-width: 0; transition: opacity 220ms var(--studio-ease), visibility 0s; flex-direction: column; align-items: stretch; gap: var(--studio-space-4); height: auto; margin: var(--studio-space-12) var(--studio-space-12) calc(var(--studio-leading-16) + var(--studio-space-16)); padding: var(--studio-space-12); overflow: hidden; background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); font: 400 var(--studio-text-12)/var(--studio-leading-20) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
     :root[data-design="studio"] #statusbar::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--studio-line-strong), transparent); }
     :root[data-design="studio"] #statusbar > :is(span, button) { flex: none; justify-content: flex-start; flex-wrap: wrap; column-gap: var(--studio-space-8); row-gap: 0; height: auto; min-height: var(--studio-h-24); padding: 0 var(--studio-space-4); border: 0; border-radius: var(--studio-radius-4); background: none; color: var(--studio-text-2); }
     :root[data-design="studio"] #statusbar > button:hover { background: var(--studio-hover); color: var(--studio-text); }
@@ -283,5 +275,32 @@
     :root[data-design="studio"] #ratio .status-extra__row strong { font-weight: 500; color: var(--studio-text); }
     :root[data-design="studio"] #statusbar > #sharing-state { order: 4; }
     :root[data-design="studio"] #statusbar > :is(#privacy-state, #update-status) { border: 0; background: none; }
+  }
+
+  /* Folded, the view's sections leave the panel for a strip of chips above the list, and the
+     controls held in the panel go back to the header line, so nothing is lost. */
+  @media (min-width: 1024px) {
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(.view > .model-filters, .view > .chat-list, .settings__sections, #view-discover > .filter-bar) { grid-column: 3 / -1; grid-row: 2; align-self: stretch; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--studio-space-8); margin: 0; padding: var(--studio-space-8) var(--studio-space-24); border-bottom: 1px solid var(--studio-line); }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(.view, .panel-box):has(> .pane) > :is(.model-filters, .filter-bar) { grid-column: 3; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(.view > .chat-main, .settings__main) { grid-row: 3 / -1; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#model-filters, .settings__sections) { flex-direction: row; flex-wrap: wrap; width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#model-filters button, .settings__sections [role="tab"], #activity-tabs [role="tab"], #activity-periods button) { width: auto; height: var(--studio-h-32); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#model-filters button, #activity-tabs [role="tab"], #activity-periods button)::before { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .settings__sections [role="tab"] .icon { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #view-discover > .filter-bar > :is(select, .btn) { width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list { display: flex; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list :is(.chat-list-head, ul) { flex-direction: row; flex-wrap: nowrap; gap: var(--studio-space-8); overflow-x: auto; padding: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list ul { flex: 1 1 0; min-width: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list li { flex: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #chat-export { margin: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#toolbar > #peers-top-tabs, #toolbar > .pool-lend-wrap, #toolbar > .toolbar-item[data-views="swarms"], #activity-tabs, #activity-periods) { position: static; width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#toolbar > #peers-top-tabs, #activity-tabs, #activity-periods) { flex-direction: row; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap { flex-direction: row; align-items: center; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap .pool-lend-wrap__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap select { width: auto; max-width: 112px; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) .btn__label { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #activity-periods::before { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #activity-tabs { margin: var(--studio-space-16) var(--studio-space-32) var(--studio-space-8); }
   }
 }

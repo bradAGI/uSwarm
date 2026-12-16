@@ -2,6 +2,8 @@
 @layer components {
   /* The app's version beside the word mark: drawn only by a design that shows it (Studio). */
   .brand__version { display: none; }
+  /* Studio's cog for Settings is drawn only in Studio (styles/design/studio-shell.css). */
+  #nav .nav-ico--studio { display: none; }
   #nav { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0; padding: 0 0 6px; overflow-y: auto; }
   #nav button { position: relative; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border: 0; border-radius: 0; background: none; font-size: var(--text-12-5); font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
   #nav button:hover { background: var(--bg-hover); }

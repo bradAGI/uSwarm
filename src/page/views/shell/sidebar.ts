@@ -37,7 +37,9 @@ const WANTED = 'wanted';
 export const attentionTotal = () => getState().attention.count + (getState().node?.moderation.error ? 1 : 0);
 // `brief` is a model filter's label in the Models view's own strip.
 const NAV_ICONS: Record<string, IconName> = { chat: 'chat', all: 'library', local: 'device', network: 'network', discover: 'search', swarms: 'swarms', pool: 'pool', peers: 'peers', credits: 'activity', settings: 'settings' };
-const navIconSvg = (key: string) => icon(NAV_ICONS[key] ?? 'library', { className: 'nav-ico' });
+// Settings also carries Studio's cog, which only Studio shows (Classic keeps its own icon).
+const navIconSvg = (key: string) => icon(NAV_ICONS[key] ?? 'library', { className: key === 'settings' ? 'nav-ico nav-ico--classic' : 'nav-ico' })
+  + (key === 'settings' ? icon('cog', { className: 'nav-ico nav-ico--studio' }) : '');
 
 function poolNavStatus() {
   const p = getState().node?.pipeline;
@@ -142,7 +144,9 @@ export function renderViewHeader() {
   $('view-crumb').hidden = !crumb;
   document.body.dataset.viewName = VIEW_TITLES[getState().currentView] ?? '';
   const version = getState().node?.shell?.version ?? getState().node?.version ?? '';
-  $('brand-version').textContent = version ? `v${version}` : '';
+  $('brand-version').textContent = version ? `µSwarm v${version}` : '';
+  // The short version at the foot of Studio's rail ("3.2").
+  $('sidebar-foot').dataset.version = version.split('.').slice(0, 2).join('.');
   renderListFeet();
 }
 

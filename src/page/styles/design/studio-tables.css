@@ -59,10 +59,6 @@
     :root[data-design="studio"] .list-foot__key { display: inline-block; height: 16px; margin-right: var(--studio-space-4); padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-2); }
     :root[data-design="studio"] .filter-pill { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; }
   }
-  /* With the sidebar labelled from 1280 to 1599 px, cells sit closer still. */
-  @media (min-width: 1280px) and (max-width: 1599px) {
-    :root[data-design="studio"][data-sidebar="expanded"] :is(th, td) { padding-inline: var(--studio-space-4) var(--studio-space-2); }
-  }
   /* Under 1600 px Get Models' row actions are their icons (their tooltips and names say what they do). */
   @media (min-width: 1024px) and (max-width: 1599px) {
     :root[data-design="studio"] #discover-table td .btn { width: var(--studio-h-24); gap: 0; padding: 0; justify-content: center; font-size: 0; }
