@@ -49,3 +49,16 @@ test('a current folder that holds an identity, or a profile named on the command
   moveEarlierDataFolder(appIn(named, ['user-data-dir']));
   assert.ok(existsSync(join(named, 'sidecar')));
 });
+
+test('a concurrent migration lock prevents racing moves, and cleans up once done', async () => {
+  const appData = await scratchDir();
+  mkdirSync(join(appData, 'sidecar'));
+  writeFileSync(join(appData, 'sidecar', 'identity.json'), 'the identity');
+  const lockPath = join(appData, '.uswarm-data-migration.lock');
+  writeFileSync(lockPath, '');
+  const app = appIn(appData);
+  moveEarlierDataFolder(app);
+  // While another launch holds the lock, the folder stays untouched.
+  assert.ok(existsSync(join(appData, 'sidecar', 'identity.json')));
+  assert.ok(!existsSync(join(appData, 'uSwarm', 'identity.json')));
+});

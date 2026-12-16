@@ -103,7 +103,21 @@ export class ReceiptStore extends EventEmitter {
       if (!store.#receipts.has(id)) store.#keep(id, receipt);
     }
     store.#lines = lines.length;
-    if (outdated) log.warn(`[receipts] dropped ${outdated} receipts in an earlier version's format from ${path}`);
+    if (outdated) {
+      // Preserve a backup copy of the pre-migration file before compacting outdated receipts away.
+      let backupPath = `${path}.v3-backup`;
+      try {
+        await writeFile(backupPath, text, { flag: 'wx', mode: OWNER_ONLY });
+      } catch (e) {
+        if (e.code === 'EEXIST') {
+          backupPath = `${path}.v3-backup-${Date.now()}`;
+          await writeFile(backupPath, text, { mode: OWNER_ONLY });
+        } else {
+          throw e;
+        }
+      }
+      log.warn(`[receipts] backed up pre-migration receipts to ${backupPath} and dropped ${outdated} receipts in an earlier version's format from ${path}`);
+    }
     // The fragment has to go, or the next append would be joined to it.
     if (torn || outdated) await store.#compact();
     return store;

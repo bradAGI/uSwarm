@@ -1,7 +1,8 @@
 // Private groups: the group record on its own, then real nodes that keep to their groups.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -53,26 +54,39 @@ test('an invite admits only the peer it was made for, and carries nothing that s
   await assert.rejects(friend.join('uswarm-invite:not an invite'), GroupError);
 });
 
-test('groups kept from an earlier protocol are signed again by their owner and left by their members', async () => {
+test('groups kept from an earlier protocol are signed again by their owner only if genuinely signed, left by members, and corrupted records are backed up without re-signing', async () => {
   const [ownerId, friendId] = [await newIdentity(), await newIdentity()];
-  const [ownerDir, friendDir] = [await scratchDir(), await scratchDir()];
+  const [ownerDir, friendDir, badDir] = [await scratchDir(), await scratchDir(), await scratchDir()];
   const owner = await openGroups(ownerId, ownerDir);
   const friend = await openGroups(friendId, friendDir);
   const groupId = await owner.create('Team');
   await friend.join(await owner.invite(groupId, friendId.peerId));
   await Promise.all([owner.close(), friend.close()]);
-  // As a group made under the earlier labels reads now: an id and a signature that do not hold.
-  const aged = async dir => {
+  // Build a genuine legacy sidecar_v9 group id and roster signature.
+  const makeLegacy = async dir => {
     const path = join(dir, 'groups.json');
     const [group] = JSON.parse(await readFile(path, 'utf8'));
-    await writeFile(path, JSON.stringify([{ ...group, group_id: 'f'.repeat(32), roster: { ...group.roster, group_id: 'f'.repeat(32) } }]));
+    const legacyId = createHash('sha256').update('sidecar group id\n').update(Buffer.from(group.secret, 'base64url')).digest('hex').slice(0, 32);
+    const payload = Buffer.from(['sidecar-group-roster-v1', legacyId, group.roster.version, group.roster.members.join(',')].join('\n'));
+    const sig = Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, ownerId.privateKey, payload)).toString('base64');
+    await writeFile(path, JSON.stringify([{ ...group, group_id: legacyId, roster: { ...group.roster, group_id: legacyId, signature: sig } }]));
+    return group;
   };
-  await Promise.all([aged(ownerDir), aged(friendDir)]);
+  const origGroup = await makeLegacy(ownerDir);
+  await makeLegacy(friendDir);
 
   const ownerAgain = await openGroups(ownerId, ownerDir);
   assert.deepEqual(ownerAgain.list().map(group => [group.group_id, group.version, group.members.sort()]), [[groupId, 3, [ownerId.peerId, friendId.peerId].sort()]]);
   assert.deepEqual(JSON.parse(await readFile(join(ownerDir, 'groups.json'), 'utf8')).map(group => group.group_id), [groupId]);
   assert.deepEqual((await openGroups(friendId, friendDir)).list(), []);
+
+  // A corrupted or forged group claiming owner_id === identity.peerId without a valid legacy signature must NOT be re-signed.
+  const forgedPath = join(badDir, 'groups.json');
+  const forgedGroup = { ...origGroup, group_id: 'f'.repeat(32), roster: { ...origGroup.roster, group_id: 'f'.repeat(32), members: [ownerId.peerId, 'attacker-peer'] } };
+  await writeFile(forgedPath, JSON.stringify([forgedGroup]));
+  const badOpened = await openGroups(ownerId, badDir);
+  assert.deepEqual(badOpened.list(), []);
+  assert.ok(readdirSync(badDir).some(f => f.startsWith('groups.json.invalid-backup-')), 'corrupted groups.json backed up');
 });
 
 test('an invite whose roster nests too deep to write out is refused as not an invite', async () => {

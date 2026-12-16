@@ -193,8 +193,36 @@ test('the steps of a move come in a safe order', async () => {
   // earlier name is removed, never written.
   const move = body('move_data');
   assert.ok(move.indexOf('stop_service') < move.indexOf('mv "$old_data_dir" "$data_dir"'));
+  assert.match(move, /if \[ -f "\$data_dir\/identity\.json" \]/);
+  assert.match(move, /set-aside-/);
+  assert.match(move, /stop_service.*\|\| die/);
   assert.match(install, /rm -f -- "\$compat_launcher"/);
   assert.doesNotMatch(script, /write_compat_launcher/);
+});
+
+test('move_data sets aside an empty destination folder without an identity and preserves a destination that holds one', async () => {
+  const home = scratch();
+  const res = await inInstaller(`
+    layout
+    mkdir -p "$old_data_dir" "$data_dir"
+    printf '{"id":"old"}' > "$old_data_dir/identity.json"
+    move_data
+  `, { home });
+  assert.equal(await readFile(join(home, '.uswarm', 'identity.json'), 'utf8'), '{"id":"old"}');
+  assert.ok(readdirSync(home).some(f => f.startsWith('.uswarm.set-aside-')), 'empty destination was set aside');
+  assert.match(res.stdout, /Moved the data/);
+
+  const home2 = scratch();
+  const res2 = await inInstaller(`
+    layout
+    mkdir -p "$old_data_dir" "$data_dir"
+    printf '{"id":"old"}' > "$old_data_dir/identity.json"
+    printf '{"id":"new"}' > "$data_dir/identity.json"
+    move_data
+  `, { home: home2 });
+  assert.equal(await readFile(join(home2, '.uswarm', 'identity.json'), 'utf8'), '{"id":"new"}');
+  assert.equal(await readFile(join(home2, '.sidecar', 'identity.json'), 'utf8'), '{"id":"old"}');
+  assert.match(res2.stdout, /left in place/);
 });
 
 test('the installer copies everything the packaged desktop app ships of the node', async () => {

@@ -55,8 +55,32 @@ test('conversations, their closed-tab copies and the views move; a key already u
 });
 
 test('a key that cannot be written under its new name stays under its old one', () => {
-  const full = memoryStorage({ sidecar_conversations: 'the chats' });
-  Object.defineProperty(full, 'setItem', { value: () => { throw new Error('QuotaExceededError'); } });
+  const full = memoryStorage({ sidecar_conversations: 'the chats', sidecar_theme: '"dark"' });
+  Object.defineProperty(full, 'setItem', {
+    value: (key: string, value: string) => {
+      if (key === 'uswarm_conversations') throw new Error('QuotaExceededError');
+      full[key] = String(value);
+    },
+  });
   moveEarlierKeys(full);
   assert.equal(full.getItem('sidecar_conversations'), 'the chats');
+  assert.equal(full.getItem('uswarm_theme'), '"dark"');
+});
+
+test('conflicting sidecar_conversations is preserved rather than deleted when uswarm_conversations already exists', () => {
+  const saved = memoryStorage({
+    sidecar_conversations: '{"current":"old","conversations":[{"id":"old"}]}',
+    uswarm_conversations: '{"current":"new","conversations":[{"id":"new"}]}',
+    'sidecar_conversations:closing:abc': '{"before":{},"after":{}}',
+    'uswarm_conversations:closing:abc': '{"before":{},"after":{"different":true}}',
+    sidecar_theme: '"light"',
+    uswarm_theme: '"dark"',
+  });
+  moveEarlierKeys(saved);
+  assert.equal(saved.getItem('sidecar_conversations'), '{"current":"old","conversations":[{"id":"old"}]}');
+  assert.equal(saved.getItem('uswarm_conversations'), '{"current":"new","conversations":[{"id":"new"}]}');
+  assert.equal(saved.getItem('sidecar_conversations:closing:abc'), '{"before":{},"after":{}}');
+  // Non-conversation keys still let the new name win and drop the legacy key.
+  assert.equal(saved.getItem('sidecar_theme'), null);
+  assert.equal(saved.getItem('uswarm_theme'), '"dark"');
 });

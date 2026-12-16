@@ -319,6 +319,9 @@ test('receipts an earlier version wrote are dropped when the file is opened, and
   assert.equal(store.size, 1);
   assert.deepEqual(store.get(await receiptId(kept)), kept);
   assert.equal(store.graph.served(peers[0].peerId, peers[1].peerId), kept.credits);
+  // Pre-migration file is backed up before compacting outdated receipts away.
+  const backup = await readFile(`${path}.v3-backup`, 'utf8');
+  assert.equal(backup.trim().split('\n').length, 3);
   // The file holds what the store holds, so the next version of it is never read twice.
   assert.deepEqual((await linesOf(path)).map(line => JSON.parse(line)), [kept]);
   assert.equal(await store.add(other, NOW), true);

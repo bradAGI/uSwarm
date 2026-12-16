@@ -37,6 +37,10 @@ export const storage = {
 };
 
 export const CONVERSATIONS_KEY = 'uswarm_conversations';
+// Migration only: the earlier conversation key and recovery prefix, preserved on conflict or quota failure
+// until conversations.ts merges or recovers them under the Web Lock.
+export const EARLIER_CONVERSATIONS_KEY = 'sidecar_conversations';
+export const EARLIER_RECOVERY_PREFIX = 'sidecar_conversations:closing:';
 export const LEGACY_HISTORY_KEY = 'mt_chat_history';
 // Which columns this viewer shows and how the list is sorted: kept in this browser only.
 export const MODEL_VIEW_KEY = 'uswarm_models_view_v2';
@@ -62,22 +66,40 @@ export const GROUPS_PANE_KEY = 'uswarm_swarms_pane';
 // Migration only: the prefix the keys above had before µSwarm took its name. Each key under it is
 // moved to its uswarm_ name once, as this module first loads and so before any key is read, so
 // that conversations (and their closed-tab copies), the theme, the views and the welcome flag
-// survive. A key already under the new name is kept, and the old one dropped; one that cannot be
-// written is left under its old name for the next load.
+// survive. For conversation keys, a conflict with a different existing value under the new name
+// (or a write failure such as QuotaExceededError) leaves the old key intact so conversations.ts
+// can merge or recover it under the Web Lock without losing history.
 const EARLIER_PREFIX = 'sidecar_';
 const PREFIX = 'uswarm_';
 
+const isConversationKey = (key: string) => key === EARLIER_CONVERSATIONS_KEY || key.startsWith(EARLIER_RECOVERY_PREFIX);
+
 export function moveEarlierKeys(store?: Storage) {
+  let saved: Storage;
+  let keys: string[];
   try {
-    const saved = store ?? localStorage;
-    for (const key of Object.keys(saved).filter(name => name.startsWith(EARLIER_PREFIX))) {
-      const value = saved.getItem(key);
-      const current = PREFIX + key.slice(EARLIER_PREFIX.length);
-      if (value !== null && saved.getItem(current) === null) saved.setItem(current, value);
-      saved.removeItem(key);
-    }
+    saved = store ?? localStorage;
+    keys = Object.keys(saved).filter(name => name.startsWith(EARLIER_PREFIX));
   } catch (e) {
-    console.warn('[storage] could not move saved keys to their new names:', e);
+    console.warn('[storage] could not list saved keys for migration:', e);
+    return;
+  }
+  for (const key of keys) {
+    try {
+      const value = saved.getItem(key);
+      if (value === null) continue;
+      const current = PREFIX + key.slice(EARLIER_PREFIX.length);
+      const existing = saved.getItem(current);
+      if (existing === null) {
+        saved.setItem(current, value);
+        saved.removeItem(key);
+      } else if (!isConversationKey(key) || existing === value) {
+        saved.removeItem(key);
+      }
+      // Conflicting conversation history or recovery journal: leave intact for locked merge in conversations.ts.
+    } catch (e) {
+      console.warn(`[storage] could not move ${key} to its new name:`, e);
+    }
   }
 }
 

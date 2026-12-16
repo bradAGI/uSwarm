@@ -575,14 +575,21 @@ migrate_previous() {
 # the new place is the node's, and the old one is then left as it is.
 move_data() {
   [ -d "$old_data_dir" ] || return 0
-  if [ -e "$data_dir" ]; then
+  if [ -f "$data_dir/identity.json" ]; then
     say "$old_data_dir was left in place, since $data_dir already exists"
     return
   fi
   if [ -f "$manifest" ] && grep -Fxq "name $NAME" "$manifest"; then
     while read -r kind value; do
-      if [ "$kind" = service ]; then stop_service "$value" "$SYSTEMD_UNIT" "$LAUNCHD_LABEL" || true; fi
+      if [ "$kind" = service ]; then
+        stop_service "$value" "$SYSTEMD_UNIT" "$LAUNCHD_LABEL" || die "could not stop $SYSTEMD_UNIT before moving $old_data_dir; stop the running node and retry"
+      fi
     done < "$manifest"
+  fi
+  if [ -e "$data_dir" ]; then
+    set_aside="$data_dir.set-aside-$(date +%s)"
+    mv "$data_dir" "$set_aside"
+    say "Set aside empty or uninitialized $data_dir to $set_aside"
   fi
   mkdir -p "$(dirname "$data_dir")"
   mv "$old_data_dir" "$data_dir"

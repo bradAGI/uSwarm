@@ -1,22 +1,44 @@
 // The chat's conversations, kept in the browser through storage.
 import { chatChanges, conversationTitle, exceedsChatLimits, mergeConversations, restoreConversations, revokeChatApproval, trimConversations, validConversationStore, validLegacyHistory } from '../shared/ui/conversations.ts';
-import { CONVERSATIONS_KEY, LEGACY_HISTORY_KEY, storage } from './storage.ts';
+import { CONVERSATIONS_KEY, EARLIER_CONVERSATIONS_KEY, EARLIER_RECOVERY_PREFIX, LEGACY_HISTORY_KEY, storage } from './storage.ts';
 import { type PageState, update } from './store.ts';
 
 const empty = { current: '', conversations: [] };
 const recoveryPrefix = CONVERSATIONS_KEY + ':closing:';
 const closingKey = recoveryPrefix + crypto.randomUUID();
-const recoveryKeys = storage.keysStartingWith(recoveryPrefix);
+const recoveryKeys = [...storage.keysStartingWith(recoveryPrefix), ...storage.keysStartingWith(EARLIER_RECOVERY_PREFIX)];
 const recoveredKeys: string[] = [];
 let suspended = false;
 let saved = storage.read(CONVERSATIONS_KEY, null);
+const hasEarlierConversations = storage.read(EARLIER_CONVERSATIONS_KEY, null) !== null;
 let recovered: typeof empty | undefined;
 
-// Replay closed tabs under the same lock as live writers. If the combined write
-// fails, keep the original baseline and open the edits for export or retry.
-if (recoveryKeys.length) await withChatLock(() => {
+// Replay closed tabs and any unresolved sidecar_conversations migration under the same lock
+// as live writers. If the combined write fails, keep the original baseline (and earlier key)
+// intact and open the merged edits for export or retry.
+if (recoveryKeys.length || hasEarlierConversations) await withChatLock(() => {
   saved = storage.read(CONVERSATIONS_KEY, null);
+  const earlier = storage.read(EARLIER_CONVERSATIONS_KEY, null);
   let history = validConversationStore(saved) ? saved : empty;
+  let dirty = false;
+  let migrateEarlier = false;
+  if (validConversationStore(earlier) && earlier.conversations.length) {
+    if (!validConversationStore(saved) || !saved.conversations.length) {
+      history = earlier;
+    } else {
+      const seenIds = new Set(history.conversations.map(c => c.id));
+      const extras = earlier.conversations
+        .filter(c => !seenIds.has(c.id))
+        .map(c => {
+          const copy = { ...c, title: conversationTitle(c) };
+          revokeChatApproval(copy);
+          return copy;
+        });
+      if (extras.length) history = { current: history.current, conversations: [...history.conversations, ...extras] };
+    }
+    migrateEarlier = true;
+    dirty = true;
+  }
   for (const key of recoveryKeys) {
     const edits = storage.read(key, null);
     if (!validConversationStore(edits?.before) || !validConversationStore(edits?.after)) continue;
@@ -32,14 +54,16 @@ if (recoveryKeys.length) await withChatLock(() => {
       history = { current: history.current, conversations: [...copies, ...history.conversations] };
     }
     recoveredKeys.push(key);
+    dirty = true;
   }
-  if (!recoveredKeys.length) return true;
+  if (!dirty) return true;
   if (!validConversationStore(storage.read(CONVERSATIONS_KEY, empty, null)) ||
       exceedsChatLimits(history) || !storage.write(CONVERSATIONS_KEY, history)) {
     recovered = history;
-    return false;
+    return unsaved('storage');
   }
   saved = history;
+  if (migrateEarlier) storage.remove(EARLIER_CONVERSATIONS_KEY);
   clearRecovery();
   return true;
 });
