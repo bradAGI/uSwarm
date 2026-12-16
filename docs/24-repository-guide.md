@@ -86,6 +86,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
+| `src/server/config/data-dir.ts` | The default data directory, `~/.uswarm`, and the one-time move of the directory of the earlier name to it |
 | `src/server/config/secret-box.ts` | Seals local secrets such as engine keys with the OS keychain when the desktop app offers one; plain text otherwise |
 | `src/server/config/settings-store.ts` | Every setting's default and check, and `settings.json`: read, carried forward from older versions, and written |
 
@@ -535,7 +536,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `src/desktop/main.ts` | The Electron entry: runs a node in-process, shows its page, keeps it running from the tray |
 | `src/desktop/lifecycle/environment.ts` | This launch's configuration: file locations, icons, port, platform abilities |
-| `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the legacy data folder |
+| `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the one-time move of the earlier name's data folder |
 | `src/desktop/lifecycle/shutdown.ts` | `Shutdown`: the one way out, closing the node before the process ends |
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
 | `src/desktop/system/external-links.ts` | Receives `magnet:` and `uswarm:` links from the OS and holds them until the node is ready |
@@ -704,6 +705,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `tests/server/core.test.ts` | Wire sessions, the parser, identity files, the ledger and reservations, at the node's core |
 | `tests/server/node.test.ts` | Real nodes, real engines and a relay: the whole node end to end |
+| `tests/server/config/data-dir.test.ts` | The default data directory and the one-time move of the earlier name's |
 | `tests/server/cli/banner.test.ts` | The banner's art, layout and colour |
 | `tests/server/cli/cli-commands.test.ts` | `help`, `version`, usage errors and the small commands |
 | `tests/server/cli/commands/config-command.test.ts` | `uswarm config` against a stand-in node |
@@ -764,6 +766,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
+| `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |

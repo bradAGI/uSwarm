@@ -80,7 +80,7 @@ At the start of the migration many identifiers in code, docs and data were spell
 4. **Internal identifiers. Renamed (done).**
    - The old facade class is now `NodeFacade` (`src/server/facade/node-facade.ts`), started by `startApp` (`src/server/app.ts`).
    - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
-   - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `src/desktop/lifecycle/process-setup.ts`).
+   - The package `name` is `uswarm`. The desktop app moves its data folder of the earlier name into the current one once, when the current one holds no identity, so no identity, ledger or chat is lost (`moveEarlierDataFolder`, `src/desktop/lifecycle/process-setup.ts`); a headless node and the installer move their data directories the same way.
    - Product text was changed in phase B0: downloads and update checks name the app `uSwarm/<version>`, messages say µSwarm, and the payment disclosure says µSwarm at version `2026-12-14.1`, which asks every owner who accepted the earlier text to accept it again.
 
 Other naming observations:

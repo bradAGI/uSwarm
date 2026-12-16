@@ -53,9 +53,11 @@ over. The files in it are listed in [Settings](16-settings.md).
 | macOS | `~/Library/Application Support/uswarm` |
 | Linux | `~/.config/uswarm` |
 
-An app upgraded from an earlier version keeps using its `sidecar` folder beside it, as long as the `uswarm`
-folder holds no identity. A headless node keeps its data in `~/.sidecar`, or `/var/lib/sidecar` for
-a system-wide server install.
+An app upgraded from a version made under the earlier name moves that version's data folder,
+which sat beside this one under the old name, to this one the first time it starts, unless this
+folder already holds an identity. A headless node keeps its data in `~/.uswarm`, or
+`/var/lib/uswarm` for a system-wide server install, and moves the earlier name's directory there
+the same way ([Upgrading a server](12-server.md#moving-an-install-from-the-earlier-name)).
 
 ## From source
 
@@ -80,7 +82,9 @@ docker compose up -d --build                      # the page and API on http://l
 - The port is published on loopback only; set another with `PORT=8002 docker compose up -d`.
 - Open the `/?token=…` address from `docker compose logs` once: requests through Docker's gateway
   need the control token ([Authentication](06-api.md#authentication)).
-- The identity, settings and ledger live in the `sidecar-data` volume. Keep it.
+- The identity, settings and ledger live in the `uswarm-data` volume. Keep it. A compose project
+  started before the rename kept them in a volume of the earlier name: copy it into the new one
+  before the first start, as [Docker](12-server.md#docker-volume) shows.
 - The container is read-only, with every capability dropped.
 - Reach an engine on the host at `http://host.docker.internal:<port>/v1`. Pass options such as
   `--engine` and `--share` in `command` in `docker-compose.yml`.

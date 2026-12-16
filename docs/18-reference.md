@@ -145,8 +145,12 @@ under the old labels no longer count ([The peer protocol](17-protocol.md#compati
 
 ### Files in the data directory
 
-The data directory's path (`~/.sidecar`, `/var/lib/sidecar`) never changes, because it holds the identity
-and the credit ledger.
+The data directory's path is `~/.uswarm` (`/var/lib/uswarm` for a machine-wide service). It holds the
+identity and the credit ledger, so a change of its path moves the old directory once, by one rename,
+when the new path holds nothing yet: the node does it for its default path
+(`src/server/config/data-dir.ts`), the desktop app for its data folder
+(`src/desktop/lifecycle/process-setup.ts`) and the installer for its install (`move_data` in
+`scripts/install.sh`).
 
 | File | When its format changes |
 |---|---|

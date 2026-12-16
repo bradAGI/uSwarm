@@ -79,7 +79,7 @@ These five are not settings; give them at each start:
 |---|---|
 | `--port <n>` | Port for the page and API (default 8000; `0` picks a free one) |
 | `--host <address>` | Interface to listen on (default `127.0.0.1`). Beyond loopback, other machines need the control token the node prints at start |
-| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.sidecar`) |
+| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.uswarm`; a directory of the earlier name, `~/.sidecar`, is moved there once when this option is not given) |
 | `--log-level <level>` | `error`, `warn`, `info` (default) or `debug`, which adds a line per HTTP request with its `request_id` |
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 
@@ -146,7 +146,7 @@ once; "not asked yet" is a model of yours it has not asked, which happens once y
 $ uswarm models pull Qwen/Qwen3-0.6B
 Pulling Qwen/Qwen3-0.6B from Hugging Face…
 Qwen3-0.6B  completed  100%  1.5 GB of 1.5 GB
-Done: /home/me/.sidecar/models/Qwen3-0.6B
+Done: /home/me/.uswarm/models/Qwen3-0.6B
 ```
 
 On a terminal the progress is one line, redrawn; elsewhere a line per change (with `--json`, the

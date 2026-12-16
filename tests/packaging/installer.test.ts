@@ -43,7 +43,7 @@ printf '%s\\n' "$HOME"
   return { stdout: lines.join('\n').replaceAll(shellHome, home), stderr, home };
 }
 
-const PATHS = 'layout; printf "%s\\n" "$prefix" "$launcher" "$compat_launcher" "$config_file" "$data_dir" "$service_file" "$old_prefix" "$old_config_file" "$old_service_file"';
+const PATHS = 'layout; printf "%s\\n" "$prefix" "$launcher" "$compat_launcher" "$config_file" "$data_dir" "$service_file" "$old_prefix" "$old_config_file" "$old_service_file" "$old_data_dir"';
 const pathsOf = async options => {
   const { stdout, home } = await inInstaller(PATHS, options);
   return { home, paths: stdout.trim().split('\n') };
@@ -63,17 +63,18 @@ test('the installer names everything uswarm: the command, the service, the accou
   assert.equal(script.match(/^Description=µSwarm node$/gm).length, 2);
 });
 
-test('a machine-wide install goes under uswarm and keeps its data in /var/lib/sidecar', async () => {
+test('a machine-wide install goes under uswarm and keeps its data in /var/lib/uswarm', async () => {
   const { paths } = await pathsOf({ root: true });
-  assert.deepEqual(paths, ['/opt/uswarm', '/usr/local/bin/uswarm', '/usr/local/bin/sidecar', '/etc/uswarm/uswarm.env', '/var/lib/sidecar',
-    '/etc/systemd/system/uswarm.service', '/opt/sidecar', '/etc/sidecar/sidecar.env', '/etc/systemd/system/sidecar.service']);
+  // The last four are where an install and its data under the earlier name are looked for.
+  assert.deepEqual(paths, ['/opt/uswarm', '/usr/local/bin/uswarm', '/usr/local/bin/sidecar', '/etc/uswarm/uswarm.env', '/var/lib/uswarm',
+    '/etc/systemd/system/uswarm.service', '/opt/sidecar', '/etc/sidecar/sidecar.env', '/etc/systemd/system/sidecar.service', '/var/lib/sidecar']);
 });
 
-test('a per-user install goes under uswarm and keeps its data in ~/.sidecar', async () => {
+test('a per-user install goes under uswarm and keeps its data in ~/.uswarm', async () => {
   const { home, paths } = await pathsOf({});
   assert.deepEqual(paths, [`${home}/.local/share/uswarm`, `${home}/.local/bin/uswarm`, `${home}/.local/bin/sidecar`, `${home}/.config/uswarm/uswarm.env`,
-    `${home}/.sidecar`, `${home}/.config/systemd/user/uswarm.service`, `${home}/.local/share/sidecar`, `${home}/.config/sidecar/sidecar.env`,
-    `${home}/.config/systemd/user/sidecar.service`]);
+    `${home}/.uswarm`, `${home}/.config/systemd/user/uswarm.service`, `${home}/.local/share/sidecar`, `${home}/.config/sidecar/sidecar.env`,
+    `${home}/.config/systemd/user/sidecar.service`, `${home}/.sidecar`]);
   const mac = await pathsOf({ os: 'Darwin' });
   assert.equal(mac.paths[5], `${mac.home}/Library/LaunchAgents/app.uswarm.node.plist`);
   assert.equal(mac.paths[8], `${mac.home}/Library/LaunchAgents/app.sidecar.node.plist`);
@@ -81,39 +82,31 @@ test('a per-user install goes under uswarm and keeps its data in ~/.sidecar', as
   assert.equal(stdout.trim(), `${mac.home}/Library/Logs/uswarm.log`);
 });
 
-// A stand-in for Node.js that prints the options it was given and the SIDECAR_ variables it sees.
+// A stand-in for Node.js that prints the options it was given and the USWARM_ variables it sees.
 function fakeNode(dir) {
   const node = `${dir}/node`;
-  writeFileSync(node, '#!/bin/sh\nenv | grep "^SIDECAR_" | sort\nprintf "arg %s\\n" "$@"\n');
+  writeFileSync(node, '#!/bin/sh\nenv | grep "^USWARM_" | sort\nprintf "arg %s\\n" "$@"\n');
   chmodSync(node, 0o755);
   return node;
 }
 
-test('the launcher takes each option spelled SIDECAR_ or USWARM_, and USWARM_ wins', async () => {
+test('the launcher takes each USWARM_ option, and the old SIDECAR_ spelling for one release with a warning', async () => {
   const dir = scratch();
   const node = fakeNode(dir);
   writeFileSync(`${dir}/uswarm.env`, 'SIDECAR_NICKNAME="old name"\nUSWARM_NICKNAME="new name"\nSIDECAR_PORT="9001"\n');
   await inInstaller(`launcher="${dir}/uswarm"; bin_dir="${dir}"; prefix="${dir}/prefix"; config_file="${dir}/uswarm.env"; data_dir="${dir}/data"; node_path="${node}"; write_launcher`);
-  const { stdout } = await exec('sh', [`${dir}/uswarm`, 'start'], { env: { ...process.env, USWARM_ENGINES: 'http://a/v1 http://b/v1' } });
+  const { stdout, stderr } = await exec('sh', [`${dir}/uswarm`, 'start'], { env: { ...process.env, USWARM_ENGINES: 'http://a/v1 http://b/v1' } });
   const lines = stdout.trim().split('\n');
-  for (const line of ['SIDECAR_NICKNAME=new name', 'SIDECAR_PORT=9001', 'SIDECAR_ENGINES=http://a/v1 http://b/v1']) assert.ok(lines.includes(line), line);
+  for (const line of ['USWARM_NICKNAME=new name', 'USWARM_PORT=9001', 'USWARM_ENGINES=http://a/v1 http://b/v1']) assert.ok(lines.includes(line), line);
+  assert.match(stderr, /rename these options USWARM_<NAME> .*: SIDECAR_NICKNAME SIDECAR_PORT|rename these options USWARM_<NAME> .*: SIDECAR_PORT SIDECAR_NICKNAME/);
   const args = lines.filter(line => line.startsWith('arg ')).map(line => line.slice(4));
   assert.deepEqual(args, [`${dir}/prefix/app/server/node.js`, '--data-dir', `${dir}/data`,
     '--engine', 'http://b/v1', '--engine', 'http://a/v1', '--nickname', 'new name', '--port', '9001', 'start']);
   // A command that talks to the running node is sent to the port, whichever spelling set it.
+  writeFileSync(`${dir}/uswarm.env`, '');
   const status = await exec('sh', [`${dir}/uswarm`, 'status'], { env: { ...process.env, USWARM_PORT: '9002' } });
   assert.deepEqual(status.stdout.trim().split('\n').filter(line => line.startsWith('arg ')), [`arg ${dir}/prefix/app/server/node.js`, 'arg status', 'arg --url', 'arg http://127.0.0.1:9002']);
-});
-
-test('the sidecar command left by a moved install runs uswarm, with a note on stderr', async () => {
-  const dir = scratch();
-  const node = fakeNode(dir);
-  writeFileSync(`${dir}/uswarm`, `#!/bin/sh\nexec "${node}" "$@"\n`);
-  chmodSync(`${dir}/uswarm`, 0o755);
-  await inInstaller(`launcher="${dir}/uswarm"; compat_launcher="${dir}/sidecar"; write_compat_launcher`);
-  const { stdout, stderr } = await exec('sh', [`${dir}/sidecar`, 'status', '--url', 'http://127.0.0.1:1']);
-  assert.deepEqual(stdout.trim().split('\n'), ['arg status', 'arg --url', 'arg http://127.0.0.1:1']);
-  assert.match(stderr, /^sidecar is now named uswarm; .*\n$/);
+  assert.equal(status.stderr, '');
 });
 
 // An install the previous installer made for one user, as its manifest, launcher and options
@@ -129,18 +122,30 @@ const previousIn = home => ({
   prefix: `${home}/.local/share/sidecar`, launcher: `${home}/.local/bin/sidecar`, configFile: `${home}/.config/sidecar/sidecar.env`,
 });
 
-const MIGRATE = `layout; work=$(mktemp -d); created_user=0; created_config=0; compat=0; moved_config=0; service_user=$SERVICE_USER
-find_previous; echo "previous=$previous"; migrate_previous; echo "compat=$compat created_config=$created_config"`;
+const MIGRATE = `layout; work=$(mktemp -d); created_user=0; created_old_user=0; created_config=0; moved_config=0; service_user=$SERVICE_USER
+find_previous; echo "previous=$previous"; migrate_previous; move_data; echo "created_config=$created_config"`;
 
-test('an install made under the name sidecar is moved: options kept, old files gone, data untouched', async () => {
+test('an install made under the earlier name is moved: options kept, old files gone, data moved whole', async () => {
   const home = scratch();
   const previous = previousIn(home);
   const { stdout } = await inInstaller(PREVIOUS + MIGRATE, { home });
   assert.ok(stdout.includes(`previous=${previous.prefix}/manifest\n`), stdout);
-  assert.ok(stdout.includes('compat=1 created_config=1\n'), stdout);
+  assert.ok(stdout.includes('created_config=1\n'), stdout);
   assert.equal(readFileSync(`${home}/.config/uswarm/uswarm.env`, 'utf8'), 'SIDECAR_NICKNAME="kept"\n');
-  for (const gone of [previous.prefix, previous.launcher, previous.configFile, `${home}/.config/sidecar`]) assert.ok(!existsSync(gone), gone);
-  assert.equal(readFileSync(`${home}/.sidecar/identity.json`, 'utf8'), '{"the":"identity"}');
+  for (const gone of [previous.prefix, previous.launcher, previous.configFile, `${home}/.config/sidecar`, `${home}/.sidecar`]) assert.ok(!existsSync(gone), gone);
+  assert.equal(readFileSync(`${home}/.uswarm/identity.json`, 'utf8'), '{"the":"identity"}');
+});
+
+test('the data of the earlier name is moved only where the new directory does not exist yet', async () => {
+  const home = scratch();
+  mkdirSync(`${home}/.sidecar`);
+  writeFileSync(`${home}/.sidecar/identity.json`, 'old');
+  mkdirSync(`${home}/.uswarm`);
+  writeFileSync(`${home}/.uswarm/identity.json`, 'new');
+  const { stdout } = await inInstaller('layout; move_data', { home });
+  assert.match(stdout, /\.sidecar was left in place, since .*\.uswarm already exists/);
+  assert.equal(readFileSync(`${home}/.uswarm/identity.json`, 'utf8'), 'new');
+  assert.equal(readFileSync(`${home}/.sidecar/identity.json`, 'utf8'), 'old');
 });
 
 test('the earlier install is found where its launcher says, and an options file already in place is kept', async () => {
@@ -152,7 +157,7 @@ test('the earlier install is found where its launcher says, and an options file 
   writeFileSync(`${home}/.config/uswarm/uswarm.env`, 'SIDECAR_NICKNAME="newer"\n');
   const { stdout } = await inInstaller(`P="$HOME/srv/node"\n${PREVIOUS}${MIGRATE}`, { home });
   assert.ok(stdout.includes(`previous=${elsewhere}/manifest\n`), stdout);
-  assert.ok(stdout.includes('compat=1 created_config=0\n'), stdout);
+  assert.ok(stdout.includes('created_config=0\n'), stdout);
   assert.ok(!existsSync(elsewhere) && !existsSync(previous.launcher));
   assert.equal(readFileSync(`${home}/.config/uswarm/uswarm.env`, 'utf8'), 'SIDECAR_NICKNAME="newer"\n');
   assert.equal(readFileSync(previous.configFile, 'utf8'), 'SIDECAR_NICKNAME="kept"\n');
@@ -174,7 +179,7 @@ test('the steps of a move come in a safe order', async () => {
   const body = name => script.match(new RegExp(`^${name}\\(\\) \\{\\n([\\s\\S]*?)\\n\\}$`, 'm'))[1];
   const install = body('run_install');
   // The new files are in place before the earlier install is touched, and the service is started last.
-  const order = ['find_previous', 'install_app', 'migrate_previous', 'write_launcher', 'write_compat_launcher', 'install_service', 'write_manifest'];
+  const order = ['find_previous', 'install_app', 'migrate_previous', 'move_data', 'chown -R', 'write_launcher', 'install_service', 'write_manifest'];
   const at = order.map(step => install.indexOf(step));
   assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), order.join(' < '));
   const migrate = body('migrate_previous');
@@ -184,8 +189,12 @@ test('the steps of a move come in a safe order', async () => {
   assert.match(migrate, /mv "\$old_config_file" "\$config_file"/);
   assert.match(migrate, /if \[ "\$previous_prefix" != "\$prefix" \]; then rm -rf -- "\$previous_prefix"; fi/);
   assert.doesNotMatch(migrate, /data_dir/);
-  // The manifest lists the sidecar command it wrote, so --uninstall removes it.
-  assert.match(body('write_manifest'), /say "file \$compat_launcher"/);
+  // The data moves by one rename, after this install's own service stopped; the command of the
+  // earlier name is removed, never written.
+  const move = body('move_data');
+  assert.ok(move.indexOf('stop_service') < move.indexOf('mv "$old_data_dir" "$data_dir"'));
+  assert.match(install, /rm -f -- "\$compat_launcher"/);
+  assert.doesNotMatch(script, /write_compat_launcher/);
 });
 
 test('the installer copies everything the packaged desktop app ships of the node', async () => {

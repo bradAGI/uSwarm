@@ -1,10 +1,9 @@
 // What `uswarm start` and the environment ask of a node: `readStartOptions` turns them into
 // `startApp`'s options, and refuses what it cannot read with an InvalidSettingsError.
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { typedCredits } from '../../shared/economy/money.ts';
+import { defaultDataDir } from '../config/data-dir.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { LOG_FORMATS, LOG_LEVELS } from '../core/logger.ts';
 import type { LogFormat, LogLevel } from '../core/logger.ts';
@@ -65,7 +64,7 @@ This node's server
   --api-listen <host:port>      Also serve the inference API alone, to holders of this node's API keys,
                                 on this address ("" for none). It does not encrypt: put TLS in front of it
   --data-dir <dir>              Where the identity, settings, ledger and receipts are kept
-                                (default: ~/.sidecar)
+                                (default: ~/.uswarm)
 
 Logging (to stderr; stdout carries only the ready line or the banner)
   --log-level <level>           error, warn, info or debug (default: info). debug adds a line per
@@ -143,7 +142,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       'nostr-relays': { type: 'string' },
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
-      'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
+      'data-dir': { type: 'string' },
       'log-level': { type: 'string' },
       'log-format': { type: 'string' },
       help: { type: 'boolean', default: false },
@@ -187,7 +186,9 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
   if (logFormat !== undefined && !LOG_FORMATS.includes(logFormat)) throw new InvalidSettingsError({ log_format: `Must be one of: ${LOG_FORMATS.join(', ')}` });
   return {
     help: false as const,
-    dataDir: values['data-dir'],
+    dataDir: values['data-dir'] ?? defaultDataDir(),
+    // Only the default directory takes over the one of the earlier name (src/server/config/data-dir.ts).
+    dataDirGiven: values['data-dir'] !== undefined,
     port,
     host: values.host,
     // How the node logs, only when asked: the default is info, as text.

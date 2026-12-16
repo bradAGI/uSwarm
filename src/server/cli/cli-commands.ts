@@ -4,6 +4,7 @@
 // it. `runCli` reads the command from the first argument, and a first argument that is an option
 // (or none at all) means `start`, as before commands existed.
 import { formatCredits } from '../../shared/economy/money.ts';
+import { earlierDataDir, moveDataDir } from '../config/data-dir.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { APP_VERSION } from '../system/app-version.ts';
 import { banner } from './banner.ts';
@@ -84,10 +85,14 @@ export const COMMANDS: Record<string, CliCommand> = {
         });
       }
       const { startApp } = await import('../app.ts');
-      const { logLevel, logFormat, help, ...startOptions } = options;
+      const { logLevel, logFormat, help, dataDirGiven, ...startOptions } = options;
       // The command's own lines, and the node's, go through the logger asked for.
       const logger = createLogger({ level: logLevel, format: logFormat });
       setDefaultLogger(logger);
+      // A node started on the default directory takes over the one it had under the earlier name, once.
+      if (!dataDirGiven && moveDataDir(earlierDataDir(), startOptions.dataDir)) {
+        logger.warn(`[data] moved ${earlierDataDir()} to ${startOptions.dataDir}`);
+      }
       node = await startApp({ ...startOptions, logger });
       if (stopping) {
         stop();

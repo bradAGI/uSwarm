@@ -33,9 +33,9 @@ NAME="uswarm"
 SERVICE_USER="uswarm"
 SYSTEMD_UNIT="uswarm.service"
 LAUNCHD_LABEL="app.uswarm.node"
-# Until µSwarm took its name this script installed under the name sidecar. An install of that
-# kind is moved to the names above when this script runs (migrate_previous), and the command
-# sidecar is kept as a small launcher that runs uswarm.
+# Migration only: until µSwarm took its name this script installed under the name below, and
+# the node kept its data in a directory of that name. An install of that kind, and its data, are
+# moved to the names above when this script runs (find_previous, migrate_previous, move_data).
 OLD_NAME="sidecar"
 OLD_SYSTEMD_UNIT="sidecar.service"
 OLD_LAUNCHD_LABEL="app.sidecar.node"
@@ -56,7 +56,7 @@ Usage: install.sh [options]
 
 Run as root for a system-wide install with its own user and a systemd unit.
 Run as yourself for an install in your home with a user unit (Linux) or a launchd agent (macOS).
-An install made under the earlier name, sidecar, is moved to uswarm; its data stays where it is.
+An install made under the earlier name is moved to uswarm, its data directory with it.
 EOF
 }
 
@@ -69,9 +69,8 @@ is_commit_id() {
 }
 
 # Sets every path the install uses. Uninstall calls it too, so both agree on where things are.
-# The data directory keeps the name it had before µSwarm was renamed, for new installs too: it
-# holds the node's identity key and its credit, which must never be lost in a move, and the
-# node's own default (--data-dir) is still ~/.sidecar.
+# The data directory is named as the node's own default (--data-dir) is, ~/.uswarm, or
+# /var/lib/uswarm for the machine; old_data_dir is where the earlier name kept it.
 layout() {
   os=$(uname -s)
   case "$os" in
@@ -85,7 +84,8 @@ layout() {
     prefix=${opt_prefix:-/opt/$NAME}
     bin_dir=/usr/local/bin
     config_dir=/etc/$NAME
-    data_dir=/var/lib/$OLD_NAME
+    data_dir=/var/lib/$NAME
+    old_data_dir=/var/lib/$OLD_NAME
     service_kind=systemd-system
     service_file=/etc/systemd/system/$SYSTEMD_UNIT
     old_prefix=/opt/$OLD_NAME
@@ -96,7 +96,8 @@ layout() {
     prefix=${opt_prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/$NAME}
     bin_dir=$HOME/.local/bin
     config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/$NAME
-    data_dir=$HOME/.$OLD_NAME
+    data_dir=$HOME/.$NAME
+    old_data_dir=$HOME/.$OLD_NAME
     old_prefix=${XDG_DATA_HOME:-$HOME/.local/share}/$OLD_NAME
     old_config_file=${XDG_CONFIG_HOME:-$HOME/.config}/$OLD_NAME/$OLD_NAME.env
     if [ "$os" = Darwin ]; then
@@ -111,7 +112,8 @@ layout() {
     fi
   fi
   launcher=$bin_dir/$NAME
-  # The command under the earlier name: the launcher of such an install, or one that runs uswarm.
+  # The command under the earlier name: the launcher of such an install, or the one an install
+  # moved by the previous version of this script left to run uswarm. Either is removed.
   compat_launcher=$bin_dir/$OLD_NAME
   config_file=$config_dir/$NAME.env
   manifest=$prefix/manifest
@@ -275,43 +277,40 @@ if [ -r "\$CONFIG" ]; then
   . "\$CONFIG"
   set +a
 fi
-# Each SIDECAR_<NAME> option may also be spelled USWARM_<NAME>; where both are set, that spelling wins.
-for name in \$(env | sed -n 's/^USWARM_\([A-Z][A-Z0-9_]*\)=.*/\1/p'); do
-  eval "SIDECAR_\$name=\\\${USWARM_\$name}; export SIDECAR_\$name"
+# Deprecated, read for one release only: an option still spelled with the earlier name's prefix
+# is taken as its USWARM_<NAME>, which wins where both are set.
+old_options=""
+for name in \$(env | sed -n 's/^SIDECAR_\([A-Z][A-Z0-9_]*\)=.*/\1/p'); do
+  old_options="\$old_options SIDECAR_\$name"
+  if ! env | grep -q "^USWARM_\$name="; then
+    eval "USWARM_\$name=\\\${SIDECAR_\$name}; export USWARM_\$name"
+  fi
 done
+if [ -n "\$old_options" ]; then
+  echo "$NAME: rename these options USWARM_<NAME> in \$CONFIG; the old spelling stops working in the next release:\$old_options" >&2
+fi
 # A command that talks to the running node (uswarm status, models, config, keys, chat, doctor) gets
 # none of the node's options, only the address of its page; a --url given here still wins.
 case "\${1-}" in
   status|models|config|keys|chat|doctor)
     cmd=\$1; shift
-    set -- "\$cmd" --url "http://127.0.0.1:\${SIDECAR_PORT:-8000}" "\$@"
+    set -- "\$cmd" --url "http://127.0.0.1:\${USWARM_PORT:-8000}" "\$@"
     exec "$node_path" "$prefix/app/$entry" "\$@" ;;
   version|help|--help|-h|--version|-v)
     exec "$node_path" "$prefix/app/$entry" "\$@" ;;
 esac
 # Options given on the command line come last, so they win over the file.
-if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR_IROH_RELAYS" "\$@"; fi
-if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi
-if [ -n "\${SIDECAR_PORT-}" ]; then set -- --port "\$SIDECAR_PORT" "\$@"; fi
-if [ -n "\${SIDECAR_NICKNAME-}" ]; then set -- --nickname "\$SIDECAR_NICKNAME" "\$@"; fi
+if [ "\${USWARM_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$USWARM_IROH_RELAYS" "\$@"; fi
+if [ "\${USWARM_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$USWARM_NOSTR_RELAYS" "\$@"; fi
+if [ -n "\${USWARM_PORT-}" ]; then set -- --port "\$USWARM_PORT" "\$@"; fi
+if [ -n "\${USWARM_NICKNAME-}" ]; then set -- --nickname "\$USWARM_NICKNAME" "\$@"; fi
 set -f
-for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
-for model in \${SIDECAR_SHARE-}; do set -- --share "\$model" "\$@"; done
+for engine in \${USWARM_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
+for model in \${USWARM_SHARE-}; do set -- --share "\$model" "\$@"; done
 set +f
 exec "$node_path" "$prefix/app/$entry" --data-dir "$data_dir" "\$@"
 EOF
   chmod 755 "$launcher"
-}
-
-# Keeps the command named sidecar working for an install moved from that name.
-write_compat_launcher() {
-  cat > "$compat_launcher" <<EOF
-#!/bin/sh
-# µSwarm's command was named $OLD_NAME before; this keeps that name working. Use $NAME.
-echo "$OLD_NAME is now named $NAME; this name still works but will be removed." >&2
-exec "$launcher" "\$@"
-EOF
-  chmod 755 "$compat_launcher"
 }
 
 # Created once: an existing file is the owner's and is left as it is.
@@ -324,36 +323,35 @@ write_config() {
     umask 077
     cat > "$config_file" <<EOF
 # Options for the µSwarm node, read by $launcher each time it starts.
-# Shell syntax: NAME="value". Restart the service after a change. Each SIDECAR_<NAME> below
-# may also be spelled USWARM_<NAME>; where both are set, the USWARM_ one wins.
+# Shell syntax: NAME="value". Restart the service after a change.
 #
 # A value set here is applied at every start and replaces what the Settings page saved.
 # Leave a line commented out to manage that setting from the page.
 
 # Name peers see for this node.
-#SIDECAR_NICKNAME="my-server"
+#USWARM_NICKNAME="my-server"
 
 # Inference servers (OpenAI-compatible base URLs), separated by spaces.
-#SIDECAR_ENGINES="http://localhost:11434/v1"
+#USWARM_ENGINES="http://localhost:11434/v1"
 
 # Models to offer to peers, by the name their engine reports, separated by spaces. Every
 # model is private until it is shared here or in the page. This machine's own models are the
 # ones marked "owned_by": "local" at http://localhost:8000/v1/models.
-#SIDECAR_SHARE="qwen2.5:0.5b"
+#USWARM_SHARE="qwen2.5:0.5b"
 
 # Port of the page and the API. They listen on 127.0.0.1 only and have no authentication:
 # reach a remote node through an SSH tunnel (ssh -L 8000:localhost:8000 <server>), never
 # by putting it on a public interface.
-#SIDECAR_PORT="8000"
+#USWARM_PORT="8000"
 
 # Relays, comma separated. An empty value joins none.
-#SIDECAR_NOSTR_RELAYS="wss://nos.lol,wss://relay.primal.net"
-#SIDECAR_IROH_RELAYS=""
+#USWARM_NOSTR_RELAYS="wss://nos.lol,wss://relay.primal.net"
+#USWARM_IROH_RELAYS=""
 
 # Keys of the engines that need one, each as <engine url>=<key>, separated by spaces. Each key
-# is sent to its own engine only, which must be one of SIDECAR_ENGINES or of the engines the
+# is sent to its own engine only, which must be one of USWARM_ENGINES or of the engines the
 # page chose. Keys set here are saved and replace the page's, engine by engine.
-#SIDECAR_ENGINE_KEYS="https://engine.example/v1=<key>"
+#USWARM_ENGINE_KEYS="https://engine.example/v1=<key>"
 EOF
   )
   if [ "$scope" = system ]; then
@@ -377,9 +375,8 @@ ExecStart="$launcher"
 Restart=on-failure
 RestartSec=5
 # Creates $data_dir for the service user; with the rest of the file system
-# read-only it is the one place the node can write. It keeps its earlier name
-# because it holds the node's identity and credit.
-StateDirectory=$OLD_NAME
+# read-only it is the one place the node can write.
+StateDirectory=$NAME
 StateDirectoryMode=0700
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -513,7 +510,7 @@ reload_units() {
   esac
 }
 
-# Sets previous to the manifest of an install made under the earlier name, sidecar, if there is
+# Sets previous to the manifest of an install made under the earlier name, if there is
 # one. Its launcher names the prefix it was installed in, which may not have been the default.
 find_previous() {
   previous=""
@@ -529,13 +526,13 @@ find_previous() {
   elif [ "$old_launcher" -eq 1 ] || [ -e "$old_service_file" ]; then
     die "an install under the name $OLD_NAME was found ($compat_launcher or $old_service_file),
 but not the manifest in $previous_prefix that lists its files. Remove it with its own
-install.sh --uninstall, which keeps your data in $data_dir, then run this script again."
+install.sh --uninstall, which keeps your data in $old_data_dir, then run this script again."
   fi
 }
 
 # Moves the install find_previous found to this one: its service stops, its options file moves
-# here unchanged, the account it ran as keeps running the node, and the rest of what its manifest
-# lists is removed, as its own uninstall would. The data directory stays where it is.
+# here unchanged, and the rest of what its manifest lists is removed, as its own uninstall would.
+# Its data directory is moved after, by move_data, and the account it ran as is replaced there.
 migrate_previous() {
   old_manifest=$work/previous-manifest
   cp "$previous" "$old_manifest"
@@ -546,12 +543,8 @@ migrate_previous() {
       stop_service "$value" "$OLD_SYSTEMD_UNIT" "$OLD_LAUNCHD_LABEL" || say "Could not stop the $OLD_NAME service; its unit is removed all the same"
     fi
   done < "$old_manifest"
-  # The account that owns the data directory keeps running the node, so nothing changes owner
-  # and the identity and credit stay the very files they were.
-  if [ "$scope" = system ] && id "$OLD_NAME" >/dev/null 2>&1; then
-    service_user=$OLD_NAME
-    if grep -Fxq "user $OLD_NAME" "$old_manifest"; then created_user=1; fi
-  fi
+  # The account it ran as is removed once the data has a new owner, if that install created it.
+  if grep -Fxq "user $OLD_NAME" "$old_manifest"; then created_old_user=1; fi
   if [ -f "$old_config_file" ] && [ ! -e "$config_file" ]; then
     mkdir -p "$config_dir"
     mv "$old_config_file" "$config_file"
@@ -573,7 +566,27 @@ migrate_previous() {
     if [ "$kind" = service ]; then reload_units "$value"; fi
   done < "$old_manifest"
   if [ "$previous_prefix" != "$prefix" ]; then rm -rf -- "$previous_prefix"; fi
-  compat=1
+}
+
+# Moves the data directory of the earlier name to this install's, once: the identity key, the
+# credit ledger, the receipts and the settings move together, by one rename, so the node comes
+# up with the same peer id. Nothing may run on it meanwhile, so this install's own service is
+# stopped first (a moved install's was stopped by migrate_previous). A data directory already in
+# the new place is the node's, and the old one is then left as it is.
+move_data() {
+  [ -d "$old_data_dir" ] || return 0
+  if [ -e "$data_dir" ]; then
+    say "$old_data_dir was left in place, since $data_dir already exists"
+    return
+  fi
+  if [ -f "$manifest" ] && grep -Fxq "name $NAME" "$manifest"; then
+    while read -r kind value; do
+      if [ "$kind" = service ]; then stop_service "$value" "$SYSTEMD_UNIT" "$LAUNCHD_LABEL" || true; fi
+    done < "$manifest"
+  fi
+  mkdir -p "$(dirname "$data_dir")"
+  mv "$old_data_dir" "$data_dir"
+  say "Moved the data in $old_data_dir to $data_dir"
 }
 
 # One line per thing this script created, which is all that uninstall removes.
@@ -583,7 +596,6 @@ write_manifest() {
     say "name $NAME"
     if [ "$scope" = system ]; then say "account $service_user"; fi
     say "file $launcher"
-    if [ "$compat" -eq 1 ]; then say "file $compat_launcher"; fi
     if [ "$created_config" -eq 1 ]; then
       say "file $config_file"
       say "dir $config_dir"
@@ -594,6 +606,8 @@ write_manifest() {
     fi
     if [ "$service_kind" = launchd ]; then say "file $log_file"; fi
     if [ "$created_user" -eq 1 ]; then say "user $service_user"; fi
+    # The earlier name's account, when it could not be removed, so that --uninstall still does.
+    if [ "$created_old_user" -eq 1 ] && id "$OLD_NAME" >/dev/null 2>&1; then say "user $OLD_NAME"; fi
   } > "$manifest"
 }
 
@@ -613,34 +627,40 @@ run_install() {
 
   # What this script created on an earlier run is still this script's to remove, and the
   # account it chose then still runs the node.
+  # The account is always uswarm now. The earlier name's account, which the previous version of
+  # this script kept running a moved install, gives way to it once the data is uswarm's.
   created_user=0
+  created_old_user=0
   created_config=0
-  compat=0
   moved_config=0
   service_user=$SERVICE_USER
   find_previous
   if [ -z "$previous" ] && [ -f "$manifest" ]; then
-    account=$(sed -n 's/^account //p' "$manifest")
-    if [ -n "$account" ]; then service_user=$account; fi
     if grep -Fxq "user $service_user" "$manifest"; then created_user=1; fi
+    if grep -Fxq "user $OLD_NAME" "$manifest"; then created_old_user=1; fi
     if grep -Fxq "file $config_file" "$manifest"; then created_config=1; fi
-    if grep -Fxq "file $compat_launcher" "$manifest"; then compat=1; fi
   fi
 
   mkdir -p "$prefix"
   # The new files are complete before anything of an earlier install is touched.
   install_app "$source_dir"
   if [ -n "$previous" ]; then migrate_previous; fi
+  move_data
   if [ "$scope" = system ]; then
     create_service_user
-    # A moved options file is readable by the account that runs the node, as a new one is.
-    if [ "$moved_config" -eq 1 ]; then chgrp "$service_user" "$config_file"; fi
+    # The options file is readable by the account that runs the node, a moved one as a new one.
+    if [ -f "$config_file" ]; then chgrp "$service_user" "$config_file"; fi
     mkdir -p "$data_dir"
     chown -R "$service_user:$service_user" "$data_dir"
     chmod 700 "$data_dir"
+    if [ "$created_old_user" -eq 1 ] && id "$OLD_NAME" >/dev/null 2>&1; then
+      if remove_service_user "$OLD_NAME"; then created_old_user=0; else say "Could not remove the account $OLD_NAME; --uninstall removes it"; fi
+    fi
   fi
+  # The command of the earlier name goes, and with it the one the previous version of this
+  # script left to run uswarm: there is one command now.
+  rm -f -- "$compat_launcher"
   write_launcher
-  if [ "$compat" -eq 1 ]; then write_compat_launcher; fi
   write_config
   install_service
   write_manifest
@@ -690,6 +710,7 @@ run_uninstall() {
   elif [ -d "$data_dir" ]; then
     say "Its data is still in $data_dir; --uninstall --purge removes that too"
   fi
+  if [ -d "$old_data_dir" ]; then say "Data kept under the earlier name is still in $old_data_dir"; fi
 }
 
 # Everything runs from here, so a download cut short defines functions and does nothing.

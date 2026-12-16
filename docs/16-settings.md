@@ -140,7 +140,7 @@ Earlier versions shared every model except those in `private_models`. A file tha
 
 ## Data directory
 
-The data directory is `~/.sidecar` for a node started by hand (`%USERPROFILE%\.sidecar` on Windows), `/var/lib/sidecar` for a machine-wide service, or the app's own folder for the desktop app. Keep it across upgrades: it holds the identity and credit.
+The data directory is `~/.uswarm` for a node started by hand (`%USERPROFILE%\.uswarm` on Windows), `/var/lib/uswarm` for a machine-wide service, or the app's own folder for the desktop app. Keep it across upgrades: it holds the identity and credit. A node, the desktop app and the installer each move the directory of the earlier name to the new path once, when nothing is there yet.
 
 | File | Holds | Written by |
 |---|---|---|
