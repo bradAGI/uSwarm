@@ -566,15 +566,16 @@ test('a thinking model shows its reasoning apart from its answer, and a reply th
   const engine = await ENGINES['llama-server'](t, THINKING_MODEL, { options: ['--jinja', '--reasoning-format', 'deepseek'] });
   const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
   await acceptNotice(page);
-  const replyStored = () => page.waitForFunction(key => {
+  // The reply once it is stored, answered; `thinking` names which one (the retry replaces the first).
+  const replyStored = (thinking = true) => page.waitForFunction(([key, wanted]) => {
     const reply = JSON.parse(localStorage.getItem(key)).conversations[0].messages[1];
-    return reply?.answered_by ? reply : null;
-  }, CONVERSATIONS_KEY, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
+    return reply?.answered_by && (reply.thinking !== false) === wanted ? reply : null;
+  }, [CONVERSATIONS_KEY, thinking] as const, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
   const nextChatRequest = () => page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/v1/chat/completions');
 
   // Too few tokens for the model to finish thinking: the reply says so instead of showing nothing.
   await setChatMaxTokens(page, 32);
-  await page.locator('#chat-prompt').fill('Write a haiku about a motorcycle sidecar.');
+  await page.locator('#chat-prompt').fill('Write a haiku about a lighthouse.');
   await page.locator('#chat-prompt').press('Enter');
   const spent = await replyStored();
   assert.deepEqual([spent.content, spent.finish_reason, spent.reasoning.length > 0], ['', 'length', true]);
@@ -589,7 +590,7 @@ test('a thinking model shows its reasoning apart from its answer, and a reply th
   await reply.locator('[data-act="retry-without-thinking"]').click();
   const asked = (await retried).postDataJSON();
   assert.deepEqual([asked.reasoning_effort, asked.messages.map(message => message.role)], ['none', ['user']]);
-  const answered = await replyStored();
+  const answered = await replyStored(false);
   assert.ok(answered.content.trim().length > 0, JSON.stringify(answered));
   assert.equal(answered.reasoning, '');
   assert.doesNotMatch(await reply.locator('.chat-bubble').textContent(), /No text in this reply|tokens thinking/);

@@ -590,7 +590,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       model: started.body.pipeline.model,
-      messages: [{ role: 'user', content: 'Explain what a motorcycle sidecar is in one short sentence.' }],
+      messages: [{ role: 'user', content: 'Explain what a lighthouse is in one short sentence.' }],
       max_tokens: 24,
       temperature: 0,
       chat_template_kwargs: { enable_thinking: false },
@@ -600,7 +600,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
   const body = await chatRes.json();
   const reply = body.choices[0].message.content;
   assert.ok(reply.length > 10, `Expected real model reply, got: ${JSON.stringify(reply)}`);
-  assert.match(reply.toLowerCase(), /sidecar|motorcycle|wheel|attach/);
+  assert.match(reply.toLowerCase(), /lighthouse|light|ship|coast|tower/);
   assert.ok(body.usage.completion_tokens > 0);
   const m = head.sidecar.state().pipeline.metrics;
   t.diagnostic(`LIVE Apple MLX [${stages[0].start_layer}..${stages[0].end_layer}] -> iroh QUIC -> PyTorch [${stages[1].start_layer}..${stages[1].end_layer}] (${m?.tokens_per_second} tok/s, ${m?.first_token_ms}ms TTFT) reply: ${JSON.stringify(reply)}`);
@@ -619,7 +619,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       model: startedSpec.body.pipeline.model,
-      messages: [{ role: 'user', content: 'Explain what a motorcycle sidecar is in two short sentences.' }],
+      messages: [{ role: 'user', content: 'Explain what a lighthouse is in two short sentences.' }],
       max_tokens: 32,
       temperature: 0,
       chat_template_kwargs: { enable_thinking: false },
@@ -730,7 +730,7 @@ test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> 
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       model: p.model,
-      messages: [{ role: 'user', content: 'Explain what a motorcycle sidecar is in one short sentence.' }],
+      messages: [{ role: 'user', content: 'Explain what a lighthouse is in one short sentence.' }],
       max_tokens: 32,
       temperature: 0,
       chat_template_kwargs: { enable_thinking: false },
@@ -738,7 +738,7 @@ test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> 
   }).then(r => r.json());
   const dt = (performance.now() - t0) / 1000;
   const reply = rHead.choices?.[0]?.message?.content || '';
-  assert.match(reply.toLowerCase(), /sidecar|motorcycle|wheel|attach/);
+  assert.match(reply.toLowerCase(), /lighthouse|light|ship|coast|tower/);
   const tps = (rHead.usage?.completion_tokens || 0) / dt;
 
   // 2. Helper chats with the exact same pooled model via its auto-registered co-op OpenAI endpoint!
