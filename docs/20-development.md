@@ -20,7 +20,7 @@ src/                  # All TypeScript, no build step (Node and Electron strip t
     network/          #   iroh QUIC swarm, discovery (Nostr, DHT), peer network, groups
     economy/          #   ledger, accounting, receipts, spot checks
     safety/           #   content check
-    transfer/         #   model downloads from peers, BitTorrent and the magnet index
+    transfer/         #   verified model downloads from peers (iroh QUIC) and Hugging Face
     cluster/          #   Clusters: llama.cpp RPC across your own machines
     pipeline/         #   the GPU Pool: one model split by layers across machines
     system/           #   child programs, file picker, loopback check, release downloads
@@ -113,7 +113,7 @@ electron-builder makes every installer from `build` in `package.json`. Each inst
 |---|---|---|
 | Windows x64, arm64 | `nsis`, `zip` | The terms; then for you alone (no administrator) or for everyone on the computer (with an administrator's approval); the folder; desktop and Start Menu shortcuts named µSwarm. The uninstaller says the data folder is kept. The `.zip` is the unpacked app. |
 | macOS arm64 | `dmg`, `pkg`, `zip` | The `.dmg` shows the terms, then the drag-to-Applications window. The `.pkg` shows them and installs into `/Applications` after an administrator's password. The `.zip` is what the updater reads. |
-| Linux x64, arm64 | `AppImage`, `deb`, `rpm`, `tar.gz` | The `.deb` and `.rpm` install into `/opt/uSwarm` with a menu entry, the `uswarm://` and `magnet:` handlers and the `uswarm-desktop` command, so it never shadows a headless node's `uswarm`. The AppImage updates itself. |
+| Linux x64, arm64 | `AppImage`, `deb`, `rpm`, `tar.gz` | The `.deb` and `.rpm` install into `/opt/uSwarm` with a menu entry, the `uswarm://` link handler and the `uswarm-desktop` command, so it never shadows a headless node's `uswarm`. The AppImage updates itself. |
 
 Every file's name carries its platform and architecture (`artifactName`). Windows x64 and arm64 both write `latest.yml`; only the x64 one is published, so an arm64 install is updated by hand.
 

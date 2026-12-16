@@ -101,9 +101,9 @@ export function renderStatusBar() {
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = getState().node.totals;
   const sharedCount = getState().node.engines.flatMap(e => e.models).filter(m => m.shared).length;
-  const btSeeds = getState().node.pirateface?.seeding_count ?? 0;
+  const seededCount = (getState().node.seeded_models ?? []).filter(m => m.seeding_publicly).length;
   const lendingGpu = Boolean(getState().node.settings?.pipeline_helper);
-  const isContributing = sharedCount > 0 || btSeeds > 0 || lendingGpu;
+  const isContributing = sharedCount > 0 || seededCount > 0 || lendingGpu;
   const newcomerGrace = used < 50_000;
   const ratioTag = used > 0
     ? (isContributing && served < used ? `Ratio ${(served / used).toFixed(2)}× · Seeding` : `Ratio ${(served / used).toFixed(2)}×`)
@@ -121,9 +121,9 @@ export function renderStatusBar() {
     $('sharing-state').dataset.state = 'halted';
     $('sharing-state').dataset.tip = `${getState().node.moderation.error}. Click to fix in Sharing & seeding settings.`;
   } else {
-    const btTag = btSeeds > 0 ? ` · ${btSeeds} seeded` : '';
+    const seedTag = seededCount > 0 ? ` · ${seededCount} seeded` : '';
     $('sharing-state').textContent = getState().node.sharing.status === 'active'
-      ? (sharedCount || btSeeds ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}` : 'Nothing shared yet')
+      ? (sharedCount || seededCount ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${seedTag}` : 'Nothing shared yet')
       : SHARING_LABELS[getState().node.sharing.status];
     $('sharing-state').dataset.state = getState().node.sharing.status;
     $('sharing-state').dataset.tip = 'Sharing and seeding status. Click to open Sharing & seeding settings (use Pause sharing in the toolbar to pause).';

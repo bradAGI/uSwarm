@@ -176,7 +176,7 @@ export async function searchHfModels({ query = '', format = 'all', sort = 'downl
       format: inferHfFormat(entry.id, tags, entry.library_name),
       downloads: Number.isFinite(entry.downloads) ? entry.downloads : 0,
       likes: Number.isFinite(entry.likes) ? entry.likes : 0,
-      gated: Boolean(entry.gated),
+      gated: entry.gated === undefined || entry.gated === null ? null : Boolean(entry.gated),
       license: licenseTag ? licenseTag.slice('license:'.length) : null,
       pipeline_tag: typeof entry.pipeline_tag === 'string' ? entry.pipeline_tag : null,
       last_modified: typeof entry.lastModified === 'string' ? entry.lastModified : null,

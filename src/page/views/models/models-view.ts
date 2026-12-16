@@ -196,6 +196,14 @@ export function restrictSharing(control, names: string[], mode: 'off' | 'swarms'
   }, { names, mode });
 }
 
+export async function setModelSeeding(control, model, enable) {
+  if (!model) return;
+  const keys = new Set([model.name, model.repository, model.converted_from].filter(Boolean).map(v => String(v).toLowerCase()));
+  const others = (getState().node.settings.unseeded_models ?? []).filter(v => !keys.has(String(v).toLowerCase()));
+  const next = enable ? others : [...others, model.name];
+  await saveSharing(control, { unseeded_models: next });
+}
+
 export async function modelDownloadAction(endpoint, modelId, button, extra = {}) {
   update({ modelsError: '' });
   if (button) button.disabled = true;

@@ -13,10 +13,9 @@ import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
-import { setModelSeeding } from './torrent-limits.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
 import { closeAllMenus, rowSharing } from './model-table.ts';
-import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, restrictSharing, saveSharing } from './models-view.ts';
+import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 
 // Whether a row can be chatted with: at least one of its copies supports chat.
 export function canChatRow(row) {
@@ -36,7 +35,6 @@ export function toggleRowSharing(row, fromMenu = false) {
   return true;
 }
 
-export const MAGNET_ICO = icon('magnet');
 // Right-click context menu on model rows.
 export function hideRowMenu(restoreFocus = false) {
   if ($('row-menu').hidden) return;
@@ -61,8 +59,7 @@ export function showRowMenu(x, y, row) {
     chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
     canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
-    canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over BitTorrent' : 'Seed its files over BitTorrent', label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
-    canSeedToggle ? menuItem({ tip: 'Cap how fast its files download and upload', label: 'Set torrent speed limits…', data: { rowAct: 'torrent-limits' } }) : '',
+    canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over iroh P2P' : 'Let peers download its verified files over iroh P2P', label: isSeedEnabled ? 'Pause P2P file seeding' : 'Enable P2P file seeding', data: { rowAct: 'toggle-seed' } }) : '',
     (chatable || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
     menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy API model ID', data: { rowAct: 'copy-id', val: target } }),
     !row.listing && row.verified ? menuItem({ tip: 'Copy the hash that identifies its exact weights', label: 'Copy fingerprint', data: { rowAct: 'copy-fp', val: fullFingerprint(row.fingerprint) } }) : '',
@@ -144,11 +141,6 @@ export function mountRowMenu() {
       toggleRowSharing(row, true);
     } else if (act === 'toggle-seed' && row.local && !row.listing) {
       setModelSeeding(null, row, Boolean(row.seeding_disabled));
-    } else if (act === 'torrent-limits' && row.local && !row.listing) {
-      update({ modelTab: 'general' });
-      modelsPaneControl.expand();
-      renderModelSelection();
-      $('torrent-dl-limit')?.focus();
     } else if (act === 'delete' && row.deletable) {
       deleteLocalModelAction({
         modelId: row.model_id,

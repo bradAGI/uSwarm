@@ -1,5 +1,5 @@
 // The Models view's details pane: its tabs, and the controls its tabs draw (downloads, seeding,
-// speed caps, prices and the facts an owner states). Wired once, on the pane.
+// prices and the facts an owner states). Wired once, on the pane.
 import { cancelModelDownload, dismissModelDownload, downloadModel } from '../../store/actions/models.ts';
 import { startManagedEngine } from '../../store/actions/settings.ts';
 import { allModels } from '../../store/selectors.ts';
@@ -13,8 +13,7 @@ import { modelsPaneControl } from '../shell/sidebar.ts';
 import { BYTES_PER_GB, PRICE_PARTS } from './model-facts.ts';
 import { numberIn, setPerModel, typedPrice } from './model-entries.ts';
 import { leastBits } from './model-pane.ts';
-import { modelDownloadAction, renderModels, renderModelSelection, restrictSharing, saveSharing } from './models-view.ts';
-import { parseMbpsToBps, promptTorrentLimits, saveTorrentLimit, setModelSeeding } from './torrent-limits.ts';
+import { modelDownloadAction, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 
 // Wires the pane's tabs and controls; mountModelsView calls it once.
 export function mountModelPane() {
@@ -68,15 +67,6 @@ export function mountModelPane() {
     if (startHf) return modelDownloadAction(downloadModel, startHf.dataset.downloadHf, startHf, { allow_hf_fallback: true });
     const cancelDl = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancelDl) return modelDownloadAction(cancelModelDownload, cancelDl.dataset.downloadCancel, cancelDl);
-    const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
-    if (dlLimit) {
-      return promptTorrentLimits(
-        dlLimit,
-        dlLimit.dataset.dlSpeedLimit,
-        Number(dlLimit.dataset.dlCurDl) || null,
-        Number(dlLimit.dataset.dlCurUl) || null,
-      );
-    }
     const dlSeed = e.target.closest<HTMLElement>('[data-dl-toggle-seed]');
     if (dlSeed) {
       const key = dlSeed.dataset.dlToggleSeed;
@@ -86,21 +76,6 @@ export function mountModelPane() {
     }
     const dismissDl = e.target.closest<HTMLElement>('[data-download-dismiss]');
     if (dismissDl) return modelDownloadAction(dismissModelDownload, dismissDl.dataset.downloadDismiss, dismissDl);
-    const setLimit = e.target.closest<HTMLElement>('[data-set-torrent-limit]');
-    if (setLimit) {
-      const dlBps = parseMbpsToBps(($('torrent-dl-limit') as HTMLInputElement)?.value);
-      const ulBps = parseMbpsToBps(($('torrent-ul-limit') as HTMLInputElement)?.value);
-      if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
-        update({ modelsError: 'Torrent speed caps must be non-negative numbers in MB/s (or blank for Unlimited).' });
-        renderModels();
-        return;
-      }
-      return saveTorrentLimit(setLimit, setLimit.dataset.setTorrentLimit, { download_bps: dlBps, upload_bps: ulBps });
-    }
-    const clearLimit = e.target.closest<HTMLElement>('[data-clear-torrent-limit]');
-    if (clearLimit) {
-      return saveTorrentLimit(clearLimit, clearLimit.dataset.clearTorrentLimit, { download_bps: null, upload_bps: null });
-    }
     const price = e.target.closest<HTMLElement>('[data-set-price]');
     if (price) {
       const fields = PRICE_PARTS.map(([part]) => $(`model-price-${part}`));

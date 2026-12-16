@@ -191,7 +191,7 @@ The node's own routes (`/api/*`, `/healthz`, `/readyz`, `/metrics`) answer
 
 ```json
 {
-  "type": "https://uswarm.dev/problems/invalid_settings",
+  "type": "urn:uswarm:problem:invalid_settings",
   "title": "Invalid settings",
   "status": 400,
   "detail": "Invalid settings: nickname: Must be 24 characters or less",
@@ -366,23 +366,11 @@ takes no code or pickle files. The state carries `downloads`, `models_dir`, `see
 | `POST /api/models/download/cancel` | Cancels a download (`model_id`) and removes its partial files. |
 | `POST /api/models/download/dismiss` | Removes a finished, canceled or failed download from `downloads`. 409 for one still running. |
 | `POST /api/models/find` | Looks up seeders of a model id or a Hugging Face repository (`query`) on the DHT and Nostr. |
-| `GET /api/models/discover` | Searches peers, Hugging Face and the magnet index (`source`: `all`, `swarm`, `hf`, `pirateface` or `bt_index`; `format`; `sort`; `dir`; `limit` up to 200; `offset`), with seeders beside each. |
+| `GET /api/models/discover` | Searches peers and Hugging Face (`source`: `all`, `swarm` or `hf`; `format`; `sort`; `dir`; `limit` up to 200; `offset`), with peer counts beside each. |
 | `GET /api/models/hf-files` | The files of a Hugging Face repository (`repo`, `revision`) that may be downloaded, with sizes and SHA-256 digests. |
-| `POST /api/models/pull-hf` | Pulls a Hugging Face repository into `models_dir`: from a peer that seeds it, else through the magnet index (at `main`, not in relay-only mode), else over HTTPS. `auto_start` runs a GGUF when it lands; `auto_share` shares it. 409 for a repository of several GGUF files when `file` names none. |
+| `POST /api/models/pull-hf` | Pulls a Hugging Face repository into `models_dir`: from a peer that seeds it over iroh QUIC, else over HTTPS from Hugging Face. `auto_start` runs a GGUF when it lands; `auto_share` shares it. 409 for a repository of several GGUF files when `file` names none. |
 | `POST /api/models/delete` | Deletes a model's files from `models_dir`, by `model_id` or `path`. 403 for a path outside it, 404 when nothing is there. |
 | `GET /api/local-models` | The model files in `models_dir`, served or not. |
-
-### BitTorrent
-
-The magnet index lists Hugging Face repositories by infohash. A download that names a repository is
-checked file by file against the hub's digests.
-
-| Route | What it does |
-|---|---|
-| `POST /api/bt-index/sync` | Syncs the magnet index; `force: false` keeps a recent copy. 409 when the BitTorrent engine is off. |
-| `POST /api/bt-index/download` | Downloads a model by `repo` or `magnet` (and optional `filename`), with Hugging Face as a web seed, into `models_dir`. 409 when the BitTorrent engine is off. |
-| `POST /api/pirateface/sync` | Deprecated name of `POST /api/bt-index/sync`. |
-| `POST /api/pirateface/download` | Deprecated name of `POST /api/bt-index/download`. |
 
 ### Starter
 
@@ -457,7 +445,7 @@ while `status` is `downloading`; `status` is `disabled`, `idle`, `checking`, `do
 | `POST /api/updates/check` | Checks for an update now and downloads it in the background. 409 outside the packaged desktop app, or when updates are disabled. |
 | `POST /api/updates/install` | Closes the node, applies the downloaded update and relaunches. 409 when no update is ready. |
 | `POST /api/dialog/pick` | Opens a native picker for a `directory` or a `file` (`kind`, `title`, `default_path`, `extensions`) and returns `{ path, canceled }`. |
-| `POST /api/external-link` | Holds a `magnet:` or `uswarm://model/` link for the page, as the desktop app does when the system opens one. 400 for any other link. |
+| `POST /api/external-link` | Holds a `uswarm://model/` link for the page, as the desktop app does when the system opens one. 400 for any other link. |
 | `DELETE /api/external-link` | Drops the held link (`?id=`, or whichever is held) and returns the state. |
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->

@@ -25,7 +25,6 @@ import { isStaticFile, sendStaticFile } from './static-files.ts';
 import { activityRoutes } from './routes/activity-routes.ts';
 import { anthropicRoutes } from './routes/anthropic-routes.ts';
 import { apiKeysRoutes } from './routes/api-keys-routes.ts';
-import { bittorrentRoutes } from './routes/bittorrent-routes.ts';
 import { clustersRoutes } from './routes/clusters-routes.ts';
 import { desktopRoutes } from './routes/desktop-routes.ts';
 import { downloadsRoutes } from './routes/downloads-routes.ts';
@@ -129,7 +128,6 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     ...stateRoutes(facade, events),
     ...settingsRoutes(facade),
     ...downloadsRoutes(facade),
-    ...bittorrentRoutes(facade),
     ...starterRoutes(facade),
     ...managedEngineRoutes(facade),
     ...clustersRoutes(facade),

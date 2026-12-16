@@ -6,9 +6,8 @@ import { getState, update } from '../../store/store.ts';
 import { $ } from '../../components/dom.ts';
 import { selectedRow } from './model-pane.ts';
 import { openListings } from './model-table.ts';
-import { chatWith, renderModels, renderModelSelection, restrictSharing, saveSharing } from './models-view.ts';
+import { chatWith, renderModels, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
-import { setModelSeeding } from './torrent-limits.ts';
 
 // Wires the list's controls; mountModelsView calls it once.
 export function mountModelList() {

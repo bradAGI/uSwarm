@@ -83,7 +83,6 @@ export const STATIC_FILES = {
   '/views/models/network-filters.ts': ['src/page/views/models/network-filters.ts', 'text/javascript; charset=utf-8'],
   '/views/models/row-menu.ts': ['src/page/views/models/row-menu.ts', 'text/javascript; charset=utf-8'],
   '/views/models/starter.ts': ['src/page/views/models/starter.ts', 'text/javascript; charset=utf-8'],
-  '/views/models/torrent-limits.ts': ['src/page/views/models/torrent-limits.ts', 'text/javascript; charset=utf-8'],
   '/views/models/wanted.ts': ['src/page/views/models/wanted.ts', 'text/javascript; charset=utf-8'],
   '/views/peers/peers-view.ts': ['src/page/views/peers/peers-view.ts', 'text/javascript; charset=utf-8'],
   '/views/settings/api-keys.ts': ['src/page/views/settings/api-keys.ts', 'text/javascript; charset=utf-8'],

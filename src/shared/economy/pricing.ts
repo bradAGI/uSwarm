@@ -17,7 +17,8 @@ export const TOKENS_PER_PRICE = 1_000_000;
 // base units per million tokens written: 20,000 per million for every gigabyte, in steps fine
 // enough that a model of a few hundred megabytes is not priced as a whole gigabyte.
 //
-// The figure is the market's, counted a base unit of credit per base unit of the payment token. OpenRouter's
+// The figure is calibrated from public API weight-to-cost ratios, expressed in base units of Swarm
+// Points (non-monetary accounting units). OpenRouter's
 // model list (https://openrouter.ai/api/v1/models, read on 2026-12-02) asks, per million tokens
 // written, the equivalent of 80,000 for Llama 3.1 8B, 100,000 for Gemma 3 4B, 150,000 for
 // Gemma 3 12B, 450,000 for Gemma 3 27B, 240,000 for Qwen3 14B, 280,000 for Qwen3 32B, 140,000

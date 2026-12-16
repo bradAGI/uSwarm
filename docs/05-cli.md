@@ -140,7 +140,7 @@ once; "not asked yet" is a model of yours it has not asked, which happens once y
 |---|---|---|
 | `models share <name>` | Offers a model of this node's engines to peers, named as its engine reports it (`engines[].models[].name` in `uswarm status --json`). It reaches peers once its license and what it can do allow; the command says when it does not yet | `shared_models`, with `PUT /api/settings` |
 | `models unshare <name>` | Stops offering it | the same |
-| `models pull <org/repo> [--file <name>] [--revision <rev>]` | Downloads a Hugging Face repository into the models folder, from peers first, then over BitTorrent or from Hugging Face, and follows the download to its end. `--file` picks one file of a repository of several GGUF quantizations; `--revision` is `main` (the default) or a full commit id | `POST /api/models/pull-hf`, then `GET /api/state` every second |
+| `models pull <org/repo> [--file <name>] [--revision <rev>]` | Downloads a Hugging Face repository into the models folder, from peers over iroh QUIC first, else from Hugging Face over HTTPS, and follows the download to its end. `--file` picks one file of a repository of several GGUF quantizations; `--revision` is `main` (the default) or a full commit id | `POST /api/models/pull-hf`, then `GET /api/state` every second |
 | `models delete <model_id> [--yes]` | Deletes a downloaded model's files for good | `POST /api/models/delete` |
 
 ```text

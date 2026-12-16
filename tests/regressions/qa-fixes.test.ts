@@ -202,11 +202,10 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.doesNotMatch(menuText ?? '', /ratio/i);
   await page.keyboard.press('Escape');
 
-  // Bonus: Paste Magnet modal reachable from Get Models.
+  // Get Models no longer exposes BitTorrent magnet controls.
   await page.locator('#nav button[data-view="discover"]').click();
-  await page.locator('#discover-paste-magnet').click();
-  await page.locator('#paste-magnet-form').waitFor({ state: 'visible' });
-  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#discover-paste-magnet').count(), 0);
+  assert.equal(await page.locator('#discover-pf-sync').count(), 0);
 
   // Bug 1 & Pass 2 Bug 4: GPU Pool rejects invalid model ref without adding to table/localStorage, and error never leaks to Friends & Devices.
   await page.locator('#nav button[data-view="pool"]').click();

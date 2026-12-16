@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/uswarm.jpg" alt="µSwarm — BitTorrent for Open-Weight AI · P2P GPU Swarms" width="100%" />
+  <img src="docs/assets/uswarm.jpg" alt="µSwarm — Peer-to-Peer Open-Weight AI · Cross-Vendor GPU Swarms" width="100%" />
 </p>
 
 <h1 align="center">µSwarm</h1>
@@ -16,6 +16,7 @@
   <a href="docs/07-build-on-uswarm.md">Build on µSwarm</a> ·
   <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
   <a href="PRIVACY.md">Privacy</a> ·
+  <a href="TERMS.md">Terms</a> ·
   <a href="https://github.com/bradAGI/uswarm/releases">Releases</a>
 </p>
 
@@ -76,10 +77,10 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings and Anthrop
 
 | Capability | How it works |
 |---|---|
-| **BitTorrent model seeding** | Browse and pull model magnets (GGUF, MLX, Safetensors, LoRA) from the magnet index, with live **seeds / leechers** scraped over the **BEP-15 UDP tracker** and the **BEP-33 Mainline DHT**, **Hugging Face BEP-19 web seeds**, file-by-file checks against Hugging Face's digests, **per-model seeding switches** and **per-torrent upload and download caps** ([Install](docs/03-install.md)). |
+| **Verified P2P & Hugging Face downloads** | Browse and pull open-weight models (GGUF, MLX, Safetensors, LoRA) from Hugging Face or connected peers over encrypted **iroh QUIC**, with file-by-file SHA-256 verification and opt-in **per-model P2P file seeding** ([Install](docs/03-install.md)). |
 | **Cross-vendor GPU Pools** | Split large `.safetensors` models (Qwen, DeepSeek, Kimi, Llama, Gemma, Mixtral, Mamba / Jamba) across mixed **Apple MLX**, **NVIDIA CUDA** (`stage_torch` and native `mlx-cuda`) and **AMD ROCm** GPUs over a pinned TLS lane, with **iroh QUIC** as the fallback. Each machine downloads **only its own layer shards**, runs each GPU in its own process, lets Macs and Linux NVIDIA machines pool the same `mlx-community/*-4bit` model, and respects your memory cap ([GPU Pools](docs/15-pipeline-cluster.md)). |
 | **Speed stack** | Multi-stage KV prefix caching and a reusable GPU KV slab pool, pipelined chunked prefill across stages, confidence-gated MTP / EAGLE-3 drafting (`k=2..10`) with tree drafting on Torch and MLX, fused Triton kernels (GatedDeltaNet, `causal_conv1d`, RMSNorm, INT4 MoE, W4A16 / FP8), CUDA graphs, FP8 / INT8 KV cache, local NCCL and Thunderbolt tensor parallel (`tp_size=2..4`), and `int4` / `int8` / `mxfp8` wire compression. |
-| **Split processing, All-Cloud and privacy controls** | In **Split (Head + Tail)** mode (default with remote helpers), your machine runs opening and closing layers while helpers run middle layers over TLS / iroh QUIC (helpers don't receive plaintext directly, though a motivated helper can still reconstruct text from activations — use local models or trusted devices for sensitive chats). **All-Cloud** (0 local layers) uses zero local memory or downloads and sends prompts directly to remote GPUs. Per-chat trust locks and local secret/PII redaction keep sensitive conversations off untrusted peers. |
+| **Split processing, All-Cloud and privacy controls** | In **Split (Head + Tail)** mode (default with remote helpers), your machine runs opening and closing layers while helpers run middle layers over TLS / iroh QUIC (helpers don't receive plaintext directly, though a motivated helper can still reconstruct text from activations — use local models or trusted devices for sensitive chats). **All-Cloud** (0 local layers) uses zero local memory or downloads and sends prompts directly to remote GPUs. Per-chat trust locks and local secret/PII redaction in Chat (not raw `/v1/*` API calls) help keep sensitive conversations off untrusted peers. |
 | **Zero-coordinator P2P and Swarm Points** | Peers find each other through the **BitTorrent Mainline DHT**, **Nostr relays**, **peer exchange** and remembered peers, with invite-only **private groups** and your own machines paired by an 8-character code under **Friends & Devices**. Work is tracked as your **Swarm Ratio** (`shared ÷ used`) in **Swarm Points**, earned by serving and used by asking, each billed request backed by a receipt both sides sign. Swarm Points are non-monetary ratio units only: they are not money, have no cash value, and cannot be bought, transferred or cashed out ([Economy](docs/10-economy.md)). |
 
 ---
@@ -116,30 +117,15 @@ Measured on real **us-east ↔ us-west (`81.2 ms` RTT)** and **us-east ↔ eu-we
 | **`2× NVIDIA L4` (24 GB, auto-INT4)** | 1 hop · `$1.60/hr` | **`10.35`** / **`5.60 tok/s`** | **`36.31`** *(k=4: `30.36`)* / **`21.43 tok/s`** *(prose: `17.46` / `11.12`)* | **`234.7`** / **`96.5 tok/s`** | **`81.2 ms` cross-country WAN** (`us-east ↔ us-west`) · `59%` code / `64%` prose of LAN across 81 ms RTT (`parity=True`) · KV prefix TTFT: `145.5 ms` LAN (`34.2×`) / `434 ms` WAN (`13.7×`) · `11.5–13.0 GB` VRAM/GPU |
 | **`4× NVIDIA L4` (24 GB, FP8)** | 3 hops · `$3.20/hr` | `7.56` / `2.39 tok/s` | `12.23` / `5.95 tok/s` | `25.4` / — | `149.3 ms` 3-hop WAN · auto-INT4 `2× L4` beats this by 3.6× WAN code / 9.2× LAN `B=32` at half the GPUs |
 
-### Head-to-head: µSwarm vs. EXO (`2× NVIDIA L4`, `Qwen3.5-35B-A3B` 4-bit)
-
-Measured on the same **`2× NVIDIA L4` (`$1.60/hr`, 2 isolated processes)** and the same 40-layer **`Qwen3.5-35B-A3B` 4-bit** weights, across **LAN (`0.10–0.26 ms`)** and **real cross-country WAN (`us-east ↔ us-west`, `73–82 ms` RTT)**:
-
-| Workload (`Qwen3.5-35B-A3B` 4-bit) | **EXO v0.3.70** *(pipeline / tensor)* | **µSwarm** *(MLX-CUDA / Torch)* | **µSwarm vs. best EXO** |
-|---|---:|---:|---:|
-| **LAN plain `B=1` prose / code** | `28.02` / `28.20` *(tensor: `4.80`/`5.00`)* | **`29.61`** / **`29.75 tok/s`** *(MLX-CUDA; `int4` wire: `29.84`)* | **1.06×** *(faster TTFT, bit-exact greedy parity)* |
-| **LAN batched `B=8` / `B=16` / `B=32`** | `52.9` / `77.6` / `89.9 tok/s` | **`142.5`** / **`166.2`** *(MLX-CUDA)* / **`311.5 tok/s`** *(Torch)* | **2.1×–3.46× faster** · `3.7 GB` less VRAM at `B=32` |
-| **Real WAN plain `B=1` prose / code** | `8.34` / `8.05` *(tensor: `0.09`)* | **`9.62`** / **`9.45 tok/s`** *(MLX-CUDA, `446 ms` vs `868 ms` TTFT)* | **1.15×–1.17×** *(~2× faster TTFT; 105× vs tensor)* |
-| **Real WAN code `B=1` (+ native MTP `k=4`)** | `8.05 tok/s` *(no MTP)* | **`11.35 tok/s`** *(Torch, `parity=True`)* | **1.41× faster** *(126× vs EXO tensor)* |
-| **Real WAN batched `B=8` / `B=16` / `B=32`** | `18.1` / `26.8` / `41.8 tok/s` | **`63.9`** / **`99.4`** *(MLX-CUDA)* / **`161.6 tok/s`** *(Torch)* | **3.5×–3.87× faster** *(MLX-CUDA `D=4`: `140.9 tok/s` = 76% of LAN)* |
-
-> [!NOTE]
-> EXO `v0.3.70` disables `--bootstrap-peers` natively (LAN / mDNS only without an external VPN); for the WAN comparison above, EXO's `exo.worker.engines.mlx` (`mlx.distributed` ring) ran directly over the same `us-east ↔ us-west` TCP tunnel.
-
 ### How µSwarm compares
 
 | Capability | **µSwarm** | **EXO** | **Petals** | **llama.cpp RPC** |
 |---|---|---|---|---|
-| **Primary focus** | **Internet P2P + LAN** cross-vendor pools and BitTorrent seeding | **Local LAN / Thunderbolt** clusters of your own devices | Public internet P2P (PyTorch CUDA) | Simple **LAN** GGUF offloading |
-| **Cross-vendor mixing** | **Apple MLX + NVIDIA (`stage_torch` and `mlx-cuda`) + AMD ROCm** in one pool | Mainly homogeneous **Apple MLX** *(Mac and Linux nodes don't join each other)* | PyTorch CUDA only | GGUF (CUDA / Metal / Vulkan / CPU) |
-| **WAN speed stack** | Auto-INT4 min-hop, native MTP / EAGLE-3, WAN lookahead, `int4`/`int8`/`mxfp8` wire, overlapped micro-batching | Built for LAN / TB5 RDMA *(proven `<50 µs` multi-Mac TB5 TP)* | Basic pipeline parallel + 8-bit | None (plaintext LAN RPC) |
-| **Privacy controls** | Per-chat trust lock + local secret/PII redaction + encrypted TLS / iroh QUIC + Head-and-Tail split | Trusted own-device LAN only | Client-side embeddings and `lm_head` | Plaintext TCP |
-| **Model distribution** | **Built-in BitTorrent** (magnet index, HF web seeds, digest checks) + shard-only pulls | Hugging Face downloads | Hugging Face / server blocks | Manual GGUF downloads |
+| **Primary focus** | **Internet P2P + LAN** cross-vendor pools and verified iroh transfers | **Local LAN / Thunderbolt** clusters of your own devices | Public internet P2P (PyTorch CUDA) | Simple **LAN** GGUF offloading |
+| **Cross-vendor mixing** | **Apple MLX + NVIDIA (`stage_torch` and `mlx-cuda`) + AMD ROCm** in one pool | Mainly homogeneous **Apple MLX** | PyTorch CUDA only | GGUF (CUDA / Metal / Vulkan / CPU) |
+| **WAN speed stack** | Auto-INT4 min-hop, native MTP / EAGLE-3, WAN lookahead, `int4`/`int8`/`mxfp8` wire, overlapped micro-batching | Built for LAN / TB5 RDMA | Basic pipeline parallel + 8-bit | None (plaintext LAN RPC) |
+| **Privacy controls** | Per-chat trust lock + Chat secret/PII redaction + encrypted TLS / iroh QUIC + Head-and-Tail split | Trusted own-device LAN only | Client-side embeddings and `lm_head` | Plaintext TCP |
+| **Model distribution** | **Encrypted iroh P2P + Hugging Face** (SHA-256 digest checks, opt-in seeding) + shard-only pulls | Hugging Face downloads | Hugging Face / server blocks | Manual GGUF downloads |
 
 µSwarm also runs a GGUF model across your own machines with llama.cpp RPC ([Cluster](docs/14-cluster.md)); its tunnel authenticates each connection but does not encrypt.
 

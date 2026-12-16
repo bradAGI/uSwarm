@@ -1,5 +1,4 @@
-/* The Library view (Models): its filters, the first-model panels, the engines table and the
-   torrent speed caps. */
+/* The Library view (Models): its filters, the first-model panels and the engines table. */
 @layer views {
   /* Full-width 2-panel onboarding when no local model is running yet. */
   #models-empty { max-width: none; padding: 24px 16px; }
@@ -49,11 +48,6 @@
     .panel-empty { padding: var(--space-8) var(--space-6); font-size: var(--text-14); }
     .panel-empty .btn { height: 36px; }
   }
-  /* The torrent speed caps in a model's details, and their dialog. */
-  #torrent-dl-limit, #torrent-ul-limit { width: 88px; }
-  .torrent-limits__intro { margin: 0 0 var(--space-6); }
-  .torrent-limits__fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); margin-bottom: var(--space-7); }
-  #m-tor-err { margin: 0 0 var(--space-5); }
   /* The starter's error, under its panels. */
   .starter-error { padding: var(--space-3) var(--space-6); }
 }

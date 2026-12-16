@@ -112,8 +112,9 @@ cases are served without that limit:
 - **Pausing** stops all of it: the tray's **Pause sharing**, or the rules "only while I am away" and
   "only on AC power" ([Install](03-install.md#background-and-tray)).
 
-Verified model files are also served to peers as files: files of models you share
-(`share_model_files`) and files in your models folder (`seed_models_dir`), both on by default.
+Verified model files can also be served to connected peers over encrypted iroh QUIC when you opt
+in to sharing files of models you share (`share_model_files`) or models in your models folder
+(`seed_models_dir`), both off by default.
 
 ## The Models list
 
@@ -141,11 +142,11 @@ size, license, fingerprint; for a listing, its copies and its `hf:` id), **Price
 for reading and writing, the suggested and typical prices), **Providers** (each provider of each
 copy, with its price, speed, reliability and spot checks; **Minimum quality** leaves out copies
 below a bits-per-weight floor) and **API** (a snippet for the model). The row menu also offers
-**Download P2P**, torrent seeding controls, and deleting a downloaded model's files.
+**Download P2P**, P2P file seeding controls, and deleting a downloaded model's files.
 
 **On the network** filters by capability, quantization, price, size, license, verified copies and
 provider count, and sorts by **Popular** (answers on the receipts your node holds), **Cheapest** or
-**Fastest** (as measured by your node). **Get Models** searches peers, the magnet index and Hugging
+**Fastest** (as measured by your node). **Get Models** searches connected peers and Hugging
 Face for models to download ([Install](03-install.md#first-engine-and-model)).
 
 ## The chat

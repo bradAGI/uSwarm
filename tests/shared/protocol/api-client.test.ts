@@ -40,7 +40,7 @@ test('each operation is sent with its method, path, query and JSON body, and the
 
 test('a Problem Details refusal throws ApiError with the node\'s message, code and the settings at fault', async () => {
   const problem = {
-    type: 'https://uswarm.dev/problems/invalid_settings', title: 'Invalid settings', status: 400, detail: 'Invalid settings: nickname: Must be text',
+    type: 'urn:uswarm:problem:invalid_settings', title: 'Invalid settings', status: 400, detail: 'Invalid settings: nickname: Must be text',
     code: 'invalid_settings', errors: { nickname: 'Must be text' },
     error: { message: 'Invalid settings: nickname: Must be text', type: 'invalid_request_error', errors: { nickname: 'Must be text' } },
   };

@@ -48,10 +48,9 @@ The page puts them in these places:
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
 | `moderation_model` | `--moderation-model` | (empty) | A safety model one of your engines serves, asked about every peer and API-key request. While it cannot answer, those requests are refused |
 | `peer_images` | `--peer-images` / `--no-peer-images` | `false` | Serve peer requests that carry images. The built-in check reads text only; turn this on only with a safety model that reads images |
-| `share_model_files` | — | `true` | Let peers download the verified weights of models you share, over iroh QUIC |
-| `seed_models_dir` | — | `true` | Seed verified models in `models_dir` even when no engine has them loaded |
-| `unseeded_models` | — | none | Names or repositories of local models whose file seeding you turned off one by one |
-| `torrent_limits` | — | none | Bandwidth caps per model name or repository: `{"upload_bps": n, "download_bps": n}`, whole bytes per second |
+| `share_model_files` | — | `false` | Let connected peers download the verified weights of models you share, over encrypted iroh QUIC |
+| `seed_models_dir` | — | `false` | Seed verified models in `models_dir` over iroh QUIC even when no engine has them loaded |
+| `unseeded_models` | — | none | Names or repositories of local models whose P2P file seeding you turned off one by one |
 | `share_when_idle` | — | `false` | Desktop app: serve peers only once keyboard and mouse have been idle for `idle_minutes` |
 | `idle_minutes` | — | `10` | Desktop app: minutes idle before peers are served; `0` allowed |
 | `share_on_ac_only` | — | `false` | Desktop app: serve peers only while not on battery |

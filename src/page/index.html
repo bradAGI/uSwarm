@@ -101,7 +101,7 @@
       <option value="public">Public</option>
     </select>
   </label>
-  <span class="toolbar-search" data-views="discover"><input type="search" id="discover-search" class="search" placeholder="Search models (/)" aria-label="Search available models, or paste a magnet link" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><span class="toolbar-item"><button type="button" class="btn btn-primary" id="discover-go" aria-label="Search" data-tip="Search for models, or open a pasted magnet link"><span data-icon="search"></span><span class="btn__label">Search</span></button></span></span>
+  <span class="toolbar-search" data-views="discover"><input type="search" id="discover-search" class="search" placeholder="Search models (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><span class="toolbar-item"><button type="button" class="btn btn-primary" id="discover-go" aria-label="Search" data-tip="Search for models"><span data-icon="search"></span><span class="btn__label">Search</span></button></span></span>
   <input type="search" id="list-search" data-views="models peers swarms" placeholder="Filter… (/)" aria-label="Filter models, groups or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <span class="toolbar-item" data-views="chat"><button type="button" class="btn" id="chat-clear" aria-label="Clear chat" data-tip="Delete every message of this conversation (asks first)"><span data-icon="trash"></span><span class="btn__label">Clear chat</span></button></span>
   <button class="btn btn-primary" id="toolbar-update" hidden data-tip="Restart µSwarm to install the update"></button>
@@ -115,7 +115,7 @@
     <span class="update-dot" aria-hidden="true"></span>
     <div class="update-copy">
       <strong id="update-banner-title">Update ready</strong>
-      <span id="update-banner-desc">Verified from GitHub Releases — restart now for the latest fixes, or it installs when you quit.</span>
+      <span id="update-banner-desc">SHA-512 checksum verified from GitHub Releases — restart now to install, or it installs when you quit.</span>
     </div>
     <div class="update-actions">
       <button type="button" class="btn btn-sm btn-primary" id="update-banner-install" data-tip="Restart µSwarm now to install the update">Restart to update</button>
@@ -174,6 +174,7 @@
           <button type="button" class="btn" id="chat-stop" hidden data-tip="Stop the reply"><span data-icon="stop"></span>Stop</button>
         </div>
       </form>
+      <p class="chat-disclaimer">AI-generated responses may be inaccurate.</p>
     </div>
   </section>
 
@@ -210,7 +211,6 @@
         <button type="button" class="filter-pill" data-pop="pop-license" aria-expanded="false" data-tip="Filter by what its license allows">License<span data-icon="chevronDown"></span></button>
         <div class="filter-pop-menu" id="pop-license" hidden>
           <label><input type="checkbox" id="explore-sharing" data-flag="sharing" data-tip="Only models whose license allows sharing">Allows sharing</label>
-          <label><input type="checkbox" id="explore-paid" data-flag="paidServing" data-tip="Only models whose license allows paid serving">Allows paid serving</label>
           <label><input type="checkbox" id="explore-unknown" data-flag="unknownLicense" data-tip="Also show models whose license no provider names, or that this node has not read">Include unknown</label>
         </div>
       </div>
@@ -251,7 +251,6 @@
       <select id="discover-source" class="select-sm" aria-label="Model source">
         <option value="all">All sources</option>
         <option value="swarm">Peers only</option>
-        <option value="bt_index">BitTorrent Index</option>
         <option value="hf">Hugging Face</option>
       </select>
       <select id="discover-format" class="select-sm" aria-label="Model format">
@@ -262,15 +261,11 @@
         <option value="lora">LoRA</option>
       </select>
       <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" hidden data-tip="Models you or your peers asked for that nobody serves yet">Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
-      <button type="button" class="filter-pill" id="discover-pf-sync" data-tip="Fetch the latest BitTorrent magnet index over the DHT"><span data-icon="refresh"></span><span class="filter-pill__label">Sync magnets</span></button>
-      <button type="button" class="filter-pill" id="discover-paste-magnet" data-tip="Download a model from a magnet link you paste"><span data-icon="magnet"></span><span class="filter-pill__label">Paste magnet</span></button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
       <label class="field discover-sort"><span>Sort by</span>
         <select id="discover-sort" class="select-sm" aria-label="Sort results">
           <option value="downloads">Downloads</option>
-          <option value="seeders">Seeds</option>
-          <option value="leechers">Leechers</option>
           <option value="likes">Likes</option>
           <option value="lastModified">Updated</option>
         </select>
@@ -765,7 +760,7 @@
             <h2 class="settings__title">Privacy</h2>
             <div class="settings-card">
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT IP announcements, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
               </div>
             </div>
@@ -937,10 +932,9 @@
   </div>
   <div class="welcome-foot">
   <div class="welcome-details" id="welcome-details" hidden>
-    <p><strong>Neutral local software.</strong> The µSwarm project trains no models, hosts no weights, and runs no central servers; your device seeds only what you choose to share.</p>
-    <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
-    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer or in All Cloud GPU Pool mode is seen by that peer. Shielded GPU Pool mode runs opening and closing layers locally so helpers receive intermediate hidden-state activations rather than raw text (a best-effort defense, not cryptographic encryption); run the full model locally for sensitive prompts. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
-    <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
+    <p><strong>Local software, your licenses.</strong> µSwarm hosts no models or central servers; models stay private until you share them, and you are responsible for following their licenses and applicable laws.</p>
+    <p><strong>Network &amp; prompt visibility.</strong> Remote peers see prompts they answer; Split GPU Pool mode sends intermediate activations (which can still be inverted); run locally for sensitive chats. Peers see your IP unless Relay-only mode is on.</p>
+    <p><strong>As is.</strong> Provided under MIT (see LICENSE and TERMS.md) with no warranty; AI answers may be inaccurate.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle" data-tip="Read the terms and privacy notice">Terms &amp; privacy notice</button>.</p>
   <p class="welcome-version" id="welcome-version">Version 4.0.0</p>
@@ -970,14 +964,14 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
       </span>
       <strong>Verified open-weight seeding</strong>
-      <p>Seeding lets peers download verified model files from your computer. Choose whether to allow it in Settings.</p>
+      <p>File seeding is off by default. Turn it on in Settings only for open-weight models whose licenses allow redistribution.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
       </span>
-      <strong>Shielded GPU pooling</strong>
-      <p>Pair devices in Friends &amp; Devices. Shielded mode runs opening &amp; closing layers locally (helpers receive intermediate activations, not raw text); All Cloud sends full prompts to remote GPUs.</p>
+      <strong>Split GPU pooling</strong>
+      <p>Pair devices in Friends &amp; Devices. Head + Tail mode keeps first and last layers local (helpers receive activations, not raw text, though activations can be inverted); All Cloud sends full prompts.</p>
     </div>
   </div>
   <button type="button" class="welcome-cta" id="welcome-how-next-btn" data-tip="Go to the next step">Continue<span data-icon="arrowRight"></span></button>

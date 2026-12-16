@@ -2,27 +2,29 @@
 
 µSwarm is open-source peer-to-peer software that runs locally on your own computer. The µSwarm project operates no central inference servers, collects no analytics, and sends no telemetry or crash reports.
 
-## What leaves your device by default
+## What leaves your device
 
-When you run a µSwarm node, it connects directly to third-party public services and other peers unless you turn them off in Settings:
+Brand-new desktop installations start local-first (`public_network: false`, `license_lookup: false`), making no public peer-discovery or Hugging Face requests until you opt in during Welcome or in Settings. Headless CLI nodes (`uswarm start`) connect to the public discovery services below unless you turn them off in Settings or flags:
 
-- **Nostr relays** (`nostr_relays`): used to publish and discover signed node connection announcements.
-- **BitTorrent Mainline DHT** (`dht_bootstrap`): used to discover peers and seed/download model files. Disabled automatically in Relay-only mode (`privacy_relay_only`).
+- **Nostr relays** (`nostr_relays`): used to publish and discover signed node connection announcements when `public_network` or a private group is active.
+- **BitTorrent Mainline DHT** (`dht_bootstrap`): used for peer discovery (announcing and finding node endpoints). Disabled automatically in Relay-only mode (`privacy_relay_only`) or when `public_network` is off.
 - **iroh relay servers** (`iroh_relays`): help peers connect across NAT/firewalls, and carry all peer traffic when Relay-only mode is enabled.
-- **Hugging Face (`huggingface.co`)**: contacted once per local model revision to read declared license metadata (`license_lookup`, which you can turn off in Settings → General), when you browse or pull models in Get Models, and to verify BitTorrent model file digests. License lookups send no Hugging Face token and nothing about your chats.
+- **Hugging Face (`huggingface.co`)**: contacted when you browse or pull models in Get Models, or (when `license_lookup` is enabled) once per local model revision to read declared license metadata. License lookups send no Hugging Face token and nothing about your chats.
 - **GitHub (`github.com`)**: contacted only when you check for app updates (`auto_update` is off by default) or install the managed `llama-server` / GPU Pool Python runtime.
+- **Remote engines you configure (`engines`)**: if you add a non-localhost OpenAI-compatible engine URL, prompts routed to that engine are sent to that server.
 
 ## What other peers see
 
 - **Prompts and replies:**
   - **Local model:** stays on your device.
   - **Single remote peer** or **GPU Pool All-Cloud mode (`pipeline_all_cloud`)**: the remote peer(s) running the model receive your full prompt, prior conversation turns, and generated replies in plain text.
-  - **GPU Pool Shielded mode (`standard`, `enhanced`, `maximum`)**: opening and closing layers run on your device so remote helpers only receive intermediate hidden-state activations rather than raw text. This is a best-effort heuristic defense, not cryptographic encryption — run the full model locally for sensitive prompts.
+  - **GPU Pool Split processing (Head + Tail, `pipeline_shielded`)**: opening and closing layers run on your device so remote helpers receive intermediate hidden-state activations rather than raw text directly. Helpers can still reconstruct text from intermediate activations (this is not cryptographic encryption) — run the full model locally or on trusted devices you own for sensitive prompts.
+  - **Chat prompt redaction:** applies only in the µSwarm Chat UI (not raw `/v1/*` API calls from external tools).
 - **IP address and nickname:** connected peers see your IP address and nickname unless **Relay-only mode (`privacy_relay_only`)** is turned on.
 - **Signed receipts:** every billed peer inference request produces a receipt signed by both peers (`provider`, `consumer`, `model_id`, token counts, rate, timestamp) that nodes gossip to calculate Swarm Points and Swarm Ratios. Receipts never contain prompt or reply text.
 
 ## What stays on your device
 
-Your identity key (`identity.json`), settings (`settings.json`), Swarm Points ledger (`ledger.json`), receipts (`receipts.jsonl`), API keys (`api-keys.json`), and browser chat history (`localStorage`) stay on your computer. Uninstalling the app leaves your data folder in place; delete it manually to erase all local state.
+Your identity key (`identity.json`), settings (`settings.json`), Swarm Points ledger (`ledger.json`), receipts (`receipts.jsonl`), and API keys (`api-keys.json`) stay in the node's data folder on your computer. Chat conversations are stored in the browser or Electron window's `localStorage` on your device (unencrypted at rest by default; use **Clear chat** or clear site storage to erase them). Uninstalling the app leaves the data folder in place; delete it manually to erase all local state.
 
-See [Operator's guide](docs/13-operators.md) and [Settings](docs/16-settings.md) for every privacy toggle.
+See [TERMS.md](TERMS.md), [Operator's guide](docs/13-operators.md), and [Settings](docs/16-settings.md) for every privacy toggle.

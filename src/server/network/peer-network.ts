@@ -229,6 +229,7 @@ export class PeerNetwork extends EventEmitter {
 
   // Tells every peer who we are and what we serve; call after either changes.
   republish() {
+    if (!this.#settings.get('share_model_files') || !this.admits()) this.#transfers?.abortAll?.();
     for (const session of this.#sessions.values()) this.#introduce(session);
     this.#swarm?.announceSeeds();
   }

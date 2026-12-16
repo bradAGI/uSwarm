@@ -22,16 +22,6 @@ SOFTWARE.
 
 ---
 
-DISCLAIMER: This software is a peer-to-peer tool for sharing and running AI
-model inference. Users are solely responsible for ensuring that any models they
-share, download, or use comply with the applicable model licenses and terms of
-use. The developers of this software assume no liability for any misuse or
-license violations by users. Many AI models have restrictive licenses that
-limit redistribution, commercial use, or impose other conditions. Always verify
-a model's license before sharing it on the network.
-
----
-
 TERMS OF USE
 
 These terms explain, in plain words, what you agree to by installing and using
@@ -49,28 +39,32 @@ These terms explain, in plain words, what you agree to by installing and using
    wrong or out of date and does not replace your own judgment.
 
 3. Models are private by default. A model is offered to other people only
-   after you choose to share it. A model whose license is unknown reaches only
-   the private groups you set up, unless you override that yourself.
+   after you choose to share it. Peer-to-peer model file seeding is off by
+   default, and a fresh desktop install starts local-first until you opt in.
+   A model whose license is unknown reaches only the private groups you set
+   up, unless you override that yourself.
 
 4. Requests from other people. When you share a model, other people's requests
-   run on your computer. The app checks each request from a peer before your
-   engine reads it and refuses some content, but you remain responsible for
-   what your computer serves.
+   run on your computer. The app checks incoming prompt text from a peer
+   before your engine reads it and refuses some content (model outputs and
+   images are not checked by the built-in filter), and you remain responsible
+   for what your computer serves.
 
 5. Swarm Points are not money. Swarm Points are non-monetary units for counting
    work shared between peers (tracked as your swarm ratio). They have no cash
    value, cannot be bought, transferred, refunded or moved, and are never
    cashed out. Nothing in the app offers to turn them into money.
 
-6. The app connects to the internet. To find and reach peers it connects to
-   other µSwarm nodes and to public discovery services: Nostr relays, the
-   BitTorrent Mainline DHT and iroh relay servers. You can turn each of these
-   off in Settings. It also checks GitHub for app updates, looks model
-   licenses up on Hugging Face, and downloads models from peers, Hugging Face
-   or BitTorrent when you ask; the license lookup can be turned off. Other
-   nodes can see your node's network address, and signed receipts of the work
-   your node does or uses (who, which model, how many tokens, at what price)
-   travel between peers. The text of your chats is never put in a receipt.
+6. The app connects to the internet when enabled. To find and reach peers it
+   connects to other µSwarm nodes and to public discovery services: Nostr
+   relays, the BitTorrent Mainline DHT (for peer discovery) and iroh relay
+   servers. You can turn each of these off in Settings. It checks GitHub for
+   app updates only when you ask or enable auto-updates, looks model licenses
+   up on Hugging Face when enabled, and downloads models from peers or
+   Hugging Face when you ask. Other nodes can see your node's network address
+   unless relay-only mode is on, and signed receipts of the work your node
+   does or uses (who, which model, how many tokens, at what price) travel
+   between peers. The text of your chats is never put in a receipt.
 
 7. No usage reporting. The app sends no usage statistics, analytics or crash
    reports to the project.

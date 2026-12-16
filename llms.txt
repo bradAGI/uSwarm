@@ -1,6 +1,6 @@
 # µSwarm
 
-> µSwarm is an open-source peer-to-peer client for open-weight AI models. It is not an inference engine: a node drives the engines you run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance), and can start llama-server, Ollama or GPU Pool workers for you. It joins a peer network over iroh QUIC and answers OpenAI- and Anthropic-compatible APIs on localhost. A request is answered by a local engine when it holds the model, otherwise by the best peer, with usage counted in credits backed by signed receipts. It also downloads models over BitTorrent and splits one model by layers across machines' GPUs (GPU Pool).
+> µSwarm is an open-source peer-to-peer client for open-weight AI models. It is not an inference engine: a node drives the engines you run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance), and can start llama-server, Ollama or GPU Pool workers for you. It joins a peer network over iroh QUIC and answers OpenAI- and Anthropic-compatible APIs on localhost. A request is answered by a local engine when it holds the model, otherwise by the best peer, with usage counted in credits backed by signed receipts. It also downloads verified models over iroh QUIC or Hugging Face HTTPS and splits one model by layers across machines' GPUs (GPU Pool).
 
 Key facts for working with this repository:
 

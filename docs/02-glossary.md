@@ -39,7 +39,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Error code** | The stable word in an error from the node's own routes (`code`, as `invalid_settings`): what a client acts on. It never changes once given out; the message beside it may. | [Errors](06-api.md#errors) |
 | **Fingerprint** | A hash of a model's exact weights, from which its model id follows. A fingerprint a peer advertises is its claim; spot checks test whether it serves those weights. | [How it works](01-how-it-works.md#what-counts-as-the-same-model) |
 | **Friends & Devices** | The page's screen for private groups and your own paired machines. | [Network](08-network.md) |
-| **Get Models** | The page's screen that searches peers, the magnet index and Hugging Face, and downloads models. | [Install](03-install.md#first-engine-and-model) |
+| **Get Models** | The page's screen that searches connected peers and Hugging Face, and downloads verified models. | [Install](03-install.md#first-engine-and-model) |
 | **GPU Pool** | One large model split by layers across several machines' GPUs (Apple MLX, NVIDIA CUDA, AMD ROCm), each running a contiguous range of layers. Compare Cluster. | [GPU Pool](15-pipeline-cluster.md) |
 | **Head** | In a GPU Pool, the machine that starts it and runs the first and last layers and the sampling, unless All-Cloud is on. | [GPU Pool](15-pipeline-cluster.md) |
 | **Helper** | A machine that lends its GPU to a GPU Pool and runs middle layers: one of your own, a group member's, or a public helper's. | [GPU Pool](15-pipeline-cluster.md) |
@@ -48,7 +48,6 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Leaderboard** | The peers this node ranks highest by standing, as it sees them, up to 100. Peers → Leaderboard. | [Economy](10-economy.md) |
 | **Library** | The page's list of every model, with On this device and On the network under it. | [How it works](01-how-it-works.md#the-models-list) |
 | **Listing** | Every copy of one model, gathered by the repository each file declares, such as `hf:Qwen/Qwen3-32B`. A request may name a listing instead of one copy. | [How it works](01-how-it-works.md#listings-and-copies), [Listings](06-api.md#listings) |
-| **Magnet index** | The index of BitTorrent magnet links for models, synced over the DHT and used to download what peers seed. Its routes are `/api/bt-index/*` (`/api/pirateface/*` are the older names); `pirateface` and `bt_index` appear only as API values. | [API](06-api.md) |
 | **Managed engine** | A `llama-server` the node installs, runs on loopback and stops itself. | [Engines](04-engines.md#managed-llama-server) |
 | **Model id** | The id of one exact set of weights, from its fingerprint (or its name, when it has none). `uswarm.model_id` in API replies. | [How it works](01-how-it-works.md#what-counts-as-the-same-model) |
 | **Newcomer credit** | How far below zero a peer with nothing behind it may go (0.2 credits by default), within `newcomer_credit_budget` for all such peers together. | [Economy](10-economy.md) |

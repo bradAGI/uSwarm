@@ -59,7 +59,7 @@ test('readiness is 503 with a not_ready problem that says which check failed, an
     assert.equal(ready.headers.get('content-type'), 'application/problem+json');
     const body = await ready.json();
     assert.equal(body.code, 'not_ready');
-    assert.equal(body.type, 'https://uswarm.dev/problems/not_ready');
+    assert.equal(body.type, 'urn:uswarm:problem:not_ready');
     assert.deepEqual(body.checks, checks);
     assert.equal((await fetch(`${base}/healthz`)).status, 200);
   });

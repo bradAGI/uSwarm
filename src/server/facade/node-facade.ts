@@ -13,7 +13,6 @@ import { InferenceService } from './services/inference-service.ts';
 import { ManagedEngineService } from './services/managed-engine-service.ts';
 import { ModelDiscoveryService } from './services/model-discovery-service.ts';
 import { ModelLibraryService } from './services/model-library-service.ts';
-import { SeedingService } from './services/seeding-service.ts';
 import { SettingsService } from './services/settings-service.ts';
 import { StarterService } from './services/starter-service.ts';
 import { StateAssembler } from './services/state-assembler.ts';
@@ -41,7 +40,6 @@ import type { PipelineCluster } from '../pipeline/pipeline-cluster.ts';
 import type { SettingsStore } from '../config/settings-store.ts';
 import type { SharingGate } from '../network/sharing-gate.ts';
 import type { Starter } from '../engines/starter.ts';
-import type { TorrentIndex } from '../transfer/torrent/torrent-index.ts';
 import type { createModerator } from '../safety/moderation.ts';
 
 export { ChatError } from './chat-error.ts';
@@ -68,7 +66,6 @@ interface NodeFacadeParts {
   transfers?: ModelTransfers | null;
   library?: ModelLibrary | null;
   managedEngine?: ManagedEngine | null;
-  torrentIndex?: TorrentIndex | null;
   hubUrl?: string;
   shell?: NodeShell | null;
 }
@@ -155,7 +152,6 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #keyListener;
   #managedEngine;
   #activity;
-  #seeding;
   #engines;
   #settingsService;
   #inference;
@@ -169,7 +165,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #shellService;
   #stateAssembler;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, torrentIndex = null, hubUrl = HUB_URL, shell = null }: NodeFacadeParts) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell = null }: NodeFacadeParts) {
     super();
     this.#identity = identity;
     this.#registry = registry;
@@ -187,12 +183,10 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     const refreshEngines = () => this.refreshEngines();
     const updateSettings = patch => this.updateSettings(patch);
     this.#activity = new ActivityService({ identity, accounting });
-    this.#seeding = new SeedingService({ settings, registry, library, licenses, torrentIndex });
     this.#engines = new EngineService({ settings, registry, network, licenses, loaded, library, cluster, pipeline, managedEngine, changed });
     this.#settingsService = new SettingsService({
-      settings, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines,
+      settings, keyListener, network, registry, library, managedEngine, cluster, pipeline, sharing, shell, refreshEngines,
       modelsChanged: () => this.#engines.modelsChanged(),
-      syncBitTorrentSeeds: () => this.syncBitTorrentSeeds(),
       changed,
     });
     const peerTrust = (peerId: string): TrustScope =>
@@ -212,28 +206,27 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, engineTrust, changed, served: event => { this.emit('request.served', event); } });
     this.#apiKeyService = new ApiKeyService({ apiKeys, registry, network });
     this.#modelLibrary = new ModelLibraryService({
-      settings, registry, network, licenses, transfers, library, torrentIndex, managedEngine, hubUrl, state, refreshEngines, updateSettings,
+      settings, registry, network, licenses, transfers, library, managedEngine, hubUrl, state, refreshEngines, updateSettings,
       startManagedEngine: modelPath => this.startManagedEngine(modelPath),
       changed,
     });
-    this.#discovery = new ModelDiscoveryService({ settings, registry, network, library, torrentIndex, hubUrl });
-    this.#links = new ExternalLinkService({ settings, torrentIndex, state, changed });
+    this.#discovery = new ModelDiscoveryService({ registry, network, library, hubUrl });
+    this.#links = new ExternalLinkService({ state, changed });
     this.#clusterService = new ClusterService({ cluster, pipeline, state, refreshEngines });
     this.#managedEngineService = new ManagedEngineService({ managedEngine, state, refreshEngines });
     this.#starterService = new StarterService({ settings, starter, updateSettings, refreshEngines });
     this.#shellService = new DesktopShellService({ shell, sharing, state, changed });
     this.#stateAssembler = new StateAssembler({
       identity, settings, accounting, registry, network, moderator, licenses, sharing, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
-      transfers, library, managedEngine, torrentIndex, activity: this.#activity, seeding: this.#seeding, modelLibrary: this.#modelLibrary, links: this.#links,
+      transfers, library, managedEngine, activity: this.#activity, modelLibrary: this.#modelLibrary, links: this.#links,
     });
-    // What each download did, read from both lists at every change of either.
+    // What each download did, read at every transfer change.
     const watchDownloads = downloadWatcher((name, event) => this.emit(name, event));
     const downloadsChanged = () => {
-      watchDownloads([...(transfers?.list() ?? []), ...(torrentIndex?.listDownloads() ?? [])]);
+      watchDownloads([...(transfers?.list() ?? [])]);
       this.emit('changed');
     };
     transfers?.on('changed', downloadsChanged);
-    torrentIndex?.on('changed', downloadsChanged);
     // A peer that connected or left, a request served for a peer, an engine that started or stopped answering.
     for (const name of ['peer.connected', 'peer.disconnected', 'request.served'] as const) network.on(name, event => this.emit(name, event));
     for (const name of ['engine.up', 'engine.down'] as const) registry.on(name, event => this.emit(name, event));
@@ -351,10 +344,6 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
 
   updateSettings(patch: Record<string, unknown>): Promise<NodeState> {
     return this.#settingsService.update(patch);
-  }
-
-  syncBitTorrentSeeds() {
-    this.#seeding.syncBitTorrentSeeds();
   }
 
   // Private groups (src/server/network/groups.ts). Each change takes effect at once, for peers already
@@ -481,14 +470,6 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   // Permanently deletes a model file or folder strictly inside `models_dir` (`ModelLibraryService.deleteLocalModel`).
   deleteLocalModel(options: { modelId?: string | null; path?: string | null }) {
     return this.#modelLibrary.deleteLocalModel(options);
-  }
-
-  syncPirateFace(options?: { force?: boolean }) {
-    return this.#modelLibrary.syncPirateFace(options);
-  }
-
-  downloadPirateFace(options?: { repo?: string | null; magnet?: string | null; filename?: string | null }) {
-    return this.#modelLibrary.downloadPirateFace(options);
   }
 
   cancelDownload(modelId: string) {

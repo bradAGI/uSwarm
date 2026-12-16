@@ -27,7 +27,7 @@ info:
     - **Control token from other machines.** On the control listener, a request from another machine (only possible when the node listens beyond loopback) is answered 401 (`control_token_required`) on every route but `/healthz` and `/readyz` unless it carries the control token. Every operation below can answer it.
     - **Own page only.** A request carrying an `Origin` other than the node's own is refused with 403 (`foreign_origin`), as is any cross-site browser request (`Sec-Fetch-Site: cross-site`) to `/api/*` or `/v1/*`. Programs that send no `Origin` (SDKs, curl) are let through.
     - **Request ids.** Every answer, on both listeners, carries `x-request-id` (the `XRequestId` header): the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, else a new UUID. The node's log lines about the request carry it too, and a Problem Details body names it as `request_id`.
-    - **Errors in the route's own shape.** The `/v1/*` routes answer OpenAI's `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`. The node's own routes (`/api/*` and the rest) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details as `application/problem+json` (the `Problem` schema): `type` (`https://uswarm.dev/problems/<code>`, an identifier, not a page), `title`, `status`, `detail`, `instance`, a stable `code` from `ErrorCode`, and, for clients written before, the same OpenAI-style `error` object they read then.
+    - **Errors in the route's own shape.** The `/v1/*` routes answer OpenAI's `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`. The node's own routes (`/api/*` and the rest) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details as `application/problem+json` (the `Problem` schema): `type` (`urn:uswarm:problem:<code>`, an identifier, not a page), `title`, `status`, `detail`, `instance`, a stable `code` from `ErrorCode`, and, for clients written before, the same OpenAI-style `error` object they read then.
 
     ## Swarm Points (credit)
 
@@ -143,13 +143,6 @@ tags:
     description: |
       Gets model files onto this machine: verified peer-to-peer downloads over iroh QUIC, Hugging Face
       pulls, search across the swarm and Hugging Face, and the files already in `models_dir`.
-  - name: BitTorrent
-    summary: BitTorrent index
-    parent: node-api
-    kind: nav
-    description: |
-      The BitTorrent magnet index synced over the Mainline DHT, and WebTorrent downloads that use
-      Hugging Face as a web seed. Answers 409 on a node started without the BitTorrent engine.
   - name: Starter
     summary: First model (Ollama)
     parent: node-api
@@ -204,7 +197,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [Health, Metrics, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Activity, Desktop]
+    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, API keys, Activity, Desktop]
 
 # The control listener needs no authentication from this machine (the control token from others);
 # the keyed listener needs one of the two schemes. Inference routes declare all three alternatives.
@@ -769,25 +762,25 @@ paths:
       tags: [Downloads]
       summary: Browse and search models
       description: |
-        Searches models across the live peer-to-peer swarm, Hugging Face and the BitTorrent index, with
-        live seeder counts beside each. One page of results per call; page with `limit` and `offset`.
+        Searches models across the live peer-to-peer swarm and Hugging Face, with
+        live peer counts beside each. One page of results per call; page with `limit` and `offset`.
         Changes nothing. Use it to choose a model to download.
       parameters:
         - { name: q, in: query, description: 'The search text. Empty by default.', schema: { type: string, default: '' } }
         - name: source
           in: query
-          description: Where to search. `all` searches every source; `bt_index` is another name for `pirateface`, the BitTorrent index.
-          schema: { type: string, enum: [all, swarm, hf, pirateface, bt_index], default: all }
+          description: Where to search. `all` searches both the live peer-to-peer swarm and Hugging Face.
+          schema: { type: string, enum: [all, swarm, hf], default: all }
         - name: format
           in: query
           description: Only models in this weight format; `all` for any.
           schema: { type: string, enum: [all, gguf, mlx, safetensors, lora], default: all }
         - name: sort
           in: query
-          description: Sort key. `seeders` and `leechers` sort the BitTorrent index by its live DHT counts.
-          schema: { type: string, enum: [downloads, likes, lastModified, seeders, leechers], default: downloads }
+          description: Sort key for Hugging Face results.
+          schema: { type: string, enum: [downloads, likes, lastModified], default: downloads }
         - { name: dir, in: query, description: 'Sort direction; any value but `asc` reads as `desc`.', schema: { type: string, enum: [asc, desc], default: desc } }
-        - { name: limit, in: query, description: 'Results per page: 50 by default, or 100 for the BitTorrent index. Values are clamped to 1 to 200.', schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: limit, in: query, description: 'Results per page: 50 by default. Values are clamped to 1 to 200.', schema: { type: integer, minimum: 1, maximum: 200 } }
         - { name: offset, in: query, description: 'Results to skip from the start, for paging. Negative values read as 0.', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -801,9 +794,8 @@ paths:
       summary: List a Hugging Face repository's files
       description: |
         Lists the files of a Hugging Face repository that are safe to download, with sizes in bytes and
-        official LFS SHA-256 digests, plus the BitTorrent index's entry for it (`pirateface`, null when
-        none). Scripts and pickle weights are never listed. Changes nothing. Use it to choose `file` for
-        `POST /api/models/pull-hf`.
+        official LFS SHA-256 digests. Scripts and pickle weights are never listed. Changes nothing. Use it
+        to choose `file` for `POST /api/models/pull-hf`.
 
         Answers 400 for a malformed repository id or revision, 403 for a gated or private repository,
         404 when Hugging Face has no such repository, and 502 when Hugging Face cannot be read.
@@ -824,10 +816,10 @@ paths:
       tags: [Downloads]
       summary: Pull a Hugging Face repository
       description: |
-        Downloads a Hugging Face repository into `models_dir`, then seeds it. Swarm first: over iroh QUIC
-        when a peer already seeds it; else through the BitTorrent index when it lists the repository at
-        `main`; else over HTTPS from Hugging Face, with every file verified. Answers once the download
-        starts, with `source`, the download's `model_id` and the node's whole state (`state`).
+        Downloads a Hugging Face repository into `models_dir`. Swarm first: over iroh QUIC
+        when a peer already seeds it; else over HTTPS from Hugging Face, with every file verified.
+        Answers once the download starts, with `source`, the download's `model_id` and the node's
+        whole state (`state`).
 
         A repository with several GGUF or `.rad` files needs `file` (409 otherwise). Answers 400 for a
         malformed repository id, revision or file name, or a repository with no supported model files;
@@ -842,7 +834,7 @@ paths:
               required: [repo]
               properties:
                 repo: { type: string, description: 'The Hugging Face repository id, as `org/name`.', examples: [Qwen/Qwen3-0.6B] }
-                revision: { type: string, default: main, description: '`main`, or a full 40-hex commit id. Only `main` can come from the BitTorrent index.' }
+                revision: { type: string, default: main, description: '`main`, or a full 40-hex commit id.' }
                 file: { type: string, description: 'One file of the repository to pull, as `GET /api/models/hf-files` lists it. Required for repositories of several GGUF quantizations. Naming one skips the swarm.' }
                 auto_start: { type: boolean, default: false, description: 'Start the managed `llama-server` on the model once it is downloaded.' }
                 auto_share: { type: boolean, default: false, description: 'With `auto_start`, also offer the model to peers once it runs.' }
@@ -899,106 +891,6 @@ paths:
         '200': { $ref: '#/components/responses/Ok' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
-  # ════════════════════════════ BitTorrent ════════════════════════════
-  /api/bt-index/sync:
-    post:
-      operationId: syncTorrentIndex
-      tags: [BitTorrent]
-      summary: Sync the magnet index
-      description: |
-        Syncs the weekly magnet index of models over the Mainline DHT. Answers with the index's status
-        (`pirateface`) and the node's whole state (`state`). Answers 409 when the BitTorrent engine is
-        off. `/api/pirateface/sync` is the same route under its older name.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                force: { type: boolean, default: true, description: 'Sync even when the index is fresh. Only `false` keeps a recent copy.' }
-      responses:
-        '200': { $ref: '#/components/responses/Ok' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
-
-  /api/bt-index/download:
-    post:
-      operationId: downloadTorrent
-      tags: [BitTorrent]
-      summary: Download a model by magnet
-      description: |
-        Downloads a model into `models_dir` over WebTorrent, with Hugging Face as an HTTP web seed
-        (BEP-19), verifies it by SHA-256 and seeds it. Name it by `repo` or `magnet`. Answers once the
-        download starts, with `download` and the node's whole state (`state`). Answers 400 when the
-        download cannot start and 409 when the BitTorrent engine is off. `/api/pirateface/download` is
-        the same route under its older name.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                repo: { type: [string, 'null'], description: 'The Hugging Face repository (`org/name`) whose torrent the index lists. Give this or `magnet`.' }
-                magnet: { type: [string, 'null'], description: 'A `magnet:` link of the torrent. Give this or `repo`.' }
-                filename: { type: [string, 'null'], description: 'One file of the torrent to download; all of it when left out.' }
-      responses:
-        '200': { $ref: '#/components/responses/Ok' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
-
-  /api/pirateface/sync:
-    post:
-      operationId: syncTorrentIndexLegacy
-      tags: [BitTorrent]
-      summary: Sync the magnet index (older name)
-      deprecated: true
-      description: The same as `POST /api/bt-index/sync`, under its older name. Use that route instead.
-      requestBody:
-        content:
-          application/json:
-            schema: { type: object, properties: { force: { type: boolean, default: true, description: 'Sync even when the index is fresh. Only `false` keeps a recent copy.' } } }
-      responses:
-        '200': { $ref: '#/components/responses/Ok' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
-
-  /api/pirateface/download:
-    post:
-      operationId: downloadTorrentLegacy
-      tags: [BitTorrent]
-      summary: Download a model by magnet (older name)
-      deprecated: true
-      description: The same as `POST /api/bt-index/download`, under its older name. Use that route instead.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                repo: { type: [string, 'null'], description: 'The Hugging Face repository (`org/name`) whose torrent the index lists. Give this or `magnet`.' }
-                magnet: { type: [string, 'null'], description: 'A `magnet:` link of the torrent. Give this or `repo`.' }
-                filename: { type: [string, 'null'], description: 'One file of the torrent to download; all of it when left out.' }
-      responses:
-        '200': { $ref: '#/components/responses/Ok' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
 
   # ════════════════════════════ Starter ════════════════════════════
   /api/starter:
@@ -1645,14 +1537,14 @@ paths:
       tags: [Desktop]
       summary: Hand the node an external link
       description: |
-        Holds a `magnet:` or `uswarm://model/<org>/<repo>` link for the page to act on, as the desktop
+        Holds a `uswarm://model/<org>/<repo>` link for the page to act on, as the desktop
         app does when the operating system opens one. Replaces any link held. Answers with the link
         held (`id`, `kind`, `uri`, `name` and more). Answers 400 for any other link.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [url], properties: { url: { type: string, maxLength: 8192, description: 'The link: a `magnet:?` URI or `uswarm://model/<org>/<repo>`, at most 8192 characters.' } } }
+            schema: { type: object, required: [url], properties: { url: { type: string, maxLength: 8192, description: 'The link: `uswarm://model/<org>/<repo>`, at most 8192 characters.' } } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
@@ -2549,7 +2441,7 @@ components:
         members (`errors`, `reason`). `error` repeats the message in the OpenAI-style shape these
         routes answered with before, so older clients keep working.
       properties:
-        type: { type: string, format: uri, examples: ['https://uswarm.dev/problems/not_found'], description: 'The kind of problem, as `https://uswarm.dev/problems/<code>`. An identifier that never changes, not a page to fetch.' }
+        type: { type: string, format: uri, examples: ['urn:uswarm:problem:not_found'], description: 'The kind of problem, as `urn:uswarm:problem:<code>`. An identifier that never changes, not a page to fetch.' }
         title: { type: string, description: 'The kind of problem in a few words, the same for every occurrence of the code.' }
         status: { type: integer, description: 'The HTTP status of this answer, repeated.' }
         detail: { type: string, description: 'What went wrong this time, in words meant for a person.' }
@@ -2583,7 +2475,7 @@ components:
       properties:
         model_id: { type: string, description: 'The download''s id, as in the state''s downloads.' }
         name: { type: [string, 'null'], description: 'The file or model being downloaded.' }
-        source: { type: string, description: '`p2p`, `huggingface` or `pirateface` (BitTorrent), as the download''s `source` in the state.' }
+        source: { type: string, description: '`p2p` or `huggingface`, as the download''s `source` in the state.' }
         status: { type: string, description: 'Its status: `downloading` while it moves; `completed`, `failed` or `canceled` once finished.' }
         downloaded_bytes: { type: integer, description: 'Bytes received so far.' }
         total_bytes: { type: integer, description: 'Bytes in all, 0 when not yet known.' }
@@ -2714,7 +2606,7 @@ components:
         nostr_relays: { type: array, maxItems: 16, items: { type: string, format: uri }, description: 'Nostr relays (ws or wss URLs) where nodes post their addresses to find each other. At most 16; empty turns this way off.' }
         dht_bootstrap: { type: array, maxItems: 16, items: { type: string }, description: 'Entry points to the BitTorrent DHT, each as `host:port` (IPv4 or a host name). At most 16; empty turns this way off.' }
         iroh_relays: { type: array, maxItems: 16, items: { type: string, format: uri }, description: 'iroh relays (http or https URLs) that carry traffic between nodes that cannot connect directly. At most 16; empty for direct connections only.' }
-        privacy_relay_only: { type: boolean, description: 'Relay-only mode: hide this node''s IP addresses and nickname from peers, connect only through relays, and stop DHT announcements and BitTorrent. Needs at least one `iroh_relays` entry. Default false.' }
+        privacy_relay_only: { type: boolean, description: 'Relay-only mode: hide this node''s IP addresses and nickname from peers, connect only through relays, and stop Mainline DHT IP announcements. Needs at least one `iroh_relays` entry. Default false.' }
         api_listen: { type: string, examples: ['127.0.0.1:8090'], description: 'The `host:port` of the keyed listener, for API-key holders; empty for none. The host is an address of this machine (`127.0.0.1`, `[::1]`, `0.0.0.0` for every interface) or `localhost`. Refused when the address cannot be had. It does not encrypt: put TLS in front of it.' }
         share_when_idle: { type: boolean, description: 'Desktop app only: serve peers only once keyboard and mouse have been untouched for `idle_minutes`. Default false.' }
         idle_minutes: { type: integer, minimum: 0, description: 'Desktop app only: the minutes untouched before `share_when_idle` serves peers. 0 or more. Default 10.' }
@@ -2725,10 +2617,9 @@ components:
         cluster_interface: { type: string, description: 'The IP address of the one network interface a helper''s tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. `cluster_helper` needs it.' }
         cluster_network_trusted: { type: boolean, description: 'The owner''s word that the network on `cluster_interface` is trusted, which helping needs. Default false.' }
         idle_seeding: { type: boolean, description: 'While this node serves no request, serve any peer past its credit line; a peer that shares models or lends a public GPU is served past it even when busy (up to `max_concurrent`). Paired machines and group members are served without credit limits whatever this says. Default true.' }
-        unseeded_models: { type: array, maxItems: 256, items: { type: string }, description: 'Names or repositories of local models whose file seeding (peer-to-peer and BitTorrent) the owner turned off one by one.' }
-        torrent_limits: { type: object, maxProperties: 256, additionalProperties: { type: object, minProperties: 1, additionalProperties: false, properties: { upload_bps: { type: integer, minimum: 1, description: 'Upload cap in bytes per second.' }, download_bps: { type: integer, minimum: 1, description: 'Download cap in bytes per second.' } } }, description: 'Per-torrent bandwidth caps by model name or repository, `{ upload_bps, download_bps }` in whole bytes per second, either optional.' }
-        share_model_files: { type: boolean, description: 'Let peers download the verified weights of the models this node shares. Default true.' }
-        seed_models_dir: { type: boolean, description: 'Seed the verified models in `models_dir` to peers even when no engine has them loaded. Default true.' }
+        unseeded_models: { type: array, maxItems: 256, items: { type: string }, description: 'Names or repositories of local models whose P2P file seeding the owner turned off one by one.' }
+        share_model_files: { type: boolean, description: 'Let peers download the verified weights of the models this node shares over iroh QUIC. Default false.' }
+        seed_models_dir: { type: boolean, description: 'Seed the verified models in `models_dir` to peers over iroh QUIC even when no engine has them loaded. Default false.' }
         models_dir: { type: string, maxLength: 4096, description: 'The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`.' }
         own_machines: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peer ids of the owner''s other machines, normally added by pairing (`POST /api/cluster/pair`). They are served without credit limits and are the only cluster helpers and private GPU Pool helpers.' }
         cluster_helpers: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'As the main machine: the helpers to spread the cluster''s model across. Each must be in `own_machines`.' }
@@ -2800,9 +2691,7 @@ components:
             status: { type: string, enum: [active, paused, waiting_for_idle, waiting_for_power], description: 'Whether peers are served now: `active`; `paused` by the owner; or waiting for the owner to be away (`waiting_for_idle`) or for mains power (`waiting_for_power`).' }
             override: { enum: [active, paused, null], description: 'The owner''s choice over the idle and power rules (`POST /api/sharing/toggle`), or null when the rules decide.' }
         transfers: { type: array, items: { type: object, additionalProperties: true }, description: 'Peer requests in flight, each with `id`, `direction` (`serving` for a peer, `asking` of a peer), `peer_id`, `nickname`, `model_id`, `started_at` and `tokens_per_second`.' }
-        downloads: { type: array, items: { type: object, additionalProperties: true }, description: 'Model downloads, peer-to-peer, Hugging Face and BitTorrent, running or finished.' }
-        pirateface: { type: [object, 'null'], additionalProperties: true, description: 'The BitTorrent magnet index: its status, size and seeding; null without the BitTorrent engine.' }
-        pirateface_counts: { type: [object, 'null'], additionalProperties: true, description: 'Live seeder and leecher counts from the DHT for the index''s torrents; null without the BitTorrent engine.' }
+        downloads: { type: array, items: { type: object, additionalProperties: true }, description: 'Model downloads, peer-to-peer and Hugging Face, running or finished.' }
         pending_link: { type: [object, 'null'], additionalProperties: true, description: 'A link the operating system handed over (`receiveExternalLink`) waiting for the owner, or null.' }
         models_dir: { type: [string, 'null'], description: 'The folder downloads go to and the library is read from; null when downloads are off.' }
         seeded_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Model files in the library that no engine serves, with whether and how each is seeded.' }

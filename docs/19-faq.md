@@ -15,11 +15,9 @@ Yes. Every node answers `/v1/chat/completions`, `/v1/completions`, `/v1/embeddin
 On this machine no key is needed; give your SDK any placeholder. To let another program or person in, open the keyed listener (`api_listen`) and give them an [API key](06-api.md#api-keys). See [Local API](06-api.md).
 
 ### How do I get a model?
-Open **Get Models**. It searches peers, the magnet index and Hugging Face. A download comes from peers over QUIC when one shares the files, through BitTorrent, or from Hugging Face over HTTPS, and only static files are taken, never `.py` scripts or pickle weights. What is checked:
+Open **Get Models**. It searches connected peers and Hugging Face. A download comes from peers over encrypted iroh QUIC when one shares the files, or from Hugging Face over HTTPS, and only static files are taken, never `.py` scripts or pickle weights. What is checked:
 - from Hugging Face: each LFS file by its SHA-256;
-- from peers: every piece and every whole file by SHA-256;
-- through BitTorrent: each file against Hugging Face's digests at the pinned commit, LFS files by SHA-256 and others by git blob id;
-- a pasted magnet that names no repository: only BitTorrent's piece hashes, so it is reported `verified: null`.
+- from peers: every piece and every whole file by SHA-256.
 
 ## Privacy
 

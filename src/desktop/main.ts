@@ -6,13 +6,15 @@
 //                renderer switches, data folder; before the app is ready), shutdown.ts (the one
 //                way out, closing the node first)
 //   window/      main-window.ts (the window), window-security.ts (what it may do)
-//   system/      external-links.ts (magnet: and uswarm: links), shell-bridge.ts (what the node
+//   system/      external-links.ts (uswarm: links), shell-bridge.ts (what the node
 //                may ask of the desktop)
 //   menus/       app-menus.ts (tray and application menu)
 //   updates/     app-updates.ts (the app's own updates), mac-updater.ts
 //
 // No top-level await here: Playwright's Electron loader deadlocks on it.
 
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
 
 import { startApp } from '../server/app.ts';
@@ -56,8 +58,22 @@ async function run() {
   let shutdown = null;
   const updates = new AppUpdates({ onNotifyClick: () => openWindow() });
 
+  const dataDir = app.getPath('userData');
+  // Brand-new desktop profiles start local-first (no Nostr/DHT or Hugging Face calls until the
+  // user opts in during Welcome or Settings). Atomic 'wx' leaves existing profiles untouched.
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(
+      join(dataDir, 'settings.json'),
+      JSON.stringify({ public_network: false, license_lookup: false }, null, 2),
+      { flag: 'wx', mode: 0o600 },
+    );
+  } catch (e: any) {
+    if (e?.code !== 'EEXIST') log.warn('[desktop] could not write initial local-first settings:', e?.message ?? e);
+  }
+
   const node = await startApp({
-    dataDir: app.getPath('userData'),
+    dataDir,
     port: PORT,
     shell: createShellBridge({
       updates,

@@ -92,7 +92,8 @@
   .sample-prompt:hover { border-color: var(--accent); color: var(--text-primary); }
   .chat-editing { display: flex; align-items: baseline; gap: 12px; margin: 0 max(16px, calc(50% - var(--chat-column) / 2)) 4px; padding-top: 6px; font-size: var(--text-12); color: var(--text-secondary); }
   /* The composer card: the message on top, then a bar with the model chip, options, route and Send. */
-  .composer { display: flex; flex-direction: column; gap: var(--space-3); margin: 0 max(10px, calc(50% - var(--chat-column) / 2 - 6px)) 10px; padding: var(--space-4); background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 8px; }
+  .composer { display: flex; flex-direction: column; gap: var(--space-3); margin: 0 max(10px, calc(50% - var(--chat-column) / 2 - 6px)) var(--space-2); padding: var(--space-4); background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 8px; }
+  .chat-disclaimer { margin: 0 max(16px, calc(50% - var(--chat-column) / 2)) var(--space-3); font-size: var(--text-11); color: var(--text-muted); text-align: center; }
   .composer__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); min-width: 0; }
   .composer:focus-within { border-color: var(--accent); }
   .composer textarea { width: 100%; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: var(--text-15); resize: none; field-sizing: content; outline: none; }

@@ -24,7 +24,7 @@ MIN_NODE_MINOR=18
 # Since the code moved under src/, that is three folders of it; earlier releases kept them at the top.
 app_files() {
   if [ -d "$1/src/server" ]; then
-    say "package.json package-lock.json src/server src/shared src/page workers"
+    say "package.json package-lock.json src/server src/shared src/page workers LICENSE TERMS.md PRIVACY.md THIRD_PARTY_NOTICES.txt"
   else
     say "package.json package-lock.json public lib server workers"
   fi

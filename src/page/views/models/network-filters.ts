@@ -63,7 +63,7 @@ export function renderNetworkFilters() {
   setPopLabel('pop-quant', 'Quant', getState().exploreFilters.quantizations.length ? getState().exploreFilters.quantizations.map(levelName).join(', ') : '');
   setPopLabel('pop-price', 'Price', getState().exploreFilters.maxOutputPrice !== null ? `≤ ${compactCredits(getState().exploreFilters.maxOutputPrice)}` : '');
   setPopLabel('pop-size', 'Size', getState().exploreFilters.sizes.length ? getState().exploreFilters.sizes.length : '');
-  const licActive = getState().exploreFilters.sharing || getState().exploreFilters.paidServing || !getState().exploreFilters.unknownLicense;
+  const licActive = getState().exploreFilters.sharing || !getState().exploreFilters.unknownLicense;
   setPopLabel('pop-license', 'License', licActive ? 'Filtered' : '');
   // A phone-sized window folds the filters behind one button that counts those in use.
   const inUse = $('network-filter-pills').querySelectorAll('[data-active="true"]').length;

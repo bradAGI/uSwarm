@@ -26,11 +26,12 @@ const FIRST_MODEL = {
 };
 // The settings the last step offers, each shown only where it applies, in the words Settings uses.
 const WELCOME_TOGGLES = [
-  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Hide IP address & nickname (relay-only mode)', tip: 'Peers reach you only through relays', hint: 'Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.', shown: () => true },
+  { id: 'w-public-network', setting: 'public_network', title: 'Connect to the public peer network', tip: 'Find and connect to peers over public Nostr relays and the Mainline DHT', hint: 'Off keeps µSwarm local and private groups only until you turn it on here or in Settings.', shown: () => true },
+  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Hide IP address & nickname (relay-only mode)', tip: 'Peers reach you only through relays', hint: 'Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT announcements, and hides your nickname.', shown: () => true },
   { id: 'w-share-new', setting: 'share_new_models', title: 'Share new open-license models automatically', tip: 'Offer each new model whose license allows it to peers', hint: 'Offers each new model whose license allows sharing to peers once it can answer.', shown: () => true },
-  { id: 'w-seed-files', setting: 'share_model_files', title: 'Let peers download shared model files', tip: 'Peers can download the files of the models you share', hint: 'Connected peers can pull verified weights you share directly from your device.', shown: () => true },
+  { id: 'w-seed-files', setting: 'share_model_files', title: 'Let peers download shared model files', tip: 'Peers can download the files of the models you share', hint: 'Connected peers can pull verified weights you share over encrypted iroh QUIC.', shown: () => true },
   { id: 'w-start-login', setting: 'start_at_login', title: 'Start at login', tip: 'Start µSwarm when you log in to this computer', hint: 'In the menu bar or tray, without a window.', shown: () => Boolean(getState().node.shell?.can_start_at_login) },
-  { id: 'w-auto-update', setting: 'auto_update', title: 'Check and download updates automatically', tip: 'Download new versions of µSwarm by itself', hint: 'Checks GitHub Releases on launch and periodically, and prepares updates to install on restart (SHA-512 checksum checked; off by default while builds are unsigned).', shown: () => Boolean(getState().node.shell) },
+  { id: 'w-auto-update', setting: 'auto_update', title: 'Check and download updates automatically', tip: 'Download new versions of µSwarm by itself', hint: 'Checks GitHub Releases on launch and periodically, and prepares updates to install on restart (SHA-512 checksum verified).', shown: () => Boolean(getState().node.shell) },
 ];
 
 // The last step's checklist: what this node can already do, from the state it pushes. Nothing
@@ -49,9 +50,11 @@ export function renderWelcomeChecks() {
     node.peers.length
       ? ['ok', 'Peers', `Connected to ${node.peers.length === 1 ? '1 peer' : `${node.peers.length} peers`}.`]
       : ['wait', 'Peers', 'No peers yet. They appear as your node finds them.'],
-    relays || dht
-      ? ['ok', 'Discovery', `Finding peers through ${[relays && `${relays} Nostr ${relays === 1 ? 'relay' : 'relays'}`, dht && 'the BitTorrent DHT'].filter(Boolean).join(' and ')}.`]
-      : ['wait', 'Discovery', 'No relay or DHT entry point is set, so peers find you only by address.'],
+    !node.settings.public_network
+      ? ['ok', 'Discovery', 'Local-only mode: no public Nostr or DHT connections until you opt in below or join a private group.']
+      : relays || dht
+        ? ['ok', 'Discovery', `Finding peers through ${[relays && `${relays} Nostr ${relays === 1 ? 'relay' : 'relays'}`, dht && 'the Mainline DHT'].filter(Boolean).join(' and ')}.`]
+        : ['wait', 'Discovery', 'No relay or DHT entry point is set, so peers find you only by address.'],
   ];
   into($('welcome-checks')).html = checks.map(([tone, title, text]) =>
     `<li class="welcome-check" data-tone="${esc(tone)}">${icon(tone === 'ok' ? 'check' : 'info')}<span><strong>${esc(title)}</strong> ${esc(text)}</span></li>`).join('');

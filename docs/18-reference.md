@@ -63,8 +63,7 @@ for anyone to set: `USWARM_IPC_TOKEN`, `USWARM_TLS_CERT_PEM`, `USWARM_TLS_KEY_PE
 | 47600 (`USWARM_PORT`) | HTTP | The desktop app's page and API | This machine only |
 | `api_listen`, e.g. 8090 | HTTP | The keyed listener, when set | Wherever the owner points it; put TLS in front of it |
 | Derived from the node's identity | UDP | iroh QUIC to peers: one port on both IPv4 and IPv6, IPv4 alone where there is no IPv6, a random port if the derived one is taken | Peers; the log names the port at start |
-| Derived from the node's identity, separate from iroh's | UDP | The BitTorrent DHT, for discovery | Anyone on the DHT |
-| Chosen by WebTorrent | TCP and UDP | The torrent client, while a magnet download or seeding runs (not in relay-only mode) | BitTorrent peers |
+| Derived from the node's identity, separate from iroh's | UDP | The BitTorrent DHT, for peer discovery | Anyone on the DHT |
 | Random | HTTP | The managed `llama-server` | This machine only (`127.0.0.1`) |
 | Random | TCP | A cluster helper's `rpc-server` | This machine only |
 | Random | TCP | A cluster helper's tunnel to its `rpc-server` | `cluster_interface`; a connection must answer an HMAC challenge first |
@@ -115,8 +114,7 @@ node can be refused by an older one.
 
 Before something is removed, it is deprecated for at least one release: `deprecated: true` on it in
 `openapi.yaml`, with what to use instead in its description, and a line under **Deprecated** in the
-changelog. It keeps working until a major release removes it. `POST /api/pirateface/sync` and
-`/api/pirateface/download` (now `/api/bt-index/*`) are deprecated this way.
+changelog. It keeps working until a major release removes it.
 
 ### The typed client and the exported API
 

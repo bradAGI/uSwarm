@@ -332,7 +332,7 @@ test('4-screen onboarding steps through Welcome, How µSwarm Works, Engine & Fir
   const howText = await page.locator('#welcome-how-pillars').textContent();
   assert.match(howText, /Free swarm ratio/);
   assert.match(howText, /Verified open-weight seeding/);
-  assert.match(howText, /Shielded GPU pooling/);
+  assert.match(howText, /Split GPU pooling/);
   await page.locator('#welcome-how-next-btn').click();
 
   // Step 3: Engine & first model

@@ -636,7 +636,38 @@ export async function joinSwarm({
   };
   const services = [];
   let dhtService = null;
+  let dhtSync = Promise.resolve();
   let addressWatch;
+  // Only join the Mainline DHT while at least one channel (public network or a private group) is
+  // active, so local-only mode sends zero outbound DHT packets.
+  const syncDht = () => {
+    const work = dhtSync.catch(() => {}).then(async () => {
+      const wantDht = !left && places.length > 0 && dhtBootstrap.length > 0 && !relayOnly;
+      if (wantDht && !dhtService) {
+        const started = await joinDht({
+          places: () => places,
+          bootstrap: dhtBootstrap,
+          port: derived.port('uswarm dht port'),
+          onAddress: address => dial(address, 'dht'),
+          modelTopics,
+        });
+        if (left || places.length === 0) {
+          await started.stop();
+          return;
+        }
+        dhtService = started;
+        services.push(dhtService);
+      } else if (!wantDht && dhtService) {
+        const stopped = dhtService;
+        dhtService = null;
+        const idx = services.indexOf(stopped);
+        if (idx >= 0) services.splice(idx, 1);
+        await stopped.stop();
+      }
+    });
+    dhtSync = work.catch(err => log.warn('[p2p] DHT sync failed:', err?.message ?? err));
+    return work;
+  };
   try {
     if (nostrRelays.length) {
       services.push(joinBulletin({
@@ -647,20 +678,12 @@ export async function joinSwarm({
         onSeedListing,
       }));
     }
-    if (dhtBootstrap.length && !relayOnly) {
-      dhtService = await joinDht({
-        places: () => places,
-        bootstrap: dhtBootstrap,
-        port: derived.port('uswarm dht port'),
-        onAddress: address => dial(address, 'dht'),
-        modelTopics,
-      });
-      services.push(dhtService);
-    }
+    await syncDht();
     // Reports the address at once, and again whenever the endpoint learns a new way to be reached.
     addressWatch = endpoint.watchAddr(e => (e ? log.error('[p2p] address watch failed:', e) : services.forEach(service => service.announce())));
   } catch (e) {
     left = true;
+    await dhtSync.catch(() => {});
     await Promise.allSettled(services.map(service => service.stop()));
     for (const link of links.values()) link.close('startup failed');
     await endpoint.close().catch(() => {});
@@ -682,10 +705,12 @@ export async function joinSwarm({
     rediscover() {
       places = channels().map(placeOn);
       for (const service of services) service.refresh();
+      syncDht().catch(() => {});
     },
     async leave() {
       left = true;
       await addressWatch.stop();
+      await dhtSync.catch(() => {});
       await Promise.all(services.map(service => service.stop()));
       for (const link of links.values()) link.close('leaving');
       await endpoint.close();

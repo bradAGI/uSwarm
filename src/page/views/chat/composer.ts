@@ -14,7 +14,7 @@ import { button } from '../../components/button.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { closeDialog, DIALOG_DESCRIPTION_ID, openDialog } from '../../components/dialog.ts';
 import { $, attrs } from '../../components/dom.ts';
-import { openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
+import { openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
@@ -273,7 +273,6 @@ export function mountComposer() {
     const action = e.target.closest<HTMLElement>('[data-act]');
     const setup = e.target.closest<HTMLElement>('[data-setup]')?.dataset.setup;
     const quickStartBtn = e.target.closest<HTMLButtonElement>('[data-quick-start]');
-    const quickMagnetBtn = e.target.closest('[data-quick-magnet]');
     if (quickStartBtn) {
       const repo = quickStartBtn.dataset.quickStart;
       const swarm = quickStartBtn.dataset.quickSwarm || 'auto';
@@ -294,10 +293,6 @@ export function mountComposer() {
           openDialog({ title: 'Could not start model', body: `<p class="hint">${esc(err.message)}</p><div class="modal-actions">${button({ tip: 'Close this message', label: 'OK', kind: 'primary', data: { close: true } })}</div>`, dismissable: false });
         }
       })();
-      return;
-    }
-    if (quickMagnetBtn) {
-      openPasteMagnetDialog();
       return;
     }
     if (setup === 'setup-pool') {

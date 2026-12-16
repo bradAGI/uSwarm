@@ -210,7 +210,7 @@ function emptyChat() {
   const sysGb = Number(pipe?.system_memory_gb || 0);
   const fastRepo = sysGb >= 24 ? 'Qwen/Qwen3-8B' : 'Qwen/Qwen3-4B';
   const fastLabel = sysGb >= 24 ? 'Qwen3 8B' : 'Qwen3 4B';
-  const fastHint = sysGb >= 24 ? 'Fits right on this device (~5 GB) · Fast & 100% private.' : 'Lightweight & fast right on this device (~3 GB) · 100% private.';
+  const fastHint = sysGb >= 24 ? 'Fits right on this device (~5 GB) · Fast & stays on this device.' : 'Lightweight & fast right on this device (~3 GB) · Stays on this device.';
   let liveBanner = '';
   if (pipe?.status === 'starting') {
     const st = pipe.starting;
@@ -239,7 +239,7 @@ function emptyChat() {
   return `<div class="quickstart-wrap">
     <div class="quickstart-head">
       <h2>Start chatting in one click</h2>
-      <p>Pick a model to run right now — µSwarm downloads only what you need and keeps your prompts private on this device.</p>
+      <p>Pick a model to run right now — local models stay on this device, and GPU Pool models split layers across peers.</p>
     </div>
     ${liveBanner}
     <div class="quickstart-grid">
@@ -256,12 +256,11 @@ function emptyChat() {
         ${button({ tip: 'Run this model across GPUs on the network and chat with it', label: 'Start on the network', html: icon('play'), small: true, data: { quickStart: 'Qwen/Qwen4-35B-A3B-FP8', quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">
-        <span class="quickstart-tag">BitTorrent &amp; Hugging Face</span>
-        <strong>Browse or paste a magnet</strong>
-        <p>Search 139,000+ open-weight models or paste any <code>magnet:?</code> link to download verified weights P2P.</p>
+        <span class="quickstart-tag">Hugging Face &amp; Peers</span>
+        <strong>Browse open-weight models</strong>
+        <p>Search verified open-weight models on Hugging Face and download over HTTPS or encrypted iroh P2P.</p>
         <div class="inline">
           ${button({ tip: 'Open Get Models to find a model', label: 'Browse', html: icon('search'), small: true, data: { setup: 'setup-discover' } })}
-          ${button({ tip: 'Download a model from a magnet link', label: 'Paste magnet…', html: icon('magnet'), small: true, data: { quickMagnet: '1' } })}
         </div>
       </div>
     </div>

@@ -642,7 +642,7 @@ export type SettingsError = Problem & {
 
 // An error from the node's own routes (`/api/*`, `/healthz`, `/readyz`, `/metrics` and the page), as RFC 9457 Problem Details in `application/problem+json`.
 export type Problem = {
-  /** The kind of problem, as `https://uswarm.dev/problems/<code>`. */
+  /** The kind of problem, as `urn:uswarm:problem:<code>`. */
   type: string;
   /** The kind of problem in a few words, the same for every occurrence of the code. */
   title: string;
@@ -683,7 +683,7 @@ export type DownloadEvent = {
   model_id: string;
   /** The file or model being downloaded. */
   name?: string | null;
-  /** `p2p`, `huggingface` or `pirateface` (BitTorrent), as the download's `source` in the state. */
+  /** `p2p` or `huggingface`, as the download's `source` in the state. */
   source: string;
   /** Its status: `downloading` while it moves; `completed`, `failed` or `canceled` once finished. */
   status: string;
@@ -826,7 +826,7 @@ export type SettingsUpdate = {
   dht_bootstrap?: string[];
   /** iroh relays (http or https URLs) that carry traffic between nodes that cannot connect directly. */
   iroh_relays?: string[];
-  /** Relay-only mode: hide this node's IP addresses and nickname from peers, connect only through relays, and stop DHT announcements and BitTorrent. */
+  /** Relay-only mode: hide this node's IP addresses and nickname from peers, connect only through relays, and stop Mainline DHT IP announcements. */
   privacy_relay_only?: boolean;
   /** The `host:port` of the keyed listener, for API-key holders; empty for none. */
   api_listen?: string;
@@ -848,18 +848,11 @@ export type SettingsUpdate = {
   cluster_network_trusted?: boolean;
   /** While this node serves no request, serve any peer past its credit line; a peer that shares models or lends a public GPU is served past it even when busy (up to `max_concurrent`). */
   idle_seeding?: boolean;
-  /** Names or repositories of local models whose file seeding (peer-to-peer and BitTorrent) the owner turned off one by one. */
+  /** Names or repositories of local models whose P2P file seeding the owner turned off one by one. */
   unseeded_models?: string[];
-  /** Per-torrent bandwidth caps by model name or repository, `{ upload_bps, download_bps }` in whole bytes per second, either optional. */
-  torrent_limits?: { [key: string]: {
-    /** Upload cap in bytes per second. */
-    upload_bps?: number;
-    /** Download cap in bytes per second. */
-    download_bps?: number;
-  } };
-  /** Let peers download the verified weights of the models this node shares. */
+  /** Let peers download the verified weights of the models this node shares over iroh QUIC. */
   share_model_files?: boolean;
-  /** Seed the verified models in `models_dir` to peers even when no engine has them loaded. */
+  /** Seed the verified models in `models_dir` to peers over iroh QUIC even when no engine has them loaded. */
   seed_models_dir?: boolean;
   /** The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`. */
   models_dir?: string;
@@ -992,14 +985,14 @@ export interface DiscoverModelsQuery {
   /** The search text. */
   q?: string;
   /** Where to search. */
-  source?: "all" | "swarm" | "hf" | "pirateface" | "bt_index";
+  source?: "all" | "swarm" | "hf";
   /** Only models in this weight format; `all` for any. */
   format?: "all" | "gguf" | "mlx" | "safetensors" | "lora";
-  /** Sort key. */
-  sort?: "downloads" | "likes" | "lastModified" | "seeders" | "leechers";
+  /** Sort key for Hugging Face results. */
+  sort?: "downloads" | "likes" | "lastModified";
   /** Sort direction; any value but `asc` reads as `desc`. */
   dir?: "asc" | "desc";
-  /** Results per page: 50 by default, or 100 for the BitTorrent index. */
+  /** Results per page: 50 by default. */
   limit?: number;
   /** Results to skip from the start, for paging. */
   offset?: number;
@@ -1040,42 +1033,6 @@ export type DeleteLocalModelAnswer = { [key: string]: any };
 
 // GET /api/local-models: List model files on disk
 export type ListLocalModelFilesAnswer = { [key: string]: any };
-
-// POST /api/bt-index/sync: Sync the magnet index
-export type SyncTorrentIndexBody = {
-  /** Sync even when the index is fresh. */
-  force?: boolean;
-};
-export type SyncTorrentIndexAnswer = { [key: string]: any };
-
-// POST /api/bt-index/download: Download a model by magnet
-export type DownloadTorrentBody = {
-  /** The Hugging Face repository (`org/name`) whose torrent the index lists. */
-  repo?: string | null;
-  /** A `magnet:` link of the torrent. */
-  magnet?: string | null;
-  /** One file of the torrent to download; all of it when left out. */
-  filename?: string | null;
-};
-export type DownloadTorrentAnswer = { [key: string]: any };
-
-// POST /api/pirateface/sync: Sync the magnet index (older name)
-export type SyncTorrentIndexLegacyBody = {
-  /** Sync even when the index is fresh. */
-  force?: boolean;
-};
-export type SyncTorrentIndexLegacyAnswer = { [key: string]: any };
-
-// POST /api/pirateface/download: Download a model by magnet (older name)
-export type DownloadTorrentLegacyBody = {
-  /** The Hugging Face repository (`org/name`) whose torrent the index lists. */
-  repo?: string | null;
-  /** A `magnet:` link of the torrent. */
-  magnet?: string | null;
-  /** One file of the torrent to download; all of it when left out. */
-  filename?: string | null;
-};
-export type DownloadTorrentLegacyAnswer = { [key: string]: any };
 
 // GET /api/starter: Get the starter's status
 export type GetStarterStatusAnswer = { [key: string]: any };
@@ -1239,7 +1196,7 @@ export type PickPathAnswer = { [key: string]: any };
 
 // POST /api/external-link: Hand the node an external link
 export type ReceiveExternalLinkBody = {
-  /** The link: a `magnet:?` URI or `uswarm://model/<org>/<repo>`, at most 8192 characters. */
+  /** The link: `uswarm://model/<org>/<repo>`, at most 8192 characters. */
   url: string;
 };
 export type ReceiveExternalLinkAnswer = { [key: string]: any };
@@ -1278,10 +1235,6 @@ export const OPERATIONS = {
   pullFromHuggingFace: { method: 'POST', path: '/api/models/pull-hf' },
   deleteLocalModel: { method: 'POST', path: '/api/models/delete' },
   listLocalModelFiles: { method: 'GET', path: '/api/local-models' },
-  syncTorrentIndex: { method: 'POST', path: '/api/bt-index/sync' },
-  downloadTorrent: { method: 'POST', path: '/api/bt-index/download' },
-  syncTorrentIndexLegacy: { method: 'POST', path: '/api/pirateface/sync' },
-  downloadTorrentLegacy: { method: 'POST', path: '/api/pirateface/download' },
   getStarterStatus: { method: 'GET', path: '/api/starter' },
   startStarterEngine: { method: 'POST', path: '/api/starter/start' },
   cancelStarterPull: { method: 'POST', path: '/api/starter/cancel' },
@@ -1510,26 +1463,6 @@ export class ApiClient {
   // GET /api/local-models: List model files on disk
   listLocalModelFiles(options?: CallOptions): Promise<ListLocalModelFilesAnswer> {
     return this.#json('listLocalModelFiles', { ...options });
-  }
-
-  // POST /api/bt-index/sync: Sync the magnet index
-  syncTorrentIndex(body: SyncTorrentIndexBody, options?: CallOptions): Promise<SyncTorrentIndexAnswer> {
-    return this.#json('syncTorrentIndex', { body: body, ...options });
-  }
-
-  // POST /api/bt-index/download: Download a model by magnet
-  downloadTorrent(body: DownloadTorrentBody, options?: CallOptions): Promise<DownloadTorrentAnswer> {
-    return this.#json('downloadTorrent', { body: body, ...options });
-  }
-
-  // POST /api/pirateface/sync (deprecated): Sync the magnet index (older name)
-  syncTorrentIndexLegacy(body: SyncTorrentIndexLegacyBody, options?: CallOptions): Promise<SyncTorrentIndexLegacyAnswer> {
-    return this.#json('syncTorrentIndexLegacy', { body: body, ...options });
-  }
-
-  // POST /api/pirateface/download (deprecated): Download a model by magnet (older name)
-  downloadTorrentLegacy(body: DownloadTorrentLegacyBody, options?: CallOptions): Promise<DownloadTorrentLegacyAnswer> {
-    return this.#json('downloadTorrentLegacy', { body: body, ...options });
   }
 
   // GET /api/starter: Get the starter's status

@@ -82,6 +82,51 @@ def resolve_device(device: str = "auto") -> torch.device:
     return torch.device("cpu")
 
 
+def _cuda_free_and_total_mb(device: torch.device) -> Tuple[int, int]:
+    """Return `(free_vram_mb, total_vram_mb)` across visible CUDA/ROCm GPU(s) for `device`."""
+    if device.type != "cuda":
+        return 0, 0
+    indices = [device.index] if device.index is not None else list(range(torch.cuda.device_count()))
+    free_bytes = 0
+    total_bytes = 0
+    for i in indices:
+        dev_total = int(torch.cuda.get_device_properties(i).total_memory)
+        total_bytes += dev_total
+        try:
+            dev_free, _ = torch.cuda.mem_get_info(i)
+            free_bytes += max(0, int(dev_free))
+        except Exception:
+            free_bytes += dev_total
+    return int(free_bytes // (1024 * 1024)), int(total_bytes // (1024 * 1024))
+
+
+def _check_cuda_headroom_before_load(layer_devices: List[torch.device]) -> None:
+    """Fail fast with an actionable message if another process is already occupying a target GPU."""
+    seen: set[int] = set()
+    for d in layer_devices:
+        if d.type != "cuda":
+            continue
+        idx = int(d.index) if d.index is not None else int(torch.cuda.current_device())
+        if idx in seen:
+            continue
+        seen.add(idx)
+        try:
+            free_b, total_b = torch.cuda.mem_get_info(idx)
+            own_reserved_b = int(torch.cuda.memory_reserved(idx))
+        except Exception:
+            continue
+        other_used_b = max(0, int(total_b) - int(free_b) - own_reserved_b)
+        if int(free_b) < 1536 * 1024 * 1024 and other_used_b > int(total_b) * 0.5:
+            free_gb = free_b / (1024 ** 3)
+            total_gb = total_b / (1024 ** 3)
+            other_gb = other_used_b / (1024 ** 3)
+            raise RuntimeError(
+                f"Not enough free GPU memory on GPU {idx} ({free_gb:.1f} GB free of {total_gb:.1f} GB — "
+                f"{other_gb:.1f} GB is already in use by another engine or process, such as Radiance, vLLM, or Ollama). "
+                "Stop that engine or unload its model before starting a GPU Pool."
+            )
+
+
 def _detect_torch_device_profile(device: torch.device) -> Tuple[str, int, float]:
     """Return `(device_label, vram_mb, estimated_bandwidth_gbps)` for proportional layer splitting.
 
@@ -4078,6 +4123,9 @@ class TorchStageBackend:
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.set_float32_matmul_precision("high")
         self.device_label, raw_vram_mb, self.bandwidth_gbps = _detect_torch_device_profile(self.device)
+        self.total_vram_mb = raw_vram_mb
+        free_vram_mb, _ = _cuda_free_and_total_mb(self.device) if self.device.type == "cuda" else (raw_vram_mb, raw_vram_mb)
+        avail_vram_mb = free_vram_mb if (self.device.type == "cuda" and free_vram_mb > 0) else raw_vram_mb
         cap_raw = os.environ.get("USWARM_MAX_VRAM_MB", "").strip()
         try:
             cap_mb = int(float(cap_raw)) if cap_raw else 0
@@ -4085,8 +4133,8 @@ class TorchStageBackend:
             cap_mb = 0
         self.vram_cap_mb = cap_mb if cap_mb > 0 else 0
         if self.vram_cap_mb > 0 and raw_vram_mb > 0:
-            self.vram_mb = max(512, min(raw_vram_mb, self.vram_cap_mb))
-            frac = min(1.0, max(0.05, self.vram_mb / float(raw_vram_mb)))
+            self.vram_mb = max(512, min(avail_vram_mb, self.vram_cap_mb))
+            frac = min(1.0, max(0.05, min(raw_vram_mb, self.vram_cap_mb) / float(raw_vram_mb)))
             if self.device.type == "cuda":
                 try:
                     if self.device.index is not None:
@@ -4103,7 +4151,7 @@ class TorchStageBackend:
                 except Exception:
                     pass
         else:
-            self.vram_mb = raw_vram_mb
+            self.vram_mb = avail_vram_mb
         self.measured_gbps = _measure_torch_bandwidth_gbps(self.device, self.bandwidth_gbps)
         self.model: Optional[UniversalPartialTorchModule] = None
         self.config: Optional[Any] = None
@@ -4173,6 +4221,10 @@ class TorchStageBackend:
         }
 
     def info(self) -> dict[str, Any]:
+        if self.model is None and self.device.type == "cuda":
+            free_vram_mb, _ = _cuda_free_and_total_mb(self.device)
+            if free_vram_mb > 0:
+                self.vram_mb = min(free_vram_mb, self.vram_cap_mb) if self.vram_cap_mb > 0 else free_vram_mb
         ram_offload_on = os.environ.get("USWARM_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
         avail_ram_mb = int(_available_host_ram_bytes() // (1024 * 1024)) if ram_offload_on else 0
         return {
@@ -4259,6 +4311,8 @@ class TorchStageBackend:
                     load_tp_rank = 0
 
         layer_devices = _resolve_stage_layer_devices(self.device, end_layer - start_layer)
+        if self.device.type == "cuda":
+            _check_cuda_headroom_before_load(layer_devices)
         mod = UniversalPartialTorchModule(config, start_layer, end_layer, layer_devices[0])
         patch_transformers_causal_conv1d()
         patch_transformers_gated_delta_rule()

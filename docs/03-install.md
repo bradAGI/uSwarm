@@ -39,8 +39,8 @@ the app to the Bin.
 **Linux.** `sudo apt install ./uSwarm-<version>-linux-<arch>.deb`, or
 `sudo dnf install ./uSwarm-<version>-linux-<arch>.rpm`, or `chmod +x` the AppImage and run it, or
 unpack the `.tar.gz` and run `uswarm-desktop`. The packages add the `uswarm-desktop` command
-(named so it never shadows a headless node's `uswarm`) and the `uswarm://` and `magnet:` link
-handlers. Uninstall with `sudo apt remove uswarm` or `sudo dnf remove uswarm`.
+(named so it never shadows a headless node's `uswarm`) and the `uswarm://` link
+handler. Uninstall with `sudo apt remove uswarm` or `sudo dnf remove uswarm`.
 
 ### Data folder
 
@@ -108,8 +108,8 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
    llama-server, and takes any OpenAI-compatible URL with an optional key
    ([Engines](04-engines.md)). A device with no model at all is offered a starter: the Models view
    starts Ollama if it is installed and pulls a small model under a permissive license.
-2. **A model.** **Get Models** searches peers, the magnet index and Hugging Face, filtered by source
-   and format. A download comes from peers over QUIC, over BitTorrent, or from Hugging Face over
+2. **A model.** **Get Models** searches connected peers and Hugging Face, filtered by source
+   and format. A download comes from peers over encrypted iroh QUIC or from Hugging Face over
    HTTPS, and is saved to `models_dir` (`<data folder>/models` by default). What is checked on the
    way is in [Safety and licenses](11-safety-and-licenses.md).
 3. **Sharing.** Every model starts private. Tick **Sharing** on its row to offer it to peers

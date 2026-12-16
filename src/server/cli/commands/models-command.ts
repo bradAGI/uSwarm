@@ -97,7 +97,7 @@ async function pull(client: NodeClient, repo: string, values: Record<string, any
   const json = values.json as boolean;
   const onTerminal = Boolean(io.stdout.isTTY) && !json;
   const style = styleOf(io.stdout, io);
-  if (!json) println(io.stdout, `Pulling ${repo} from ${started.source === 'p2p' ? 'peers' : started.source === 'pirateface' ? 'BitTorrent' : 'Hugging Face'}…`);
+  if (!json) println(io.stdout, `Pulling ${repo} from ${started.source === 'p2p' ? 'peers' : 'Hugging Face'}…`);
   let last = '';
   let missing = 0;
   for (let first = true; ; first = false) {

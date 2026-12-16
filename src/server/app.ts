@@ -22,7 +22,6 @@ import { Ledger } from './economy/ledger.ts';
 import { ModelFacts } from './models/model-facts.ts';
 import { ModelLibrary } from './models/model-library.ts';
 import { ModelTransfers } from './transfer/model-transfers.ts';
-import { TorrentIndex } from './transfer/torrent/torrent-index.ts';
 import { licenseOf, loadLicenseOverrides } from './models/licenses.ts';
 import { LoadedModels } from './engines/loaded-models.ts';
 import { ManagedEngine } from './engines/managed-engine.ts';
@@ -160,46 +159,16 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
   };
   pipeline.on('changed', syncGpuPoolAd);
   sharing.on('changed', () => {
+    if (!sharing.admits()) transfers.abortAll();
     pipeline.settingsChanged().catch(() => {});
     syncGpuPoolAd();
-    syncBitTorrentSeeds();
   });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
-  const torrentIndex = new TorrentIndex({
-    dataDir,
-    modelsDir: () => transfers.modelsDir(),
-    hubUrl,
-    maySeed: () => Boolean(
-      settings.get('share_model_files')
-      && !settings.get('privacy_relay_only')
-      && sharing.admits()
-      && settings.get('dht_bootstrap').length > 0,
-    ),
-    isModelUnseeded: ({ repo, name }: { repo?: string; name?: string } = {}) => {
-      const list = settings.get('unseeded_models') ?? [];
-      if (!list.length) return false;
-      const lower = new Set(list.map(v => String(v).toLowerCase()));
-      return Boolean((name && (list.includes(name) || lower.has(String(name).toLowerCase())))
-        || (repo && (list.includes(repo) || lower.has(String(repo).toLowerCase()))));
-    },
-    isPrivacyRelayOnly: () => Boolean(settings.get('privacy_relay_only')),
-    getTorrentLimits: () => settings.get('torrent_limits') ?? {},
-    onModelReady: async dl => {
-      await Promise.allSettled([
-        library.scan().catch(e => log.error('[library] could not rescan after PirateFace download:', e)),
-        managedEngine.refresh().catch(e => log.error('[managed-engine] could not rescan after PirateFace download:', e)),
-      ]);
-      if (dl?.model_id && dl?.path && facade) {
-        await facade.onDownloadCompleted(dl).catch(e => log.error('[managed-engine] auto-start after BitTorrent failed:', e));
-      }
-    },
-  });
-  await torrentIndex.init();
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The facade is made before its keyed server, which answers through it.
   let facade = null;
   const keyListener = new KeyListener(() => createKeyServer(facade));
-  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, torrentIndex, hubUrl, shell });
+  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared; peers and the page are then told.
@@ -224,11 +193,9 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
       }
     }
   };
-  const syncBitTorrentSeeds = () => facade.syncBitTorrentSeeds();
   const onLibraryChanged = () => {
     managedEngine.refresh().catch(() => {});
     network.republish();
-    syncBitTorrentSeeds();
     facade.emit('changed');
   };
   // Beyond loopback, the page and the control API need the token kept in the data directory.
@@ -246,7 +213,7 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     }
     await facade.stop();
     // The process may exit as soon as this resolves.
-    await Promise.allSettled([torrentIndex.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), spotChecks.close(), groups.close()]);
+    await Promise.allSettled([transfers.close(), accounting.close(), memory.close(), apiKeys.close(), spotChecks.close(), groups.close()]);
   };
   try {
     facts.on('changed', reidentify);
@@ -254,17 +221,9 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     library.on('changed', onLibraryChanged);
     await network.start();
     await Promise.all([facade.refreshEngines(), library.scan(), managedEngine.refresh()]);
-    if (settings.get('dht_bootstrap').length > 0) {
-      if (!settings.get('privacy_relay_only')) torrentIndex.startBackgroundCrawl();
-      torrentIndex.syncIndex().then(() => {
-        syncBitTorrentSeeds();
-        if (!settings.get('privacy_relay_only')) torrentIndex.startBackgroundCrawl();
-      }).catch(() => {});
-    }
-    syncBitTorrentSeeds();
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     if (controlToken !== null) {
-      log.info(`[control] listening on ${host}: from another machine, open http://<this machine>:${(server.address() as AddressInfo).port}/?token=${controlToken} once (the token is also in ${join(dataDir, 'control-token')})`);
+      log.info(`[control] listening on ${host}:${(server.address() as AddressInfo).port}: authenticate using the token in ${join(dataDir, 'control-token')} (use TLS or an SSH tunnel beyond loopback)`);
     }
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {

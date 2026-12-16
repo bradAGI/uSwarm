@@ -256,8 +256,6 @@ export interface NodeState {
   sharing: SharingStateView;
   transfers: TransferState[];
   downloads: Record<string, any>[];
-  pirateface: Record<string, any> | null;
-  pirateface_counts: Record<string, any> | null;
   pending_link: Record<string, any> | null;
   models_dir: string | null;
   seeded_models: Record<string, any>[];

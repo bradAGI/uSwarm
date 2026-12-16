@@ -7,6 +7,7 @@ import { farAboveTypical, suggestedPrice } from '../../../shared/economy/pricing
 import { ROUTE_SORTS } from '../../../shared/economy/provider-score.ts';
 import { betterSupportedCopy, fetchOf } from '../../../shared/models/standard-copy.ts';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../economy/accounting.ts';
+import { isUnseeded } from '../../models/is-unseeded.ts';
 import { mayShare } from '../../models/licenses.ts';
 import type { LocalModelState, NodeState } from '../../../shared/protocol/node-state.ts';
 import type { EngineModel } from '../../engines/engine-registry.ts';
@@ -38,15 +39,13 @@ export class StateAssembler {
   #transfers;
   #library;
   #managedEngine;
-  #torrentIndex;
   #activity;
-  #seeding;
   #modelLibrary;
   #links;
 
   constructor({
     identity, settings, accounting, registry, network, moderator, licenses, sharing, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
-    transfers, library, managedEngine, torrentIndex, activity, seeding, modelLibrary, links,
+    transfers, library, managedEngine, activity, modelLibrary, links,
   }) {
     this.#identity = identity;
     this.#settings = settings;
@@ -66,9 +65,7 @@ export class StateAssembler {
     this.#transfers = transfers;
     this.#library = library;
     this.#managedEngine = managedEngine;
-    this.#torrentIndex = torrentIndex;
     this.#activity = activity;
-    this.#seeding = seeding;
     this.#modelLibrary = modelLibrary;
     this.#links = links;
   }
@@ -82,12 +79,12 @@ export class StateAssembler {
     const swarmModels = this.#network.swarmModels()
       .filter(m => !local.has(m.model_id) && !connectedDownloadable.has(m.model_id))
       .map(({ tickets, ...model }) => model);
+    const unseededList = this.#settings.get('unseeded_models') ?? [];
     const seededModels = (this.#library?.models() ?? [])
       .filter(model => !local.has(model.model_id))
       .map(model => {
         const license = this.#licenses(model);
         const localPath = this.#modelLibrary.managedPathOf(model);
-        const repo = model.facts?.repository || model.facts?.converted_from || null;
         return {
           ...model,
           license,
@@ -95,9 +92,7 @@ export class StateAssembler {
           public_override: this.#settings.get('public_override').includes(model.name),
           seeding: this.#network.seeds(model),
           seeding_publicly: this.#network.seedsPublicly(model),
-          seeding_disabled: this.#seeding.isModelUnseeded(model),
-          torrent_limit: this.#seeding.torrentLimitOf(model),
-          bt_seed: this.#torrentIndex?.seedStatusFor(repo, localPath || model.facts?.source?.path) ?? null,
+          seeding_disabled: isUnseeded(unseededList, model),
           can_seed_files: Boolean(mayShare(license)),
           local_path: localPath,
           deletable: Boolean(localPath),
@@ -144,9 +139,7 @@ export class StateAssembler {
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
       transfers: this.#network.activeTransfers(),
-      downloads: [...(this.#transfers?.list() ?? []), ...(this.#torrentIndex?.listDownloads() ?? [])],
-      pirateface: this.#torrentIndex?.indexStatus() ?? null,
-      pirateface_counts: this.#torrentIndex?.dhtCountsSnapshot() ?? null,
+      downloads: [...(this.#transfers?.list() ?? [])],
       pending_link: this.#links.pending,
       models_dir: this.#transfers?.modelsDir() ?? null,
       seeded_models: seededModels,
@@ -182,9 +175,7 @@ export class StateAssembler {
     const typicalPrice = served?.typical_price ?? null;
     const supportersOf = offers => offers.map(({ peer_id, standing }) => ({ peer_id, standing }));
     const localPath = this.#modelLibrary.managedPathOf(model);
-    const repo = model.facts?.repository || model.facts?.converted_from || null;
     const sourcePath = localPath || model.facts?.source?.path || null;
-    const btSeed = this.#torrentIndex?.seedStatusFor(repo, sourcePath) ?? null;
     return {
       ...model,
       loaded: this.#loaded.of(model),
@@ -192,10 +183,8 @@ export class StateAssembler {
       shared: this.#network.offers(model),
       shared_publicly: this.#network.offersPublicly(model),
       public_override: this.#settings.get('public_override').includes(model.name),
-      seeding_disabled: this.#seeding.isModelUnseeded(model),
-      torrent_limit: this.#seeding.torrentLimitOf(model),
-      bt_seed: btSeed,
-      can_seed_files: Boolean(mayShare(license) && (sourcePath || btSeed || (repo && this.#torrentIndex?.getEntry?.(repo)))),
+      seeding_disabled: isUnseeded(this.#settings.get('unseeded_models') ?? [], model),
+      can_seed_files: Boolean(mayShare(license) && sourcePath),
       local_path: localPath,
       deletable: Boolean(localPath),
       price,
