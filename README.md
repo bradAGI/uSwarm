@@ -15,6 +15,7 @@
   <a href="docs/06-api.md">API Reference</a> ·
   <a href="docs/07-build-on-uswarm.md">Build on µSwarm</a> ·
   <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
   <a href="https://github.com/bradAGI/uswarm/releases">Releases</a>
 </p>
 
@@ -132,7 +133,7 @@ Measured on the same **`2× NVIDIA L4` (`$1.60/hr`, 2 isolated processes)** and 
 
 | Hardware mix | Model | Real WAN link | Measured WAN speed | Highlight |
 |---|---|---|---|---|
-| **Apple Silicon (MLX Q4) ↔ NVIDIA L40S (FP8)** | Cross-vendor split | `43.1 ms` RTT | **`43.4 tok/s`** (`B=1`) · **`212.0 tok/s`** (`B=16`) | **1.87×** past the `1000 / RTT` ceiling; **Head-and-Tail Shielded** matches unshielded with prompts kept on the Mac |
+| **Apple Silicon (MLX Q4) ↔ NVIDIA L40S (FP8)** | Cross-vendor split | `43.1 ms` RTT | **`43.4 tok/s`** (`B=1`) · **`212.0 tok/s`** (`B=16`) | **1.87×** past the `1000 / RTT` ceiling; **Head-and-Tail Shielded** matches unshielded with opening/closing layers on the Mac (helpers receive intermediate activations) |
 | **Apple Silicon (MLX) ↔ NVIDIA H100 (CUDA)** | Cross-vendor home Wi-Fi | `95.0 ms` RTT · `13.3 Mbps` up | **`30.7 tok/s`** (`B=1` speculative) | **3.1×** past the one-token-per-ping ceiling over residential upload |
 | **`6× NVIDIA T4` (16 GB Turing, `$0.59/hr`)** | `Qwen3-32B` (65 GB) | `us-east ↔ us-west` (`124 ms` RTT, 5 hops) | **`2.5 tok/s`** (`B=1`) · **`10.2+ tok/s`** (`B=16`) | Fits a 65 GB model across six 16 GB budget GPUs (`10.7 GB` VRAM/GPU, 3/17 shards each, CUDA graphs on) |
 | **`2×` and `4× NVIDIA H100` (80 GB Hopper)** | `Qwen3-32B` (65 GB) | `30–62.5 ms` WAN | **`50.1 tok/s`** (`B=1` code) · **`3,569–3,944 tok/s`** (`B=256–512`) | **143%** of single-GPU plain LAN (`B=1`); ~100% of LAN at `B=256` over 30 ms WAN |

@@ -76,8 +76,8 @@ Each part of µSwarm that others depend on has its own version and its own rule 
 
 | Part | Version now | Where it is set |
 |---|---|---|
-| The app and the node | 3.2.0 | `version` in `package.json` |
-| The HTTP API and the typed client | 3.2.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
+| The app and the node | 4.0.0 | `version` in `package.json` |
+| The HTTP API and the typed client | 4.0.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
 | The peer protocol | `sidecar_v9` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
 | Receipts | 3, signed as `sidecar-receipt-v3` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
 | The credit ledger | unit `microdollar` | `LEDGER_UNIT` in `src/server/economy/ledger.ts` |

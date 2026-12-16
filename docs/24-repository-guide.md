@@ -55,6 +55,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `Dockerfile` | Builds the node's container image: production packages only, data in `/data`, running as the `node` user |
 | `GEMINI.md` | Loads AGENTS.md for Gemini CLI; holds no guidance of its own |
 | `LICENSE` | The MIT license |
+| `PRIVACY.md` | What a node contacts by default, what peers see, and what stays on your device |
 | `README.md` | The project's front page: what µSwarm does, the quickest ways to run it, links into the docs |
 | `SECURITY.md` | How to report a vulnerability privately, and which versions are fixed |
 | `docker-compose.yml` | Runs the node image with its page and API published on loopback only |

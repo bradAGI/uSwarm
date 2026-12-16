@@ -28,7 +28,7 @@ const WELCOME_TOGGLES = [
   { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new open-license model to peers and build your swarm ratio.', shown: () => true },
   { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => true },
   { id: 'w-start-login', setting: 'start_at_login', title: 'Start µSwarm at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(getState().node.shell?.can_start_at_login) },
-  { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Download verified GitHub Releases in the background and install on restart.', shown: () => Boolean(getState().node.shell) },
+  { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Check GitHub Releases in the background and install on restart (SHA-512 checksum checked; off by default while builds are unsigned).', shown: () => Boolean(getState().node.shell) },
 ];
 
 let welcomeStartedDownload = false;
