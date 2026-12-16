@@ -31,9 +31,12 @@
   :root[data-design="studio"] :is(.settings-card, .tile, .kpi-strip .kpi, #activity-chart)::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--studio-line-strong), transparent); pointer-events: none; }
   :root[data-design="studio"] .settings__title { font: 600 var(--studio-text-20)/var(--studio-leading-28) var(--studio-font); letter-spacing: var(--studio-track-tight); }
   :root[data-design="studio"] .settings-card__title { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
+  /* Settings fill the page beside the section list, as every other Studio view does; a hint keeps a
+     readable line however wide the window. */
+  :root[data-design="studio"] .settings__section { max-width: none; }
   :root[data-design="studio"] .setting-row { gap: var(--studio-space-24); padding: var(--studio-space-16); border-color: var(--studio-line); }
   :root[data-design="studio"] .setting-row__label { font-weight: 500; }
-  :root[data-design="studio"] .setting-row__hint { margin-top: var(--studio-space-4); font-size: var(--studio-text-12); line-height: var(--studio-leading-16); color: var(--studio-text-3); }
+  :root[data-design="studio"] .setting-row__hint { max-width: 72ch; margin-top: var(--studio-space-4); font-size: var(--studio-text-12); line-height: var(--studio-leading-16); color: var(--studio-text-3); }
   /* Activity. */
   :root[data-design="studio"] :is(.kpi-strip, .tiles) { gap: var(--studio-space-16); padding: var(--studio-space-24) var(--studio-space-32) 0; background: none; border: 0; }
   :root[data-design="studio"] :is(.kpi-strip .kpi, .tile) { flex: 1 1 160px; padding: var(--studio-space-16); }
