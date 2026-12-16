@@ -23,6 +23,15 @@ export const creditsTyped = text => typedCredits(text) ?? text;
 // A price, `{ input, output }` in base units of credit per million tokens, as credits: what reading and what writing cost.
 export const priceText = ({ input, output }) => `${formatCredits(input)} in · ${formatCredits(output)} out`;
 
+const COUNT_UNITS = ['', 'K', 'M', 'B', 'T'];
+// A model's parameter count as a model card writes it ("260K", "7.6B"); empty when not known.
+export function paramsText(count) {
+  if (!(count > 0)) return '';
+  const unit = Math.min(COUNT_UNITS.length - 1, Math.floor(Math.log10(count) / 3));
+  const scaled = count / 10 ** (3 * unit);
+  return `${scaled >= 100 || !unit ? Math.round(scaled) : Number(scaled.toFixed(1))}${COUNT_UNITS[unit]}`;
+}
+
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 // Empty when the engine did not report a size.
 export function fmtSize(bytes) {

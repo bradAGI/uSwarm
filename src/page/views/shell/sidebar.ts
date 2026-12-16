@@ -5,14 +5,15 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { plural } from '../../lib/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PEERS_PANE_KEY } from '../../store/storage.ts';
+import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PANEL_WIDTH_KEY, PEERS_PANE_KEY, SIDEBAR_KEY, storage } from '../../store/storage.ts';
+import { currentDesign, onDesignChange } from './design.ts';
 import { renderActivity } from '../activity/activity-view.ts';
 import { renderSetup } from '../chat/messages.ts';
 import { renderModelPicker } from '../chat/model-picker.ts';
 import { refreshLocalModels } from '../gpu-pool/pool-models.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
 import { button } from '../../components/button.ts';
-import { wirePaneSplitter } from '../../components/splitter.ts';
+import { wireEdgeSplitter, wirePaneSplitter } from '../../components/splitter.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
 import { icon } from '../../components/icon.ts';
@@ -36,7 +37,9 @@ const WANTED = 'wanted';
 export const attentionTotal = () => getState().attention.count + (getState().node?.moderation.error ? 1 : 0);
 // `brief` is a model filter's label in the Models view's own strip.
 const NAV_ICONS: Record<string, IconName> = { chat: 'chat', all: 'library', local: 'device', network: 'network', discover: 'search', swarms: 'swarms', pool: 'pool', peers: 'peers', credits: 'activity', settings: 'settings' };
-const navIconSvg = (key: string) => icon(NAV_ICONS[key] ?? 'library', { className: 'nav-ico' });
+// Settings also carries Studio's cog, which only Studio shows (Classic keeps its own icon).
+const navIconSvg = (key: string) => icon(NAV_ICONS[key] ?? 'library', { className: key === 'settings' ? 'nav-ico nav-ico--classic' : 'nav-ico' })
+  + (key === 'settings' ? icon('cog', { className: 'nav-ico nav-ico--studio' }) : '');
 
 function poolNavStatus() {
   const p = getState().node?.pipeline;
@@ -94,10 +97,55 @@ export function renderNav() {
       tip: item.tip,
       className: item.sub ? 'sub' : '',
       html: `${navIconSvg(item.icon)}${label}${count}${alertBadge}`,
-      data: { nav: index, view: item.view, filter: item.filter || null },
+      data: { nav: index, view: item.view, filter: item.filter || null, tipTitle: item.label },
       attributes: { 'aria-current': current ? 'page' : 'false' },
     });
   }).join('');
+  renderViewHeader();
+}
+
+// The part of a view its name is followed by in Studio's header line ("Library / All models").
+const MODEL_FILTER_NAMES = { all: 'All models', local: 'On this device', network: 'On the network', attention: 'Needs attention' };
+function viewCrumb() {
+  const view = getState().currentView;
+  if (view === 'models') return MODEL_FILTER_NAMES[getState().modelFilter] ?? '';
+  if (view === 'peers') return peersTopTab === 'leaderboard' ? 'Leaderboard' : 'Connected peers';
+  if (view === 'settings') return $('settings-tabs').querySelector('[aria-selected="true"]')?.textContent.trim() ?? '';
+  return '';
+}
+
+// A list's foot: the filter key and what the list holds, as counts (Studio draws it).
+const FILTER_KEY = '<kbd class="list-foot__key">/</kbd> filter';
+function listFoot(id: string, counts: string[]) {
+  part(id).html = `<span>${FILTER_KEY}</span><span class="list-foot__counts">${esc(counts.filter(Boolean).join(' · '))}</span>`;
+}
+function renderListFeet() {
+  const node = getState().node;
+  if (!node) return;
+  const rows = modelRows();
+  listFoot('models-foot', [plural(rows.length, 'model'), `${rows.filter(MODEL_FILTERS.local).length} on this device`, `${rows.filter(MODEL_FILTERS.network).length} on the network`]);
+  const direct = node.peers.filter(peer => peer.connection?.kind === 'direct').length;
+  const relayed = node.peers.filter(peer => peer.connection && peer.connection.kind !== 'direct').length;
+  listFoot('peers-foot', [plural(node.peers.length, 'peer'), direct ? `${direct} direct` : '', relayed ? `${relayed} relayed` : '']);
+  listFoot('swarms-foot', [plural((node.groups?.length ?? 0) + 2, 'group'), plural(node.cluster?.machines?.length ?? 0, 'paired device')]);
+  listFoot('discover-foot', [$('discover-count')?.textContent ?? '']);
+}
+
+// The count beside the view's name, from its sidebar entry, the part of the view shown, the app's
+// version beside the word mark and the lists' feet (Studio draws them), and the view's name on the
+// page's body, which Studio's section list heads with.
+export function renderViewHeader() {
+  const shown = NAV.find(item => item.view && item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter);
+  const count = shown?.count && getState().node ? shown.count() : null;
+  $('view-count').textContent = count === null ? '' : String(count);
+  $('view-count').hidden = count === null;
+  const crumb = viewCrumb();
+  $('view-crumb').textContent = crumb;
+  $('view-crumb').hidden = !crumb;
+  document.body.dataset.viewName = VIEW_TITLES[getState().currentView] ?? '';
+  const version = getState().node?.shell?.version ?? getState().node?.version ?? '';
+  $('brand-version').textContent = version ? `µSwarm v${version}` : '';
+  renderListFeet();
 }
 
 function showPeersTopTab(tab) {
@@ -110,6 +158,7 @@ function showPeersTopTab(tab) {
   $('peers-list-panel').hidden = peersTopTab !== 'list';
   $('peers-leaderboard-panel').hidden = peersTopTab !== 'leaderboard';
   if (getState().currentView === 'peers') syncSearchInput();
+  renderViewHeader();
   if (getState().node && peersTopTab === 'leaderboard') renderLeaderboard();
 }
 
@@ -216,7 +265,68 @@ export function closeNavDrawer() {
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
+// Studio's sidebar: labelled, or narrowed to its icon rail by the button at its foot. The root's
+// data-sidebar says which (boot.ts sets it before the first paint); only Studio's stylesheets read
+// it, and the button exists for Studio only (hidden, so out of reach, in Classic).
+const WIDE_SIDEBAR = matchMedia('(min-width: 1280px)');
+const sidebarChoice = () => {
+  const kept = storage.read(SIDEBAR_KEY, null, null);
+  return kept === 'collapsed' || kept === 'expanded' ? kept : null;
+};
+function renderSidebarCollapse() {
+  const collapsed = document.documentElement.dataset.sidebar === 'collapsed';
+  const toggle = $('sidebar-collapse');
+  toggle.hidden = currentDesign() !== 'studio';
+  $('panel-splitter').hidden = currentDesign() !== 'studio';
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  const words = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  toggle.setAttribute('aria-label', words);
+  toggle.dataset.tip = words;
+  part('sidebar-collapse').html = icon(collapsed ? 'chevronRight' : 'chevronLeft');
+}
+// Studio's view panel is as wide as its owner drags its edge: between its narrowest and its widest,
+// and never so wide that the view beside it falls under its own narrowest (styles/design/studio-shell.css).
+const PANEL_MIN = 184;
+const PANEL_MAX = 360;
+const PANEL_DEFAULT = 212;
+const PANEL_DEFAULT_NARROW = 184;
+const RAIL = 60;
+const VIEW_MIN = 420;
+function panelRoom() {
+  const pane = document.querySelector<HTMLElement>('#main > .view:not([hidden]) .pane:not([data-collapsed="true"])');
+  return Math.min(PANEL_MAX, innerWidth - RAIL - (pane?.offsetWidth ?? 0) - VIEW_MIN);
+}
+
+function mountSidebarCollapse() {
+  const panel = wireEdgeSplitter({
+    handle: $('panel-splitter'),
+    target: document.documentElement,
+    property: '--studio-panel-width',
+    storageKey: PANEL_WIDTH_KEY,
+    min: PANEL_MIN,
+    max: panelRoom,
+    defaultWidth: () => (WIDE_SIDEBAR.matches ? PANEL_DEFAULT : PANEL_DEFAULT_NARROW),
+    onFold: () => $('sidebar-collapse').click(),
+  });
+  addEventListener('resize', () => panel.refresh());
+  $('sidebar-collapse').addEventListener('click', () => {
+    const next = document.documentElement.dataset.sidebar === 'collapsed' ? 'expanded' : 'collapsed';
+    document.documentElement.dataset.sidebar = next;
+    storage.write(SIDEBAR_KEY, next);
+    renderSidebarCollapse();
+  });
+  // Without a choice of the owner's, the sidebar follows the window: labelled from 1280 px.
+  WIDE_SIDEBAR.addEventListener('change', () => {
+    if (sidebarChoice()) return;
+    document.documentElement.dataset.sidebar = WIDE_SIDEBAR.matches ? 'expanded' : 'collapsed';
+    renderSidebarCollapse();
+  });
+  onDesignChange(renderSidebarCollapse);
+  renderSidebarCollapse();
+}
+
 export function mountSidebar() {
+  mountSidebarCollapse();
   $('nav-toggle').addEventListener('click', () => {
     if (NARROW.matches) setNavDrawer(!document.body.classList.contains('nav-open'));
   });

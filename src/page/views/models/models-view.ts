@@ -7,7 +7,9 @@ import { stateChip } from '../../components/state-chip.ts';
 import { changeSharing, saveGroupModels } from '../../store/actions/models.ts';
 import { reloadNodeState, sendCommand } from '../../store/actions/node.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
-import { modelRows, rowKey } from '../../store/selectors.ts';
+import { copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
+import { tag } from '../../components/badge.ts';
+import { copyIconButton } from '../../components/copy-button.ts';
 import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
 import { icon } from '../../components/icon.ts';
@@ -17,9 +19,10 @@ import { renderNetworkFilters } from './network-filters.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { MODEL_FILTERS, switchView } from '../shell/sidebar.ts';
 import { licenseName, quantText } from './model-facts.ts';
-import { MODEL_TABS, selectedRow } from './model-pane.ts';
+import { MODEL_TABS, rangeText, selectedRow } from './model-pane.ts';
+import { fmtSize } from '../../lib/format.ts';
 import {
-  commonText, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn, shownColumns, sortedModels,
+  commonText, modelFacts, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn, shownColumns, shownName, sortedModels,
 } from './model-table.ts';
 import { canChatRow } from './row-menu.ts';
 import { mountModelList } from './model-list-controls.ts';
@@ -138,7 +141,34 @@ export function renderModelSelection() {
     tab.tabIndex = selected ? 0 : -1;
   }
   part('model-pane').html = MODEL_TABS[getState().modelTab]();
+  part('model-inspector-head').html = inspectorHead(selectedRow());
+  part('model-inspector-actions').html = inspectorActions(selectedRow());
   for (const control of $('model-pane').querySelectorAll<HTMLInputElement>('[data-public-override], [data-unshare]')) control.disabled = getState().sharingBusy;
+}
+
+// The selected model over its details: where it runs, its name, its fingerprint, its facts as
+// badges and three figures the model pane also shows (size, output price, providers). Studio shows
+// it at the top of the inspector; Classic hides it.
+function inspectorHead(row) {
+  if (!row) return '';
+  const print = copiesOf(row).length === 1 && row.fingerprint ? `<p class="inspector-head__print">${esc(`${row.fingerprint.kind} ${row.fingerprint.value.slice(0, 16)}…`)}</p>` : '';
+  const providers = row.local ? copiesOf(row).flatMap(copy => copy.offers ?? []).length : (row.listing?.providers ?? copiesOf(row).flatMap(copy => copy.offers ?? []).length);
+  const figures = [
+    // The size's figure big, its unit with the words under it ("1.2", "MB on disk").
+    fmtSize(row.file_bytes) ? [fmtSize(row.file_bytes).split(' ')[0], `${fmtSize(row.file_bytes).split(' ')[1]} on disk`] : null,
+    row.price_range || row.price ? [rangeText(row.price_range ?? { output: { min: row.price.output, max: row.price.output } }, 'output', row.local), 'pts / M out'] : null,
+    [String(providers), providers === 1 ? 'provider' : 'providers'],
+  ].filter(figure => figure && figure[0]);
+  const stats = figures.length ? `<div class="inspector-head__stats">${figures.map(([value, label]) => `<p><strong>${esc(value)}</strong><span>${esc(label)}</span></p>`).join('')}</div>` : '';
+  const id = row.listing?.listing_id ?? row.model_id;
+  const copy = id ? copyIconButton(id, row.listing ? 'Copy the listing\'s ID' : 'Copy the model\'s ID', { className: 'inspector-head__copy', tip: 'Copy the ID the API takes for this model' }) : '';
+  return `${copy}<p class="inspector-head__where">${esc(rowRunsOn(row).text)}</p><p class="inspector-head__name">${esc(shownName(row).title)}</p>${print}<p class="inspector-head__facts">${modelFacts(row).map(fact => tag(fact)).join('')}</p>${stats}`;
+}
+
+// The selected model's chat action, held at the foot of the inspector (Studio; Classic has it in the toolbar).
+function inspectorActions(row) {
+  if (!row || !canChatRow(row)) return '';
+  return button({ kind: 'primary', label: 'Chat with model', tip: 'Open a chat with this model', data: { inspectorChat: true } });
 }
 
 // Opens a chat with a model or a listing (`target`, its id).

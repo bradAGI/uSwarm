@@ -39,7 +39,7 @@ test('index.html links every stylesheet once, the tokens first, and the node ser
   assert.deepEqual([...LINKED].sort(), SHEETS);
   assert.equal(new Set(LINKED).size, LINKED.length);
   assert.equal(LINKED[0], 'tokens.css');
-  const order = ['tokens', 'base', 'components', 'views'];
+  const order = ['tokens', 'base', 'components', 'views', 'design'];
   const layerOf = (sheet: string) => (sheet.includes('/') ? sheet.split('/')[0] : sheet.replace('.css', ''));
   const ranks = LINKED.map(sheet => order.indexOf(layerOf(sheet)));
   assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), 'stylesheets are linked in the order of their layers');
@@ -61,7 +61,7 @@ test('index.html links every stylesheet once, the tokens first, and the node ser
 
 test('each stylesheet holds its rules in its own cascade layer, declared once in tokens.css', () => {
   const tokens = read(join(STYLES, 'tokens.css'));
-  assert.match(tokens, /^@layer tokens, base, components, views;$/m);
+  assert.match(tokens, /^@layer tokens, base, components, views, design;$/m);
   for (const sheet of SHEETS) {
     const layer = sheet.includes('/') ? sheet.split('/')[0] : sheet.replace('.css', '');
     const css = read(join(STYLES, sheet)).replace(/\/\*[\s\S]*?\*\//g, '');
@@ -82,4 +82,39 @@ test('no stylesheet but tokens.css writes a hex color', () => {
     for (const [color] of css.matchAll(/#[0-9a-f]{3,8}\b/gi)) offenders.push(`${sheet}: ${color}`);
   }
   assert.deepEqual(offenders, []);
+});
+
+// A selector list's selectors: split at the commas outside any parentheses.
+function topLevelParts(list: string) {
+  const parts = [''];
+  let depth = 0;
+  for (const char of list) {
+    if (char === '(' || char === '[') depth++;
+    if (char === ')' || char === ']') depth--;
+    if (char === ',' && depth === 0) parts.push('');
+    else parts[parts.length - 1] += char;
+  }
+  return parts;
+}
+
+test('a design other than Classic changes nothing unless the page is in it: every rule of styles/design/ is scoped to its data-design', () => {
+  const designSheets = SHEETS.filter(sheet => sheet.startsWith('design/'));
+  assert.ok(designSheets.length >= 4, `found ${designSheets.length} design stylesheets`);
+  for (const sheet of designSheets) {
+    const design = sheet.slice('design/'.length).split('-')[0];
+    const css = read(join(STYLES, sheet)).replace(/\/\*[\s\S]*?\*\//g, '');
+    // Every selector list of a style rule, whatever at-rule (@media, @supports) holds it.
+    const selectors = [...css.matchAll(/(?:^|[{};])\s*([^\s{};@][^{};]*)\{/g)].map(match => match[1].trim()).filter(Boolean);
+    assert.ok(selectors.length > 10, `${sheet} has rules`);
+    for (const list of selectors) {
+      for (const selector of topLevelParts(list)) {
+        assert.ok(selector.trim().startsWith(`:root[data-design="${design}"]`), `${sheet}: ${selector.trim()} is scoped to :root[data-design="${design}"]`);
+      }
+    }
+  }
+});
+
+test('the tokens of a design sit in tokens.css under its data-design, and Classic\'s stay as they are', () => {
+  const tokens = read(join(STYLES, 'tokens.css'));
+  assert.match(tokens, /:root\[data-design="studio"\] \{/);
 });

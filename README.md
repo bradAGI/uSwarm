@@ -46,6 +46,8 @@
 - **Docker:** `docker compose up -d --build` serves the page and API on http://localhost:8001, published on loopback only ([Docker](docs/03-install.md#docker)).
 - **Server:** `scripts/install.sh` installs a headless node as the `uswarm` command and service on Linux or macOS ([Run on a server](docs/12-server.md)).
 
+The page comes in two designs, picked in Settings → General → Design: **Classic**, a compact torrent-client layout, and **Studio**, roomier, with details on the right ([Settings](docs/16-settings.md)). Studio's Geist fonts are bundled with the page under the SIL Open Font License.
+
 For your first chat, download the suggested model during setup or add an existing engine in [Settings → Engines](docs/04-engines.md). To combine machines, pair them in **Friends & Devices** and open [GPU Pool](docs/15-pipeline-cluster.md).
 
 **Before sending**, check where Chat will run. A peer serving the whole model receives your prompt and prior turns. Sharing your own models is optional. Use **Swarms** for private groups and **Public** for public access.

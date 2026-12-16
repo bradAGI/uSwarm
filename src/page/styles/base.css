@@ -17,6 +17,14 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible, input[type="range"]:focus-visible { outline-offset: 2px; }
   ::selection { background: var(--accent-glow); }
+  /* A theme the owner picks cross-fades: the old look fades out as the new one fades in
+     (views/shell/theme.ts starts the view transition; none under prefers-reduced-motion). */
+  ::view-transition-old(root), ::view-transition-new(root) { mix-blend-mode: normal; }
+  ::view-transition-old(root) { z-index: 0; animation: theme-out 180ms ease-out both; }
+  ::view-transition-new(root) { z-index: 1; animation: theme-in 220ms ease-out both; }
+  @keyframes theme-out { to { opacity: 0; } }
+  @keyframes theme-in { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { ::view-transition-old(root), ::view-transition-new(root) { animation: none; } }
   /* The sidebar runs from the top edge to the status bar; the toolbar belongs to the content column beside it. */
   #sidebar { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; background: var(--bg-base); border-right: 1px solid var(--border); }
   #sidebar .brand { flex: none; height: 37px; padding: 0 10px; }

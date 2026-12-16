@@ -51,12 +51,18 @@ export const SHARE_CHOSEN_KEY = 'uswarm_share_chosen';
 export const POOL_MODELS_STORAGE_KEY = 'uswarm_pool_models_v2';
 export const DISMISSED_POOL_MODELS_KEY = 'uswarm_dismissed_pool_models';
 export const THEME_KEY = 'uswarm_theme';
+// The page's design, Classic or Studio (views/shell/design.ts); boot.ts reads it under this name too.
+export const DESIGN_KEY = 'uswarm_design';
+// Whether Studio's sidebar is narrowed to its icon rail (views/shell/sidebar.ts); boot.ts reads it too.
+export const SIDEBAR_KEY = 'uswarm_sidebar';
+// The width the owner dragged Studio's view panel to (views/shell/sidebar.ts), in pixels.
+export const PANEL_WIDTH_KEY = 'uswarm_panel_width';
 export const DISCLAIMER_KEY = 'uswarm_welcome_v3_2';
 // The sort chosen for each table that sorts through components/data-table.ts, by the table's id.
 export const TABLE_SORTS_KEY = 'uswarm_tables_view';
 // Widths of resized table columns.
 export const COL_WIDTHS_KEY = 'uswarm_col_widths';
-// Height and collapsed state of each view's detail pane under its list.
+// Height, width and collapsed state of each view's detail pane, under its list or beside it.
 export const MODELS_PANE_KEY = 'uswarm_models_pane';
 export const DISCOVER_PANE_KEY = 'uswarm_discover_pane';
 export const PEERS_PANE_KEY = 'uswarm_peers_pane';

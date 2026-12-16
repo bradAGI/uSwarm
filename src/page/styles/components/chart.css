@@ -1,0 +1,5 @@
+/* A bar chart (components/chart.ts). Hidden here: only a design that shows it (Studio,
+   styles/design/) draws it; Classic keeps its line chart. */
+@layer components {
+  .chart-bars { display: none; }
+}

@@ -32,7 +32,8 @@ const rowsOf = (page: Page, table: string) => page.$$eval(`#${table} > tbody > t
 const cellsOf = (page: Page, table: string, column: number) =>
   page.$$eval(`#${table} > tbody > tr`, (rows, at) => rows.map(row => (row.children[at] as HTMLElement)?.innerText.trim() ?? ''), column);
 
-test('every data column of every grid sorts ascending, descending, then back to its natural order', { skip: await absent('chromium') }, async t => {
+// Every grid sorts the same way in each of the page's designs (views/shell/design.ts).
+for (const design of ['classic', 'studio']) test(`in ${design}, every data column of every grid sorts ascending, descending, then back to its natural order`, { skip: await absent('chromium') }, async t => {
   const first = await startKeyedEngine(t, '', 'alpha-2,Beta-10');
   const second = await startKeyedEngine(t, '', 'gamma');
   const node = await startNode(t, { ...ALONE, nickname: 'Tester', engines: [first.url, second.url] });
@@ -46,10 +47,11 @@ test('every data column of every grid sorts ascending, descending, then back to 
   const errors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(() => {
+  await page.addInitScript(chosen => {
     localStorage.setItem('uswarm_welcome_v3_2', '1');
+    if (chosen === 'studio') localStorage.setItem('uswarm_design', JSON.stringify(chosen));
     localStorage.setItem('uswarm_pool_models_v2', JSON.stringify([{ repo: 'org/Small-7B', swarm: 'auto' }, { repo: 'org/large-70B', swarm: 'private' }]));
-  });
+  }, design);
   await page.goto(node.url);
   await open(page, 'Library');
   await page.locator('#models-tbody tr').nth(2).waitFor();
@@ -216,7 +218,9 @@ test('every data column of every grid sorts ascending, descending, then back to 
       assert.equal(await cellOf(last).getAttribute('aria-sort'), 'descending', `#${table}: the header shows the sort chosen in the control`);
       await cellOf(last).locator('button.sort').click();
       await page.setViewportSize({ width: 390, height: 844 });
-      await control.waitFor({ state: 'visible' });
+      // Back on a phone a details sheet closes (components/splitter.ts), hiding a control inside
+      // it, so the control is read whether shown or not.
+      await control.waitFor({ state: 'attached' });
       assert.equal(await select.inputValue(), '', `#${table}: a press on the header shows in the control`);
       assert.deepEqual(await rowsOf(page, table), natural);
     }

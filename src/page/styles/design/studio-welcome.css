@@ -1,0 +1,27 @@
+/* Studio's welcome screens (views/shell/design.ts): the same steps and the same fitting rules
+   (views/welcome.css), in Mono+: Geist, the canvas with a soft blue light, panels for the pillars
+   and cards, the inverted primary as the call to action, mono for the version and the tags. */
+@layer design {
+  :root[data-design="studio"] #welcome-screen { background: radial-gradient(60% 46% at 50% 30%, var(--studio-blue-wash), transparent 72%), var(--studio-bg); font-family: var(--studio-font); }
+  :root[data-design="studio"] .welcome-brand { font: 600 var(--studio-text-20)/var(--studio-leading-28) var(--studio-font); letter-spacing: var(--studio-track-tight); }
+  :root[data-design="studio"] .welcome-brand img { width: 32px; height: 32px; filter: var(--studio-logo-shadow); }
+  :root[data-design="studio"] .welcome-title { font-family: var(--studio-font); font-weight: 600; letter-spacing: -0.03em; }
+  :root[data-design="studio"] .welcome-lede { font-family: var(--studio-font); color: var(--studio-text-2); }
+  :root[data-design="studio"] .welcome-cta { border: 1px solid var(--studio-inv); border-radius: var(--studio-radius-8); background: var(--studio-inv); box-shadow: var(--studio-lift-shadow); color: var(--studio-inv-text); font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); }
+  :root[data-design="studio"] .welcome-cta:hover { filter: none; box-shadow: var(--studio-lift-shadow); }
+  :root[data-design="studio"] :is(.welcome-pillar, .welcome-card, .welcome-details__body) { position: relative; border-color: var(--studio-line); border-radius: var(--studio-radius-12); background: var(--studio-panel); box-shadow: none; }
+  :root[data-design="studio"] :is(.welcome-pillar, .welcome-card)::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--studio-line-strong), transparent); pointer-events: none; }
+  :root[data-design="studio"] .welcome-card > * + * { border-color: var(--studio-line); }
+  :root[data-design="studio"] .welcome-pillar-icon { border-radius: var(--studio-radius-8); background: var(--studio-blue-soft); color: var(--studio-blue-hi); }
+  :root[data-design="studio"] .welcome-pillar strong, :root[data-design="studio"] .welcome-toggle strong { font-weight: 500; }
+  :root[data-design="studio"] :is(.welcome-pillar p, .welcome-card p, .welcome-toggle small, .welcome-check) { color: var(--studio-text-2); }
+  :root[data-design="studio"] :is(.welcome-version, .welcome-card-tags span) { font-family: var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .welcome-card-tags span { border-color: var(--studio-line-strong); border-radius: var(--studio-radius-full); }
+  :root[data-design="studio"] .welcome-dots i { background: var(--studio-text-4); }
+  :root[data-design="studio"] .welcome-dots i.on { background: var(--studio-blue); box-shadow: 0 0 8px var(--studio-blue); }
+  :root[data-design="studio"] .welcome-bar button { border-radius: var(--studio-radius-8); color: var(--studio-text-3); }
+  :root[data-design="studio"] .welcome-toggle input:checked { background: var(--studio-blue); }
+  @media (max-width: 599px) {
+    :root[data-design="studio"] .welcome-main > .welcome-cta { box-shadow: var(--studio-lift-shadow), 0 8px 0 8px var(--studio-bg), 0 -8px 16px 8px var(--studio-bg); }
+  }
+}

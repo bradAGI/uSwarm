@@ -4,5 +4,7 @@
   .empty strong { color: var(--text-primary); }
   .empty p + p { margin-top: 6px; }
   .note { padding: 8px 12px; font-size: var(--text-12); color: var(--text-secondary); }
+  /* The icon and headline over an empty state: drawn only by a design that shows them (Studio). */
+  .empty__icon, .empty__headline { display: none; }
   .empty--compact { padding: var(--space-5) var(--space-6); }
 }

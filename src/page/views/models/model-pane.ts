@@ -248,7 +248,7 @@ export function transfersPanel(row, scope = 'model') {
   const active = row ? transfersOfRow(row) : (getState().node?.transfers ?? []);
   const downloads = getState().node?.downloads ?? [];
   if (!active.length && !downloads.length) {
-    return emptyState('No active peer transfers or model downloads right now.');
+    return emptyState('No active peer transfers or model downloads right now.', { iconName: 'download', headline: 'No downloads' });
   }
   const inferenceColumns = [
     { key: 'direction', label: 'Direction', head: 'fit', sort: item => (item.direction === 'serving' ? 0 : 1) },
@@ -348,7 +348,9 @@ export const MODEL_TABS = {
       // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
       const keep = model.share_requested && shareState(model).box === null
         ? button({ tip: 'Stop sharing this model with peers', label: 'Keep it private', data: { unshare: model.name } }) : '';
-      sharing = `<div class="strip"><span>${sharingNote(model)}</span>${keep}${deleteBtn ? `<span class="spacer"></span>${deleteBtn}` : ''}</div>${fileSeedingControl(model)}${publicOverrideControl(model)}${copyNote(model)}`;
+      // A note that says sharing does not reach whom it was asked for is a warning (Studio draws it amber, with its icon).
+      const warns = !model.shareable || (model.share_requested && !model.shared && !model.shared_publicly);
+      sharing = `<div class="strip${warns ? ' strip--warn' : ''}">${warns ? `<span class="strip__icon">${icon('alert')}</span>` : ''}<span>${sharingNote(model)}</span>${keep}${deleteBtn ? `<span class="spacer"></span>${deleteBtn}` : ''}</div>${fileSeedingControl(model)}${publicOverrideControl(model)}${copyNote(model)}`;
     }
     const dlHtml = !model.local ? downloadControl(model) : '';
     const downloadBanner = dlHtml ? `<div class="strip">${dlHtml}</div>` : '';

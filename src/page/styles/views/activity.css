@@ -1,5 +1,7 @@
 /* The Activity view: totals, a chart by day, and a table. */
 @layer views {
+  /* The totals repeated beside the ratio and balance: drawn only by a design that lays them in one row (Studio). */
+  .kpi-strip__totals { display: none; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
   .tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; background: var(--bg-surface); }
   .tile strong { font: 600 var(--text-20) var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }

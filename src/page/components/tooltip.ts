@@ -8,7 +8,8 @@
 // control whose only label would be its tooltip gets `aria-label` (or visible text) as well.
 // The bubble is placed below its control, or above when there is no room below, never over the
 // control itself, and kept inside the window. `titleAttr` is the browser's own `title`, kept for
-// text that is not a control (a cut-off table cell).
+// text that is not a control (a cut-off table cell). A control may also name itself in
+// `data-tip-title`, drawn as the bubble's first line where a design shows it (Studio's icon rail).
 // Looks: styles/components/tooltip.css.
 import { attrs } from './dom.ts';
 
@@ -93,7 +94,13 @@ export function mountTooltips() {
       bubble.hidden = true;
       return;
     }
-    bubble.textContent = text;
+    const title = control.dataset.tipTitle;
+    if (title) {
+      const head = document.createElement('span');
+      head.className = 'tooltip-bubble__title';
+      head.textContent = title;
+      bubble.replaceChildren(head, text);
+    } else bubble.textContent = text;
     bubble.hidden = false;
     const place = tooltipPlacement(control.getBoundingClientRect(), bubble.getBoundingClientRect(), { width: innerWidth, height: innerHeight });
     bubble.dataset.side = place.side;

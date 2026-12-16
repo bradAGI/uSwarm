@@ -4,6 +4,8 @@
 @layer components {
   .tooltip-bubble { position: fixed; top: 0; left: 0; z-index: 1000; width: max-content; max-width: min(280px, calc(100vw - 2 * var(--space-4))); padding: var(--space-2) var(--space-4); border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); box-shadow: var(--shadow-lift); color: var(--text-primary); font: 400 var(--text-12)/1.4 var(--sans); text-align: left; text-transform: none; letter-spacing: normal; white-space: normal; pointer-events: none; animation: tooltip-in 0.12s ease-out; }
   .tooltip-bubble[hidden] { display: none; }
+  /* A control's name above its tip, shown only where a design draws it (Studio's icon rail). */
+  .tooltip-bubble__title { display: none; }
   @keyframes tooltip-in { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .tooltip-bubble { animation: none; } }
 }

@@ -11,7 +11,7 @@ import { getState, update } from '../../store/store.ts';
 import { modelLabel, modelLabelText } from '../activity/activity-view.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
 import { tag } from '../../components/badge.ts';
-import { copyButton, copyText } from '../../components/copy-button.ts';
+import { copyButton, copyIconButton, copyText, wireCopyButtons } from '../../components/copy-button.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { icon } from '../../components/icon.ts';
@@ -198,7 +198,7 @@ const PEER_TABS = {
     const names = new Map(getState().node.groups.map(group => [group.group_id, group.name]));
     const groups = peer.groups.map(id => names.get(id) ?? id).join(', ') || 'Public network only';
     const conn = !peer.connection ? 'No active path'
-      : peer.connection.kind === 'direct' ? `Direct (${esc(peer.connection.address)})`
+      : peer.connection.kind === 'direct' ? `<span title="${esc(`Direct (${peer.connection.address})`)}">Direct (${esc(peer.connection.address)})</span>`
         : `Relayed via ${esc(peer.connection.relay)}`;
     const isPaired = (getState().node.settings.own_machines ?? []).includes(peer.peer_id);
     const poolAction = isPaired
@@ -313,6 +313,9 @@ function renderPeerSelection() {
     tab.tabIndex = selected ? 0 : -1;
   }
   part('peer-pane').html = PEER_TABS[peerTab]();
+  // The selected peer's ID to copy, from the inspector's Details bar (Studio; Classic hides it).
+  const shown = selectedPeer();
+  part('peer-inspector-head').html = shown ? copyIconButton(shown.peer_id, 'Copy the peer ID', { className: 'inspector-head__copy', tip: 'Copy this peer\'s ID' }) : '';
 }
 
 export function renderPeers() {
@@ -388,6 +391,7 @@ export function renderLeaderboard() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountPeers() {
+  wireCopyButtons($('peer-inspector-head'));
   $('peers-head').addEventListener('click', e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear')) {
       const { right, bottom } = (e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear').getBoundingClientRect();

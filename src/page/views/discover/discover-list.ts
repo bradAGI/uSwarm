@@ -349,7 +349,7 @@ export function renderDiscover() {
     } else if (item.gated) {
       action = '<span class="muted">Gated</span>';
     } else if (item.format === 'gguf') {
-      action = button({ tip: 'Choose which of its files to download', label: 'Files…', small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
+      action = button({ tip: 'Choose which of its files to download', label: 'Files…', html: `<span class="row-action__icon">${icon('folder')}</span>`, small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
     } else if (item.repo) {
       action = button({ tip: 'Download verified files from Hugging Face', label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverPull: item.repo } });
     } else {

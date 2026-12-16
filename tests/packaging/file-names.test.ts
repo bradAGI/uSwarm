@@ -8,8 +8,10 @@ import { join } from 'node:path';
 
 import { ROOT } from '../support/helpers.ts';
 
-// Kept by their own rules: fixtures as their sources name them, and the extensionless launchers.
-const SKIPPED_DIRS = ['tests/fixtures', 'tests/support/cluster/bin'];
+// Kept by their own rules: fixtures as their sources name them, the extensionless launchers, and
+// the bundled fonts as their package names them (Geist-Variable.woff2, with its OFL.txt), so that
+// each can be checked against the published files by name. Nothing in them is code.
+const SKIPPED_DIRS = ['tests/fixtures', 'tests/support/cluster/bin', 'src/page/fonts'];
 // Named by convention rather than by what they export.
 const CONVENTIONAL = new Set(['README.md', 'Dockerfile']);
 // Catch-all names, which say nothing about what a file holds.

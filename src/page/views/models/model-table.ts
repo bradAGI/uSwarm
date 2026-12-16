@@ -5,7 +5,7 @@ import { shareChoice, shareState } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { restoredColumns } from '../../shared/ui/model-view.ts';
 import { nextSort, numberSort, sortedBy } from '../../shared/ui/table-sort.ts';
-import { fmtSize, plural } from '../../lib/format.ts';
+import { fmtSize, paramsText, plural } from '../../lib/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
@@ -108,6 +108,21 @@ export function nameText(target) {
   return `${shown.full}${shown.stated ? ` (stated by ${statedBy(target)})` : ''}${shown.served_as ? `, served as ${shown.served_as}` : ''}`;
 }
 
+// A row's facts, each where known: parameters, quantization, format and size.
+export const modelFacts = row => [
+  paramsText(Number(commonText(row, copy => copy.parameters))),
+  commonText(row, quantText),
+  // A file format by its name (GGUF, MLX), as model cards write it.
+  commonText(row, formatOf).replace(/^[a-z]+$/, name => name.toUpperCase()),
+  fmtSize(row.file_bytes),
+].filter(Boolean);
+
+// The same facts as a second line under the name (shown by Studio only; Classic has them as columns).
+export function modelSubline(row) {
+  const facts = modelFacts(row);
+  return facts.length ? `<span class="model-sub">${esc(facts.join(' · '))}</span>` : '';
+}
+
 // The listings of this device's copies that are open, showing a row per copy, by row key.
 export const openListings = new Set();
 
@@ -149,7 +164,7 @@ const MODEL_COLUMNS = [
       const toggle = row.listing && row.local
         ? disclosureButton({ expanded: open, what: `the copies of ${row.listing.name}`, data: { expand: row.key } }) : '';
       const copiesBadge = row.listing && !row.local ? ` ${tag(`${copiesOf(row).length} copies`)}` : '';
-      return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${copiesBadge}${rowTransferTag(row)}</td>`;
+      return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${copiesBadge}${rowTransferTag(row)}${modelSubline(row)}</td>`;
     },
   },
   {
@@ -280,7 +295,8 @@ export function hideColumnMenu(restoreFocus = false) {
 export function renderModelFilters() {
   const attn = attentionTotal();
   const strip = $('model-filters')?.closest<HTMLElement>('.model-filters');
-  if (strip) strip.hidden = attn === 0 && getState().modelFilter !== 'attention';
+  // Classic shows the filters only while something needs attention (views/models.css); Studio always, in its section list.
+  if (strip) strip.dataset.quiet = String(attn === 0 && getState().modelFilter !== 'attention');
   const filters: { filter: string; label: string; tip: string; count: number; alert?: boolean }[] = [
     { filter: 'all', label: 'All', tip: 'Show every model, here and on the network', count: modelRows().length },
     { filter: 'local', label: 'On this device', tip: 'Show only the models this device serves', count: modelRows().filter(MODEL_FILTERS.local).length },

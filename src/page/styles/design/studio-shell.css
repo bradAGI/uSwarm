@@ -1,0 +1,341 @@
+/* Studio's window (views/shell/design.ts): "Mono+". At every width: Geist (bundled, src/page/fonts/),
+   Studio's colours, the type, space and radius scales, 32 px controls, outlined buttons and the
+   inverted primary, the focus ring and quick eased motion. From 1024 px the window is one grid: an
+   icon rail (the sidebar, its labels visually hidden), a section list holding the view's own
+   filters, sections or conversations, one 58 px header line across the window, the view, and the
+   inspector on the right (styles/design/studio-panes.css). The status bar is the system card at the
+   foot of the section list: the same element, drawn by the same function
+   (views/shell/status-bar.ts). The wrappers between the window and a view's parts are
+   `display: contents`, so each part takes its place in the window's grid; no markup moves.
+   Below 600 px only tokens change. Every value is a token from tokens.css. */
+@layer design {
+  /* Geist and Geist Mono (SIL Open Font License, src/page/fonts/OFL.txt). Declared here only, so a
+     window in Classic never loads them. */
+  @font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+
+  :root[data-design="studio"] body { font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); letter-spacing: -0.006em; font-feature-settings: 'ss01', 'cv11'; }
+  :root[data-design="studio"] :is(b, strong) { font-weight: 600; }
+  /* Controls: 32 px, 8 px corners, outlined; the primary inverted. */
+  :root[data-design="studio"] .btn { height: var(--studio-h-32); gap: var(--studio-space-8); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: transparent; color: var(--studio-text); font: 500 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
+  :root[data-design="studio"] .btn:hover:not(:disabled) { border-color: var(--studio-line-strong); background: var(--studio-hover); }
+  :root[data-design="studio"] .btn-sm, :root[data-design="studio"] td .btn { height: var(--studio-h-24); padding: 0 var(--studio-space-8); font-size: var(--studio-text-12); border-radius: var(--studio-radius-6); }
+  :root[data-design="studio"] :is(.btn-primary, #toolbar .btn-primary) { border-color: var(--studio-inv); background: var(--studio-inv); color: var(--studio-inv-text); font-weight: 600; }
+  :root[data-design="studio"] .btn-primary:hover:not(:disabled) { border-color: var(--studio-inv); background: var(--studio-inv); transform: translateY(-1px); }
+  :root[data-design="studio"] :is(.search, .select-sm, #list-search, .strip-input, .field select, .form select, .form input, .form textarea, .setting-row__control :is(input:not([type="checkbox"]), select), .folder-pill, .modal-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)) { border: 1px solid var(--studio-line); border-radius: var(--studio-radius-8); background: var(--studio-well); color: var(--studio-text); }
+  :root[data-design="studio"] :is(.segmented, .share-seg) { gap: var(--studio-space-2); padding: var(--studio-space-2); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-8); background: var(--studio-well); }
+  :root[data-design="studio"] :is(.segmented, .share-seg) button { min-height: var(--studio-h-24); border: 0; border-radius: var(--studio-radius-6); background: none; color: var(--studio-text-2); font-weight: 500; }
+  :root[data-design="studio"] :is(.segmented button[aria-pressed="true"], .segmented button[aria-selected="true"], .share-seg button[aria-pressed="true"]) { background: var(--studio-raise); color: var(--studio-text); box-shadow: inset 0 0 0 1px var(--studio-line-strong); }
+  :root[data-design="studio"] .switch:checked { background: var(--studio-blue); }
+  /* Popovers: menus and dialogs on a raised card; tooltips 8 px. */
+  :root[data-design="studio"] :is(.context-menu, .filter-pop-menu, .picker-menu, .composer-pop) { padding: var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-12); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); }
+  :root[data-design="studio"] :is(.context-menu label, .context-menu .ctx-item, .picker-option) { min-height: var(--studio-h-32); border-radius: var(--studio-radius-8); }
+  :root[data-design="studio"] .modal { border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-12); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); }
+  :root[data-design="studio"] .tooltip-bubble { padding: var(--studio-space-8) var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); color: var(--studio-text); font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
+  /* A rail icon's tooltip names its view first, then says what it holds. */
+  :root[data-design="studio"] .tooltip-bubble__title { display: block; margin-bottom: var(--studio-space-4); color: var(--studio-text); font-weight: 600; }
+  :root[data-design="studio"] .modal-backdrop { transition: opacity var(--studio-slow) var(--studio-ease); }
+  /* Menus: a raised panel of 32 px items, a soft wash on hover, mono key hints at the right, hairline
+     dividers; the keyboard's ring only when the keyboard put it there. */
+  :root[data-design="studio"] .context-menu { min-width: 200px; }
+  :root[data-design="studio"] :is(.context-menu .ctx-item, .context-menu label) { height: var(--studio-h-32); padding: 0 var(--studio-space-8); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text); }
+  :root[data-design="studio"] :is(.context-menu .ctx-item, .context-menu label):hover { background: var(--studio-hover); }
+  :root[data-design="studio"] .context-menu .ctx-item:focus { background: none; }
+  :root[data-design="studio"] .context-menu .ctx-item:focus-visible { background: var(--studio-hover); outline: 2px solid var(--studio-blue); outline-offset: -2px; }
+  :root[data-design="studio"] .context-menu .ctx-item.primary { color: var(--studio-text); font-weight: 500; }
+  :root[data-design="studio"] .context-menu .ctx-kbd { margin-left: auto; padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .context-menu .ctx-sep { margin: var(--studio-space-4) 0; background: var(--studio-line); }
+  /* Dialogs: a 16 px title, 24 px padding, the actions right-aligned in a footer, a blurred backdrop. */
+  :root[data-design="studio"] .modal { gap: var(--studio-space-16); padding: var(--studio-space-24); }
+  :root[data-design="studio"] .modal :is(h2, h3)#modal-title, :root[data-design="studio"] .modal h3 { font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); }
+  :root[data-design="studio"] .modal .prose { gap: var(--studio-space-8); font-size: var(--studio-text-13); line-height: var(--studio-leading-20); }
+  :root[data-design="studio"] .modal-actions { gap: var(--studio-space-8); margin: var(--studio-space-8) calc(-1 * var(--studio-space-24)) calc(-1 * var(--studio-space-24)); padding: var(--studio-space-16) var(--studio-space-24); border-top: 1px solid var(--studio-line); }
+  :root[data-design="studio"] .modal-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus { border-color: var(--studio-blue); outline: none; box-shadow: var(--studio-glow); }
+  @supports (backdrop-filter: blur(1px)) {
+    :root[data-design="studio"] .modal-backdrop { backdrop-filter: blur(6px); }
+  }
+  /* Checkboxes: 16 px, rounded, filled blue when ticked. Selects cut a long choice with "…" (it
+     shows whole in its tooltip, views/shell/design.ts). */
+  :root[data-design="studio"] input[type="checkbox"]:not(.switch, .welcome-toggle input) { width: 16px; height: 16px; border-radius: var(--studio-radius-4); accent-color: var(--studio-blue); }
+  :root[data-design="studio"] select { min-width: 0; text-overflow: ellipsis; }
+  :root[data-design="studio"] .setting-row__control select { max-width: 240px; }
+  /* Squircles where the engine draws them. */
+  @supports (corner-shape: squircle) {
+    :root[data-design="studio"] :is(.btn, .search, #list-search, .segmented, .share-seg, .context-menu, .filter-pop-menu, .picker-menu, .modal, .settings-card, .composer, #statusbar, #nav button, .tile, #activity-chart, .inspector-head__stats) { corner-shape: squircle; }
+  }
+  :root[data-design="studio"] :focus-visible { outline: 2px solid var(--studio-blue); outline-offset: 2px; }
+  :root[data-design="studio"] :is(.btn, #nav button, .tabs [role="tab"], .settings__sections [role="tab"], .segmented button, td, #statusbar > button, .pane-toggle, .search, #list-search) { transition: background-color var(--studio-fast) var(--studio-ease), color var(--studio-fast) var(--studio-ease), border-color var(--studio-fast) var(--studio-ease), transform var(--studio-fast) var(--studio-ease); }
+  /* Mono where figures are read: ids, sizes, counts. */
+  :root[data-design="studio"] :is(.mono, code, td.num, .count) { font-family: var(--studio-font-mono); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  :root[data-design="studio"] :is(.tag, .chip, .badge, .badge-ok, .privacy-pill) { display: inline-flex; align-items: center; height: var(--studio-h-24); padding: 0 var(--studio-space-8); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; color: var(--studio-text-2); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); }
+  :root[data-design="studio"] :is(.tag[data-tone="ok"], .chip[data-tone="ok"], .badge-ok, .tag[data-tone="peer"]) { border-color: transparent; background: var(--studio-blue-soft); color: var(--studio-blue-text); }
+  :root[data-design="studio"] :is(.tag[data-tone="err"]) { border-color: var(--studio-err); color: var(--studio-err); }
+  :root[data-design="studio"] .chip[data-tone="warn"] { border-color: var(--studio-warn-edge); background: var(--studio-warn-bg); color: var(--studio-warn); }
+  /* A state: a round dot with a halo of its own colour, then its word. */
+  :root[data-design="studio"] .state { gap: var(--studio-space-8); color: var(--studio-text-2); }
+  :root[data-design="studio"] .state::before { width: 6px; height: 6px; border-radius: 50%; }
+  :root[data-design="studio"] .state[data-tone="ok"]::before { background: var(--studio-ok); box-shadow: 0 0 0 3px var(--studio-ok-halo); }
+  :root[data-design="studio"] :is(.state[data-tone="unverified"], .state[data-tone="warm"])::before { background: var(--studio-warn); box-shadow: 0 0 0 3px var(--studio-warn-halo); }
+  :root[data-design="studio"] .state[data-tone="peer"]::before { background: var(--studio-blue); box-shadow: 0 0 0 3px var(--studio-blue-soft); }
+  :root[data-design="studio"] .state[data-tone="err"] { color: var(--studio-err); }
+  :root[data-design="studio"] .state[data-tone="err"]::before { background: var(--studio-err); }
+  :root[data-design="studio"] h3 { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); }
+
+  /* From 600 px: the header line over the view. */
+  @media (min-width: 600px) {
+    :root[data-design="studio"] #toolbar { min-height: var(--studio-header); gap: var(--studio-space-8); padding: 0 var(--studio-space-24); background: var(--studio-bg); border-bottom: 1px solid var(--studio-line); }
+    :root[data-design="studio"] #toolbar :is(.btn, input, select) { height: var(--studio-h-32); }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary):not(.btn-warn) { border-color: var(--studio-line-strong); background: transparent; }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary):not(.btn-warn):hover:not(:disabled) { border-color: var(--studio-line-strong); background: var(--studio-hover); }
+    :root[data-design="studio"] #toolbar > .toolbar-title { position: static; order: -2; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
+    :root[data-design="studio"] #toolbar > .toolbar-count:not([hidden]) { order: -1; display: inline-flex; align-items: center; height: var(--studio-leading-20); margin-right: var(--studio-space-8); padding: 0 var(--studio-space-8); border-radius: var(--studio-radius-6); background: var(--studio-hi); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    :root[data-design="studio"] #toolbar > .nav-toggle { order: -4; }
+    :root[data-design="studio"] #toolbar > .toolbar-title { order: -3; }
+    /* "Library / All models": the view quiet, the part of it shown in front. */
+    :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 400; font-size: var(--studio-text-13); color: var(--studio-text-3); }
+    :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { order: -2; display: inline-flex; align-items: center; gap: var(--studio-space-8); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
+    :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden])::before { content: '/'; font-weight: 400; color: var(--studio-text-4); }
+    /* Until 1280 px the header shares the width with the inspector (or a narrow window): the view's name stays and
+       its part gives way, buttons show their icons (their tooltips name them), the GPU Pool selects keep their
+       labels for assistive technology only, and the search may narrow, so the bar keeps one line. */
+    /* One line, always: the search gives up width before anything moves to a second row. */
+    :root[data-design="studio"] #toolbar { flex-wrap: nowrap; }
+    :root[data-design="studio"] #toolbar > :not(#list-search):not(.spacer):not(.toolbar-crumb) { flex-shrink: 0; }
+    /* The crumb is the page's name: it never shrinks; the search gives up its width first. */
+    :root[data-design="studio"] #toolbar > .toolbar-crumb { flex-shrink: 0; }
+    :root[data-design="studio"] #list-search { min-width: 96px; }
+    @media (max-width: 1439px) {
+      :root[data-design="studio"] #toolbar .pool-lend-wrap select { width: auto; max-width: 112px; }
+    }
+    /* With the labelled sidebar open, the header is as narrow at 1280 to 1439 px as it is under 1280 with the rail: the same icons-only buttons. */
+    @media (min-width: 1280px) and (max-width: 1439px) {
+      :root[data-design="studio"][data-sidebar="expanded"] #toolbar .btn__label { display: none; }
+      :root[data-design="studio"][data-sidebar="expanded"] #toolbar .btn { min-width: var(--studio-h-32); justify-content: center; }
+    }
+    @media (max-width: 1279px) {
+      :root[data-design="studio"] #toolbar .btn__label { display: none; }
+      :root[data-design="studio"] #toolbar .btn { min-width: var(--studio-h-32); justify-content: center; }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap__label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      :root[data-design="studio"] #list-search { min-width: 96px; }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap > [data-icon] { display: none; }
+      :root[data-design="studio"] #toolbar { padding: 0 var(--studio-space-16); }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap select { max-width: 84px; }
+      :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { display: none; }
+      :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 600; font-size: var(--studio-text-14); color: var(--studio-text); }
+    }
+    @media (max-width: 767px) {
+      :root[data-design="studio"] #toolbar { gap: var(--studio-space-4); }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap select { max-width: 80px; }
+    }
+    @media (max-width: 1023px) {
+      /* The labelled sidebar beside the header already names the view, so the header gives its name back to the controls. */
+      :root[data-design="studio"] #toolbar > :is(.toolbar-title, .toolbar-count) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { display: none; }
+      :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 600; font-size: var(--studio-text-14); color: var(--studio-text); }
+    }
+    :root[data-design="studio"] :is(#list-search, #discover-search) { height: var(--studio-h-32); padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] #list-search { flex: 1 1 160px; min-width: 96px; max-width: 280px; }
+    :root[data-design="studio"] :is(#list-search, #discover-search):hover { border-color: var(--studio-line-strong); }
+  }
+
+  /* Under 1440 px only the primary action keeps its words in the header line; the rest are their
+     icons, named by their aria-labels and tooltips. */
+  @media (min-width: 1024px) and (max-width: 1439px) {
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary) .btn__label { display: none; }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+  }
+
+  /* A narrower section list under 1280 px keeps its system card's rows on one line each. */
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    :root[data-design="studio"] #statusbar { margin: var(--studio-space-8) var(--studio-space-8) calc(var(--studio-leading-16) + var(--studio-space-16)); padding: var(--studio-space-8); }
+    :root[data-design="studio"] #ratio .status-extra__row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  }
+
+  @media (min-width: 1440px) and (max-width: 1599px) {
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary, #toggle-sharing) .btn__label { display: none; }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary, #toggle-sharing) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+  }
+
+  /* From 1024 px: the window's grid. */
+  @media (min-width: 1024px) {
+    :root[data-design="studio"] body { grid-template-columns: var(--studio-nav-width) var(--studio-sections) minmax(0, 1fr) auto auto; grid-template-rows: minmax(var(--studio-header), auto) auto auto auto auto minmax(0, 1fr) auto; background: var(--studio-bg); transition: grid-template-columns 220ms var(--studio-ease); }
+    :root[data-design="studio"][data-sidebar="collapsed"] { --studio-sections: 0px; }
+    :root[data-design="studio"] :is(#sidebar, #sidebar .brand, #main) { display: contents; }
+    /* One surface: the rail and the view's panel on the chrome's ground with no rule between them,
+       one header line across both (the logo in the rail's cell, the view's name in the panel's). */
+    :root[data-design="studio"] body::before { content: ''; z-index: -1; grid-column: 1 / span 2; grid-row: 1 / -1; background: linear-gradient(var(--studio-line), var(--studio-line)) 0 calc(var(--studio-header) - 1px) / 100% 1px no-repeat, var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; }
+    :root[data-design="studio"] body::after { content: attr(data-view-name); z-index: -1; grid-column: 2; grid-row: 1; align-self: center; min-width: 0; overflow: hidden; padding: 0 calc(var(--studio-h-32) + var(--studio-space-16)) 0 var(--studio-space-12); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); transition: opacity 220ms var(--studio-ease); }
+    :root[data-design="studio"] #sidebar .brand > svg { z-index: 1; grid-column: 1; grid-row: 1; place-self: center; width: 32px; height: 32px; filter: var(--studio-logo-shadow); }
+    :root[data-design="studio"] #sidebar .brand > span:not(.brand__version) { display: none; }
+    /* The full version at the very foot of the panel. */
+    :root[data-design="studio"] #sidebar .brand > .brand__version { grid-column: 2; grid-row: 7; align-self: end; display: block; min-width: 0; overflow: hidden; padding: 0 var(--studio-space-16) var(--studio-space-12); white-space: nowrap; text-align: right; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); transition: opacity 220ms var(--studio-ease); }
+    /* The rail: each view as a 40 px icon, named by its tooltip and its hidden name; a blue marker
+       with a soft glow beside the one shown; Settings (a cog) above the theme button and version at the foot. */
+    :root[data-design="studio"] #nav { grid-column: 1; grid-row: 2 / -1; align-items: center; gap: var(--studio-space-4); padding: var(--studio-space-12) 0; overflow: visible; }
+    /* Settings sits under the theme button, so the list of views leaves the theme's room above it. */
+    :root[data-design="studio"] #nav button[data-view="settings"] { margin-bottom: 0; }
+    :root[data-design="studio"] #nav :is(h3, .nav-divider, button.sub, .count) { display: none; }
+    :root[data-design="studio"] #nav button { justify-content: center; width: var(--studio-h-40); height: var(--studio-h-40); padding: 0; border-radius: var(--studio-radius-8); background: none; box-shadow: none; color: var(--studio-text-2); }
+    :root[data-design="studio"] #nav button:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] #nav button[aria-current="page"] { background: var(--studio-hi); color: var(--studio-text); box-shadow: inset 0 0 0 1px var(--studio-line); }
+    :root[data-design="studio"] #nav button[aria-current="page"]::before { content: ''; position: absolute; left: -10px; top: var(--studio-space-12); bottom: var(--studio-space-12); width: 3px; border-radius: 0 2px 2px 0; background: var(--studio-blue); box-shadow: 0 0 12px var(--studio-blue); }
+    :root[data-design="studio"] #nav .nav-ico { flex: none; width: 18px; height: 18px; color: inherit; }
+    :root[data-design="studio"] #nav .nav-ico--classic { display: none; }
+    :root[data-design="studio"] #nav .nav-ico--studio { display: block; }
+    :root[data-design="studio"] #nav .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    :root[data-design="studio"] #nav .nav-alert { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; margin: 0; padding: 0; overflow: hidden; border-radius: 50%; background: var(--studio-warn); box-shadow: 0 0 0 2px var(--studio-chrome); color: transparent; font-size: 0; }
+    :root[data-design="studio"] #nav button[data-view="settings"] { margin-top: auto; }
+    /* The rail's foot: the round theme button, held a gap above Settings' cog, which ends the rail
+       12 px from the bottom as the rail starts 12 px from its top. */
+    :root[data-design="studio"] .sidebar__foot { z-index: 1; grid-column: 1; grid-row: 7; align-self: end; display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-8); padding-bottom: var(--studio-space-12); pointer-events: none; }
+    :root[data-design="studio"] .sidebar__theme { order: -1; width: 32px; height: 32px; margin-bottom: calc(var(--studio-h-40) + var(--studio-space-8)); padding: 0; justify-content: center; border-radius: var(--studio-radius-full); pointer-events: auto; color: var(--studio-text-2); }
+    :root[data-design="studio"] .sidebar__theme:hover:not(:disabled) { color: var(--studio-text); }
+    /* The fold: at the panel's top right while it is open; at the top of the rail, under the logo,
+       once it is folded. */
+    :root[data-design="studio"] .sidebar__collapse { z-index: 2; grid-column: 2; grid-row: 1; align-self: center; justify-self: end; width: var(--studio-h-32); margin-right: var(--studio-space-12); padding: 0; justify-content: center; border-color: transparent; color: var(--studio-text-3); }
+    :root[data-design="studio"] .sidebar__collapse:hover:not(:disabled) { border-color: var(--studio-line-strong); color: var(--studio-text); }
+    :root[data-design="studio"][data-sidebar="collapsed"] .sidebar__collapse { grid-column: 1; grid-row: 2; align-self: start; justify-self: center; margin: var(--studio-space-12) 0 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #nav { padding-top: calc(var(--studio-space-12) + var(--studio-h-32) + var(--studio-space-8)); }
+    /* Folded, what sat in the panel fades with it. */
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#statusbar, #sidebar .brand > .brand__version) { visibility: hidden; opacity: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] body::after { opacity: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] body::before { grid-column: 1; }
+    /* The header line over the view; the view's parts in the columns beside it. */
+    :root[data-design="studio"] #toolbar { grid-column: 3; grid-row: 1; padding-block: var(--studio-space-12); }
+    /* A narrow header line wraps rather than run under the inspector; the pool's choosers keep only their names. */
+    :root[data-design="studio"] .pool-lend-wrap__label { display: none; }
+    :root[data-design="studio"] .pool-lend-pill { width: auto; }
+    :root[data-design="studio"] :is(#pipeline-start, #pipeline-stop) .btn__label { display: none; }
+    :root[data-design="studio"] :is(#pipeline-start, #pipeline-stop) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    /* The theme is the rail's round button from 1024 px; the header line gives its own up. */
+    :root[data-design="studio"] #toolbar > .toolbar-item:has(> #theme-toggle) { display: none; }
+    :root[data-design="studio"] #theme-toggle .btn__label { display: none; }
+    :root[data-design="studio"] #theme-toggle { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"] #main > :not(.view) { grid-column: 3 / -1; }
+    :root[data-design="studio"] .view:not([hidden]) { display: contents; }
+    :root[data-design="studio"] .view > * { grid-column: 3 / -1; min-width: 0; min-height: 0; }
+    :root[data-design="studio"] .view > .scroll, :root[data-design="studio"] .view > .panel-box:not(:has(> .pane)) { grid-row: 6 / -1; }
+    /* What a view lists by sits in the section list, under its caption. */
+    :root[data-design="studio"] :is(.view > .model-filters, .view > .chat-list, .settings__sections) { grid-column: 2; grid-row: 2 / 7; align-self: start; margin-top: var(--studio-space-12); padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] .view > .model-filters { display: flex; padding-block: 0; background: none; border: 0; }
+    :root[data-design="studio"] .model-filters > :not(.segmented) { display: none; }
+    /* Peers' two views head the section list too; the header line is out of the grid's reach, so
+       they are placed where the column's list starts. */
+    :root[data-design="studio"] #view-discover > .filter-bar { grid-column: 2; grid-row: 2 / 7; align-self: start; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: var(--studio-space-8); margin-top: var(--studio-space-12); padding: 0 var(--studio-space-12); background: none; border: 0; }
+    :root[data-design="studio"] #view-discover > .filter-bar > :is(select, .btn) { width: 100%; height: var(--studio-h-32); }
+    :root[data-design="studio"] #view-discover > .filter-bar > .btn { justify-content: flex-start; padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: transparent; font: 500 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text); }
+    :root[data-design="studio"] #view-discover > .filter-bar > .spacer { display: none; }
+    :root[data-design="studio"] #view-discover > .filter-bar > :not(select, .btn, .spacer) { padding: 0 var(--studio-space-8); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    /* The GPU Pool's privacy and lending, and Friends & Devices' two actions, head the section list
+       too; they sit in the header line's markup, out of the grid's reach, so they are held there. */
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap { position: fixed; left: calc(var(--studio-nav-width) + var(--studio-space-12)); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); display: flex; flex-direction: column; align-items: stretch; gap: var(--studio-space-4); }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap:has(#pool-privacy-select) { top: var(--studio-list-top); }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap:has(#pool-lend-select) { top: calc(var(--studio-list-top) + var(--studio-leading-16) + var(--studio-space-4) + var(--studio-h-32) + var(--studio-space-16)); }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap > [data-icon] { display: none; }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap .pool-lend-wrap__label { position: static; display: block; width: auto; height: auto; margin: 0; padding: 0 var(--studio-space-8); overflow: visible; clip-path: none; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap select { width: 100%; max-width: none; height: var(--studio-h-32); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] { position: fixed; left: calc(var(--studio-nav-width) + var(--studio-space-12)); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"]:has(#swarms-tb-create) { top: var(--studio-list-top); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"]:has(#swarms-tb-connect) { top: calc(var(--studio-list-top) + var(--studio-h-32) + var(--studio-space-8)); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] .btn { width: 100%; justify-content: flex-start; padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] > #swarms-tb-connect .btn__label, :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] > #swarms-tb-create .btn__label { display: inline; }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) { width: 100%; justify-content: flex-start; }
+    :root[data-design="studio"] #toolbar > #peers-top-tabs { position: fixed; top: calc(var(--studio-list-top)); left: calc(var(--studio-nav-width) + var(--studio-space-12)); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); height: auto; }
+    /* The section list's items: 32 px, a small square that lights blue on the one shown, counts in mono. */
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) { display: flex; flex-direction: column; width: 100%; gap: var(--studio-space-2); padding: 0; border: 0; background: none; }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button { display: flex; align-items: center; gap: var(--studio-space-8); width: 100%; height: var(--studio-h-32); padding: 0 var(--studio-space-8); border: 0; border-radius: var(--studio-radius-8); background: none; box-shadow: none; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-2); text-align: left; }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--studio-text-4); }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] :is(#model-filters button[aria-pressed="true"], #peers-top-tabs button[aria-selected="true"]) { background: var(--studio-hi); color: var(--studio-text); font-weight: 500; box-shadow: inset 0 0 0 1px var(--studio-line); }
+    :root[data-design="studio"] :is(#model-filters button[aria-pressed="true"], #peers-top-tabs button[aria-selected="true"])::before { background: var(--studio-blue); box-shadow: 0 0 8px var(--studio-blue); }
+    :root[data-design="studio"] #model-filters button[data-alert="true"]::before { background: var(--studio-warn); }
+    :root[data-design="studio"] #model-filters button .muted { margin-left: auto; font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    :root[data-design="studio"] #model-filters button[aria-pressed="true"] .muted { color: var(--studio-blue-hi); }
+    :root[data-design="studio"] #model-filters button[data-alert="true"] .muted { color: var(--studio-warn); }
+    /* The system card: the status bar at the section list's foot, one fact a line, in mono. */
+    :root[data-design="studio"] #statusbar { position: relative; grid-column: 2; grid-row: 7; min-width: 0; transition: opacity 220ms var(--studio-ease), visibility 0s; flex-direction: column; align-items: stretch; gap: var(--studio-space-4); height: auto; margin: var(--studio-space-12) var(--studio-space-12) calc(var(--studio-leading-16) + var(--studio-space-16)); padding: var(--studio-space-12); overflow: hidden; background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); font: 400 var(--studio-text-12)/var(--studio-leading-20) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
+    :root[data-design="studio"] #statusbar::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--studio-line-strong), transparent); }
+    :root[data-design="studio"] #statusbar > :is(span, button) { flex: none; justify-content: flex-start; flex-wrap: wrap; column-gap: var(--studio-space-8); row-gap: 0; height: auto; min-height: var(--studio-h-24); padding: 0 var(--studio-space-4); border: 0; border-radius: var(--studio-radius-4); background: none; color: var(--studio-text-2); }
+    :root[data-design="studio"] #statusbar > button:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] #statusbar > .spacer { display: none; }
+    :root[data-design="studio"] #statusbar > #self-id { order: -1; flex-wrap: nowrap; justify-content: space-between; border-left: 0; color: var(--studio-text); font-weight: 500; }
+    /* Label and value rows: the button's own words stay its name, drawn at no size; its label and
+       figure are drawn beside each other. */
+    :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio) { justify-content: space-between; font-size: 0; }
+    :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio)::before { flex: none; width: auto; height: auto; border-radius: 0; background: none; box-shadow: none; font-size: var(--studio-text-12); color: var(--studio-text-3); }
+    :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio)::after { font-size: var(--studio-text-12); font-weight: 500; color: var(--studio-text); content: attr(data-value); }
+    :root[data-design="studio"] #statusbar > #peer-count::before { content: 'peers'; padding-left: var(--studio-space-16); background: radial-gradient(circle at 3px 50%, var(--studio-text-4) 3px, transparent 3.5px) no-repeat; }
+    :root[data-design="studio"] #statusbar > #peer-count[data-state="ok"]::before { background: radial-gradient(circle at 4px 50%, var(--studio-ok) 3px, var(--studio-ok-halo) 3.5px, var(--studio-ok-halo) 5.5px, transparent 6px) no-repeat; }
+    :root[data-design="studio"] #statusbar > #engine-count::before { content: 'engines'; }
+    :root[data-design="studio"] #statusbar > #ratio::before { content: 'ratio'; }
+    :root[data-design="studio"] #statusbar > #ratio { flex-wrap: wrap; row-gap: var(--studio-space-8); }
+    :root[data-design="studio"] #ratio .status-extra { min-width: 0; display: flex; flex-direction: column; gap: var(--studio-space-8); flex: 1 0 100%; order: 3; font-size: var(--studio-text-12); }
+    :root[data-design="studio"] #ratio .status-extra__meter { display: block; height: 4px; overflow: hidden; border-radius: var(--studio-radius-full); background: var(--studio-line-strong); }
+    :root[data-design="studio"] #ratio .status-extra__meter > b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--studio-blue), var(--studio-blue-hi)); }
+    :root[data-design="studio"] #ratio .status-extra__row { display: flex; justify-content: space-between; gap: var(--studio-space-8); color: var(--studio-text-3); }
+    :root[data-design="studio"] #ratio .status-extra__row strong { font-weight: 500; color: var(--studio-text); }
+    :root[data-design="studio"] #statusbar > #sharing-state { order: 4; }
+    :root[data-design="studio"] #statusbar > :is(#privacy-state, #update-status) { border: 0; background: none; }
+  }
+
+  /* Folded, the view's sections leave the panel for a strip of chips above the list, and the
+     controls held in the panel go back to the header line, so nothing is lost. */
+  @media (min-width: 1024px) {
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(.view > .model-filters, .view > .chat-list, .settings__sections, #view-discover > .filter-bar) { grid-column: 3 / -1; grid-row: 2; align-self: stretch; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--studio-space-8); margin: 0; padding: var(--studio-space-8) var(--studio-space-24); border-bottom: 1px solid var(--studio-line); }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(.view, .panel-box):has(> .pane) > :is(.model-filters, .filter-bar) { grid-column: 3; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(.view > .chat-main, .settings__main) { grid-row: 3 / -1; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#model-filters, .settings__sections) { flex-direction: row; flex-wrap: wrap; width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#model-filters button, .settings__sections [role="tab"], #activity-tabs [role="tab"], #activity-periods button) { width: auto; height: var(--studio-h-32); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#model-filters button, #activity-tabs [role="tab"], #activity-periods button)::before { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .settings__sections [role="tab"] .icon { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #view-discover > .filter-bar > :is(select, .btn) { width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list { display: flex; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list :is(.chat-list-head, ul) { flex-direction: row; flex-wrap: nowrap; gap: var(--studio-space-8); overflow-x: auto; padding: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list ul { flex: 1 1 0; min-width: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .view > .chat-list li { flex: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #chat-export { margin: 0; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#toolbar > #peers-top-tabs, #toolbar > .pool-lend-wrap, #toolbar > .toolbar-item[data-views="swarms"], #activity-tabs, #activity-periods) { position: static; width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#toolbar > #peers-top-tabs, #activity-tabs, #activity-periods) { flex-direction: row; }
+    /* In a row each section is a chip as wide as its words, on one line, never squeezed to wrap. */
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#toolbar > #peers-top-tabs, #activity-tabs, #activity-periods) { flex: none; gap: var(--studio-space-4); }
+    :root[data-design="studio"][data-sidebar="collapsed"] :is(#toolbar > #peers-top-tabs, #activity-tabs, #activity-periods) :is(button, [role="tab"]) { flex: none; width: auto; padding: 0 var(--studio-space-12) 0 var(--studio-space-8); white-space: nowrap; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap { flex-direction: row; align-items: center; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap .pool-lend-wrap__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap select { width: auto; max-width: 112px; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) .btn__label { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #activity-periods::before { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #activity-tabs { margin: var(--studio-space-16) var(--studio-space-32) var(--studio-space-8); }
+  }
+
+  /* The view panel's right edge: dragged, or moved with the arrow keys, it sizes the panel
+     (components/splitter.ts, wireEdgeSplitter). Gone while the panel is folded and under 1024 px. */
+  :root[data-design="studio"] .sidebar__resize { display: none; }
+  @media (min-width: 1024px) {
+    :root[data-design="studio"] .sidebar__resize { z-index: 3; grid-column: 2; grid-row: 1 / -1; justify-self: end; display: block; width: 7px; height: auto; margin-right: -4px; border: 0; background: transparent; cursor: col-resize; }
+    :root[data-design="studio"] .sidebar__resize::before { content: ''; position: absolute; inset: 0 3px; background: transparent; transition: background-color var(--studio-fast) var(--studio-ease); }
+    :root[data-design="studio"] .sidebar__resize::after { display: none; }
+    :root[data-design="studio"] .sidebar__resize:is(:hover, [data-dragging], :focus-visible)::before { background: var(--studio-blue); }
+    :root[data-design="studio"] .sidebar__resize:focus-visible { outline: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] .sidebar__resize { display: none; }
+    :root[data-design="studio"] body:has(.sidebar__resize[data-dragging]) { transition: none; cursor: col-resize; user-select: none; }
+    /* Everything in the panel fits whatever its width: words wrap or end with "…", nothing runs
+       past its edge. A conversation shows its actions only when hovered, focused or open. */
+    :root[data-design="studio"] :is(.view > .model-filters, .view > .chat-list, .settings__sections, #view-discover > .filter-bar) { min-width: 0; max-width: 100%; }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs, .settings__sections, #activity-tabs, #activity-periods) :is(button, [role="tab"]) { min-width: 0; }
+    :root[data-design="studio"] :is(.settings__sections [role="tab"], #activity-tabs [role="tab"]) > span:not(.icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :root[data-design="studio"] .view > .chat-list .conversation { min-width: 0; gap: var(--studio-space-2); }
+    :root[data-design="studio"] .view > .chat-list .conversation-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] .view > .chat-list .conversation > .chat-icon { display: none; flex: none; }
+    :root[data-design="studio"] .view > .chat-list .conversation:is(:hover, :focus-within, [data-current]) > .chat-icon { display: inline-flex; }
+    :root[data-design="studio"]:not([data-sidebar="collapsed"]) :is(#chat-export, #chat-new, #toolbar > .toolbar-item[data-views="swarms"] .btn, #view-discover > .filter-bar > .btn) { max-width: 100%; height: auto; min-height: var(--studio-h-32); padding-block: var(--studio-space-4); white-space: normal; text-align: left; line-height: var(--studio-leading-16); }
+    :root[data-design="studio"]:not([data-sidebar="collapsed"]) #chat-export { width: 100%; justify-content: flex-start; }
+    :root[data-design="studio"] #statusbar > #self-id { flex-wrap: nowrap; align-items: flex-start; height: auto; }
+    :root[data-design="studio"] #statusbar > #self-id > #self-id-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+    :root[data-design="studio"] #ratio .status-extra__row { flex-wrap: wrap; column-gap: var(--studio-space-8); }
+    :root[data-design="studio"] #ratio .status-extra__row > :first-child { overflow: visible; }
+    :root[data-design="studio"] #ratio .status-extra__row > :last-child { margin-left: auto; }
+    :root[data-design="studio"] #statusbar > #self-id > :not(#self-id-label) { flex: none; margin-top: var(--studio-space-4); }
+    :root[data-design="studio"] #toolbar > .pool-lend-wrap select { min-width: 0; }
+  }
+}

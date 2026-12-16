@@ -20,7 +20,8 @@ test('the theme toggle says the theme the page draws, on every view and under bo
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const scheme of ['light', 'dark'] as const) {
-    const page = await browser.newPage({ viewport: { width: 1248, height: 800 }, colorScheme: scheme });
+    // Reduced motion: the switch is instant, so the label and the page are read after the same change.
+    const page = await browser.newPage({ viewport: { width: 1248, height: 800 }, colorScheme: scheme, reducedMotion: 'reduce' });
     await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
     await page.goto(node.url);
     await page.locator('#theme-toggle').waitFor({ state: 'visible' });

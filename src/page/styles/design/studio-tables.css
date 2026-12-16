@@ -1,0 +1,88 @@
+/* Studio's lists (views/shell/design.ts): mono caption headers on a translucent, blurred sticky
+   bar; 48 px rows with hairlines; a 3.5% wash on hover and, on the selected row, a blue wash with a
+   2 px blue edge; a chevron cell that lights blue on the selected and hovered rows; a two-line
+   model cell (its name, then its facts in mono); figures in mono. Every cell is one line, a long
+   name cut with "…". Sorting, filters, the columns menu and selection work as in Classic. Below
+   600 px the lists keep Classic's stacked rows; only tokens change there. */
+@layer design {
+  @media (min-width: 600px) {
+    :root[data-design="studio"] table { border-collapse: separate; border-spacing: 0; background: transparent; }
+    :root[data-design="studio"] .scroll > table { padding: var(--studio-space-8) var(--studio-space-12) 0; }
+    :root[data-design="studio"] th { height: auto; padding: var(--studio-space-8) 10px; background: color-mix(in srgb, var(--studio-bg) 85%, transparent); backdrop-filter: blur(8px); border-right: 0; border-bottom: 1px solid var(--studio-line); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
+    :root[data-design="studio"] th .sort { height: var(--studio-h-24); letter-spacing: inherit; text-transform: inherit; }
+    :root[data-design="studio"] th[aria-sort="ascending"], :root[data-design="studio"] th[aria-sort="descending"] { background: color-mix(in srgb, var(--studio-bg) 85%, transparent); color: var(--studio-text-2); }
+    :root[data-design="studio"] th .sort__arrow { color: var(--studio-blue-hi); }
+    :root[data-design="studio"] :is(th, td).col-gear { width: 24px; padding: 0 var(--studio-space-8) 0 0; }
+    :root[data-design="studio"] td { height: var(--row); padding: 0 10px; border-bottom: 1px solid var(--studio-line); font-size: var(--studio-text-13); white-space: nowrap; }
+    :root[data-design="studio"] td.num { font-size: var(--studio-text-13); color: var(--studio-text); }
+    :root[data-design="studio"] tbody tr, :root[data-design="studio"] tbody tr:hover, :root[data-design="studio"] tbody tr[aria-selected="true"], :root[data-design="studio"] tbody tr[aria-selected="true"]:hover { background: transparent; color: var(--studio-text); }
+    :root[data-design="studio"] tbody tr + tr td { border-top: 0; }
+    :root[data-design="studio"] tbody tr:hover > td { background: var(--studio-hover); }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] > td { background: var(--studio-sel); }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] > td:first-child { box-shadow: inset 2px 0 0 var(--studio-blue); }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] :is(.muted, .verified, .steep, a, .disclosure) { color: inherit; }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] :is(.tag, .chip, .badge) { border-color: var(--studio-line-strong); background: transparent; box-shadow: none; color: var(--studio-text-2); }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] .btn { border-color: var(--studio-line-strong); background: transparent; color: var(--studio-text); }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] .btn-primary { border-color: var(--studio-inv); background: var(--studio-inv); color: var(--studio-inv-text); }
+    :root[data-design="studio"] tbody tr[aria-selected="true"] .state:not([data-tone="kept"]):not([data-tone="cold"])::before { box-shadow: none; }
+    /* The chevron cell: a line chevron drawn by its border, lit on the selected and hovered rows. */
+    :root[data-design="studio"] tbody td.col-gear::after { content: ''; display: block; width: 6px; height: 6px; border-top: 1.5px solid var(--studio-text-4); border-right: 1.5px solid var(--studio-text-4); transform: rotate(45deg); }
+    :root[data-design="studio"] tbody tr:is(:hover, [aria-selected="true"]) td.col-gear::after { border-color: var(--studio-blue-hi); }
+    /* The model cell: its name, then its facts in mono, each one line. */
+    :root[data-design="studio"] td.name { font-weight: 500; letter-spacing: -0.012em; }
+    :root[data-design="studio"] td.name .model-sub { display: block; overflow: hidden; text-overflow: ellipsis; font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    :root[data-design="studio"] td.name:has(.model-sub) { line-height: var(--studio-leading-20); }
+    :root[data-design="studio"] .share-seg { height: auto; padding: var(--studio-space-2); }
+    :root[data-design="studio"] .share-seg button { height: var(--studio-h-24); padding: 0 var(--studio-space-8); }
+    /* Meters (a peer's share served, progress): thin bars in the greys, filled with the blue. */
+    :root[data-design="studio"] .bar { height: 4px; min-width: 40px; border: 0; border-radius: var(--studio-radius-full); background: var(--studio-line-strong); }
+    :root[data-design="studio"] .bar > i { border-radius: inherit; background: linear-gradient(90deg, var(--studio-blue), var(--studio-blue-hi)); }
+    :root[data-design="studio"] .bar:has(> span) { height: var(--studio-h-24); border-radius: var(--studio-radius-6); background: var(--studio-well); }
+    :root[data-design="studio"] .bar:has(> span) > i { background: var(--studio-blue-soft); }
+    :root[data-design="studio"] .bar > span { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); }
+    :root[data-design="studio"] .view > :is(.strip, .filter-bar):not(.model-filters) { padding: var(--studio-space-8) var(--studio-space-24); background: var(--studio-bg); border-bottom: 1px solid var(--studio-line); }
+    /* Actions in a row are quiet, icon and words muted, until the row is hovered or selected. */
+    :root[data-design="studio"] td .btn:not(.btn-primary) { border-color: transparent; background: none; color: var(--studio-text-3); }
+    :root[data-design="studio"] td .btn .row-action__icon { display: inline-flex; }
+    :root[data-design="studio"] tbody tr:is(:hover, [aria-selected="true"], :focus-within) td .btn:not(.btn-primary) { border-color: var(--studio-line-strong); color: var(--studio-text); }
+    /* Segmented controls in a row: one font, 24 px choices, one pressed pill. */
+    :root[data-design="studio"] .share-seg button { font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
+    :root[data-design="studio"] .share-seg button[aria-pressed="true"] { border-radius: var(--studio-radius-6); }
+    /* The inline form that makes a group: a row of 32 px field and buttons, 8 px apart. */
+    :root[data-design="studio"] #swarms-create-bar { gap: var(--studio-space-8); padding: var(--studio-space-12) var(--studio-space-24); }
+    :root[data-design="studio"] #swarms-create-bar :is(.strip-input, .btn) { height: var(--studio-h-32); }
+    :root[data-design="studio"] #swarms-create-bar .strip-input { flex: 1 1 240px; max-width: 320px; padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] #swarms-create-bar .strip-input:focus { border-color: var(--studio-blue); outline: none; box-shadow: var(--studio-glow); }
+    /* The list's foot: its filter key and what it holds, held at the bottom of the list. */
+    :root[data-design="studio"] .scroll > .list-foot { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-16); height: var(--studio-h-40); margin-top: var(--studio-space-16); padding: 0 var(--studio-space-24); background: var(--studio-bg); border-top: 1px solid var(--studio-line); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
+    :root[data-design="studio"] .list-foot__counts { overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] .list-foot__key { display: inline-block; height: 16px; margin-right: var(--studio-space-4); padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-2); }
+    :root[data-design="studio"] .filter-pill { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; }
+  }
+  /* Under 1600 px Get Models' row actions are their icons (their tooltips and names say what they do). */
+  @media (min-width: 1024px) and (max-width: 1599px) {
+    :root[data-design="studio"] #discover-table td .btn { width: var(--studio-h-24); gap: 0; padding: 0; justify-content: center; font-size: 0; }
+  }
+  /* Beside an inspector under 1440 px a list is about as wide as a tablet's: the columns marked
+     wide give way, as they do in Classic under 1024 px (views/layout.css). */
+  @media (min-width: 1024px) and (max-width: 1439px) {
+    :root[data-design="studio"] .wide { display: none; }
+  }
+  /* Where a list is narrow, a group's access is cut with "…" (its cell names it in full) and the
+     column captions track tighter. */
+  @media (min-width: 600px) and (max-width: 1599px) {
+    :root[data-design="studio"] th { letter-spacing: 0.02em; }
+    :root[data-design="studio"] #swarms-table :is(th, td):nth-child(2) { max-width: 64px; overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] #swarms-table td .btn { padding: 0 var(--studio-space-4); }
+    :root[data-design="studio"] .pane :is(th, td) { padding-inline: var(--studio-space-4); }
+    :root[data-design="studio"] .pane td.mono { max-width: 72px; }
+    :root[data-design="studio"] .pane th { letter-spacing: 0; }
+  }
+  /* Where a list is narrow (a tablet's window, or beside the inspector under 1600 px), its cells
+     keep less room either side, so that every column fits without scrolling sideways. */
+  @media (min-width: 600px) and (max-width: 1599px) {
+    :root[data-design="studio"] .scroll > table { padding: var(--studio-space-4) var(--studio-space-4) 0; }
+    :root[data-design="studio"] :is(th, td) { padding-inline: var(--studio-space-8) var(--studio-space-4); }
+    :root[data-design="studio"] .share-seg button { padding: 0 var(--studio-space-4); }
+  }
+}

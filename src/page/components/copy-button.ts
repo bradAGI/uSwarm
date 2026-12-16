@@ -4,12 +4,19 @@
 // one listener. Looks: styles/components/buttons.css.
 import { button } from './button.ts';
 import type { ButtonOptions } from './button.ts';
+import { setHtml } from './dom.ts';
+import { icon } from './icon.ts';
 
 export const COPIED_NOTICE_MS = 1500;
 
 // A button that copies `text`. `label` defaults to "Copy".
 export const copyButton = (text: string, options: Partial<ButtonOptions> = {}) =>
   button({ label: 'Copy', tip: 'Copy it to the clipboard', small: options.kind !== 'inline', ...options, data: { ...options.data, copy: text } });
+
+// A copy button drawn as its icon (the copy icon), named by `ariaLabel`, which shows its icon again
+// after saying "Copied"; answered by `wireCopyButtons` like any other.
+export const copyIconButton = (text: string, ariaLabel: string, options: Partial<ButtonOptions> = {}) =>
+  button({ tip: 'Copy it to the clipboard', ...options, ariaLabel, html: icon('copy'), data: { ...options.data, copy: text, copyIcon: true } });
 
 export async function writeClipboard(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -71,6 +78,8 @@ export async function copyText(button: HTMLButtonElement | HTMLElement, text: st
 export function wireCopyButtons(root: HTMLElement) {
   root.addEventListener('click', e => {
     const copy = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]');
-    if (copy && root.contains(copy)) copyText(copy, copy.dataset.copy);
+    if (!copy || !root.contains(copy)) return;
+    const drawn = copy.dataset.copyIcon ? copy.innerHTML : null;
+    copyText(copy, copy.dataset.copy, { onRestored: drawn === null ? undefined : () => setHtml(copy, drawn) });
   });
 }

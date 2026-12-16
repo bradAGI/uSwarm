@@ -35,6 +35,7 @@
 <link rel="stylesheet" href="/styles/components/status-bar.css">
 <link rel="stylesheet" href="/styles/components/toast.css">
 <link rel="stylesheet" href="/styles/components/tooltip.css">
+<link rel="stylesheet" href="/styles/components/chart.css">
 <link rel="stylesheet" href="/styles/views/chat.css">
 <link rel="stylesheet" href="/styles/views/models.css">
 <link rel="stylesheet" href="/styles/views/discover.css">
@@ -45,6 +46,11 @@
 <link rel="stylesheet" href="/styles/views/settings.css">
 <link rel="stylesheet" href="/styles/views/welcome.css">
 <link rel="stylesheet" href="/styles/views/layout.css">
+<link rel="stylesheet" href="/styles/design/studio-shell.css">
+<link rel="stylesheet" href="/styles/design/studio-tables.css">
+<link rel="stylesheet" href="/styles/design/studio-panes.css">
+<link rel="stylesheet" href="/styles/design/studio-chat.css">
+<link rel="stylesheet" href="/styles/design/studio-welcome.css">
 </head>
 <body>
 
@@ -63,13 +69,18 @@
 
 <div class="nav-scrim" id="nav-scrim" aria-hidden="true"></div>
 <aside id="sidebar" aria-label="Sections">
-  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span></div>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span><span class="brand__version" id="brand-version"></span></div>
   <nav id="nav" aria-label="Sections"></nav>
+  <button type="button" class="btn sidebar__collapse" id="sidebar-collapse" aria-expanded="true" aria-label="Collapse sidebar" data-tip="Collapse sidebar" hidden></button>
+  <div class="splitter sidebar__resize" id="panel-splitter" tabindex="0" aria-label="Resize the view's panel" hidden></div>
+  <div class="sidebar__foot" id="sidebar-foot"><button type="button" class="btn sidebar__theme" id="rail-theme" data-tip="Switch between light, dark and the system’s theme" hidden></button></div>
 </aside>
 
 <header id="toolbar">
   <span class="toolbar-item nav-toggle"><button type="button" class="btn" id="nav-toggle" aria-label="Sections" aria-expanded="false" aria-controls="sidebar" data-tip="Show or hide the sections"><span data-icon="menu"></span></button></span>
   <h1 class="toolbar-title" id="view-title">Chat</h1>
+  <span class="toolbar-crumb" id="view-crumb" hidden></span>
+  <span class="toolbar-count" id="view-count" hidden></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="models-get-btn" aria-label="Get Models" data-tip="Find and download models"><span data-icon="download"></span><span class="btn__label">Get Models</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn btn-primary" id="swarms-tb-create" aria-label="New private group" data-tip="Make a new private group"><span data-icon="plus"></span><span class="btn__label">New private group</span></button></span>
@@ -232,9 +243,11 @@
       <div class="context-menu" id="column-menu" role="menu" aria-label="Columns to show" hidden></div>
       <div class="context-menu" id="row-menu" role="menu" aria-label="Model actions" hidden></div>
       <div class="empty" id="models-empty" hidden></div>
+      <div class="list-foot" id="models-foot"></div>
     </div>
     <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" ></div>
     <div class="pane" id="models-pane">
+      <div class="inspector-head" id="model-inspector-head"></div>
       <div class="tabs" id="model-tabs" role="tablist" aria-label="Model details">
         <button type="button" role="tab" data-tab="general" data-tip="What this model is, and how you share it"><span data-icon="info"></span>General</button>
         <button type="button" role="tab" data-tab="pricing" data-tip="What it costs to use, and what you charge"><span data-icon="activity"></span>Price</button>
@@ -243,6 +256,7 @@
         <button type="button" class="pane-toggle" id="models-pane-toggle" aria-expanded="true" data-tip="Hide the details pane">Hide</button>
       </div>
       <div class="scroll" id="model-pane"></div>
+      <div class="inspector-actions" id="model-inspector-actions"></div>
     </div>
   </section>
 
@@ -284,6 +298,7 @@
         <tbody id="wanted-tbody"></tbody>
       </table>
       <div class="empty" id="wanted-empty" hidden><p>Nothing is requested that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p></div>
+      <div class="list-foot" id="discover-foot"></div>
     </div>
     <div class="splitter" id="discover-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize discover details pane" ></div>
     <div class="pane" id="discover-pane">
@@ -339,6 +354,7 @@
         <tbody id="swarms-tbody" tabindex="0" aria-label="Groups"></tbody>
       </table>
       <div class="empty" id="swarms-empty" hidden>No groups match this filter.</div>
+      <div class="list-foot" id="swarms-foot"></div>
     </div>
     <div class="splitter" id="swarms-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize group details pane" ></div>
     <div class="pane" id="swarms-pane">
@@ -536,9 +552,11 @@
         <div class="context-menu" id="peer-column-menu" role="menu" aria-label="Peer columns to show" hidden></div>
         <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
         <p class="empty" id="moderation-note" hidden></p>
+        <div class="list-foot" id="peers-foot"></div>
       </div>
       <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" ></div>
       <div class="pane" id="peers-pane">
+        <div class="inspector-head inspector-head--bar" id="peer-inspector-head"></div>
         <div class="tabs" id="peer-tabs" role="tablist" aria-label="Peer details">
           <button type="button" role="tab" data-tab="general" data-tip="Who this peer is and how it connects">General</button>
           <button type="button" role="tab" data-tab="models" id="peer-models-tab" data-tip="The models this peer serves">Models offered</button>
@@ -563,6 +581,7 @@
 
   <section class="view" id="view-credits" hidden>
     <div class="kpi-strip" id="credits-kpi-strip">
+      <div class="kpi-strip__totals" id="credits-kpi-totals"></div>
       <div class="kpi"><small>Swarm ratio</small><strong id="credits-kpi-ratio">—</strong></div>
       <div class="kpi"><small>Priority balance</small><strong id="credits-kpi-spend">—</strong></div>
     </div>
@@ -629,6 +648,10 @@
                   <button type="button" class="btn" data-clear-target="s-models_dir" aria-label="Use the default folder" data-tip="Use the default models folder">Default</button>
                   <input type="hidden" id="s-models_dir">
                 </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label" id="design-label">Design</span><p class="setting-row__hint" id="design-hint">How the window is laid out: Classic, a compact torrent-client layout, or Studio, roomier with details on the right.</p></div>
+                <div class="setting-row__control" id="design-control"></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-license_lookup">Look up licenses on Hugging Face</label><p class="setting-row__hint" id="s-license_lookup-hint">Sends only a cached model's repository name and revision, never anything about you.</p></div>
@@ -924,19 +947,21 @@
     <span>µSwarm</span>
   </div>
   <div class="welcome-main">
-  <img class="welcome-art art-dark" src="images/splash-hero.jpg" alt="" aria-hidden="true">
-  <img class="welcome-art art-light" src="images/splash-hero-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-art art-dark" src="images/splash-hero.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-art art-light" src="images/splash-hero-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title" id="welcome-heading">Run AI on the<br>computers you own.</h1>
   <p class="welcome-lede">Start with one computer. Connect more devices when you need a larger model.</p>
   <button type="button" class="welcome-cta" id="disclaimer-accept-btn" data-tip="Agree to the terms and set up µSwarm">Get started<span data-icon="arrowRight"></span></button>
   </div>
   <div class="welcome-foot">
-  <div class="welcome-details" id="welcome-details" hidden>
+  <div class="welcome-details" id="welcome-details" data-open="false">
+  <div class="welcome-details__body">
     <p><strong>Local software, your licenses.</strong> µSwarm hosts no models or central servers; models stay private until you share them, and you are responsible for following their licenses and applicable laws.</p>
     <p><strong>Network &amp; prompt visibility.</strong> Remote peers see prompts they answer; Split GPU Pool mode sends intermediate activations (which can still be inverted); run locally for sensitive chats. Peers see your IP unless Relay-only mode is on.</p>
     <p><strong>As is.</strong> Provided under MIT (see LICENSE and TERMS.md) with no warranty; AI answers may be inaccurate.</p>
   </div>
-  <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle" data-tip="Read the terms and privacy notice">Terms &amp; privacy notice</button>.</p>
+  </div>
+  <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle" aria-expanded="false" aria-controls="welcome-details" data-tip="Read the terms and privacy notice">Terms &amp; privacy notice</button>.</p>
   <p class="welcome-version" id="welcome-version">Version 4.0.0</p>
   </div>
   </div>
@@ -947,8 +972,8 @@
     <button type="button" id="welcome-skip-btn" data-tip="Close the welcome and go to µSwarm">Skip</button>
   </div>
   <div class="welcome-main">
-  <img class="welcome-emblem art-dark" src="images/splash-how.jpg" alt="" aria-hidden="true">
-  <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-dark" src="images/splash-how.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title">Chat and sharing</h1>
   <p class="welcome-lede">Check the destination in Chat. A peer running the whole model can read your prompt and prior messages.</p>
   <div class="welcome-pillars" id="welcome-how-pillars">
@@ -985,8 +1010,8 @@
     <button type="button" id="welcome-skip-btn-3" data-tip="Close the welcome and go to µSwarm">Skip</button>
   </div>
   <div class="welcome-main">
-  <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" alt="" aria-hidden="true">
-  <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title">Engine &amp; first model</h1>
   <p class="welcome-lede">For local chat, install the engine and download the model below. Already have an engine? Continue without downloading.</p>
   <div class="welcome-card">
@@ -1013,8 +1038,8 @@
     <button type="button" id="welcome-skip-btn-4" data-tip="Close the welcome and go to µSwarm">Skip</button>
   </div>
   <div class="welcome-main">
-  <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" alt="" aria-hidden="true">
-  <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" width="1344" height="756" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" width="1344" height="756" alt="" aria-hidden="true">
   <h1 class="welcome-title">Preferences &amp; privacy</h1>
   <p class="welcome-lede">Automatic sharing lets public peers use eligible new models. File sharing lets peers download weights. You can change both in Settings.</p>
   <ul class="welcome-checks" id="welcome-checks" aria-label="What your node can do now"></ul>
