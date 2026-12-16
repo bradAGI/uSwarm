@@ -7,6 +7,8 @@
   #statusbar > button:hover { background: var(--bg-hover); color: var(--text-primary); }
   #statusbar > .spacer { border: 0; }
   #statusbar > :last-child { border-right: 0; border-left: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; }
+  /* The ratio's meter and what you may spend: drawn only by a design that shows them (Studio). */
+  .status-extra { display: none; }
   #peer-count::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
   #peer-count[data-state="ok"]::before { background: var(--green); }
   #peer-count[data-state="offline"]::before { background: var(--red); }

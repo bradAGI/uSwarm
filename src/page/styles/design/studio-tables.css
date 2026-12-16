@@ -41,12 +41,26 @@
     :root[data-design="studio"] .bar:has(> span) > i { background: var(--studio-blue-soft); }
     :root[data-design="studio"] .bar > span { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); }
     :root[data-design="studio"] .view > :is(.strip, .filter-bar):not(.model-filters) { padding: var(--studio-space-8) var(--studio-space-24); background: var(--studio-bg); border-bottom: 1px solid var(--studio-line); }
+    /* The list's foot: its filter key and what it holds, held at the bottom of the list. */
+    :root[data-design="studio"] .scroll > .list-foot { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-16); height: var(--studio-h-40); margin-top: var(--studio-space-16); padding: 0 var(--studio-space-24); background: var(--studio-bg); border-top: 1px solid var(--studio-line); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
+    :root[data-design="studio"] .list-foot__counts { overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] .list-foot__key { display: inline-block; height: 16px; margin-right: var(--studio-space-4); padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-2); }
     :root[data-design="studio"] .filter-pill { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; }
   }
   /* Beside an inspector under 1440 px a list is about as wide as a tablet's: the columns marked
      wide give way, as they do in Classic under 1024 px (views/layout.css). */
   @media (min-width: 1024px) and (max-width: 1439px) {
     :root[data-design="studio"] .wide { display: none; }
+  }
+  /* Where a list is narrow, a group's access is cut with "…" (its cell names it in full) and the
+     column captions track tighter. */
+  @media (min-width: 600px) and (max-width: 1279px) {
+    :root[data-design="studio"] th { letter-spacing: 0.02em; }
+    :root[data-design="studio"] #swarms-table :is(th, td):nth-child(2) { max-width: 64px; overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] #swarms-table td .btn { padding: 0 var(--studio-space-4); }
+    :root[data-design="studio"] .pane :is(th, td) { padding-inline: var(--studio-space-4); }
+    :root[data-design="studio"] .pane td.mono { max-width: 72px; }
+    :root[data-design="studio"] .pane th { letter-spacing: 0; }
   }
   /* Where a list is narrow (a tablet's window, or beside the inspector under 1600 px), its cells
      keep less room either side, so that every column fits without scrolling sideways. */

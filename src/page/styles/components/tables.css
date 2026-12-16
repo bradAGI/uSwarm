@@ -1,6 +1,8 @@
 /* Tables: the classic dense desktop list, its sortable and resizable headers, hairline rows,
    the selected row and the disclosure of a listing's copies. */
 @layer components {
+  /* The line under a list with its filter key and counts: drawn only by a design that shows it (Studio). */
+  .list-foot { display: none; }
   table { width: 100%; border-collapse: collapse; background: var(--bg-surface); font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
   table button, table a, table input, table select, table label { cursor: pointer; }
   table input[type="text"], table input[type="number"], table input[type="search"] { cursor: text; user-select: text; }

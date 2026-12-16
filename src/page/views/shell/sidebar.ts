@@ -101,14 +101,48 @@ export function renderNav() {
   renderViewHeader();
 }
 
-// The count beside the view's name, from its sidebar entry (Studio draws it), and the view's name
-// on the page's body, which Studio's section list heads with.
-function renderViewHeader() {
+// The part of a view its name is followed by in Studio's header line ("Library / All models").
+const MODEL_FILTER_NAMES = { all: 'All models', local: 'On this device', network: 'On the network', attention: 'Needs attention' };
+function viewCrumb() {
+  const view = getState().currentView;
+  if (view === 'models') return MODEL_FILTER_NAMES[getState().modelFilter] ?? '';
+  if (view === 'peers') return peersTopTab === 'leaderboard' ? 'Leaderboard' : 'Connected peers';
+  if (view === 'settings') return $('settings-tabs').querySelector('[aria-selected="true"]')?.textContent.trim() ?? '';
+  return '';
+}
+
+// A list's foot: the filter key and what the list holds, as counts (Studio draws it).
+const FILTER_KEY = '<kbd class="list-foot__key">/</kbd> filter';
+function listFoot(id: string, counts: string[]) {
+  part(id).html = `<span>${FILTER_KEY}</span><span class="list-foot__counts">${esc(counts.filter(Boolean).join(' · '))}</span>`;
+}
+function renderListFeet() {
+  const node = getState().node;
+  if (!node) return;
+  const rows = modelRows();
+  listFoot('models-foot', [plural(rows.length, 'model'), `${rows.filter(MODEL_FILTERS.local).length} on this device`, `${rows.filter(MODEL_FILTERS.network).length} on the network`]);
+  const direct = node.peers.filter(peer => peer.connection?.kind === 'direct').length;
+  const relayed = node.peers.filter(peer => peer.connection && peer.connection.kind !== 'direct').length;
+  listFoot('peers-foot', [plural(node.peers.length, 'peer'), direct ? `${direct} direct` : '', relayed ? `${relayed} relayed` : '']);
+  listFoot('swarms-foot', [plural((node.groups?.length ?? 0) + 2, 'group'), plural(node.cluster?.machines?.length ?? 0, 'paired device')]);
+  listFoot('discover-foot', [$('discover-count')?.textContent ?? '']);
+}
+
+// The count beside the view's name, from its sidebar entry, the part of the view shown, the app's
+// version beside the word mark and the lists' feet (Studio draws them), and the view's name on the
+// page's body, which Studio's section list heads with.
+export function renderViewHeader() {
   const shown = NAV.find(item => item.view && item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter);
   const count = shown?.count && getState().node ? shown.count() : null;
   $('view-count').textContent = count === null ? '' : String(count);
   $('view-count').hidden = count === null;
+  const crumb = viewCrumb();
+  $('view-crumb').textContent = crumb;
+  $('view-crumb').hidden = !crumb;
   document.body.dataset.viewName = VIEW_TITLES[getState().currentView] ?? '';
+  const version = getState().node?.shell?.version ?? getState().node?.version ?? '';
+  $('brand-version').textContent = version ? `v${version}` : '';
+  renderListFeet();
 }
 
 function showPeersTopTab(tab) {
@@ -121,6 +155,7 @@ function showPeersTopTab(tab) {
   $('peers-list-panel').hidden = peersTopTab !== 'list';
   $('peers-leaderboard-panel').hidden = peersTopTab !== 'leaderboard';
   if (getState().currentView === 'peers') syncSearchInput();
+  renderViewHeader();
   if (getState().node && peersTopTab === 'leaderboard') renderLeaderboard();
 }
 

@@ -17,6 +17,10 @@
     :root[data-design="studio"] .pane-toggle:hover { background: var(--studio-hover); color: var(--studio-text); }
     :root[data-design="studio"] .splitter { background: var(--studio-bg); border-color: var(--studio-line); }
     :root[data-design="studio"] .splitter::after { background: var(--studio-line-strong); }
+    /* The copy action in the Details bar, beside its Hide toggle. */
+    :root[data-design="studio"] .inspector-head--bar { display: contents; }
+    :root[data-design="studio"] .inspector-head__copy { position: absolute; top: 13px; right: calc(var(--studio-space-16) + var(--studio-h-32) + var(--studio-space-8)); z-index: 1; display: none; width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"] .inspector-head__copy[data-copying] { width: auto; padding: 0 var(--studio-space-8); }
     /* The selected model's header. */
     :root[data-design="studio"] .inspector-head:not(:empty) { display: block; padding: var(--studio-space-16) var(--studio-space-24); }
     :root[data-design="studio"] .inspector-head__where { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-blue-hi); }
@@ -29,13 +33,23 @@
     :root[data-design="studio"] .inspector-head__stats > p + p { border-left: 1px solid var(--studio-line); }
     :root[data-design="studio"] .inspector-head__stats strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--studio-text-20)/var(--studio-leading-28) var(--studio-font-mono); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
     :root[data-design="studio"] .inspector-head__stats span { font-size: var(--studio-text-12); line-height: var(--studio-leading-16); color: var(--studio-text-3); }
-    /* Facts: captions in mono, then a two-column list with dashed rules and values in mono. */
-    :root[data-design="studio"] .pane .facts { grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 0; padding: var(--studio-space-8) var(--studio-space-24); }
+    /* Facts: captions in mono, then a two-column list, the value taking the rest of the width, with
+       dashed rules and values in mono on one line each, cut with "…" (an id keeps its copy). */
+    :root[data-design="studio"] .pane .facts { grid-template-columns: max-content minmax(0, 1fr); gap: 0; padding: var(--studio-space-8) var(--studio-space-24); }
+    :root[data-design="studio"] .pane .facts > dt { white-space: nowrap; }
+    :root[data-design="studio"] .pane .facts > dd { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    :root[data-design="studio"] .pane .facts > dd:has(> .btn, > .chat-action, > .state, > .tag) { display: flex; align-items: center; justify-content: flex-end; gap: var(--studio-space-8); }
+    :root[data-design="studio"] .pane .facts > dd > :is(span, .mono):not(.state):not(.tag) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    :root[data-design="studio"] .pane .facts > dd > :is(.btn, .chat-action, .state, .tag) { flex: none; }
+    /* A fact that is a form: the label on its line, the field and its help full width under it. */
+    :root[data-design="studio"] .pane .facts > dt:has(+ dd :is(input, select, textarea)) { grid-column: 1 / -1; padding-bottom: 0; border-bottom: 0; }
+    :root[data-design="studio"] .pane .facts > dd:has(input, select, textarea) { grid-column: 1 / -1; display: block; white-space: normal; }
     :root[data-design="studio"] .pane .facts > :is(dt, dd) { padding: var(--studio-space-8) 0; border-bottom: 1px dashed var(--studio-line-strong); }
     :root[data-design="studio"] .pane .facts > :is(dt:nth-last-child(2), dd:last-child) { border-bottom: 0; }
     :root[data-design="studio"] .pane .facts > dt { padding-right: var(--studio-space-16); color: var(--studio-text-3); font-size: var(--studio-text-13); }
     :root[data-design="studio"] .pane .facts > dd { min-width: 0; text-align: right; font: 400 var(--studio-text-12)/var(--studio-leading-20) var(--studio-font-mono); color: var(--studio-text); }
-    :root[data-design="studio"] .pane .facts > dd:has(input, select, textarea, p, .hint, .btn) { text-align: left; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
+    :root[data-design="studio"] .pane .facts > dd:has(input, select, textarea, p, .hint) { text-align: left; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
+    :root[data-design="studio"] .pane .facts > dd :is(.hint, p) { white-space: normal; }
     :root[data-design="studio"] .pane .fact-bands { gap: 0; padding: 0 0 var(--studio-space-16); }
     :root[data-design="studio"] .pane .fact-band > h3 { margin: var(--studio-space-12) var(--studio-space-24) 0; padding: 0; background: none; color: var(--studio-text-3); }
     :root[data-design="studio"] .pane .fact-band .facts { padding: 0 var(--studio-space-24); }
@@ -43,7 +57,7 @@
     :root[data-design="studio"] .pane > .scroll > :is(.strip, .strip-alert) { margin: var(--studio-space-16) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-warn-edge); border-radius: var(--studio-radius-12); background: var(--studio-warn-bg); color: var(--studio-text); font-size: var(--studio-text-12); line-height: var(--studio-leading-20); }
     :root[data-design="studio"] .pane > .scroll > :is(.choice, .banner) { margin: var(--studio-space-8) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: none; }
     /* A table inside the inspector keeps its cells close, so that it fits the column's width. */
-    :root[data-design="studio"] .pane .scroll table { padding: 0 var(--studio-space-4); }
+    :root[data-design="studio"] .pane .scroll table { padding: 0; }
     :root[data-design="studio"] .pane :is(th, td) { padding-inline: var(--studio-space-8) var(--studio-space-4); }
     :root[data-design="studio"] .pane .empty { padding: var(--studio-space-24); color: var(--studio-text-3); }
     /* The actions at the inspector's foot: the inverted primary, 40 px, lifting on hover. */
@@ -66,7 +80,12 @@
     :root[data-design="studio"] :is(.view, .panel-box) > .pane { position: relative; grid-column: 5; grid-row: 1 / -1; width: var(--pane-width); height: auto; min-height: 0; padding-top: var(--studio-header); overflow: hidden; background: radial-gradient(260px 120px at 30% var(--studio-header), var(--studio-blue-wash), transparent 70%) no-repeat, var(--studio-panel); }
     /* The "Details" bar on the header line, its Hide toggle at the end. */
     :root[data-design="studio"] .pane::before { content: 'Details'; position: absolute; inset: 0 0 auto; display: flex; align-items: center; height: var(--studio-header); padding: 0 var(--studio-space-24); border-bottom: 1px solid var(--studio-line); font: 500 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-3); }
-    :root[data-design="studio"] .pane > .tabs { flex-wrap: wrap; overflow: visible; row-gap: 0; }
+    /* The tabs on one line: tighter, and sliding sideways under a fade where they still do not fit. */
+    :root[data-design="studio"] .pane > .tabs { flex-wrap: nowrap; gap: var(--studio-space-12); padding-inline: var(--studio-space-16); scroll-snap-type: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+    :root[data-design="studio"] .pane > .tabs::after { content: ''; position: sticky; right: calc(-1 * var(--studio-space-16)); flex: none; width: var(--studio-space-32); margin-left: calc(-1 * var(--studio-space-32)); align-self: stretch; background: linear-gradient(90deg, transparent, var(--studio-panel) 75%); pointer-events: none; }
+    :root[data-design="studio"] .pane > .tabs::-webkit-scrollbar { display: none; }
+    :root[data-design="studio"] .pane > .tabs button[role="tab"] { flex: none; white-space: nowrap; }
+    :root[data-design="studio"] .inspector-head__copy { display: inline-flex; }
     :root[data-design="studio"] .pane > .tabs .status-msg { order: 1; flex: 1 1 100%; max-width: none; padding-bottom: var(--studio-space-8); }
     :root[data-design="studio"] .pane > .tabs .spacer { display: none; }
     :root[data-design="studio"] .pane > .tabs .pane-toggle { position: absolute; top: 13px; right: var(--studio-space-16); justify-content: center; width: var(--studio-h-32); padding: 0; }

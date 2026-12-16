@@ -1,5 +1,6 @@
 // The status bar: sharing switch, peers, privacy, transfers, credit, engines, updates and this node's id.
 import { formatCredits } from '../../shared/economy/money.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
 import { toggleNodeSharing } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
@@ -80,6 +81,13 @@ export function renderStatusBar() {
   const count = getState().node.peers.length;
   $('peer-count').textContent = plural(count, 'peer');
   $('peer-count').dataset.state = count ? 'ok' : 'idle';
+  // The figures Studio's system card shows as label and value rows; the words stay the buttons' names.
+  const direct = getState().node.peers.filter(peer => peer.connection?.kind === 'direct').length;
+  const relayed = getState().node.peers.filter(peer => peer.connection && peer.connection.kind !== 'direct').length;
+  $('peer-count').dataset.value = !count ? '0'
+    : direct === count ? `${count} direct`
+      : relayed === count ? `${count} relayed`
+        : [String(count), direct ? `${direct} direct` : '', relayed ? `${relayed} relayed` : ''].filter(Boolean).join(' · ');
   const transfers = getState().node.transfers ?? [];
   const serving = transfers.filter(item => item.direction === 'serving');
   const asking = transfers.filter(item => item.direction === 'asking');
@@ -108,12 +116,14 @@ export function renderStatusBar() {
   const ratioTag = used > 0
     ? (isContributing && served < used ? `Ratio ${(served / used).toFixed(2)}× · Seeding` : `Ratio ${(served / used).toFixed(2)}×`)
     : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
-  $('ratio').textContent = ratioTag;
+  // The words, then (shown by Studio only) a meter of the share you shared and what you may spend.
+  const sharedPct = served + used ? Math.round((served / (served + used)) * 100) : 0;
+  const spend = told.length ? `<span class="status-extra__row"><span>can spend</span><span><strong>${esc(formatCredits(spendable))}</strong> pts</span></span>` : '';
+  part('ratio').html = `${esc(ratioTag)}<span class="status-extra" aria-hidden="true"><i class="status-extra__meter"><b data-fill="${esc(sharedPct)}"></b></i>${spend}</span>`;
+  $('ratio').dataset.value = used > 0 ? `${(served / used).toFixed(2)}×` : served > 0 ? '∞' : '1.00×';
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = String(spendable);
   else delete $('ratio').dataset.spendable;
-  // What you may spend, as read: Studio's system card shows it after the ratio.
-  $('ratio').dataset.spend = told.length ? formatCredits(spendable) : '';
   $('ratio').dataset.tip = `Swarm ratio — Swarm Points shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
@@ -139,6 +149,7 @@ export function renderStatusBar() {
       : managed?.installed && reachable === 0
         ? 'Engine: Ready'
         : `Engines ${reachable}/${getState().node.engines.length}`;
+  $('engine-count').dataset.value = `${reachable}/${getState().node.engines.length}`;
   $('engine-count').dataset.tip = managed?.installed && reachable === 0
     ? 'llama-server is installed and ready — download or start a model to serve it. Click to open Engines settings.'
     : 'Connected inference engines. Click to open Engines settings.';

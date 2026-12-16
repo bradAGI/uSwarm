@@ -207,7 +207,7 @@ export function renderGroups() {
       models: pubSharedCount + (getState().node.network_models?.length ?? 0), status: pubOn ? 'connected' : 'paused',
       html: `<tr data-swarm-id="public" aria-selected="${getState().selectedSwarmId === 'public'}">
         <td title="Public network">Public network</td>
-        <td class="fit">Open network</td>
+        <td class="fit" title="Open network">Open network</td>
         <td class="fit">${checkbox({ className: 'inline public-toggle', id: 'g-public_network', ariaLabel: 'Join the public network', tip: pubOn ? 'Leave the public network: only your groups reach you' : 'Join the public network, where any peer can reach you', checked: pubOn, label: pubOn ? ' On' : ' Off' })}</td>
         <td class="fit num">${getState().node.peers.length}</td>
         <td class="fit num">${pubSharedCount + (getState().node.network_models?.length ?? 0)}</td>
@@ -221,7 +221,7 @@ export function renderGroups() {
       models: Number.POSITIVE_INFINITY, status: pairedOnline ? 'connected' : 'ready',
       html: `<tr data-swarm-id="devices" aria-selected="${getState().selectedSwarmId === 'devices'}">
         <td title="My Devices">My Devices</td>
-        <td class="fit">8-character pairing code</td>
+        <td class="fit" title="8-character pairing code">8-character pairing code</td>
         <td class="fit" data-empty><span class="muted">—</span></td>
         <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
         <td class="fit num">All</td>
@@ -237,7 +237,7 @@ export function renderGroups() {
         models: group.shared_models.length, status: 'connected',
         html: `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${getState().selectedSwarmId === group.group_id}">
           <td title="${esc(group.name)}">${esc(group.name)}</td>
-          <td class="fit">Private invite</td>
+          <td class="fit" title="Private invite">Private invite</td>
           <td class="fit" data-empty><span class="muted">—</span></td>
           <td class="fit num">${online} / ${group.members.length}</td>
           <td class="fit num">${group.shared_models.length}</td>

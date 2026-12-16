@@ -4,7 +4,7 @@ import { cancelModelDownload, dismissModelDownload, downloadModel } from '../../
 import { startManagedEngine } from '../../store/actions/settings.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { copyText } from '../../components/copy-button.ts';
+import { copyText, wireCopyButtons } from '../../components/copy-button.ts';
 import { $ } from '../../components/dom.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { managedEngineAction } from '../settings/engines.ts';
@@ -57,6 +57,7 @@ export function mountModelPane() {
     renderModelSelection();
   });
 
+  wireCopyButtons($('model-inspector-head'));
   // The inspector's own chat action does what the toolbar's does.
   $('model-inspector-actions').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (e.target.closest('[data-inspector-chat]')) $('chat-selected').click();

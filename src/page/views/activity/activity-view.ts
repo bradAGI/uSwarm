@@ -77,6 +77,8 @@ export function renderActivity() {
     ['used', formatCredits(totals.used), 'Used from peers'],
   ];
   part('activity-totals').html = tiles.map(([key, value, label]) => `<div class="tile" data-total="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('');
+  // The same totals beside the ratio and balance, for a design that lays the four in one row (Studio; Classic hides them).
+  part('credits-kpi-totals').html = tiles.map(([key, value, label]) => `<div class="kpi" data-total="${esc(key)}"><small>${esc(label)}</small><strong>${esc(value)}</strong></div>`).join('');
   const hasAnyActivity = summary.by_day.some(day => day.served || day.used);
   $('activity-chart').hidden = !hasAnyActivity;
   $('activity-tabs').hidden = !hasAnyActivity;

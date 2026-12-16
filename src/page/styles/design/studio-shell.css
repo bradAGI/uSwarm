@@ -63,7 +63,12 @@
     :root[data-design="studio"] #toolbar .btn:not(.btn-primary):not(.btn-warn):hover:not(:disabled) { border-color: var(--studio-line-strong); background: var(--studio-hover); }
     :root[data-design="studio"] #toolbar > .toolbar-title { position: static; order: -2; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
     :root[data-design="studio"] #toolbar > .toolbar-count:not([hidden]) { order: -1; display: inline-flex; align-items: center; height: var(--studio-leading-20); margin-right: var(--studio-space-8); padding: 0 var(--studio-space-8); border-radius: var(--studio-radius-6); background: var(--studio-hi); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
-    :root[data-design="studio"] #toolbar > .nav-toggle { order: -3; }
+    :root[data-design="studio"] #toolbar > .nav-toggle { order: -4; }
+    :root[data-design="studio"] #toolbar > .toolbar-title { order: -3; }
+    /* "Library / All models": the view quiet, the part of it shown in front. */
+    :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 400; font-size: var(--studio-text-13); color: var(--studio-text-3); }
+    :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { order: -2; display: inline-flex; align-items: center; gap: var(--studio-space-8); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
+    :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden])::before { content: '/'; font-weight: 400; color: var(--studio-text-4); }
     :root[data-design="studio"] :is(#list-search, #discover-search) { height: var(--studio-h-32); padding: 0 var(--studio-space-12); }
     :root[data-design="studio"] #list-search { flex: 1 1 160px; min-width: 120px; max-width: 280px; }
     :root[data-design="studio"] :is(#list-search, #discover-search):hover { border-color: var(--studio-line-strong); }
@@ -90,7 +95,8 @@
     :root[data-design="studio"] body::after { content: attr(data-view-name); z-index: -1; grid-column: 2; grid-row: 1 / -1; padding: calc(var(--studio-header) + var(--studio-space-20)) var(--studio-space-20) 0; background: var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
     /* The logo heads the rail and the word mark the section list, on the header line. */
     :root[data-design="studio"] #sidebar .brand > svg { grid-column: 1; grid-row: 1; width: 100%; height: var(--studio-header); padding: 13px 14px; border-bottom: 1px solid var(--studio-line); filter: var(--studio-logo-shadow); }
-    :root[data-design="studio"] #sidebar .brand > span { grid-column: 2; grid-row: 1; display: flex; align-items: center; padding: 0 var(--studio-space-20); border-bottom: 1px solid var(--studio-line); font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); }
+    :root[data-design="studio"] #sidebar .brand > .brand__version { grid-column: 2; grid-row: 1; display: block; align-self: center; justify-self: end; padding: 0 var(--studio-space-20); border: 0; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: 0; color: var(--studio-text-3); }
+    :root[data-design="studio"] #sidebar .brand > span:not(.brand__version) { grid-column: 2; grid-row: 1; display: flex; align-items: center; padding: 0 var(--studio-space-20); border-bottom: 1px solid var(--studio-line); font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); }
     /* The rail: the sections as 40 px icons, named by their tooltips and hidden labels; a blue
        marker with a soft glow beside the one shown. */
     :root[data-design="studio"] #nav { grid-column: 1; grid-row: 2 / -1; align-items: center; gap: var(--studio-space-4); padding: var(--studio-space-12) 0; overflow: visible; }
@@ -142,10 +148,22 @@
     :root[data-design="studio"] #statusbar > button:hover { background: var(--studio-hover); color: var(--studio-text); }
     :root[data-design="studio"] #statusbar > .spacer { display: none; }
     :root[data-design="studio"] #statusbar > #self-id { order: -1; justify-content: space-between; border-left: 0; color: var(--studio-text); font-weight: 500; }
-    :root[data-design="studio"] #peer-count::before { width: 6px; height: 6px; background: var(--studio-text-4); }
-    :root[data-design="studio"] #peer-count[data-state="ok"]::before { background: var(--studio-ok); box-shadow: 0 0 0 3px var(--studio-ok-halo); }
-    :root[data-design="studio"] #statusbar > #ratio { column-gap: 0; }
-    :root[data-design="studio"] #ratio[data-spend]:not([data-spend=""])::after { content: 'can spend ' attr(data-spend) ' pts'; flex: 1 0 100%; color: var(--studio-text-3); }
+    /* Label and value rows: the button's own words stay its name, drawn at no size; its label and
+       figure are drawn beside each other. */
+    :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio) { justify-content: space-between; font-size: 0; }
+    :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio)::before { flex: none; width: auto; height: auto; border-radius: 0; background: none; box-shadow: none; font-size: var(--studio-text-12); color: var(--studio-text-3); }
+    :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio)::after { font-size: var(--studio-text-12); font-weight: 500; color: var(--studio-text); content: attr(data-value); }
+    :root[data-design="studio"] #statusbar > #peer-count::before { content: 'peers'; padding-left: var(--studio-space-16); background: radial-gradient(circle at 3px 50%, var(--studio-text-4) 3px, transparent 3.5px) no-repeat; }
+    :root[data-design="studio"] #statusbar > #peer-count[data-state="ok"]::before { background: radial-gradient(circle at 4px 50%, var(--studio-ok) 3px, var(--studio-ok-halo) 3.5px, var(--studio-ok-halo) 5.5px, transparent 6px) no-repeat; }
+    :root[data-design="studio"] #statusbar > #engine-count::before { content: 'engines'; }
+    :root[data-design="studio"] #statusbar > #ratio::before { content: 'ratio'; }
+    :root[data-design="studio"] #statusbar > #ratio { flex-wrap: wrap; row-gap: var(--studio-space-8); }
+    :root[data-design="studio"] #ratio .status-extra { display: flex; flex-direction: column; gap: var(--studio-space-8); flex: 1 0 100%; order: 3; font-size: var(--studio-text-12); }
+    :root[data-design="studio"] #ratio .status-extra__meter { display: block; height: 4px; overflow: hidden; border-radius: var(--studio-radius-full); background: var(--studio-line-strong); }
+    :root[data-design="studio"] #ratio .status-extra__meter > b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--studio-blue), var(--studio-blue-hi)); }
+    :root[data-design="studio"] #ratio .status-extra__row { display: flex; justify-content: space-between; color: var(--studio-text-3); }
+    :root[data-design="studio"] #ratio .status-extra__row strong { font-weight: 500; color: var(--studio-text); }
+    :root[data-design="studio"] #statusbar > #sharing-state { order: 4; }
     :root[data-design="studio"] #statusbar > :is(#privacy-state, #update-status) { border: 0; background: none; }
   }
 }

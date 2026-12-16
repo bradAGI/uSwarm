@@ -68,13 +68,14 @@
 
 <div class="nav-scrim" id="nav-scrim" aria-hidden="true"></div>
 <aside id="sidebar" aria-label="Sections">
-  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span></div>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span><span class="brand__version" id="brand-version"></span></div>
   <nav id="nav" aria-label="Sections"></nav>
 </aside>
 
 <header id="toolbar">
   <span class="toolbar-item nav-toggle"><button type="button" class="btn" id="nav-toggle" aria-label="Sections" aria-expanded="false" aria-controls="sidebar" data-tip="Show or hide the sections"><span data-icon="menu"></span></button></span>
   <h1 class="toolbar-title" id="view-title">Chat</h1>
+  <span class="toolbar-crumb" id="view-crumb" hidden></span>
   <span class="toolbar-count" id="view-count" hidden></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="models-get-btn" aria-label="Get Models" data-tip="Find and download models"><span data-icon="download"></span><span class="btn__label">Get Models</span></button></span>
@@ -234,6 +235,7 @@
       <div class="context-menu" id="column-menu" role="menu" aria-label="Columns to show" hidden></div>
       <div class="context-menu" id="row-menu" role="menu" aria-label="Model actions" hidden></div>
       <div class="empty" id="models-empty" hidden></div>
+      <div class="list-foot" id="models-foot"></div>
     </div>
     <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" ></div>
     <div class="pane" id="models-pane">
@@ -293,6 +295,7 @@
         <tbody id="wanted-tbody"></tbody>
       </table>
       <div class="empty" id="wanted-empty" hidden><p>Nothing is requested that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p></div>
+      <div class="list-foot" id="discover-foot"></div>
     </div>
     <div class="splitter" id="discover-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize discover details pane" ></div>
     <div class="pane" id="discover-pane">
@@ -348,6 +351,7 @@
         <tbody id="swarms-tbody" tabindex="0" aria-label="Groups"></tbody>
       </table>
       <div class="empty" id="swarms-empty" hidden>No groups match this filter.</div>
+      <div class="list-foot" id="swarms-foot"></div>
     </div>
     <div class="splitter" id="swarms-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize group details pane" ></div>
     <div class="pane" id="swarms-pane">
@@ -553,9 +557,11 @@
         <div class="context-menu" id="peer-column-menu" role="menu" aria-label="Peer columns to show" hidden></div>
         <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
         <p class="empty" id="moderation-note" hidden></p>
+        <div class="list-foot" id="peers-foot"></div>
       </div>
       <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" ></div>
       <div class="pane" id="peers-pane">
+        <div class="inspector-head inspector-head--bar" id="peer-inspector-head"></div>
         <div class="tabs" id="peer-tabs" role="tablist" aria-label="Peer details">
           <button type="button" role="tab" data-tab="general" data-tip="Who this peer is and how it connects">General</button>
           <button type="button" role="tab" data-tab="models" id="peer-models-tab" data-tip="The models this peer serves">Models offered</button>
@@ -580,6 +586,7 @@
 
   <section class="view" id="view-credits" hidden>
     <div class="kpi-strip" id="credits-kpi-strip">
+      <div class="kpi-strip__totals" id="credits-kpi-totals"></div>
       <div class="kpi"><small>Swarm ratio</small><strong id="credits-kpi-ratio">—</strong></div>
       <div class="kpi"><small>Priority balance</small><strong id="credits-kpi-spend">—</strong></div>
     </div>
@@ -648,7 +655,7 @@
                 </div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="design-select">Design</label><p class="setting-row__hint" id="design-select-hint">How the window is laid out: Classic, a compact torrent-client layout, or Studio, roomier with details on the right.</p></div>
+                <div class="setting-row__text"><span class="setting-row__label" id="design-label">Design</span><p class="setting-row__hint" id="design-hint">How the window is laid out: Classic, a compact torrent-client layout, or Studio, roomier with details on the right.</p></div>
                 <div class="setting-row__control" id="design-control"></div>
               </div>
               <div class="setting-row">

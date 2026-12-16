@@ -4,7 +4,7 @@ import { getState, update } from '../../store/store.ts';
 import { setFolderPill } from '../gpu-pool/pool-models.ts';
 import { selectTab, wireVerticalTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
-import { renderNav, switchView } from '../shell/sidebar.ts';
+import { renderNav, renderViewHeader, switchView } from '../shell/sidebar.ts';
 import { renderEngineChoices } from './engines.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
@@ -80,6 +80,7 @@ export function showSettingsSection(section) {
   selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${section}"]`));
   ($('settings-section-select') as HTMLSelectElement).value = section;
   for (const panel of $('view-settings').querySelectorAll<HTMLElement>('.settings__section')) panel.hidden = panel.dataset.section !== section;
+  renderViewHeader();
   $('settings-form').scrollTop = 0;
   if (getState().node) renderNav();
 }
