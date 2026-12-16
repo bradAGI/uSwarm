@@ -101,6 +101,43 @@ type 11–18 px).
 - **Settings**: already grouped cards; Studio gives the section list the sidebar's roomier items.
 - **Dialogs, menus, tooltips**: Studio's radii and spacing; same components.
 
+### A visual identity of its own (owner: "we could do so much better" → bolder visuals)
+
+Studio is not Classic with more padding. Same structure and data, a stronger look:
+
+- **Depth.** Three surfaces with clear steps: the sidebar the deepest, the canvas above it, and
+  raised cards (inspector sections, settings cards, the composer, dialogs) with a soft shadow and
+  8 px radius (12 px for panels and dialogs). Hairline borders only where surfaces meet the same
+  tone. All of it as tokens in `tokens.css` (`--studio-shadow-*`, `--studio-surface-*`).
+- **Hierarchy.** Each view opens with a header: the title at a larger step of the type scale, a
+  count beside it, and one line saying what the view is for, from text the view already has.
+  Numbers use tabular figures.
+- **Models as objects.** A model row and the inspector's header show a monogram avatar (initials
+  of the model's display name, its colour picked from a fixed token palette by a stable hash of the
+  model id, so the same model always has the same colour) and its facts as pills: parameters,
+  quantization, format, size, capabilities with their icons. The inspector's header is a card with
+  the avatar, name, pills and the view's existing primary actions; its sections are cards below.
+- **Charts from data the page already has.** Activity draws its served and used points per day as
+  a bar chart above the table, and Peers shows each peer's share of what was served as a meter.
+  Drawn as SVG by a small `chart` component in `components/` (with its stylesheet and tests),
+  colours from tokens, a text equivalent for screen readers, and the table remains the source.
+  No new data is fetched or stored.
+- **Empty states.** An icon in a soft accent circle, a short headline, one line, and the view's
+  existing action as a button.
+- **Chat.** The reply column is at most 760 px wide and centred; the assistant's replies carry the
+  model's avatar; the user's messages sit in soft accent-tinted cards; the quick-start prompts are
+  cards with an icon each. The composer card floats above the canvas with the raised shadow.
+- **Sidebar footer.** The status facts as a compact card: peers and engines as dots, the Swarm
+  ratio as a small meter, the node's name with copy.
+- **Accent.** The blue accent is used sparingly and with intent: the primary button, the selected
+  item, focus rings (a 2 px ring with a soft glow), meters and charts.
+- **Motion.** 120–180 ms ease for hover, selection, the inspector opening and tab changes; nothing
+  moves when `prefers-reduced-motion` is set.
+
+The avatar, the pills and the chart are drawn by components (`components/avatar.ts`,
+`components/chart.ts`, the existing `tag`), so Classic may adopt them later; in this change only
+Studio's rules show the avatar and the charts (Classic hides them).
+
 ### 600–1023 px
 
 The inspector goes back to a bottom pane (`--pane-axis: block`); the rest of Studio's skin stays.
