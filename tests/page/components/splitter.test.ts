@@ -12,3 +12,31 @@ test('a pane keeps between its smallest height and room for the list above it', 
   assert.equal(clampPaneHeight(1000, 800), 640);
   assert.equal(clampPaneHeight(1000, 200), 160);
 });
+
+const { clampPaneWidth, keptPane, MIN_PANE_WIDTH, MIN_LIST_WIDTH, paneAxisOf, paneRecord } = await pageModule('components/splitter.ts');
+
+test('a pane beside its list keeps between its smallest width and room for the list', () => {
+  assert.equal(clampPaneWidth(10, 1200), MIN_PANE_WIDTH);
+  assert.equal(clampPaneWidth(360, 1200), 360);
+  assert.equal(clampPaneWidth(2000, 1200), 1200 - MIN_LIST_WIDTH);
+  assert.equal(clampPaneWidth(400, 300), MIN_PANE_WIDTH);
+});
+
+test('the axis is what --pane-axis says, block unless it says inline', () => {
+  assert.equal(paneAxisOf(' inline'), 'inline');
+  assert.equal(paneAxisOf('block'), 'block');
+  assert.equal(paneAxisOf(''), 'block');
+  assert.equal(paneAxisOf(undefined), 'block');
+  assert.equal(paneAxisOf('sideways'), 'block');
+});
+
+test('a pane keeps its height and its width apart, and drops a size it may not have', () => {
+  assert.deepEqual(keptPane({ height: 300, collapsed: true }), { height: 300, width: null, collapsed: true });
+  assert.deepEqual(keptPane({ height: 300, width: 400 }), { height: 300, width: 400, collapsed: false });
+  assert.deepEqual(keptPane({ height: 20, width: 100 }), { height: null, width: null, collapsed: false });
+  assert.deepEqual(keptPane('garbage'), { height: null, width: null, collapsed: false });
+  assert.deepEqual(keptPane(null), { height: null, width: null, collapsed: false });
+  assert.deepEqual(paneRecord(300, null, false), { height: 300, collapsed: false });
+  assert.deepEqual(paneRecord(300, 360, true), { height: 300, width: 360, collapsed: true });
+  assert.deepEqual(keptPane(paneRecord(null, 360, false)), { height: null, width: 360, collapsed: false });
+});

@@ -34,6 +34,7 @@ export const ICONS = {
   chevronDown: '<path d="M4 6l4 4 4-4"/>',
   chevronUp: '<path d="M4 10l4-4 4 4"/>',
   chevronRight: '<path d="M6 4l4 4-4 4"/>',
+  chevronLeft: '<path d="M10 4L6 8l4 4"/>',
   arrowRight: '<path d="M3 8h10M9 4l4 4-4 4"/>',
   arrowLeft: '<path d="M13 8H3M7 4L3 8l4 4"/>',
   arrowUp: '<path d="M8 13V3M4 7l4-4 4 4"/>',
