@@ -97,7 +97,7 @@ export function renderNav() {
       tip: item.tip,
       className: item.sub ? 'sub' : '',
       html: `${navIconSvg(item.icon)}${label}${count}${alertBadge}`,
-      data: { nav: index, view: item.view, filter: item.filter || null },
+      data: { nav: index, view: item.view, filter: item.filter || null, tipTitle: item.label },
       attributes: { 'aria-current': current ? 'page' : 'false' },
     });
   }).join('');

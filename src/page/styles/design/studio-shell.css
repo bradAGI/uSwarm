@@ -32,6 +32,8 @@
   :root[data-design="studio"] :is(.context-menu label, .context-menu .ctx-item, .picker-option) { min-height: var(--studio-h-32); border-radius: var(--studio-radius-8); }
   :root[data-design="studio"] .modal { border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-12); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); }
   :root[data-design="studio"] .tooltip-bubble { padding: var(--studio-space-8) var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); color: var(--studio-text); font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
+  /* A rail icon's tooltip names its view first, then says what it holds. */
+  :root[data-design="studio"] .tooltip-bubble__title { display: block; margin-bottom: var(--studio-space-4); color: var(--studio-text); font-weight: 600; }
   :root[data-design="studio"] .modal-backdrop { transition: opacity var(--studio-slow) var(--studio-ease); }
   /* Menus: a raised panel of 32 px items, a soft wash on hover, mono key hints at the right, hairline
      dividers; the keyboard's ring only when the keyboard put it there. */
