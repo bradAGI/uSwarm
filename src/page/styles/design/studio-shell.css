@@ -99,9 +99,16 @@
     /* One line, always: the search gives up width before anything moves to a second row. */
     :root[data-design="studio"] #toolbar { flex-wrap: nowrap; }
     :root[data-design="studio"] #toolbar > :not(#list-search):not(.spacer):not(.toolbar-crumb) { flex-shrink: 0; }
-    :root[data-design="studio"] #toolbar > .toolbar-crumb { min-width: 0; }
+    /* The crumb is the page's name: it never shrinks; the search gives up its width first. */
+    :root[data-design="studio"] #toolbar > .toolbar-crumb { flex-shrink: 0; }
+    :root[data-design="studio"] #list-search { min-width: 96px; }
     @media (max-width: 1439px) {
       :root[data-design="studio"] #toolbar .pool-lend-wrap select { width: auto; max-width: 112px; }
+    }
+    /* With the labelled sidebar open, the header is as narrow at 1280 to 1439 px as it is under 1280 with the rail: the same icons-only buttons. */
+    @media (min-width: 1280px) and (max-width: 1439px) {
+      :root[data-design="studio"][data-sidebar="expanded"] #toolbar .btn__label { display: none; }
+      :root[data-design="studio"][data-sidebar="expanded"] #toolbar .btn { min-width: var(--studio-h-32); justify-content: center; }
     }
     @media (max-width: 1279px) {
       :root[data-design="studio"] #toolbar .btn__label { display: none; }
