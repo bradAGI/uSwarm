@@ -58,7 +58,7 @@ export function showRowMenu(x, y, row) {
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
   const items = [
-    chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: 'Enter', tone: 'primary', data: { rowAct: 'chat' } }) : '',
+    chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
     canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
     canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over BitTorrent' : 'Seed its files over BitTorrent', label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
@@ -69,7 +69,7 @@ export function showRowMenu(x, y, row) {
     menuItem({ tip: 'Show code that calls this model through the API', label: 'Show API snippet', data: { rowAct: 'api' } }),
     row.local && !row.listing ? menuItem({ tip: 'Set what peers pay to use it', label: 'Edit price…', data: { rowAct: 'price' } }) : '',
     !row.local ? menuItem({ tip: 'See which peers serve it, and at what price', label: 'Inspect providers', data: { rowAct: 'providers' } }) : '',
-    hubRepo ? `${menuSeparator()}${menuItem({ tip: 'Open its page on Hugging Face in your browser', label: 'Open on Hugging Face', html: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
+    hubRepo ? `${menuSeparator()}${menuItem({ tip: 'Open its page on Hugging Face in your browser', label: 'Open on Hugging Face', trailingHtml: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
     row.local && !row.listing && row.deletable ? `${menuSeparator()}${menuItem({ tip: 'Delete its files from this device (asks first)', label: `Delete model files…${size}`, tone: 'danger', data: { rowAct: 'delete' } })}` : '',
   ].filter(Boolean);
   openContextMenu(menu, items.join(''), x, y);

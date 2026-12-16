@@ -73,6 +73,7 @@
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-empty] { display: none; }
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
     :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr[aria-selected="true"] td { color: var(--on-accent); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr[aria-selected="true"] td[data-label]:not(:first-child)::before { color: color-mix(in srgb, var(--on-accent) 88%, transparent); }
     table.cols-resized { table-layout: auto; }
   }
   /* The sort control above a table (data-table.ts `sortControl`): shown only where that table's

@@ -188,10 +188,12 @@ test('every data column of every grid sorts ascending, descending, then back to 
         assert.deepEqual(await rowsOf(page, table), ascending);
       }
       // From the keyboard: an arrow key in the select chooses, Space on the button turns the
-      // direction, and the keyboard stays on the control the redraw replaced.
+      // direction, and the keyboard stays on the control the redraw replaced. On macOS, ArrowDown
+      // on a focused <select> opens its native popup without firing change, so select the option.
       await select.selectOption('');
       await select.focus();
-      await page.keyboard.press('ArrowDown');
+      if (process.platform === 'darwin') await select.selectOption(keys[0]);
+      else await page.keyboard.press('ArrowDown');
       assert.equal(await cellOf(keys[0]).getAttribute('aria-sort'), 'ascending', `narrow #${table}: an arrow key chooses the first column`);
       assert.ok(await select.evaluate(element => element === document.activeElement), `narrow #${table}: the select keeps the keyboard`);
       await page.keyboard.press('Tab');
@@ -214,6 +216,7 @@ test('every data column of every grid sorts ascending, descending, then back to 
       assert.equal(await cellOf(last).getAttribute('aria-sort'), 'descending', `#${table}: the header shows the sort chosen in the control`);
       await cellOf(last).locator('button.sort').click();
       await page.setViewportSize({ width: 390, height: 844 });
+      await control.waitFor({ state: 'visible' });
       assert.equal(await select.inputValue(), '', `#${table}: a press on the header shows in the control`);
       assert.deepEqual(await rowsOf(page, table), natural);
     }

@@ -53,6 +53,12 @@ async function requestReply(conversation, prompt = '') {
       confirmLabel: 'Send',
     });
     if (!approved) return;
+    // Node state can change while the async confirmation dialog is open; never send to a changed target without fresh consent.
+    const latestModel = chatModel(conversation);
+    const latestDestination = latestModel && offDeviceDestination(latestModel);
+    if (!latestModel || latestModel.model_id !== model.model_id || latestDestination !== destination || Boolean(latestModel.local) !== Boolean(model.local)) {
+      return;
+    }
   }
 
   // Canceling must leave the draft and any reply being edited or regenerated intact.

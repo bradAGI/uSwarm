@@ -36,6 +36,7 @@
   .setting-row__control--wide { flex: 1 1 340px; flex-wrap: nowrap; }
   .setting-row__control--wide > input, .setting-row__control--wide > select, .setting-row__control--wide > .folder-pill { flex: 1 1 auto; }
   .setting-row--stacked { flex-direction: column; align-items: stretch; }
+  .setting-row--stacked .setting-row__text { flex: 0 0 auto; }
   .setting-row--stacked .setting-row__control { flex: 1 1 auto; justify-content: stretch; }
   .setting-row__control input:not([type="checkbox"]):not([type="radio"]), .setting-row__control select, .setting-row__control textarea, .engine-add input, .engine-add select { width: 100%; min-width: 0; height: 30px; padding: 0 var(--space-4); background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 4px; color: inherit; }
   .setting-row__control textarea { height: auto; padding: var(--space-3) var(--space-4); font: 400 var(--text-12)/1.6 var(--mono); resize: vertical; field-sizing: content; }

@@ -52,7 +52,7 @@
   #pool-inline-repo { flex: 1; min-width: 190px; max-width: 340px; color: var(--text-primary); font-size: var(--text-12); }
   /* The least width of the GPU Pool table's columns. */
   #pool-table .pool-col-network { min-width: 104px; }
-  #pool-table .pool-col-vram { width: 248px; }
+  #pool-table .pool-col-vram { min-width: 220px; width: 248px; }
   #pool-table .pool-col-status { min-width: 168px; }
   #pool-table .pool-col-gpus { min-width: 74px; }
   #pool-table .pool-col-speed { min-width: 96px; }
