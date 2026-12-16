@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+import type { Page } from 'playwright';
 import DHT from 'bittorrent-dht';
 
 import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
@@ -444,4 +445,16 @@ export function stateWhen(node, accept): Promise<any> {
     node.sidecar.on('changed', check);
     check();
   });
+}
+
+// The first-run notice is kept per page address, and a free port gives each launch a new one,
+// so it may or may not be showing. The page decides that in the same turn in which it first
+// draws the sidebar's entries, so those are what is waited for: the empty sidebar is there
+// before the page has run at all.
+export async function acceptNotice(page: Page) {
+  const notice = page.locator('#disclaimer-accept-btn');
+  await page.locator('#nav button').first().waitFor();
+  if (await notice.isVisible()) await notice.click();
+  const skip = page.locator('#welcome-skip-btn');
+  if (await skip.isVisible()) await skip.click();
 }

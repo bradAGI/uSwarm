@@ -53,17 +53,6 @@ export class PeerShortOfCreditError extends PeerError {
   }
 }
 
-// The peer refused for lack of credit and sells some: `quote` is the `payment_required` it sent first.
-export class PeerWantsPaymentError extends PeerShortOfCreditError {
-  static code: ErrorCode = 'peer_wants_payment';
-
-  declare quote: any;
-  constructor(message, quote) {
-    super(message);
-    this.quote = quote;
-  }
-}
-
 // The error each refusal a provider closes a request with stands for, matched verbatim.
 export const REFUSALS = new Map([
   [BUSY_REFUSAL, PeerUnavailableError], [PRICE_REFUSAL, PeerRepricedError], [CONTENT_REFUSAL, PeerDeclinedContentError],

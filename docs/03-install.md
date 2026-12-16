@@ -43,9 +43,9 @@ handlers. Uninstall with `sudo apt remove uswarm` or `sudo dnf remove uswarm`.
 
 ### Data folder
 
-The app keeps the node's identity key, settings, credit ledger, receipts and wallet in its data
+The app keeps the node's identity key, settings, credit ledger and receipts in its data
 folder, never in the install folder. Uninstalling never removes it; delete it yourself to start
-over. The files in it are listed in [Settings](17-settings.md).
+over. The files in it are listed in [Settings](16-settings.md).
 
 | Platform | Data folder |
 |---|---|
@@ -88,12 +88,14 @@ docker compose up -d --build                      # the page and API on http://l
 ## Server
 
 `scripts/install.sh` installs a headless node on Linux or macOS as the `uswarm` command and service
-([Run on a server](13-server.md)). Until the next release is tagged, its default is v3.2.0, which
+([Run on a server](12-server.md)). Until the next release is tagged, its default is v3.2.0, which
 installs the `sidecar` command; `--ref main` installs the current code as `uswarm`.
 
 ## First engine and model
 
-On first launch the chat lists three steps: **Connect an engine** (or **Download a model** when the
+The welcome screen explains who can read your chat. Download the suggested model there or continue without downloading to connect an existing engine. Review automatic sharing and file downloads separately.
+
+After setup the chat lists three steps: **Connect an engine** (or **Download a model** when the
 managed llama-server is installed), **Choose what to share** and **Meet peers**.
 
 1. **An engine.** Settings → Engines lists engines found running on this machine, installs a managed
@@ -103,7 +105,7 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
 2. **A model.** **Get Models** searches peers, the magnet index and Hugging Face, filtered by source
    and format. A download comes from peers over QUIC, over BitTorrent, or from Hugging Face over
    HTTPS, and is saved to `models_dir` (`<data folder>/models` by default). What is checked on the
-   way is in [Safety and licenses](12-safety-and-licenses.md).
+   way is in [Safety and licenses](11-safety-and-licenses.md).
 3. **Sharing.** Every model starts private. Tick **Sharing** on its row to offer it to peers
    ([How it works](01-how-it-works.md#sharing-and-credit)).
 
@@ -138,7 +140,7 @@ and every four hours; **Check for updates** in the tray checks at once either wa
 - **Windows arm64:** install new releases by hand; the published update feed is the x64 build's.
 - **Portable `.zip`, `.tar.gz`, from source, Docker:** update by hand (`git pull`, a rebuilt image).
 
-Building installers and releases is in [Development](21-development.md#releases-and-installers).
+Building installers and releases is in [Development](20-development.md#releases-and-installers).
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

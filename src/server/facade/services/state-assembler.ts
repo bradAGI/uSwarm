@@ -7,7 +7,7 @@ import { farAboveTypical, suggestedPrice } from '../../../shared/economy/pricing
 import { ROUTE_SORTS } from '../../../shared/economy/provider-score.ts';
 import { betterSupportedCopy, fetchOf } from '../../../shared/models/standard-copy.ts';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../economy/accounting.ts';
-import { maySell, mayShare } from '../../models/licenses.ts';
+import { mayShare } from '../../models/licenses.ts';
 import type { LocalModelState, NodeState } from '../../../shared/protocol/node-state.ts';
 import type { EngineModel } from '../../engines/engine-registry.ts';
 
@@ -15,13 +15,6 @@ const APP_VERSION = JSON.parse(readFileSync(new URL('../../../../package.json', 
 
 // What a copy of a model calls itself, for telling the owner about another copy of that name.
 const labelOf = ({ declared_name, name }: { declared_name?: string | null; name: string | null }) => declared_name ?? name;
-// An RPC URL as the page may see it: enough to recognize, never the path, the query or the
-// front of the host name, any of which can be an API key.
-function maskedUrl(url) {
-  if (!url) return '';
-  const { protocol, hostname } = new URL(url);
-  return `${protocol}//…${hostname.split('.').slice(-2).join('.')}`;
-}
 
 // Puts together the state the page draws (`GET /api/state` and every `/api/events` push) from
 // what each part of the node knows. It changes nothing. `activity`, `seeding`, `modelLibrary` and
@@ -35,7 +28,6 @@ export class StateAssembler {
   #moderator;
   #licenses;
   #sharing;
-  #cashier;
   #cluster;
   #pipeline;
   #groups;
@@ -53,7 +45,7 @@ export class StateAssembler {
   #links;
 
   constructor({
-    identity, settings, accounting, registry, network, moderator, licenses, sharing, cashier, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
+    identity, settings, accounting, registry, network, moderator, licenses, sharing, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
     transfers, library, managedEngine, torrentIndex, activity, seeding, modelLibrary, links,
   }) {
     this.#identity = identity;
@@ -64,7 +56,6 @@ export class StateAssembler {
     this.#moderator = moderator;
     this.#licenses = licenses;
     this.#sharing = sharing;
-    this.#cashier = cashier;
     this.#cluster = cluster;
     this.#pipeline = pipeline;
     this.#groups = groups;
@@ -115,9 +106,7 @@ export class StateAssembler {
     const peers = this.#network.peers();
     return {
       peer_id: this.#identity.peerId,
-      // The page never gets the RPC URL back whole: it can carry a key.
-      settings: { ...settings, payment_rpc_url: maskedUrl(settings.payment_rpc_url) },
-      payments: this.#cashier.state(),
+      settings,
       engines: this.#registry.status().map(engine => ({
         ...engine,
         // Whether the engine has a key of its own; the key itself never leaves the node.
@@ -186,7 +175,6 @@ export class StateAssembler {
   // showed it can do nothing a peer could ask of it (`capabilities`, null until it was asked).
   // `shared_publicly` is whether strangers on the public network are, which also needs a license
   // known to allow sharing or the owner's `public_override`.
-  // `sellable` says whether the model may be served for payment.
   #localModel({ former_id, ...model }: EngineModel, onNetwork): LocalModelState {
     const license = this.#licenses(model);
     const price = this.#network.price(model);
@@ -222,7 +210,6 @@ export class StateAssembler {
       ),
       license,
       shareable: mayShare(license),
-      sellable: maySell(license),
     };
   }
 

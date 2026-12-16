@@ -2,7 +2,7 @@
 import { shareChoice } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { startPipeline } from '../../store/actions/gpu-pool.ts';
-import { pirateFaceDownload } from '../../store/actions/models.ts';
+import { changeSharing, pirateFaceDownload } from '../../store/actions/models.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { clearExternalLink, saveSettings } from '../../store/actions/settings.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
@@ -138,20 +138,30 @@ export function handlePendingLink() {
 export function openShareChooser() {
   const models: any[] = localModels();
   const rows = models.map(model => {
-    const choice = shareChoice(model);
+    const choice = shareChoice(model, getState().node.groups);
     const ticked = model.share_requested || choice.preselected;
     return checkboxChoice({ tip: choice.selectable ? 'Tick to share this model' : choice.reason, label: model.name, description: choice.reason, checked: Boolean(ticked), disabled: !choice.selectable, data: { choose: model.name } });
   }).join('');
   openDialog({ title: 'Choose what to share', titleTag: 'h3', body: `
-    <div class="prose"><p>Peers can use the models you tick, and each answer earns you credit. Ticked to begin with are the models whose license is known to allow sharing.</p></div>
+    <div class="prose"><p>Checked models can become available to public peers. Review the preselected models before saving. To change private or unclear-license models, choose Public individually in Library.</p></div>
     <div class="choices">${rows}</div>
     ${statusLine({ id: 'share-error' })}
-    <div class="inline">${button({ tip: 'Offer the ticked models to peers', label: 'Share the ticked models', kind: 'primary', id: 'share-confirm', data: { action: 'share' } })}${button({ tip: 'Close without sharing', label: 'Cancel', id: 'share-cancel', data: { close: true } })}</div>`, actions: { share: async () => {
-    const listed = models.map(model => model.name);
-    const ticked = [...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose);
+    <div class="inline">${button({ tip: 'Offer the ticked models to public peers', label: 'Share the ticked models', kind: 'primary', id: 'share-confirm', data: { action: 'share' } })}${button({ tip: 'Close without sharing', label: 'Cancel', id: 'share-cancel', data: { close: true } })}</div>`, actions: { share: () => changeSharing(async () => {
+    const confirm = $<HTMLButtonElement>('share-confirm');
+    confirm.disabled = true;
+    const { settings, groups } = getState().node;
+    const ticked = new Set([...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose));
+    const removed = new Set(models.filter(model => model.share_requested && !ticked.has(model.name)).map(model => model.name));
+    // A model may have become private while the chooser was open.
+    const added = localModels().filter(model => ticked.has(model.name) && shareChoice(model, groups).preselected);
+    const keep = name => !removed.has(name);
     try {
-      await saveSettings({ shared_models: [...getState().node.settings.shared_models.filter(name => !listed.includes(name)), ...ticked] });
+      await saveSettings({
+        shared_models: [...new Set([...settings.shared_models.filter(keep), ...added.map(model => model.name)])],
+        public_override: settings.public_override.filter(keep),
+      });
     } catch (err) {
+      confirm.disabled = false;
       $('share-error').textContent = Object.values(err.errors ?? {}).join('; ') || err.message;
       $('share-error').hidden = false;
       return;
@@ -159,16 +169,16 @@ export function openShareChooser() {
     storage.write(SHARE_CHOSEN_KEY, true);
     closeDialog();
     renderSetup();
-  } } });
+  }) } });
 }
 
-// What earns credit, for an owner whose request was refused for lack of it, with the way to start.
+// What earns Swarm Points, for an owner whose request was refused for lack of them, with the way to start.
 export function showEarnCredit() {
   const models = localModels();
-  openDialog({ title: 'How to earn credit', titleTag: 'h3', body: `
+  openDialog({ title: 'How to earn Swarm Points', titleTag: 'h3', body: `
     <div class="prose">
-      <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
-      <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
+      <p>Peers extend Swarm Points to the nodes that serve them. A peer you answer lets you use there what your answers earned, and peers that learn of your work from the receipts it signed extend you some Swarm Points too.</p>
+      <p>Until you have earned some, each peer gives a newcomer a small starter allowance. <strong>Share a model</strong> and leave your node running to build your swarm ratio.</p>
     </div>
     <div class="modal-actions">${button({ tip: 'Close this', label: 'Close', id: 'earn-close', data: { close: true } })}${models.length ? button({ tip: 'Pick models to offer to peers', label: 'Choose what to share', kind: 'primary', id: 'earn-share', data: { action: 'share' } }) : button({ tip: 'Open the Engines settings', label: 'Connect an engine', kind: 'primary', id: 'earn-engine', data: { action: 'engine' } })}</div>`, actions: {
     share() {

@@ -13,7 +13,7 @@ const PANELS: Record<string, (tab: HTMLElement) => HTMLElement | null> = {
   'pool-tabs': tab => $({ general: 'pool-general-panel', details: 'pool-detail-panel', memory: 'pool-memory-panel', advanced: 'pool-advanced-panel', logger: 'pool-logger-panel' }[tab.dataset.poolTab]),
   'peer-tabs': () => $('peer-pane'),
   'activity-tabs': () => $('activity-table'),
-  'settings-tabs': tab => (tab.dataset.section === 'payments' ? $('wallet-form') : $(`settings-panel-${tab.dataset.section}`)),
+  'settings-tabs': tab => $(`settings-panel-${tab.dataset.section}`),
 };
 
 export function linkPageTabs() {

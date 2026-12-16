@@ -39,7 +39,7 @@ export function renderStatus(state: any, url: string, style: TerminalStyle): str
     ...engines.map(e => ['', `${e.url}  ${e.error ? style.bad(e.error) : style.dim(`${e.models.length} model${e.models.length === 1 ? '' : 's'}`)}`]),
     ['Models', `${own.length} here (${shared} shared), ${(state.network_models ?? []).length} from peers`],
     ['Peers', `${peers.length} connected${state.settings?.public_network === false ? ', private groups only' : ''}`],
-    ['Credit', `served ${formatCredits(state.totals?.served ?? 0)}, used ${formatCredits(state.totals?.used ?? 0)}`],
+    ['Swarm Points', `served ${formatCredits(state.totals?.served ?? 0)}, used ${formatCredits(state.totals?.used ?? 0)}`],
     ['GPU Pool', pool],
   ];
   return [`${style.accent('µSwarm')} at ${url}`, columns(rows.map(([k, v]) => [style.dim(k), v]), '  ')].join('\n');
@@ -49,7 +49,7 @@ export function renderStatus(state: any, url: string, style: TerminalStyle): str
 export function renderAnsweredBy(by: AnsweredBy | null, style: TerminalStyle): string {
   if (!by) return '';
   const who = by.mode === 'local' ? 'this machine' : `peer ${by.nickname || short(by.peer)}`;
-  const facts = [by.model_id && short(by.model_id), by.cost ? `${formatCredits(by.cost)} credits` : null, by.tokens_per_second ? `${Math.round(by.tokens_per_second)} tok/s` : null].filter(Boolean);
+  const facts = [by.model_id && short(by.model_id), by.cost ? `${formatCredits(by.cost)} points` : null, by.tokens_per_second ? `${Math.round(by.tokens_per_second)} tok/s` : null].filter(Boolean);
   return style.dim(`answered by ${who}${facts.length ? ` · ${facts.join(' · ')}` : ''}`);
 }
 
@@ -120,8 +120,8 @@ export const COMMANDS: Record<string, CliCommand> = {
   },
 
   status: {
-    summary: 'Show what a running node is doing: engines, models, peers, credit',
-    usage: `Usage: uswarm status [--url <url>] [--json]\n\nShows what a running node is doing: its engines and models, its peers, its credit and its GPU Pool.\n\n${NODE_OPTIONS_USAGE}`,
+    summary: 'Show what a running node is doing: engines, models, peers, Swarm Points',
+    usage: `Usage: uswarm status [--url <url>] [--json]\n\nShows what a running node is doing: its engines and models, its peers, its Swarm Points and its GPU Pool.\n\n${NODE_OPTIONS_USAGE}`,
     async run(args, io) {
       const { values } = parseOptions(args, NODE_OPTIONS);
       if (values.help) {

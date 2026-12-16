@@ -40,8 +40,6 @@
     --radius: 3px;
     --row: 26px;
 
-    /* A caution that is not an error: the gas note in the withdraw dialog. */
-    --warn: light-dark(#d29922, #d29922);
     /* A faint wash of the accent behind a box that asks for a decision. */
     --accent-wash: light-dark(rgba(36,104,180,0.06), rgba(61,134,220,0.10));
     /* What a mask shows in full: only its alpha counts. */

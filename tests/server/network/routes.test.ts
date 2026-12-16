@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { TOKEN_DECIMALS, fromBaseUnits } from '../../../src/shared/economy/money.ts';
+import { fromBaseUnits } from '../../../src/shared/economy/money.ts';
 import { postedPrice } from '../../../src/shared/economy/pricing.ts';
 import { RECENT_REQUESTS } from '../../../src/shared/economy/provider-score.ts';
 import { modelIdOf } from '../../../src/server/engines/engine-registry.ts';
@@ -85,8 +85,8 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   assert.equal((await ask({ order: ids(slowWriter, fast) })).peer, idOf(slowWriter));
   assert.equal((await ask({ order: ids(slowStart), allow_fallbacks: false, sort: 'latency' })).peer, idOf(slowStart));
 
-  // A price limit of the request's own, per million tokens as OpenRouter takes it (each 1 a million credits), leaves out whoever asks more, part by part.
-  const perMillion = credits => Number(fromBaseUnits(credits, TOKEN_DECIMALS));
+  // A price limit of the request's own, per million tokens as OpenRouter takes it (each 1 a million base units of credit), leaves out whoever asks more, part by part.
+  const perMillion = credits => Number(fromBaseUnits(credits, 6));
   const cheapOnly = await ask({ sort: 'throughput', max_price: { completion: perMillion(TOKEN_PRICE.output) } });
   assert.notEqual(cheapOnly.peer, idOf(fast));
   assert.deepEqual(cheapOnly.price, TOKEN_PRICE);

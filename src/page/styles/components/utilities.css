@@ -10,8 +10,6 @@
   .text-11 { font-size: var(--text-11); }
   .text-11-5 { font-size: var(--text-11-5); }
   .text-12 { font-size: var(--text-12); }
-  /* A caution in a message. */
-  .text-warn { color: var(--warn); }
   /* A long value, such as an infohash, broken anywhere to fit. */
   .break-all { word-break: break-all; }
 }

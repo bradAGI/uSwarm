@@ -50,7 +50,6 @@ export interface LocalModelState {
   peers: number;
   license: Record<string, any>;
   shareable: boolean;
-  sellable: boolean;
   [key: string]: any;
 }
 
@@ -224,7 +223,7 @@ export interface ShellState {
   updates: Record<string, any> | null;
 }
 
-// The settings in force, with `engine_keys` left out and `payment_rpc_url` masked.
+// The settings in force, with `engine_keys` left out.
 export interface StateSettings {
   nickname: string;
   engines: string[];
@@ -232,7 +231,6 @@ export interface StateSettings {
   public_override: string[];
   public_network: boolean;
   models_dir: string;
-  payment_rpc_url: string;
   [key: string]: any;
 }
 
@@ -240,7 +238,6 @@ export interface StateSettings {
 export interface NodeState {
   peer_id: string;
   settings: StateSettings;
-  payments: Record<string, any>;
   engines: EngineState[];
   network_models: NetworkModelState[];
   network_listings: ListingState[];

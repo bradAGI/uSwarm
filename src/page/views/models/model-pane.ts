@@ -64,8 +64,8 @@ function providersTable(listingId, copies) {
   const columns = [
     { key: 'provider', label: 'Provider', sort: ({ offer }) => textSort(peerName(offer)) },
     { key: 'copy', label: 'Copy', sort: ({ copy }) => textSort(copyLabel(copy)) },
-    { key: 'input', label: 'Input / M', head: 'fit num', title: 'Credits per million tokens read', sort: ({ offer }) => numberSort(offer.price?.input) },
-    { key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written', sort: ({ offer }) => numberSort(offer.price?.output) },
+    { key: 'input', label: 'Input / M', head: 'fit num', title: 'Swarm Points per million tokens read', sort: ({ offer }) => numberSort(offer.price?.input) },
+    { key: 'output', label: 'Output / M', head: 'fit num', title: 'Swarm Points per million tokens written', sort: ({ offer }) => numberSort(offer.price?.output) },
     { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers to you', sort: ({ offer }) => numberSort(offer.tokens_per_second) },
     { key: 'first_token', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token', sort: ({ offer }) => numberSort(offer.first_token_ms) },
     { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests it answered', sort: ({ offer }) => numberSort(offer.success_rate) },
@@ -408,20 +408,5 @@ export const MODEL_TABS = {
   },
   transfers() {
     return transfersPanel(selectedRow());
-  },
-  engines() {
-    if (!getState().node.engines.length) return emptyState('No engine is connected. Use Add engine.');
-    const columns = [
-      { key: 'address', label: 'Address', sort: engine => textSort(engine.url) },
-      { key: 'status', label: 'Status', head: 'fit', sort: engine => [engine.error ? 1 : 0, engine.error ?? ''] },
-      { key: 'models', label: 'Models', head: 'fit num', sort: engine => engine.models.length },
-      { key: 'action', label: '', head: 'fit', plain: true },
-    ];
-    return sortableTable({ id: 'model-engines-table', columns, rows: getState().node.engines, row: engine => `<tr data-engine="${esc(engine.url)}">
-        <td class="mono" title="${esc(engine.error ?? '')}">${esc(engine.url)}</td>
-        <td class="fit">${stateChip(engine.error ? engine.error : 'Connected', engine.error ? 'err' : 'ok')}</td>
-        <td class="fit num">${engine.models.length}</td>
-        <td class="fit">${button({ tip: 'Share every model this engine serves', label: 'Share all', disabled: !engine.models.some(model => model.shareable && !model.share_requested), data: { shareAll: engine.url } })}</td>
-      </tr>` });
   },
 };

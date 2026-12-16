@@ -1,4 +1,4 @@
-// The sidebar's navigation, switching between views, the tabs of Peers and Credits, the toolbar search,
+// The sidebar's navigation, switching between views, the tabs of Peers, the toolbar search,
 // and the resizable panes of Models, Discover and Peers.
 import { formatCredits } from '../../shared/economy/money.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
@@ -26,8 +26,7 @@ import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers
 import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from '../settings/engines.ts';
-import { refreshWallet, renderPayments } from '../settings/payments.ts';
-import { fillSettings, showSettingsSection } from '../settings/settings-form.ts';
+import { fillSettings } from '../settings/settings-form.ts';
 import { renderGroups } from '../groups/groups-view.ts';
 
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
@@ -56,13 +55,6 @@ function poolNavStatus() {
     return `${total} ${total === 1 ? 'GPU' : 'GPUs'}`;
   }
   return getState().node?.settings?.pipeline_public_helper ? 'Public' : getState().node?.settings?.pipeline_helper ? 'Ready' : '';
-}
-
-function creditsNavStatus() {
-  if (!getState().node) return '';
-  const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
-  if (told.length) return formatCredits(told.reduce((sum, peer) => sum + peer.credit_to_spend, 0));
-  return getState().node.payments.accepting || getState().node.payments.paying ? 'USDC' : '';
 }
 
 const NAV = [
@@ -147,7 +139,6 @@ function syncSearchInput() {
 export function switchView(view, filter = getState().modelFilter) {
   // Backwards-compatible aliases for merged views
   if (view === 'activity') view = 'credits';
-  else if (view === 'wallet') { view = 'settings'; showSettingsSection('payments'); }
   else if (view === 'leaderboard') { view = 'peers'; showPeersTopTab('leaderboard'); }
   if (view === 'models' && filter === WANTED) {
     update({ discoverWantedMode: true });
@@ -187,7 +178,6 @@ export function switchView(view, filter = getState().modelFilter) {
     fillSettings();
     renderPrivacyUi();
     scanEngines();
-    if (getState().settingsSection === 'payments') { renderPayments(); refreshWallet(); }
   }
   if (view === 'credits') {
     renderCreditsKpi();

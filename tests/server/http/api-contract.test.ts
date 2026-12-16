@@ -34,9 +34,6 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['a setting that is not', 'PUT', '/api/settings', { nickname: 'x'.repeat(40) }],
   ['the starter\'s status', 'GET', '/api/starter'],
   ['the models on disk', 'GET', '/api/local-models'],
-  ['the wallet', 'GET', '/api/wallet'],
-  ['the payments', 'GET', '/api/payments'],
-  ['a binding statement for an address that is not one', 'GET', '/api/wallet/binding-statement?address=nope'],
   ['a group made', 'POST', '/api/groups', { name: 'contract' }],
   ['an API key made', 'POST', '/api/keys', { name: 'contract' }],
   ['an API key revoked that does not exist', 'POST', '/api/keys/revoke', { id: 'nope' }],
@@ -52,7 +49,6 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['an Anthropic message with a body that is not JSON', 'POST', '/v1/messages', { ...CHAT, model: 'm' }, { ...ANTHROPIC, 'content-type': 'text/plain' }],
   ['the managed engine started on a path that is not a string', 'POST', '/api/managed-engine/start', { model_path: 7 }],
   ['a cluster pairing with no code', 'POST', '/api/cluster/pair', { peer_id: 'nope' }],
-  ['a withdrawal without confirm', 'POST', '/api/wallet/withdraw', { to: '0x0000000000000000000000000000000000000000', amount: 1 }],
 ];
 
 test('the node answers as its OpenAPI spec says, status and body', async t => {

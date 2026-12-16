@@ -10,7 +10,6 @@ import {
   InvalidRequestError, MAX_EMBEDDING_DIMENSIONS, MAX_EMBEDDING_INPUTS, MAX_NAME_LENGTH, MAX_TOOL_CALLS,
   MAX_TOOL_CALL_ID_LENGTH, TOOL_NAME, bitsPerWeight, inferenceRequest, isKeyOf,
 } from './inference-request.ts';
-import { normalizeAddress, normalizeBinding, normalizeHash, normalizePaymentPayload, normalizePaymentRequired, normalizeSettlement } from './payment-wire.ts';
 import { normalizeQuantization } from '../models/quantization.ts';
 import { normalizeNonce, normalizeOffer, normalizeReceipt, normalizeReceiptIds, normalizeReceipts } from '../economy/receipts.ts';
 
@@ -439,33 +438,6 @@ const MESSAGES = {
   receipt_batch: m => {
     const receipts = normalizeReceipts(m.receipts);
     return receipts && { receipts };
-  },
-  // Payments, for a provider that takes them and an asker that makes them. The x402 objects
-  // inside are the standard's own (src/shared/protocol/payment-wire.ts).
-  // Sent ahead of a refusal for lack of credit: what credit the provider sells and on what
-  // terms, with the binding that shows the wallet to be paid is the provider's.
-  payment_required: m => {
-    const job_id = id(m.job_id);
-    const required = normalizePaymentRequired(m.required);
-    const binding = normalizeBinding(m.binding);
-    return job_id && required && binding && { job_id, required, binding };
-  },
-  // The asker's signed payment for credit it was offered.
-  payment: m => {
-    const payload = normalizePaymentPayload(m.payload);
-    return payload && { payload };
-  },
-  // What became of the payment whose transfer authorization carries `nonce`.
-  payment_response: m => {
-    const nonce = normalizeHash(m.nonce);
-    const settlement = normalizeSettlement(m.settlement);
-    return nonce && settlement && { nonce, settlement };
-  },
-  // Asks what became of a payment whose answer never arrived; answered with a `payment_response`.
-  payment_query: m => {
-    const payer = normalizeAddress(m.payer);
-    const nonce = normalizeHash(m.nonce);
-    return payer && nonce && { payer, nonce };
   },
   // Between machines of one owner (src/server/cluster/cluster.ts): pairing with a code the owner read off
   // the other machine, then asking a paired helper to start or stop lending its memory. Each

@@ -7,10 +7,8 @@ import { Reply } from '../../shared/protocol/protocol.ts';
 import { DEFAULT_ROUTE, capabilitiesNeeded } from '../../shared/protocol/inference-request.ts';
 import type { Route } from '../../shared/protocol/inference-request.ts';
 import { afterFailure, afterSuccess, replySpeed, routeProviders } from '../../shared/economy/provider-score.ts';
-import { PaymentError } from '../payments/payment-error.ts';
 import {
   CANCELED, PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerRepricedError, PeerShortOfCreditError, PeerUnavailableError,
-  PeerWantsPaymentError,
 } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';
 import { log } from '../core/logger.ts';
@@ -26,34 +24,30 @@ const withinRoute = (offer, route) =>
 const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
 
 // The asking side of the network: which peers to ask for a model and in what order, asking
-// them in turn (paying one that sells credit when the owner allows it), booking the reply that
+// them in turn, booking the reply that
 // came, what this node learns of each peer from how it answered, and the spot checks that follow
 // a chat. `peers()` gives one session per connected peer and `isLive(session)` whether a
 // session's peer is still connected; `requests` (src/server/network/peer-requests.ts) carries each
-// request to a peer and `payments` (src/server/network/peer-payments.ts) buys credit.
+// request to a peer.
 export class PeerAsker {
   #settings;
   #registry;
   #accounting;
-  #cashier;
   #spotChecks;
   #memory;
   #requests;
-  #payments;
   #peers;
   #isLive;
   #changed;
   #replyInactivityMs;
 
-  constructor({ settings, registry, accounting, cashier, spotChecks, memory, requests, payments, peers, isLive, changed, replyInactivityMs }) {
+  constructor({ settings, registry, accounting, spotChecks, memory, requests, peers, isLive, changed, replyInactivityMs }) {
     this.#settings = settings;
     this.#registry = registry;
     this.#accounting = accounting;
-    this.#cashier = cashier;
     this.#spotChecks = spotChecks;
     this.#memory = memory;
     this.#requests = requests;
-    this.#payments = payments;
     this.#peers = peers;
     this.#isLive = isLive;
     this.#changed = changed;
@@ -68,12 +62,10 @@ export class PeerAsker {
   // if it then stops, what arrived is returned as `truncated` instead of being continued with
   // another peer's. A chat may be followed by a spot check of a provider of the model that
   // answered, or of the first asked for (src/server/economy/spot-checks.ts), which probes by chatting.
-  // `mayPay` false keeps the request from buying credit, whatever the owner allows: only the
-  // owner's own requests may spend the wallet.
-  async infer(modelIds, request, { route = DEFAULT_ROUTE, mayPay = true, onDelta, signal }: { route?: Readonly<Route>; mayPay?: boolean; onDelta?: (delta: any) => void; signal?: AbortSignal } = {}) {
+  async infer(modelIds, request, { route = DEFAULT_ROUTE, onDelta, signal }: { route?: Readonly<Route>; onDelta?: (delta: any) => void; signal?: AbortSignal } = {}) {
     let answered = null;
     try {
-      const result = await this.#infer(modelIds, request, route, { mayPay, onDelta, signal });
+      const result = await this.#infer(modelIds, request, route, { onDelta, signal });
       answered = result.model_id;
       return result;
     } finally {
@@ -81,7 +73,7 @@ export class PeerAsker {
     }
   }
 
-  async #infer(modelIds, request, route, { mayPay, onDelta, signal }) {
+  async #infer(modelIds, request, route, { onDelta, signal }) {
     const needed = capabilitiesNeeded(request);
     const serving = this.#offersOf(modelIds);
     if (!serving.length) throw new PeerError('No peer serves this model right now');
@@ -107,13 +99,7 @@ export class PeerAsker {
     // What each peer that refused for lack of credit asked, and the credit it says this node has there.
     const shortOf = [];
     const repriced = new Set();
-    // What peers that refused for lack of credit offered to sell, the candidates to pay before
-    // asking again, and the peers a payment was tried with. Credit is bought only once every peer
-    // has been asked without it, and once per peer.
-    const quotes = new Map();
-    const payFirst = new Set();
-    const paid = new Set();
-    // The queue can grow while it is walked: a peer whose price moved, or that sells credit, is asked once more, after the others.
+    // The queue can grow while it is walked: a peer whose price moved is asked once more, after the others.
     for (const candidate of queue) {
       if (signal?.aborted) throw new PeerError(CANCELED);
       const { session, peerId, modelId } = candidate;
@@ -123,39 +109,13 @@ export class PeerAsker {
         continue;
       }
       let reply;
-      let boughtAmount = 0n;
       try {
-        if (payFirst.has(candidate) && !paid.has(session)) {
-          paid.add(session);
-          boughtAmount = await this.#payments.buyCredit(session, quotes.get(session));
-          if (signal?.aborted) throw new PeerError('Request canceled');
-        }
         reply = await this.#requests.send(session, modelId, request, offer.price, { onDelta, signal });
       } catch (e) {
-        if (e instanceof PaymentError) {
-          if (['settlement_failed', 'not_on_chain', 'no_answer'].includes(e.reason)) {
-            this.#cashier.notServedBy(peerId);
-          }
-          failures.push(new PeerError(`No credit was bought from a peer (${e.reason}): ${e.message}`));
-          continue;
-        }
         // A caller that has left is not waiting for another peer, and its leaving says nothing about this one.
         if (!(e instanceof PeerError) || signal?.aborted) throw e;
         failures.push(e);
         if (e instanceof PeerShortOfCreditError) shortOf.push({ credit: session.creditToSpend ?? 0, price: offer.price });
-        // A peer that sells credit is not held to have failed: it is paid, after the others, and asked again.
-        if (e instanceof PeerWantsPaymentError && mayPay && this.#cashier.paying && !quotes.has(session)) {
-          quotes.set(session, e.quote);
-          payFirst.add(candidate);
-          queue.push(candidate);
-          continue;
-        }
-        const expectedAmount = BigInt(quotes.get(session)?.required?.accepts?.[0]?.amount ?? '0');
-        const paidEnough = paid.has(session) && boughtAmount >= expectedAmount;
-        if (paidEnough && (e instanceof PeerShortOfCreditError || e instanceof PeerDeclinedContentError || e instanceof PeerRepricedError)) {
-          log.warn(`[p2p] ${peerId} was paid and did not serve the request; it is not paid again until this node restarts`);
-          this.#cashier.notServedBy(peerId);
-        }
         // A peer that declined the content did what it is there to do, and the next one may judge
         // otherwise; one that cannot do what was asked had said so before its catalog was read.
         if (e instanceof PeerDeclinedContentError || e instanceof PeerIncapableError) continue;

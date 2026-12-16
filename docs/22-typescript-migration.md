@@ -4,7 +4,7 @@ Status: **complete.** This page is the record of the migration: what the checker
 
 Every file of the repository is TypeScript (423 `.ts` and `.mts` files in `src/`, `tests/` and `scripts/` on 2026-12-15), except the Python workers in `workers/`, `scripts/install.sh`, and the two three-line launchers in `tests/support/cluster/bin/` (a program found by name on PATH must have no extension, and Node strips types only from `.ts`; their code is in `tests/support/cluster/stand-ins/`). There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/read-page-file.ts`).
 
-`npm run typecheck` runs `tsc -p .` (TypeScript 7.0, see [24-typescript-version.md](24-typescript-version.md)) over `src/`, `tests/` and `scripts/`, emitting nothing. It reports zero errors, and CI's `typecheck` job (`.github/workflows/test.yml`) fails on any error. `allowJs` and `checkJs` are no longer set: there is no JavaScript left for them to check.
+`npm run typecheck` runs `tsc -p .` (TypeScript 7.0, see [23-typescript-version.md](23-typescript-version.md)) over `src/`, `tests/` and `scripts/`, emitting nothing. It reports zero errors, and CI's `typecheck` job (`.github/workflows/test.yml`) fails on any error. `allowJs` and `checkJs` are no longer set: there is no JavaScript left for them to check.
 
 Folder names in sections 0 to 2 are those of the time. `server/`, `lib/`, `desktop/` and `public/` became `src/server/`, `src/shared/`, `src/desktop/` and `src/page/` (section 3), and a file named there with `.js` is now the `.ts` file of the same name in its domain folder.
 
@@ -160,7 +160,7 @@ These were the files too large to work in. Each kept its name and its exports, a
 ## 4. Decisions
 
 1. **Build step for the page: decided, none.** The page is TypeScript split into modules (`node-api/`, `store/`, `views/`), and the node strips the types of each `.ts` file it serves (`src/server/http/read-page-file.ts`). No bundler was needed.
-2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `src/server/` or `src/desktop/` ([24-typescript-version.md](24-typescript-version.md)).
+2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `src/server/` or `src/desktop/` ([23-typescript-version.md](23-typescript-version.md)).
 3. **Renames: decided and done** (section 2).
 4. **CI gate: done.** `npm run typecheck` reports zero errors and CI's `typecheck` job fails on any error. The checker still runs with `strict: false`; raising strictness one folder at a time is not started.
 
@@ -180,4 +180,4 @@ All done. The order differed from the first plan: files were renamed to `.ts` fi
 
 ---
 
-← [Architecture and patterns](22-architecture.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript version and references](24-typescript-version.md) →
+← [Architecture and patterns](21-architecture.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript version and references](23-typescript-version.md) →

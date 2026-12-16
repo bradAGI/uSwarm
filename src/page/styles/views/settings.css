@@ -61,7 +61,6 @@
   #engine-choices table { border: 1px solid var(--border); border-radius: 4px; }
   #engine-choices td.mono { max-width: 0; }
   .settings-card .engine-hero { background: transparent; padding: var(--space-3) var(--space-8) var(--space-6); }
-  #wallet-form .banner { grid-column: auto; }
   @media (max-width: 1023px) {
     .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .settings__sections { flex-direction: row; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-4); border-right: 0; border-bottom: 1px solid var(--border); }
@@ -90,7 +89,6 @@
     .setting-row__label { font-size: var(--text-14); }
     .setting-row__hint { font-size: var(--text-13); line-height: 1.45; }
     .setting-row__control input:not([type="checkbox"]):not([type="radio"]), .setting-row__control select { height: 40px; font-size: var(--text-16); }
-    #wallet-form .banner { flex-direction: column; align-items: flex-start; gap: var(--space-3); }
     /* A value only read and copied (the peer ID) stays at its desktop size and ends in an ellipsis; Copy beside it takes the whole. */
     .setting-row__control input[readonly]:not([type="checkbox"]):not([type="radio"]) { font-size: var(--text-13); text-overflow: ellipsis; }
   }
@@ -112,17 +110,5 @@
   .group-head .btn { height: 22px; padding: 0 8px; }
   .group-card .choices { border: 0; border-radius: 0; }
   .group-card .hint { padding: 6px 10px; }
-  .wallet-advanced { grid-column: 1 / -1; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; }
-  .wallet-advanced > summary { padding: 10px 14px; font-weight: 600; font-size: var(--text-13); color: var(--text-secondary); cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; justify-content: space-between; }
-  .wallet-advanced > summary::-webkit-details-marker { display: none; }
-  .wallet-advanced > summary::after { content: "▸"; font-size: var(--text-11); opacity: 0.7; transition: transform 0.15s ease; }
-  .wallet-advanced[open] > summary::after { transform: rotate(90deg); }
-  .wallet-advanced-body { padding: 4px 14px 14px; border-top: 1px solid var(--border); display: grid; grid-template-columns: subgrid; gap: 10px 16px; align-items: start; }
-  @media (max-width: 720px) { .wallet-advanced-body { grid-template-columns: 1fr; } }
-  .wallet-advanced__actions { grid-column: 1 / -1; margin-top: var(--space-3); }
   #managed-model-select { max-width: 340px; }
-  /* The payment notice folded under the box that turns payments on. */
-  /* The withdraw dialog. */
-  .withdraw__form { padding: 0; grid-template-columns: 1fr; gap: var(--space-4); margin-top: var(--space-4); }
-  .withdraw__actions { margin-top: var(--space-6); }
 }

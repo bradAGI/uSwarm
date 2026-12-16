@@ -3,10 +3,10 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { log } from '../core/logger.ts';
 
-// What the amounts in the file count: credits of the size they have now, a base unit of the
-// payment token each, under the name that size was first stored with, so ledgers kept since
-// are read as they are. A ledger from before has no unit and holds credits of another size,
-// so it is dropped rather than misread.
+// What the amounts in the file count: credits in base units (10,000 per credit), under the
+// legacy format tag the file was first stored with so existing ledgers are read as they are.
+// A ledger from before has no unit and holds credits of another size, so it is dropped rather
+// than misread.
 export const LEDGER_UNIT = 'microdollar';
 
 // One peer's account as stored, in base units of credit.

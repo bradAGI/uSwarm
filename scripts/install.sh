@@ -76,7 +76,7 @@ layout() {
   os=$(uname -s)
   case "$os" in
     Linux|Darwin) ;;
-    *) die "$os is not supported; see docs/13-server.md for Windows" ;;
+    *) die "$os is not supported; see docs/12-server.md for Windows" ;;
   esac
   if [ "$(id -u)" -eq 0 ]; then
     # A machine-wide service on macOS needs a daemon and a hidden account; the per-user agent covers a Mac.

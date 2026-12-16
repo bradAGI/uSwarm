@@ -4,7 +4,6 @@ import { billedRequest, worstCaseTokens } from '../../shared/economy/credits.ts'
 import { cost, samePrice } from '../../shared/economy/pricing.ts';
 import { BUSY_REFUSAL, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply, UNMETERED_REFUSAL, wireDeltas } from '../../shared/protocol/protocol.ts';
 import { capabilitiesNeeded } from '../../shared/protocol/inference-request.ts';
-import { maySell } from '../models/licenses.ts';
 import { CANCELED } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';
 import type { PeerSession } from './peer-session.ts';
@@ -37,10 +36,7 @@ export class PeerServer {
   #settings;
   #accounting;
   #moderator;
-  #licenses;
-  #cashier;
   #offers;
-  #payments;
   #wanted;
   #knownAs;
   #admits;
@@ -55,17 +51,14 @@ export class PeerServer {
   #serving = new Set<ServingJob>(); // { session, jobId, modelId, controller } per peer request an engine is working on
 
   constructor({
-    settings, accounting, moderator, licenses, cashier, offers, payments, wanted, knownAs, admits, sharesGroupWith, isLive, tellCredit, noteDemand, changed,
+    settings, accounting, moderator, offers, wanted, knownAs, admits, sharesGroupWith, isLive, tellCredit, noteDemand, changed,
     syncTransferTimer, replyInactivityMs, served = (_event: Record<string, unknown>) => {},
   }) {
     this.#served = served;
     this.#settings = settings;
     this.#accounting = accounting;
     this.#moderator = moderator;
-    this.#licenses = licenses;
-    this.#cashier = cashier;
     this.#offers = offers;
-    this.#payments = payments;
     this.#wanted = wanted;
     this.#knownAs = knownAs;
     this.#admits = admits;
@@ -124,36 +117,25 @@ export class PeerServer {
     if (!samePrice(price, this.#offers.price(local.model))) return refuse(PRICE_REFUSAL);
     // The engine is asked for no more than this node allows; embeddings generate nothing to limit.
     const asked = request.max_tokens ? { ...request, max_tokens: Math.min(request.max_tokens, this.#settings.get('max_tokens')) } : request;
-    // Credit bought with money pays only for a model whose license allows paid serving. Any other is served for credit alone.
-    const forSale = maySell(this.#licenses(local.model));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
     const worstCase = cost(worstCaseTokens(asked), price);
     // Paired machines and Private Group members share freely with zero credit limits;
-    // with BitTorrent-style idle seeding on (default), unpaid public seeders also serve
+    // with BitTorrent-style idle seeding on (default), public seeders also serve
     // any newcomer freely while idle (0 active requests), AND always unchoke peers who are
     // actively sharing models or lending a public GPU so newcomers building ratio never get stuck.
     const trustedCoop = this.#settings.get('own_machines').includes(peerId) || this.#sharesGroupWith(peerId);
     const peerIsContributing = (Array.isArray(session.models) && session.models.length > 0) || session.gpuPool?.public === true;
-    const idleUnchoke = !(forSale && this.#cashier.accepting)
-      && this.#settings.get('idle_seeding')
+    const idleUnchoke = this.#settings.get('idle_seeding')
       && (this.#serving.size === 0 || peerIsContributing);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
       // Only creditworthy demand at the posted price moves the price.
-      if (trustedCoop || this.#accounting.creditLeft(peerId, forSale) >= worstCase) this.#noteDemand(local.model, true);
+      if (trustedCoop || this.#accounting.creditLeft(peerId) >= worstCase) this.#noteDemand(local.model, true);
       return refuse(BUSY_REFUSAL);
     }
     const release = trustedCoop
       ? () => {}
-      : this.#accounting.reserve(peerId, worstCase, forSale) || (idleUnchoke ? () => {} : null);
+      : this.#accounting.reserve(peerId, worstCase) || (idleUnchoke ? () => {} : null);
     if (!release) {
-      // The offer and the credit left go out before the refusal, so the peer holds both by the time it is refused.
-      if (forSale) {
-        try {
-          await this.#payments.offerCredit(session, job_id, worstCase);
-        } catch (e) {
-          log.warn('[p2p] could not quote credit for peer:', e.message);
-        }
-      }
       this.#tellCredit(session);
       return refuse(CREDIT_REFUSAL);
     }
@@ -224,7 +206,7 @@ export class PeerServer {
     // Book and prepare the receipt offer BEFORE sending `response` so `response` and `receipt_offer`
     // go out back-to-back, and a peer cannot dodge receipt accountability by disconnecting in the gap.
     const offer = hasCost
-      ? await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed, forSale)
+      ? await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed)
       : null;
     // A peer that has gone cannot be told how its reply ended; it books what it received.
     if (this.#isLive(session)) {

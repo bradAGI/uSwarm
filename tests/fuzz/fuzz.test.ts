@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
 import { newNonce } from '../../src/shared/protocol/identity.ts';
-import * as paymentWire from '../../src/shared/protocol/payment-wire.ts';
 import { WireSession } from '../../src/shared/protocol/wire-session.ts';
 import { suggestedPrice } from '../../src/shared/economy/pricing.ts';
 import { ROUTE_SORTS } from '../../src/shared/economy/provider-score.ts';
@@ -41,13 +40,13 @@ const {
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
 const VOCABULARY = vocabularyOf(
-  '../../src/shared/protocol/protocol.ts', '../../src/shared/protocol/inference-request.ts', '../../src/shared/protocol/payment-wire.ts', '../../src/shared/economy/receipts.ts',
+  '../../src/shared/protocol/protocol.ts', '../../src/shared/protocol/inference-request.ts', '../../src/shared/economy/receipts.ts',
   '../../src/server/http/openai-api.ts', '../../src/server/http/anthropic-api.ts', '../../src/server/network/groups.ts', '../../src/server/network/discovery.ts',
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.
 const LIST_LIMITS = [MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, MAX_IMAGES, MAX_TOOLS,
-  MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, MAX_TOOL_CALLS, MAX_STOP_SEQUENCES, MAX_EMBEDDING_INPUTS, MAX_GROUP_MEMBERS, paymentWire.MAX_PAYMENT_OPTIONS];
-const STRING_LIMITS = limitsOf(protocol, inference, receipts, paymentWire).filter(limit => limit < MAX_FRAME_BYTES);
+  MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, MAX_TOOL_CALLS, MAX_STOP_SEQUENCES, MAX_EMBEDDING_INPUTS, MAX_GROUP_MEMBERS];
+const STRING_LIMITS = limitsOf(protocol, inference, receipts).filter(limit => limit < MAX_FRAME_BYTES);
 // JSON schemas are passed on unread, so whatever they hold is theirs.
 const OPAQUE = ['parameters', 'schema'];
 
@@ -143,12 +142,6 @@ async function wireSamples() {
   const groups = await Groups.open(join(await mkdtemp(join(tmpdir(), 'sidecar-fuzz-')), 'groups.json'), provider);
   const roster = groups.rosterOf(await groups.create('friends'));
 
-  const address = fill => `0x${fill.repeat(40)}`;
-  const hash = fill => `0x${fill.repeat(64)}`;
-  const accepted = { scheme: 'exact', network: 'eip155:8453', asset: address('a'), amount: '3150', payTo: address('b'), maxTimeoutSeconds: 120, extra: { name: 'USD Coin', version: '2' } };
-  const resource = { url: `sidecar://${provider.peerId}/credits/63`, description: '63 µSwarm credits' };
-  const authorization = { from: address('d'), to: address('b'), value: '3150', validAfter: '0', validBefore: '1795000000', nonce: hash('e') };
-
   return [
     { type: 'announce', nickname: 'ada' },
     { type: 'peers', peers: [{ peer_id: consumer.peerId, address: 'endpointabc' }] },
@@ -172,14 +165,6 @@ async function wireSamples() {
     { type: 'receipt_summary', ids: [await receipts.receiptId(receipt)] },
     { type: 'receipt_request', ids: [await receipts.receiptId(receipt)] },
     { type: 'receipt_batch', receipts: [receipt] },
-    {
-      type: 'payment_required', job_id, required: { x402Version: paymentWire.X402_VERSION, resource, accepts: [accepted] },
-      binding: { address: address('b'), peer_signature: 'c2lnbmF0dXJl', wallet_signature: `0x${'1'.repeat(130)}` },
-    },
-    { type: 'payment', payload: { x402Version: paymentWire.X402_VERSION, resource, accepted, payload: { signature: `0x${'f'.repeat(130)}`, authorization } } },
-    { type: 'payment_response', nonce: hash('e'), settlement: { success: true, transaction: hash('2'), network: 'eip155:8453', payer: address('d') } },
-    { type: 'payment_response', nonce: hash('e'), settlement: { success: false, transaction: '', network: 'eip155:8453', errorReason: 'expired' } },
-    { type: 'payment_query', payer: address('d'), nonce: hash('e') },
     { type: 'cluster', request_id: job_id, action: 'pair', nonce: 'a'.repeat(32), proof: 'b'.repeat(64) },
     { type: 'cluster', request_id: job_id, action: 'start', token: 'c'.repeat(64) },
     { type: 'cluster', request_id: job_id, action: 'stop' },
@@ -222,7 +207,6 @@ function assertMessageWithinLimits(message, raw) {
   if (message.type === 'fragment') {
     for (const text of [message.text, message.reasoning, message.tool_call?.arguments]) assert.ok((text ?? '').length <= MAX_FRAGMENT_LENGTH);
   }
-  if (message.type === 'payment_required') assert.ok(message.required.accepts.length <= paymentWire.MAX_PAYMENT_OPTIONS);
   if (message.type === 'group_roster') assert.ok(message.roster.members.length <= MAX_GROUP_MEMBERS);
 }
 
@@ -369,28 +353,6 @@ test('a receipt or offer that is not exactly one both peers signed is never veri
   }, FUZZ_RUNS / 4);
 });
 
-test('an x402 object is read as null or as exactly the object it reads again', async () => {
-  const samples = SAMPLES.filter(message => message.type.startsWith('payment'));
-  const readers = [
-    [paymentWire.normalizePaymentRequired, message => message.required],
-    [paymentWire.normalizePaymentPayload, message => message.payload],
-    [paymentWire.normalizeSettlement, message => message.settlement],
-    [paymentWire.normalizeBinding, message => message.binding],
-  ];
-  await fuzz('payment-wire', async (rng, timed) => {
-    const generate = generator(rng, false);
-    const [read, part] = rng.pick(readers);
-    const valid = samples.map(part).filter(Boolean);
-    const raw = rng.chance(0.9) ? plant(rng, mutate(rng, rng.pick(valid), generate, LIST_LIMITS)) : generate.value();
-    const object = await timed(() => read(raw));
-    if (object === null) return;
-    assert.deepEqual(read(object), object);
-    assert.deepEqual(read(JSON.parse(JSON.stringify(object))), object);
-    assertPlain(object);
-    if (object.accepts) assert.ok(object.accepts.length <= paymentWire.MAX_PAYMENT_OPTIONS);
-  });
-});
-
 test('frames a stranger slips into a connection are never delivered and never stop or reorder the peer\'s own', async () => {
   const [alice, bob, mallory] = await newIdentities(3);
   await fuzz('WireSession', async (rng, timed) => {
@@ -485,7 +447,7 @@ test('whatever body a local program posts, the node answers with an error in the
   const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
   const paths = { chat: '/v1/chat/completions', completion: '/v1/completions', embedding: '/v1/embeddings', messages: '/v1/messages' };
   // Routes that read fields out of the body and do nothing that leaves the node.
-  const pageRoutes = ['/api/groups/join', '/api/groups/leave', '/api/groups/invite', '/api/groups/remove', '/api/cluster/pair', '/api/payments/disclosure'];
+  const pageRoutes = ['/api/groups/join', '/api/groups/leave', '/api/groups/invite', '/api/groups/remove', '/api/cluster/pair'];
   await fuzz('http', async (rng, timed) => {
     const generate = generator(rng);
     const route = rng.pick([...Object.keys(paths), 'page']);

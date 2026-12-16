@@ -70,7 +70,8 @@ test('the models offered ticked for sharing are those whose license is known to 
     const choice = shareChoice(model);
     const label = JSON.stringify(model);
     assert.equal(choice.preselected, model.license.sharing === 'allowed' && !servesNothing(model), label);
-    assert.equal(choice.selectable, model.shareable, label);
+    // The chooser can revoke any existing request but only add eligible public models.
+    assert.equal(choice.selectable, model.share_requested || choice.preselected, label);
     // Every model left unticked says why.
     assert.equal(choice.reason === null, choice.preselected, label);
   }
@@ -100,4 +101,21 @@ test('an engine on this machine has no host to name, and one on another machine 
   assert.equal(engineHost('http://[fd00::5]:8000/v1'), '[fd00::5]');
   // An address that is not a URL names nothing rather than throwing while the list is drawn.
   assert.equal(engineHost('not a url'), null);
+});
+
+test('an unclear license still needs attention when shared only with a private group', () => {
+  const models = [...everyModel()].filter(model => !model.share_requested && model.shareable && model.license.sharing === 'unknown');
+  const names = models.filter((_, i) => i % 2 === 0).map(model => model.name);
+  const attention = needsAttention([{ models }], [{ shared_models: names }]);
+  for (const model of models) assert.equal(attention.models.has(model.model_id), names.includes(model.name));
+});
+
+test('a group-only model is never preselected for public sharing, even with a permissive license', () => {
+  for (const model of everyModel()) {
+    if (model.share_requested) continue;
+    const choice = shareChoice(model, [{ shared_models: [model.name] }]);
+    assert.equal(choice.preselected, false, JSON.stringify(model));
+    assert.equal(choice.selectable, false, JSON.stringify(model));
+    assert.ok(choice.reason);
+  }
 });

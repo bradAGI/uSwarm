@@ -1,5 +1,5 @@
 // Chat: asking for a reply and writing it as it streams in, and the composer and message actions.
-import { requestMessages, requestRouting } from '../../shared/ui/conversations.ts';
+import { needsChatApproval, requestMessages, requestRouting, revokeChatApproval } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { streamChat } from '../../store/actions/chat.ts';
 import { startPipeline, stopPipeline } from '../../store/actions/gpu-pool.ts';
@@ -17,7 +17,7 @@ import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
 import { conversationChanged, drawReply, followNewText, renderComposer, renderSystemPrompt, renderThinkingSwitch } from './messages.ts';
-import { chatModel, sanitizeMaxTokens } from './model-picker.ts';
+import { chatModel, offDeviceDestination, sanitizeMaxTokens } from './model-picker.ts';
 
 // A reply as it is written into the conversation.
 interface ReplyMessage {
@@ -33,17 +33,40 @@ interface ReplyMessage {
   truncated?: boolean;
 }
 
-// What the owner is told when every peer refused a request for lack of credit.
+// What the owner is told when every peer refused a request for lack of Swarm Points.
 const creditNotice = (maxTokens, retry) => (retry
-  ? `Not enough credit for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could cost more than the credit your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
-  : 'Not enough credit for this request. Even a short reply could cost more than the credit your peers extend to you.');
+  ? `Not enough Swarm Points for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could take more points than your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
+  : 'Not enough Swarm Points for this request. Even a short reply could take more points than your peers extend to you.');
 
 // TODO(framework): asking for a reply streams it (src/page/store/actions/chat.ts), writes each piece into the
 // conversation in place and redraws the messages as it goes, all in this one function. A framework
 // would keep the reply being written in the store and let the message list draw it.
 // Has the conversation's model answer its messages as they stand.
-async function requestReply(conversation) {
+async function requestReply(conversation, prompt = '') {
   const model = chatModel(conversation);
+  const destination = model && offDeviceDestination(model);
+  if (model && needsChatApproval(conversation, model.model_id, destination)) {
+    const recipient = model.local ? destination : 'any peer serving this model';
+    const approved = await confirmDialog({
+      title: 'Send this conversation off this device?',
+      message: `Use ${recipient} for this conversation with ${model.name}? This includes your prompt, earlier messages and system prompt.\n\nApproval covers future turns with this model on this route.`,
+      confirmLabel: 'Send',
+    });
+    if (!approved) return;
+  }
+
+  // Canceling must leave the draft and any reply being edited or regenerated intact.
+  if (prompt) {
+    if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
+    update({ editingLastMessage: false });
+    conversation.messages.push({ role: 'user', content: prompt });
+    ($('chat-prompt') as HTMLTextAreaElement).value = '';
+  } else conversation.messages.length = lastUserIndex(conversation) + 1;
+  update({ pinnedToEnd: true });
+  if (destination && model.model_id) {
+    conversation.approved_destination = destination;
+    conversation.approved_model = model.model_id;
+  } else revokeChatApproval(conversation);
   if (!model) {
     conversation.messages.push({ role: 'error', content: NO_MODEL_NOTICE });
     return conversationChanged(conversation);
@@ -54,7 +77,7 @@ async function requestReply(conversation) {
   const body = {
     model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
-    ...requestRouting(conversation, getState().node.route_sorts),
+    ...requestRouting(conversation, getState().node.route_sorts, model),
   };
   const reply: ReplyMessage = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, thinking: conversation.thinking !== false, pending: true };
   conversation.messages.push(reply);
@@ -98,12 +121,7 @@ function sendChat() {
   const conversation = currentChat();
   const prompt = ($('chat-prompt') as HTMLTextAreaElement).value.trim();
   if (!prompt || inFlight.has(conversation.id)) return;
-  if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
-  update({ editingLastMessage: false });
-  conversation.messages.push({ role: 'user', content: prompt });
-  ($('chat-prompt') as HTMLTextAreaElement).value = '';
-  update({ pinnedToEnd: true });
-  requestReply(conversation);
+  requestReply(conversation, prompt);
 }
 
 function stopEditing() {
@@ -115,8 +133,6 @@ function stopEditing() {
 const MESSAGE_ACTIONS = {
   copy: (conversation, message, button) => copyText(button, message.content),
   regenerate(conversation) {
-    conversation.messages.length = lastUserIndex(conversation) + 1;
-    update({ pinnedToEnd: true });
     requestReply(conversation);
   },
   // The two ways out of a reply that was all thinking: room to finish, or no thinking at all.
@@ -174,6 +190,7 @@ export function mountComposer() {
     if (!sure) return;
     inFlight.get(conversation.id)?.abort();
     conversation.messages = [];
+    revokeChatApproval(conversation);
     update({ editingLastMessage: false });
     conversationChanged(conversation);
   });

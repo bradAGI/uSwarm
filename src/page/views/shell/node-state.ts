@@ -14,7 +14,6 @@ import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers
 import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi } from '../settings/engines.ts';
-import { fillPayments, renderPayments, renderPaymentsStatus } from '../settings/payments.ts';
 import { fillSettings } from '../settings/settings-form.ts';
 import { renderCreditsKpi, renderNav } from './sidebar.ts';
 import { renderSharingControl, renderStatusBar } from './status-bar.ts';
@@ -59,7 +58,6 @@ export function renderNodeState(first) {
     renderCreditsKpi();
     renderActivity();
   } else if (getState().currentView === 'settings') {
-    if (getState().settingsSection === 'payments') renderPayments();
     renderManagedEngine();
     renderEngineChoices();
     renderEngineFolders();
@@ -67,7 +65,6 @@ export function renderNodeState(first) {
     renderApiKeys();
     renderPrivacyUi();
   }
-  renderPaymentsStatus();
   if (!$('welcome-screen').hidden && getState().welcomeStep === 3) renderWelcomeEngine();
   if (first && !$('welcome-screen').hidden && getState().welcomeStep === 4) fillWelcomeToggles();
   else if (!$('welcome-screen').hidden && getState().welcomeStep === 4) renderWelcomeChecks();
@@ -77,8 +74,6 @@ export function renderNodeState(first) {
     renderDesktopSettings();
     fillSettings();
     renderPrivacyUi();
-    fillPayments();
-    renderPayments();
     $('loading-overlay').remove();
   }
 }

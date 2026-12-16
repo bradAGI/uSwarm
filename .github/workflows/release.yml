@@ -6,7 +6,7 @@ name: Release
 #
 # Signing is optional. The secrets live in the protected `release` environment, so a build can
 # read them only once a maintainer approves it. Without them the builds are unsigned (the Mac app ad-hoc
-# signed), as every release so far has been; see docs/21-development.md.
+# signed), as every release so far has been; see docs/20-development.md.
 #   Windows: WIN_CSC_LINK (a base64 .pfx or its https URL), WIN_CSC_KEY_PASSWORD
 #   macOS:   MAC_CSC_LINK (a base64 Developer ID Application .p12), MAC_CSC_KEY_PASSWORD,
 #            and for notarization APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID

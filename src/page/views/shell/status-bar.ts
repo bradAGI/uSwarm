@@ -96,7 +96,7 @@ export function renderStatusBar() {
   ].filter(Boolean);
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
-  // Swarm ratio pill: credits shared against credits used (full breakdown in the tooltip and Activity).
+  // Swarm ratio pill: Swarm Points earned sharing against points used (full breakdown in the tooltip and Activity).
   const told = getState().node.peers.filter(peer => typeof peer.credit_to_spend === 'number' && Number.isFinite(peer.credit_to_spend));
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = getState().node.totals;
@@ -106,27 +106,27 @@ export function renderStatusBar() {
   const isContributing = sharedCount > 0 || btSeeds > 0 || lendingGpu;
   const newcomerGrace = used < 50_000;
   const ratioTag = used > 0
-    ? (isContributing && served < used ? `Shared ${(served / used).toFixed(2)}× used · Seeding` : `Shared ${(served / used).toFixed(2)}× used`)
-    : (served > 0 ? 'Shared, none used' : 'No credit used');
+    ? (isContributing && served < used ? `Ratio ${(served / used).toFixed(2)}× · Seeding` : `Ratio ${(served / used).toFixed(2)}×`)
+    : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
   $('ratio').textContent = ratioTag;
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = String(spendable);
   else delete $('ratio').dataset.spendable;
-  $('ratio').dataset.tip = `Swarm ratio — credits shared ${formatCredits(served)} · used ${formatCredits(used)}`
+  $('ratio').dataset.tip = `Swarm ratio — Swarm Points shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
   $('ratio').dataset.state = (used === 0 || served >= used || isContributing || newcomerGrace) ? 'ok' : 'low';
   if (getState().node.moderation.error) {
     $('sharing-state').textContent = 'Sharing halted';
     $('sharing-state').dataset.state = 'halted';
-    $('sharing-state').dataset.tip = `${getState().node.moderation.error}. Click to fix in Network & sharing settings.`;
+    $('sharing-state').dataset.tip = `${getState().node.moderation.error}. Click to fix in Sharing & seeding settings.`;
   } else {
     const btTag = btSeeds > 0 ? ` · ${btSeeds} seeded` : '';
     $('sharing-state').textContent = getState().node.sharing.status === 'active'
       ? (sharedCount || btSeeds ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}` : 'Nothing shared yet')
       : SHARING_LABELS[getState().node.sharing.status];
     $('sharing-state').dataset.state = getState().node.sharing.status;
-    $('sharing-state').dataset.tip = 'Sharing and seeding status. Click to open Network & sharing settings (use Pause sharing in the toolbar to pause).';
+    $('sharing-state').dataset.tip = 'Sharing and seeding status. Click to open Sharing & seeding settings (use Pause sharing in the toolbar to pause).';
   }
   const reachable = getState().node.engines.filter(engine => !engine.error).length;
   const managed = getState().node.managed_engine;
@@ -168,7 +168,6 @@ export function mountStatusBar() {
     switchView('settings');
     showSettingsSection('sharing');
   });
-  $('payments-state').addEventListener('click', () => switchView('wallet'));
   $('engine-count').addEventListener('click', () => {
     switchView('settings');
     showSettingsSection('engines');

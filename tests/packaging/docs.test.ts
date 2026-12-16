@@ -72,8 +72,8 @@ test('every page ends with links to the page before it, the contents, the glossa
 });
 
 // AGENTS.md keeps the operators' guide short enough to be read whole: under 1,200 words, its footer aside.
-test('docs/14-operators.md stays under 1,200 words', () => {
-  const page = readFileSync(join(ROOT, 'docs/14-operators.md'), 'utf8').split('<!-- page-nav')[0];
+test('docs/13-operators.md stays under 1,200 words', () => {
+  const page = readFileSync(join(ROOT, 'docs/13-operators.md'), 'utf8').split('<!-- page-nav')[0];
   const words = page.split(/\s+/).filter(Boolean).length;
   assert.ok(words < 1200, `${words} words`);
 });

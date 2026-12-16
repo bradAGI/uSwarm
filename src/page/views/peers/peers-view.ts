@@ -114,8 +114,8 @@ const PEER_COLUMNS = [
       return `<td class="wide" title="${esc(list.map(nameText).join('; '))}">${esc(preview || '—')}</td>`;
     },
   },
-  { key: 'served', label: 'Served', head: 'fit num', title: 'Credits for the work you did for this peer', sort: peer => peer.served, cell: peer => `<td class="fit num">${esc(formatCredits(peer.served))}</td>` },
-  { key: 'used', label: 'Used', head: 'fit num', title: 'Credits for the work this peer did for you', sort: peer => peer.used, cell: peer => `<td class="fit num">${esc(formatCredits(peer.used))}</td>` },
+  { key: 'served', label: 'Served', head: 'fit num', title: 'Swarm Points for the work you did for this peer', sort: peer => peer.served, cell: peer => `<td class="fit num">${esc(formatCredits(peer.served))}</td>` },
+  { key: 'used', label: 'Used', head: 'fit num', title: 'Swarm Points for the work this peer did for you', sort: peer => peer.used, cell: peer => `<td class="fit num">${esc(formatCredits(peer.used))}</td>` },
   {
     key: 'ratio', label: 'Share served', head: 'fit wide', sort: peer => (peer.served + peer.used ? peer.served / (peer.served + peer.used) : null),
     cell: peer => {
@@ -125,14 +125,13 @@ const PEER_COLUMNS = [
     },
   },
   {
-    key: 'standing', label: 'Standing', head: 'fit num', title: 'Credits it earned by serving you, or a peer that served you, less what you served it', sort: peer => peer.standing,
+    key: 'standing', label: 'Standing', head: 'fit num', title: 'Swarm Points it earned by serving you, or a peer that served you, less what you served it', sort: peer => peer.standing,
     cell: peer => {
       const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${esc(plural(peer.unsigned_receipts, 'receipt'))} in a row left unsigned"` : '';
       return `<td class="fit num"><span class="standing"${unsigned}>${esc(fmtSigned(peer.standing))}</span></td>`;
     },
   },
-  { key: 'credit', label: 'Credit left', head: 'fit num wide', title: 'Credits your node would extend it right now', sort: peer => peer.credit, cell: peer => `<td class="fit num wide">${esc(formatCredits(peer.credit))}</td>` },
-  { key: 'prepaid', label: 'Prepaid', head: 'fit num wide', title: 'Credits it bought from you with a payment and has not used yet', sort: peer => peer.prepaid, cell: peer => `<td class="fit num wide">${esc(formatCredits(peer.prepaid))}</td>` },
+  { key: 'credit', label: 'Points left', head: 'fit num wide', title: 'Swarm Points your node would extend it right now', sort: peer => peer.credit, cell: peer => `<td class="fit num wide">${esc(formatCredits(peer.credit))}</td>` },
   { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests this peer answered', sort: peer => numberSort(peer.success_rate), cell: peer => `<td class="fit num wide">${esc(fmtRate(peer.success_rate))}</td>` },
   { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers', sort: peer => numberSort(peer.tokens_per_second), cell: peer => `<td class="fit num wide">${esc(fmtSpeed(peer.tokens_per_second))}</td>` },
   { key: 'latency', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token, from your request', sort: peer => numberSort(peer.first_token_ms), cell: peer => `<td class="fit num wide">${esc(fmtSeconds(peer.first_token_ms))}</td>` },
@@ -213,9 +212,9 @@ const PEER_TABS = {
       ['GPU Pool', poolAction],
       ['Found by', esc(FOUND_BY[peer.found_by] ?? peer.found_by)],
       ['Groups', esc(groups)],
-      ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (credits)`],
-      ['Standing', `${fmtSigned(peer.standing)} credits`],
-      ['Priority left here', `${formatCredits(peer.credit)}${peer.prepaid ? ` · ${formatCredits(peer.prepaid)} prepaid` : ''}`],
+      ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (points)`],
+      ['Standing', `${fmtSigned(peer.standing)} points`],
+      ['Priority left here', formatCredits(peer.credit)],
       ['Can spend there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
       ['Performance', peer.success_rate === null && peer.tokens_per_second === null && peer.first_token_ms === null
         ? 'No requests answered yet'
@@ -384,7 +383,7 @@ export function renderLeaderboard() {
     : `<tr><td colspan="5" class="muted leaderboard-empty">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
   $('leaderboard-note').textContent = getState().node.leaderboard.length <= 1
     ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
-    : `Ranked in credits by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;
+    : `Ranked in Swarm Points by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.

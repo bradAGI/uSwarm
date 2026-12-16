@@ -4,7 +4,7 @@ import { shownSettings, typedValue } from '../../../../src/server/cli/commands/c
 import { runCommand, withFakeNode } from '../../../support/fake-node.ts';
 
 const STATE = {
-  settings: { nickname: 'kim', max_concurrent: 4, shared_models: ['qwen3:8b'], payment_rpc_url: 'https://…alchemy.com' },
+  settings: { nickname: 'kim', max_concurrent: 4, shared_models: ['qwen3:8b'] },
   engines: [{ url: 'http://localhost:11434/v1', has_key: false, models: [] }, { url: 'https://engine.example/v1', has_key: true, models: [] }],
 };
 
@@ -28,10 +28,9 @@ test('a typed value is JSON when it is JSON, and text otherwise', () => {
   assert.equal(typedValue('http://localhost:8080/v1'), 'http://localhost:8080/v1');
 });
 
-test('engine keys are shown only as being set, and the RPC URL as the state masks it', () => {
+test('engine keys are shown only as being set', () => {
   const shown = shownSettings(STATE);
   assert.deepEqual(shown.engine_keys, { 'https://engine.example/v1': '(set)' });
-  assert.equal(shown.payment_rpc_url, 'https://…alchemy.com');
 });
 
 test('config list prints every setting as aligned columns, or the settings as JSON', async () => {
@@ -81,7 +80,7 @@ test('a refused change prints each setting at fault and exits with 1', async () 
 
 test('a secret is set only from stdin, never from an argument', async () => {
   await withFakeNode(node, async (url, asked) => {
-    const refused = await runCommand(['config', 'set', 'payment_rpc_url', 'https://rpc.example/KEY', '--url', url]);
+    const refused = await runCommand(['config', 'set', 'engine_keys', '{"https://engine.example/v1":"sk-1"}', '--url', url]);
     assert.equal(refused.code, 1);
     assert.match(refused.err, /on stdin/);
     assert.equal(asked.length, 0, 'nothing was sent');

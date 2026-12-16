@@ -87,10 +87,10 @@ export function renderPoolGeneral(view: PoolSnapshot) {
       const statusFact = `${stateChip(pLabel, pTone)} <span class="muted">${esc(statusNote)}</span>`
         + (privacyDrift ? ` ${button({ tip: 'Restart the pool so the new privacy setting takes effect', label: 'Restart to apply', kind: 'bare', className: 'link-btn', data: { poolRestart: true } })}` : '');
       const privFact = allCloudOn
-        ? `<span class="muted">All Cloud (0 local layers · ${selectedEntry.swarm === 'public' ? 'Public Swarm GPUs' : 'remote cloud GPUs'})</span>`
+        ? `<span class="muted">All Cloud (0 local layers · full prompts &amp; replies run on ${selectedEntry.swarm === 'public' ? 'Public Swarm GPUs' : 'remote GPUs'})</span>`
         : shieldedOn
-          ? `<span class="privacy-pill">${esc(shieldPillLabel)}</span> <span class="muted">${desiredShieldTier === 'maximum' ? '6+3 local layers, decoy padding & relay-only' : desiredShieldTier === 'enhanced' ? '4+2 local layers, 32-tok decoys & Stage-0 noise' : 'First & last layers stay on this device'}</span>`
-          : '<span class="muted">Off (1 local layer · paired devices only)</span>';
+          ? `<span class="privacy-pill">${esc(shieldPillLabel)}</span> <span class="muted">${desiredShieldTier === 'maximum' ? '6+3 local layers, decoy padding, Stage-0 noise & relay-only (helpers receive intermediate activations, not raw text)' : desiredShieldTier === 'enhanced' ? '4+2 local layers, 32-tok decoys & Stage-0 noise (helpers receive intermediate activations, not raw text)' : 'Opening & closing layers run locally (helpers receive intermediate activations, not raw text)'}</span>`
+          : '<span class="muted">Off (1 local layer · paired devices only; remote GPUs see output tokens)</span>';
       const topoFact = selRunning
         ? `${pipeline.direct_transport ? 'Direct TLS' : pipeline.ring_chained ? 'Ring QUIC' : 'Star QUIC'}${pipeline.ring_rtt_ms != null ? ` · ${Math.round(pipeline.ring_rtt_ms)} ms RTT` : ''}`
         : 'Auto: ring over QUIC, or direct TLS';

@@ -5,7 +5,6 @@ import { setFolderPill } from '../gpu-pool/pool-models.ts';
 import { selectTab, wireVerticalTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
 import { renderNav, switchView } from '../shell/sidebar.ts';
-import { redrawWallet, refreshWallet, renderPayments } from './payments.ts';
 import { renderEngineChoices } from './engines.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
@@ -33,7 +32,7 @@ const SETTING_FIELDS: Record<string, SettingField> = {
   iroh_relays: AS_LINES,
   newcomer_credit: AS_SOME_CREDITS,
   receipt_credit_cap: AS_CREDITS,
-  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter an amount of credits, no less than the credits for a new peer' },
+  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter an amount of Swarm Points, no less than the starter allowance for a new peer' },
   max_tokens: AS_NUMBER,
   max_concurrent: AS_NUMBER,
   price_floor: AS_NUMBER,
@@ -70,9 +69,9 @@ export const clearRefusal = form => {
 };
 
 // The sections of Settings, in the order of its section list.
-export const SETTINGS_SECTIONS = ['general', 'engines', 'sharing', 'privacy', 'limits', 'discovery', 'keys', 'payments'];
+export const SETTINGS_SECTIONS = ['general', 'engines', 'sharing', 'privacy', 'limits', 'discovery', 'keys'];
 // Older names of a section, kept for links into Settings from elsewhere on the page.
-const SECTION_ALIASES = { asking: 'limits', advanced: 'limits', wallet: 'payments' };
+const SECTION_ALIASES = { asking: 'limits', advanced: 'limits' };
 
 export function showSettingsSection(section) {
   section = SECTION_ALIASES[section] ?? section;
@@ -81,17 +80,8 @@ export function showSettingsSection(section) {
   selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${section}"]`));
   ($('settings-section-select') as HTMLSelectElement).value = section;
   for (const panel of $('view-settings').querySelectorAll<HTMLElement>('.settings__section')) panel.hidden = panel.dataset.section !== section;
-  // Settings save themselves as they change; the advanced payment settings are saved with their own button.
-  $('settings-form').hidden = section === 'payments';
   $('settings-form').scrollTop = 0;
-  $('wallet-form').scrollTop = 0;
-  if (getState().node) {
-    renderNav();
-    if (section === 'payments') {
-      renderPayments();
-      refreshWallet();
-    }
-  }
+  if (getState().node) renderNav();
 }
 
 export function fillSettings() {
@@ -141,8 +131,8 @@ const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountSettingsForm() {
-  // The engines found and the wallet's recent payments.
-  wireTableSorts($('view-settings'), table => (table === 'payments-table' ? redrawWallet() : renderEngineChoices()));
+  // The engines found.
+  wireTableSorts($('view-settings'), () => renderEngineChoices());
   $('settings-tabs').addEventListener('click', e => {
     const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-section]');
     if (tab) showSettingsSection(tab.dataset.section);

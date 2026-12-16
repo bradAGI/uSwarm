@@ -12,7 +12,7 @@ export function receiveNodeState(next) {
     node: next,
     models,
     rows: buildModelRows(next, models),
-    attention: needsAttention(next.engines),
+    attention: needsAttention(next.engines, next.groups),
     catalog: catalogEntries(next.network_listings, next.network_models),
   });
 }

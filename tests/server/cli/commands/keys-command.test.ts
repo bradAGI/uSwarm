@@ -57,7 +57,7 @@ test('keys revoke names the key, and an unknown id is the node\'s 404', async ()
 
 test('limits are read as a person types them, and a bad one is a usage error', async () => {
   assert.deepEqual(limitsFrom({ rpm: '1,000', 'max-price-per-million': '0.5' }), { requests_per_minute: 1000, max_price_per_million: 5000 });
-  assert.equal(describeLimits({ max_price_per_million: 2_000_000, models: ['a'] }), 'at most 200 credits per million, only a');
+  assert.equal(describeLimits({ max_price_per_million: 2_000_000, models: ['a'] }), 'at most 200 points per million, only a');
   for (const argv of [['keys', 'create', 'a', '--rpm', '0'], ['keys', 'create', 'a', '--tokens-per-day', 'lots'], ['keys', 'create', 'a', '--max-price-per-million', '0.00001'], ['keys', 'list', '--rpm', '5'], ['keys'], ['keys', 'create'], ['keys', 'revoke']]) {
     const { code, err } = await runCommand(argv);
     assert.equal(code, 1, argv.join(' '));

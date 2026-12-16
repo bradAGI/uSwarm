@@ -13,7 +13,7 @@ import { $, drawnParts, into, part } from '../../components/dom.ts';
 import { placeOf } from '../models/model-facts.ts';
 import { fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import { inFlight, renderConversations, SAMPLE_PROMPTS } from './conversation-list.ts';
-import { renderModelPicker } from './model-picker.ts';
+import { offDeviceDestination, renderModelPicker } from './model-picker.ts';
 import { button } from '../../components/button.ts';
 import { stateChip } from '../../components/state-chip.ts';
 
@@ -34,7 +34,7 @@ function answerNote(answer, model) {
   if (answer.mode === 'local') {
     // A reply can be drawn before the node's first state arrives, or be kept from before replies named their model.
     const own = getState().node && answer.model_id && allModels().find(candidate => candidate.local && candidate.model_id === answer.model_id);
-    return chatNote('ok', [`Answered by ${own ? placeOf(own) : 'your engine'}`, ...figures].filter(Boolean).join(' · '), model);
+    return chatNote('ok', [`Answered by ${own ? offDeviceDestination(own) ?? placeOf(own) : 'your engine'}`, ...figures].filter(Boolean).join(' · '), model);
   }
   const who = `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })}`;
   // A reply kept from before credit took its present size has no `cost`, and its figure in the old unit is not shown.
@@ -68,8 +68,8 @@ const MESSAGE_ACTION_TIPS: Record<string, string> = {
   copy: 'Copy this reply to the clipboard',
   'retry-longer': 'Ask again, with room for a longer reply',
   'retry-without-thinking': 'Ask again, and have the model answer without thinking first',
-  'retry-shorter': 'Ask again for a reply short enough for the credit you have',
-  'earn-credit': 'See how sharing a model earns credit',
+  'retry-shorter': 'Ask again for a reply short enough for the Swarm Points you have',
+  'earn-credit': 'See how sharing a model earns Swarm Points',
   regenerate: 'Ask the model for another reply',
   edit: 'Change your message and send it again',
 };
@@ -83,7 +83,7 @@ function messageHtml(conversation, message, index) {
     closes && idle && spentThinking(message) && ['retry-longer', `Retry with ${2 * message.max_tokens} tokens`],
     closes && idle && spentThinking(message) && ['retry-without-thinking', 'Retry without thinking'],
     closes && idle && message.retry_max_tokens && ['retry-shorter', `Retry with ${message.retry_max_tokens.toLocaleString()} tokens`],
-    closes && idle && message.short_of_credit && ['earn-credit', 'How to earn credit'],
+    closes && idle && message.short_of_credit && ['earn-credit', 'How to earn Swarm Points'],
     closes && idle && !message.retry_max_tokens && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
     index === lastUser && idle && ['edit', 'Edit'],
   ].filter(Boolean).map(([act, label]) => button({ tip: MESSAGE_ACTION_TIPS[act] ?? label, label, kind: 'inline', data: { act } })).join('');

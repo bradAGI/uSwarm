@@ -1,7 +1,7 @@
 // Chat: choosing the model a conversation talks to, and the chat's options.
 import { isListingId } from '../../shared/models/listings.ts';
-import { shareState } from '../../shared/models/model-status.ts';
-import { conversationModel } from '../../shared/ui/conversations.ts';
+import { engineHost, shareState } from '../../shared/models/model-status.ts';
+import { conversationModel, revokeChatApproval } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural, priceText } from '../../lib/format.ts';
 import { currentChat, saveChats } from '../../store/conversations.ts';
@@ -24,6 +24,25 @@ import { NO_MODEL_NOTICE, showConversationList } from './conversation-list.ts';
 // What a conversation talks to, out of the models and listings that can answer.
 export const chatModel = (conversation = currentChat()) => conversationModel(conversation, chatTargets());
 
+// A node can call a LAN engine or a GPU pool in local mode. Only a loopback engine
+// without helpers is described as running entirely on this device.
+export function offDeviceDestination(model): string | null {
+  if (!model.local) return 'a network peer';
+  if (model.listing) {
+    const places = model.copies.filter(copy => copy.local).map(offDeviceDestination).filter(Boolean);
+    return [...new Set(places)].join(' or ') || null;
+  }
+  if (model.cluster?.mode === 'pipeline-coop') return 'a GPU pool hosted by a peer';
+  if (model.cluster?.mode === 'pipeline') {
+    return model.cluster.shielded ? 'a shielded GPU pool (helpers process intermediate data)' : 'a GPU pool (helpers may see prompts)';
+  }
+  if (model.cluster) return 'a cluster of machines';
+  const host = engineHost(model.source);
+  return host ? `an engine on ${host}` : null;
+}
+
+const privacyBadge = model => offDeviceDestination(model) ?? 'This device';
+
 // The routes the node offers by name; Balanced, the node's own order, is sending none.
 export const ROUTE_NAMES = { price: 'Cheapest', throughput: 'Fastest', latency: 'Quickest first token' };
 
@@ -31,8 +50,8 @@ const bitsText = bits => `${Number(bits.toFixed(1))}-bit or more`;
 
 // What the picker says of a listing: how many copies, where it is answered, and the least precision asked for.
 const listingMeta = (listing, least) => [
-  `Any of ${listing.copies.length} copies`,
-  listing.local ? 'yours first' : plural(listing.providers, 'peer'),
+  `Any of ${listing.copies.filter(copy => copy.local === listing.local).length} copies`,
+  listing.local ? privacyBadge(listing) : plural(listing.providers, 'peer'),
   least !== undefined && bitsText(least),
 ].filter(Boolean).join(' · ');
 
@@ -42,6 +61,12 @@ export function renderModelPicker() {
   const conversation = currentChat();
   const models = chatModels();
   const selected = chatModel();
+  // The first local choice may be automatic, so a click handler alone misses it.
+  if (selected && conversation.approved_destination !== null && (!offDeviceDestination(selected)
+    || (conversation.approved_model && conversation.approved_model !== selected.model_id))) {
+    revokeChatApproval(conversation);
+    saveChats();
+  }
   $('chat-model-name').textContent = selected ? shownName(selected).title : 'No model yet';
   $('chat-model').dataset.tip = selected ? `Choose the model to chat with (now ${nameText(selected)})` : 'Choose the model to chat with';
 
@@ -56,12 +81,6 @@ export function renderModelPicker() {
       <span class="picker-meta">${esc(meta)}</span>
     `,
   });
-  const isPooledModel = m => Boolean(getState().node?.pipeline?.status === 'running' && m.local && (m.engine_url === getState().node.pipeline.url || (getState().node.pipeline.model && m.name === getState().node.pipeline.model)));
-  const privacyBadge = m => {
-    if (!m) return '';
-    if (isPooledModel(m)) return getState().node.pipeline?.shielded ? 'Pooled · Prompts local' : 'Pooled';
-    return m.local ? 'Local' : 'Peer';
-  };
   const fileMeta = m => [privacyBadge(m), formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M`])].filter(Boolean).join(' · ');
   const group = (title, list, meta) => (list.length ? `<h3>${esc(title)}</h3>${list.map(m => option(m, meta(m))).join('')}` : '');
   part('model-menu').html = group('Any copy', chatListings(), listing => listingMeta(listing, leastBits.get(listing.model_id)))
@@ -71,7 +90,7 @@ export function renderModelPicker() {
 
   const where = !selected
     ? (getState().node.managed_engine?.installed ? 'llama-server installed · no model running yet' : 'No engine or peer serves a model')
-    : selected.local ? `${privacyBadge(selected)} · ${selected.listing ? 'your machines' : placeOf(selected)}` : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
+    : selected.local ? privacyBadge(selected) : `Network peer · ${selected.listing ? plural(selected.providers, 'peer') : selected.source} · receives chat history`;
   const servedAs = selected && shownName(selected).served_as;
   $('chat-status').textContent = [where, servedAs && !isFsPath(servedAs) && servedAs, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';

@@ -25,7 +25,7 @@ import { mountDialogs } from './views/shell/dialogs.ts';
 import { mountDiscoverControls } from './views/discover/discover-controls.ts';
 import { mountWelcomeScreen, showDisclaimer } from './views/welcome/welcome-screen.ts';
 import { mountModelTable } from './views/models/model-table.ts';
-import { mountModelsView } from './views/models/models-view.ts';
+import { mountModelsView, renderModels } from './views/models/models-view.ts';
 import { mountRowMenu } from './views/models/row-menu.ts';
 import { mountNetworkFilters } from './views/models/network-filters.ts';
 import { renderNodeState, showNodeOffline } from './views/shell/node-state.ts';
@@ -34,11 +34,10 @@ import { mountApiKeys } from './views/settings/api-keys.ts';
 import { mountDesktop } from './views/settings/desktop.ts';
 import { mountEngines } from './views/settings/engines.ts';
 import { mountPathPickers } from './views/settings/path-pickers.ts';
-import { mountPayments } from './views/settings/payments.ts';
 import { mountSettingsForm } from './views/settings/settings-form.ts';
 import { mountSidebar, switchView } from './views/shell/sidebar.ts';
 import { mountStatusBar } from './views/shell/status-bar.ts';
-import { mountGroups } from './views/groups/groups-view.ts';
+import { mountGroups, renderGroups } from './views/groups/groups-view.ts';
 import { mountTheme } from './views/shell/theme.ts';
 
 // Sizes computed from data are set through the CSSOM (components/computed-styles.ts) from the first draw on.
@@ -49,7 +48,11 @@ linkPageTabs();
 
 // Every state the node pushes is drawn, the first one in full.
 let firstNodeState = true;
-subscribe((_, patch) => {
+subscribe((state, patch) => {
+  if ('sharingBusy' in patch) {
+    if (state.currentView === 'models') renderModels();
+    if (state.currentView === 'swarms') renderGroups();
+  }
   if (!('node' in patch)) return;
   const first = firstNodeState;
   firstNodeState = false;
@@ -79,7 +82,6 @@ mountPathPickers();
 mountGroups();
 mountApiKeys();
 mountDesktop();
-mountPayments();
 mountDialogs();
 mountTheme();
 mountWelcomeScreen();

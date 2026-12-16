@@ -1,33 +1,26 @@
-// What this node earned and spent, worked out from the records it already keeps: the receipts
-// it is a party to (credits served and used) and the payment journal (money received and paid).
-// Pure, so the node, the page and the tests all add up the same way. Days are UTC dates.
-import { sumDecimals } from './money.ts';
+// What this node shared and used, worked out from the receipts it is a party to (credits served
+// and used). Pure, so the node, the page and the tests all add up the same way. Days are UTC dates.
 
 // The periods the page offers, in days, and the one it opens on.
 export const ACTIVITY_PERIODS = [7, 30, 90];
 export const DEFAULT_PERIOD = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const ZERO = '0';
 
 export const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
 
 // The first moment of the period of `days` days that ends on the day of `now`.
 export const periodStart = (days, now) => Date.parse(dayOf(now - (days - 1) * DAY_MS));
 
-const emptyTotals = () => ({ served: 0, used: 0, received_usd: ZERO, paid_usd: ZERO });
+const emptyTotals = () => ({ served: 0, used: 0 });
 
-function add(totals, { served, used, received_usd, paid_usd }) {
+function add(totals, { served, used }) {
   totals.served += served;
   totals.used += used;
-  totals.received_usd = sumDecimals([totals.received_usd, received_usd]);
-  totals.paid_usd = sumDecimals([totals.paid_usd, paid_usd]);
 }
 
 // One row per day, peer and model, from `since` (milliseconds) on, ordered by day, then peer,
-// then model: { day, peer_id, model_id, served, used, received_usd, paid_usd }. Receipts are
-// those `selfId` is a party to; payments count once settled (they carry a transaction), and a
-// payment buys credit for no model in particular, so its row's `model_id` is empty.
-export function activityRows({ selfId, receipts, payments, since }) {
+// then model: { day, peer_id, model_id, served, used }. Receipts are those `selfId` is a party to.
+export function activityRows({ selfId, receipts, since }) {
   const rows = new Map();
   const rowOf = (time, peerId, modelId) => {
     const key = [dayOf(time), peerId, modelId].join(' ');
@@ -40,20 +33,12 @@ export function activityRows({ selfId, receipts, payments, since }) {
     const row = rowOf(receipt.timestamp, provided ? receipt.consumer : receipt.provider, receipt.model_id);
     row[provided ? 'served' : 'used'] += receipt.credits;
   }
-  for (const entry of payments) {
-    const time = Date.parse(entry.timestamp);
-    if (!entry.transaction || time < since) continue;
-    const row = rowOf(time, entry.peer_id, '');
-    const field = entry.direction === 'received' ? 'received_usd' : 'paid_usd';
-    row[field] = sumDecimals([row[field], entry.usd]);
-  }
   const order = row => [row.day, row.peer_id, row.model_id].join(' ');
   return [...rows.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1));
 }
 
 // The rows of the `days` days that end on the day of `now`, added up: `totals`, `by_day` (every
-// day of the period, empty ones too, oldest first), `by_model` and `by_peer` (each busiest
-// first; payments are by peer only).
+// day of the period, empty ones too, oldest first), `by_model` and `by_peer` (each busiest first).
 export function summarize(rows, days, now) {
   const totals = emptyTotals();
   const byDay = new Map(Array.from({ length: days }, (_, i) => [dayOf(now - (days - 1 - i) * DAY_MS), emptyTotals()]));

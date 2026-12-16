@@ -24,7 +24,6 @@ import type { NodeState } from '../../shared/protocol/node-state.ts';
 import type { InferenceRequest, Route } from '../../shared/protocol/inference-request.ts';
 import type { Accounting } from '../economy/accounting.ts';
 import type { ApiKeys } from '../http/api-keys.ts';
-import type { Cashier } from '../payments/cashier.ts';
 import type { Cluster } from '../cluster/cluster.ts';
 import type { EngineRegistry } from '../engines/engine-registry.ts';
 import type { Groups } from '../network/groups.ts';
@@ -58,7 +57,6 @@ interface NodeFacadeParts {
   licenses: (model: Record<string, any>) => Record<string, any>;
   starter: Starter;
   sharing: SharingGate;
-  cashier: Cashier;
   cluster: Cluster;
   pipeline?: PipelineCluster | null;
   groups: Groups;
@@ -81,7 +79,6 @@ interface InferOptions {
   request: InferenceRequest;
   mode?: string;
   route?: Route;
-  mayPay?: boolean;
   onDelta?: (delta: Record<string, any>, modelName?: string) => void;
   signal?: AbortSignal;
 }
@@ -139,7 +136,7 @@ interface StarterPullOptions {
 //
 // It is a thin facade: each feature is a service in src/server/facade/services/, built here from the
 // collaborators src/server/app.ts hands over, and every public method delegates to one of them, or
-// straight to a collaborator where there is nothing to add (groups, the cashier, the sharing
+// straight to a collaborator where there is nothing to add (groups, the sharing
 // switch). Services that need the node's own steps (`state`, `refreshEngines`, `updateSettings`,
 // `startManagedEngine`) or to tell the page (`changed`) are given them as functions, so those
 // steps still go through this class's public methods and every `changed` is emitted from here.
@@ -149,7 +146,6 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #network;
   #starter;
   #sharing;
-  #cashier;
   #cluster;
   #pipeline;
   #groups;
@@ -171,14 +167,13 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #shellService;
   #stateAssembler;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, torrentIndex = null, hubUrl = HUB_URL, shell = null }: NodeFacadeParts) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, torrentIndex = null, hubUrl = HUB_URL, shell = null }: NodeFacadeParts) {
     super();
     this.#identity = identity;
     this.#registry = registry;
     this.#network = network;
     this.#starter = starter;
     this.#sharing = sharing;
-    this.#cashier = cashier;
     this.#cluster = cluster;
     this.#pipeline = pipeline;
     this.#groups = groups;
@@ -189,11 +184,11 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     const state = () => this.state();
     const refreshEngines = () => this.refreshEngines();
     const updateSettings = patch => this.updateSettings(patch);
-    this.#activity = new ActivityService({ identity, accounting, cashier });
+    this.#activity = new ActivityService({ identity, accounting });
     this.#seeding = new SeedingService({ settings, registry, library, licenses, torrentIndex });
     this.#engines = new EngineService({ settings, registry, network, licenses, loaded, library, cluster, pipeline, managedEngine, changed });
     this.#settingsService = new SettingsService({
-      settings, cashier, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines,
+      settings, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines,
       modelsChanged: () => this.#engines.modelsChanged(),
       syncBitTorrentSeeds: () => this.syncBitTorrentSeeds(),
       changed,
@@ -212,7 +207,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     this.#starterService = new StarterService({ settings, starter, updateSettings, refreshEngines });
     this.#shellService = new DesktopShellService({ shell, sharing, state, changed });
     this.#stateAssembler = new StateAssembler({
-      identity, settings, accounting, registry, network, moderator, licenses, sharing, cashier, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
+      identity, settings, accounting, registry, network, moderator, licenses, sharing, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
       transfers, library, managedEngine, torrentIndex, activity: this.#activity, seeding: this.#seeding, modelLibrary: this.#modelLibrary, links: this.#links,
     });
     // What each download did, read from both lists at every change of either.
@@ -235,7 +230,6 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     };
     accounting.on('changed', booksChanged);
     network.on('changed', () => this.emit('changed'));
-    for (const event of ['changed', 'sold']) cashier.on(event, booksChanged);
     // Peers are told which models answer at once, so they can prefer this node for those.
     loaded.on('changed', () => {
       this.#network.republish();
@@ -412,41 +406,6 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
 
   revokeApiKey(id: string) {
     return this.#apiKeyService.revoke(id);
-  }
-
-  // The wallet and what the payment journal adds up to. Asks the RPC server for the balance.
-  walletStatus() {
-    return this.#cashier.status();
-  }
-
-  payments() {
-    return this.#cashier.entries();
-  }
-
-  // Every payment as CSV, for the owner's tax records.
-  paymentsCsv() {
-    return this.#cashier.csv();
-  }
-
-  // Records that the owner accepted the payments disclosure of `version`.
-  async acceptPaymentDisclosure(version: string): Promise<void> {
-    await this.#cashier.acceptDisclosure(version);
-    this.emit('changed');
-  }
-
-  // What a wallet at `address` signs to be the one this node is paid at.
-  walletBindingStatement(address: string) {
-    return this.#cashier.bindingStatement(address);
-  }
-
-  // The wallet's key. Whoever is shown it can spend the wallet.
-  walletRecoveryKey() {
-    return this.#cashier.recoveryKey();
-  }
-
-  // Sends USDC from this node's own wallet to `to` (amount in base units).
-  withdrawFromWallet({ to, amount }: { to: string; amount: string | number | bigint }) {
-    return this.#cashier.withdraw({ to, amount });
   }
 
   starterStatus() {

@@ -1,6 +1,6 @@
 # Run on a server
 
-This page covers a headless node on Linux or macOS run as a service. The desktop app and Docker are in [Getting started](03-install.md); every environment variable and port is in [Reference](19-reference.md#environment-variables).
+This page covers a headless node on Linux or macOS run as a service. The desktop app and Docker are in [Getting started](03-install.md); every environment variable and port is in [Reference](18-reference.md#environment-variables).
 
 ## Ubuntu, start to finish
 
@@ -35,7 +35,7 @@ curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machi
 
 `--ref main` matters for now. Without `--version` or `--ref` the installer fetches its default release, v3.2.0, which is the code from before the rename. Installed by this script it runs under the `uswarm` names below, but it is the old node. Once the next release is tagged, the default will match this page.
 
-Peers reach the node over UDP. Behind a firewall or NAT it still connects, through hole punching and relays, but a direct connection is faster. To allow one, open the UDP ports the log names at start (`journalctl -u uswarm | grep UDP`). They are derived from the node's identity and stay the same across restarts ([Ports](19-reference.md#ports)):
+Peers reach the node over UDP. Behind a firewall or NAT it still connects, through hole punching and relays, but a direct connection is faster. To allow one, open the UDP ports the log names at start (`journalctl -u uswarm | grep UDP`). They are derived from the node's identity and stay the same across restarts ([Ports](18-reference.md#ports)):
 
 ```bash
 sudo ufw allow <port>/udp
@@ -79,7 +79,7 @@ journalctl -u uswarm -f             # as yourself: journalctl --user -u uswarm -
 sudoedit /etc/uswarm/uswarm.env     # then: sudo systemctl restart uswarm
 ```
 
-The options file is created once and never overwritten. Every line starts commented out, and a value set there is applied at each start, over what the Settings page saved. The variables it takes are listed in [Reference](19-reference.md#environment-variables).
+The options file is created once and never overwritten. Every line starts commented out, and a value set there is applied at each start, over what the Settings page saved. The variables it takes are listed in [Reference](18-reference.md#environment-variables).
 
 Other options: `--prefix <dir>`, `--source <directory or tarball>` to install from a copy you already have, `--repo <url>` for a mirror, and `--no-start` to write the service without starting it. Running the installer again upgrades in place and keeps your options and data.
 
@@ -102,7 +102,7 @@ The page and the API listen on `127.0.0.1` only. Anyone who can reach that port 
 ssh -L 8000:localhost:8000 you@server
 ```
 
-Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers. With it, every request from another machine must carry the control token, which the node writes to `control-token` in the data directory and prints to its log at start. The token opens the wallet, so treat it like the wallet's key. The CLI's client commands send it from `USWARM_CONTROL_TOKEN`. How the token is sent and checked is in [Authentication](06-api.md#authentication). Peers never use this port: they reach the node over iroh.
+Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers. With it, every request from another machine must carry the control token, which the node writes to `control-token` in the data directory and prints to its log at start. The token opens everything on the node, so keep it secret. The CLI's client commands send it from `USWARM_CONTROL_TOKEN`. How the token is sent and checked is in [Authentication](06-api.md#authentication). Peers never use this port: they reach the node over iroh.
 
 ## Logs
 
@@ -133,7 +133,7 @@ The health checks name no engine, peer or setting, which is why they need no tok
 
 ## Letting others use your node
 
-To let others use your node from elsewhere, give each one an API key instead of opening the port above. Set a second listener with `--api-listen 127.0.0.1:8090` (or Settings → API), make a key with `uswarm keys create <name>` or in the page, and send it privately. That listener serves only the inference API, only to requests that carry a key, and within each key's limits; never the page, its settings or the wallet ([API keys](06-api.md#api-keys)).
+To let others use your node from elsewhere, give each one an API key instead of opening the port above. Set a second listener with `--api-listen 127.0.0.1:8090` (or Settings → API), make a key with `uswarm keys create <name>` or in the page, and send it privately. That listener serves only the inference API, only to requests that carry a key, and within each key's limits; never the page or its settings ([API keys](06-api.md#api-keys)).
 
 It does not encrypt, and every request carries its key, so keep it on `127.0.0.1` and put TLS in front of it:
 
@@ -161,4 +161,4 @@ The data directory is `%USERPROFILE%\.sidecar`. To start the node when you sign 
 
 ---
 
-← [Content check and model licenses](12-safety-and-licenses.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Running a µSwarm node](14-operators.md) →
+← [Content check and model licenses](11-safety-and-licenses.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Running a µSwarm node](13-operators.md) →

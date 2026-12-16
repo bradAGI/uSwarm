@@ -77,14 +77,13 @@ export class InferenceService {
   // model that answered. A reply that failed after some of it had been handed over resolves
   // with `truncated` set and no `usage`; one that failed before rejects, with the failure of the
   // last model tried.
-  // `mayPay` false keeps the request from buying credit from peers, whatever the owner allows.
-  async infer({ model, request, mode, route = DEFAULT_ROUTE, mayPay = true, onDelta, signal }) {
+  async infer({ model, request, mode, route = DEFAULT_ROUTE, onDelta, signal }) {
     // A client that names fallbacks and no model starts with the first of them, as OpenRouter does.
     const asked = model === undefined && route.models.length ? route.models : [model, ...route.models.filter(name => name !== model)];
     let failure = null;
     for (const name of asked) {
       try {
-        const result = await this.#inferModel({ model: name, request, mode, route, mayPay, onDelta, signal });
+        const result = await this.#inferModel({ model: name, request, mode, route, onDelta, signal });
         const billed = billedRequest(request, result.reply, result.usage ? { usage: result.usage } : { error: 'cut short' });
         this.#served({
           role: result.source === 'local' ? 'local' : 'asked', model_id: result.model_id, peer_id: result.peer ?? null,
@@ -101,7 +100,7 @@ export class InferenceService {
     throw failure;
   }
 
-  async #inferModel({ model, request, mode, route, mayPay, onDelta, signal }) {
+  async #inferModel({ model, request, mode, route, onDelta, signal }) {
     const onNetwork = this.#network.models();
     const { locals, remotes } = this.#copiesOf(model, onNetwork);
     if (model === undefined && !locals.length) throw new ChatError(400, 'Name a model: no engine on this device serves one');
@@ -121,7 +120,7 @@ export class InferenceService {
         throw new ChatError(404, `No engine or peer serves "${model}"`);
       }
       try {
-        const result = await this.#network.infer(remotes.map(remote => remote.model_id), request, { route, mayPay, ...streamAs(remotes.length > 1 ? model : remotes[0].name) });
+        const result = await this.#network.infer(remotes.map(remote => remote.model_id), request, { route, ...streamAs(remotes.length > 1 ? model : remotes[0].name) });
         return { ...result, model: remotes.find(remote => remote.model_id === result.model_id).name, source: 'p2p' };
       } catch (e) {
         // Nobody served it: that is demand, unless the content was declined, no peer could do what
@@ -194,8 +193,7 @@ export class InferenceService {
   // Answers a request through an API key as `infer` answers the owner's, local engines first and
   // then peers, within the key's limits: only the models it names, no reply past the tokens its
   // day has left, no peer above its price. A key holder is a stranger, so what it sends is checked
-  // as a peer's is before any engine reads it, images refused unless `peer_images` takes them, and
-  // its request never buys credit with the owner's money. What it used is counted against the key, as both sides of a peer request bill it.
+  // as a peer's is before any engine reads it, and images are refused unless `peer_images` takes them. What it used is counted against the key, as both sides of a peer request bill it.
   async inferForKey(key, { model, request, mode, route, onDelta, signal }) {
     this.#apiKeys.assertModels(key, [model, ...route.models]);
     if (imageCount(request) && !this.#settings.get('peer_images')) throw new ChatError(INCAPABLE_STATUS, IMAGES_DECLINED);
@@ -210,7 +208,7 @@ export class InferenceService {
         this.#changed();
         throw new ChatError(CONTENT_REFUSED_STATUS, CONTENT_DECLINED);
       }
-      const result = await this.infer({ model, request: asked, mode: mode === 'p2p' ? 'auto' : mode, route: cappedRoute(route, key.limits.max_price_per_million), mayPay: false, onDelta, signal });
+      const result = await this.infer({ model, request: asked, mode: mode === 'p2p' ? 'auto' : mode, route: cappedRoute(route, key.limits.max_price_per_million), onDelta, signal });
       const billed = billedRequest(asked, result.reply, result.usage ? { usage: result.usage } : { error: 'cut short' });
       this.#apiKeys.used(key.id, { prompt_tokens: billed.prompt, completion_tokens: billed.reply, credits: result.credits });
       return result;

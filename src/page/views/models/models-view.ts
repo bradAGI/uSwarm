@@ -4,7 +4,8 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { alertContent, alertMessage, showAlertStrip } from '../../components/alert-strip.ts';
 import { button } from '../../components/button.ts';
 import { stateChip } from '../../components/state-chip.ts';
-import { sendCommand } from '../../store/actions/node.ts';
+import { changeSharing, saveGroupModels } from '../../store/actions/models.ts';
+import { reloadNodeState, sendCommand } from '../../store/actions/node.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { modelRows, rowKey } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
@@ -137,6 +138,7 @@ export function renderModelSelection() {
     tab.tabIndex = selected ? 0 : -1;
   }
   part('model-pane').html = MODEL_TABS[getState().modelTab]();
+  for (const control of $('model-pane').querySelectorAll<HTMLInputElement>('[data-public-override], [data-unshare]')) control.disabled = getState().sharingBusy;
 }
 
 // Opens a chat with a model or a listing (`target`, its id).
@@ -147,22 +149,53 @@ export function chatWith(target) {
 }
 // Saves how models are offered to peers, with the control that asked held still until the
 // node has answered. A refused change puts the controls back as the node has them.
-export async function saveSharing(control, patch) {
-  update({ modelsError: '' });
-  if (control) control.disabled = true;
-  try {
-    await saveSettings(patch);
-  } catch (err) {
-    update({ modelsError: `Could not update sharing: ${err.message}` });
-    drawnParts.delete('models-tbody');
-    drawnParts.delete('model-pane');
-    renderModels();
-    renderModelSelection();
-  } finally {
+export async function saveSharing(control, patch, privateChange?: { names: string[]; mode: 'off' | 'swarms' }) {
+  await changeSharing(async () => {
+    update({ modelsError: '' });
+    if (control) control.disabled = true;
+    const errors: string[] = [];
+    try {
+      await saveSettings(patch);
+    } catch (err) {
+      errors.push(err.message);
+    }
+    // Don't grant access if we couldn't revoke the public setting. Off still tries every revocation.
+    if (privateChange && (!errors.length || privateChange.mode === 'off')) {
+      const { names, mode } = privateChange;
+      for (const group of getState().node.groups) {
+        const current = group.shared_models;
+        const next = mode === 'off' ? current.filter(name => !names.includes(name)) : [...new Set([...current, ...names])];
+        if (next.length === current.length) continue;
+        try {
+          await saveGroupModels({ group_id: group.group_id, shared_models: next });
+        } catch (err) {
+          errors.push(`${group.name}: ${err.message}`);
+        }
+      }
+    }
+    if (errors.length) {
+      try {
+        await reloadNodeState();
+      } catch (err) {
+        errors.push(`Could not verify sharing: ${err.message}`);
+      }
+      update({ modelsError: `Could not update sharing: ${errors.join('. ')}` });
+      drawnParts.delete('models-tbody');
+      drawnParts.delete('model-pane');
+    }
     if (control) control.disabled = false;
-  }
+  });
 }
-export const shareModels = (control, names) => saveSharing(control, { shared_models: names });
+
+export function restrictSharing(control, names: string[], mode: 'off' | 'swarms') {
+  const settings = getState().node.settings;
+  const keep = name => !names.includes(name);
+  return saveSharing(control, {
+    shared_models: settings.shared_models.filter(keep),
+    public_override: settings.public_override.filter(keep),
+  }, { names, mode });
+}
+
 export async function modelDownloadAction(endpoint, modelId, button, extra = {}) {
   update({ modelsError: '' });
   if (button) button.disabled = true;

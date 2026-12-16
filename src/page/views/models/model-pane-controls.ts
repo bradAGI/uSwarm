@@ -13,7 +13,7 @@ import { modelsPaneControl } from '../shell/sidebar.ts';
 import { BYTES_PER_GB, PRICE_PARTS } from './model-facts.ts';
 import { numberIn, setPerModel, typedPrice } from './model-entries.ts';
 import { leastBits } from './model-pane.ts';
-import { modelDownloadAction, renderModels, renderModelSelection, saveSharing, shareModels } from './models-view.ts';
+import { modelDownloadAction, renderModels, renderModelSelection, restrictSharing, saveSharing } from './models-view.ts';
 import { parseMbpsToBps, promptTorrentLimits, saveTorrentLimit, setModelSeeding } from './torrent-limits.ts';
 
 // Wires the pane's tabs and controls; mountModelsView calls it once.
@@ -107,7 +107,7 @@ export function mountModelPane() {
       return setPerModel(price, 'model_base_prices', fields, price.dataset.setPrice, typedPrice(fields), AS_SOME_CREDITS.invalid);
     }
     const unshare = e.target.closest<HTMLElement>('[data-unshare]');
-    if (unshare) return shareModels(unshare, getState().node.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
+    if (unshare) return restrictSharing(unshare, [unshare.dataset.unshare], 'off');
     const quantization = e.target.closest<HTMLElement>('[data-set-quantization]');
     if (quantization) return setPerModel(quantization, 'model_quantizations', [$('model-quantization')], quantization.dataset.setQuantization, ($('model-quantization') as HTMLSelectElement).value || undefined);
     const source = e.target.closest<HTMLElement>('[data-set-source]');
@@ -128,10 +128,5 @@ export function mountModelPane() {
       const gigabytes = numberIn(field);
       return setPerModel(size, 'model_sizes', [field], size.dataset.setSize, gigabytes === undefined ? undefined : Math.round(gigabytes * BYTES_PER_GB));
     }
-    const button = e.target.closest<HTMLElement>('[data-share-all]');
-    if (!button) return;
-    const engine = getState().node.engines.find(listed => listed.url === button.dataset.shareAll);
-    const shareable = engine.models.filter(model => model.shareable).map(model => model.name);
-    shareModels(button, [...new Set([...getState().node.settings.shared_models, ...shareable])]);
   });
 }

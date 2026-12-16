@@ -2,7 +2,7 @@
 // that needs a piece this machine lacks is skipped with the reason `absent()` gives, never
 // failed, so a contributor can tell their own breakage from the machine's; where the piece is
 // there the test runs as it always did. `npm run test:doctor` prints the same table
-// (scripts/test-doctor.ts), and docs/21-development.md says how to install each piece.
+// (scripts/test-doctor.ts), and docs/20-development.md says how to install each piece.
 import { spawnSync } from 'node:child_process';
 import { constants, existsSync, statSync } from 'node:fs';
 import { access, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { delimiter, join } from 'node:path';
 // A llama.cpp build `npm run test:setup` downloaded counts as installed: this puts it first on PATH.
 import './test-engines.ts';
 
-const SEE = 'see docs/21-development.md';
+const SEE = 'see docs/20-development.md';
 
 interface Requirement {
   // What the piece is, for the doctor's table.
@@ -112,12 +112,6 @@ export const REQUIREMENTS: Record<string, Requirement> = {
     unlocks: 'the pipeline\'s Python transport test (workers/pipeline)',
     install: 'python.org, or your package manager\'s python3; then `python3 -m pip install numpy`',
     check: python3,
-  },
-  hardhat: {
-    what: 'Hardhat\'s EDR native module (installed by npm ci where it has a build for this platform and Node.js)',
-    unlocks: 'payment tests on a local chain (tests/server/payments/payments.test.ts, paid.test.ts)',
-    install: 'npm ci on a platform @nomicfoundation/edr has a build for; reinstall if npm skipped its optional dependency',
-    check: () => loads(() => import('@nomicfoundation/edr')),
   },
   'better-sqlite3': {
     what: 'better-sqlite3 built for this Node.js',

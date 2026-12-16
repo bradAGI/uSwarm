@@ -1,13 +1,12 @@
 // The Models list's controls: selecting a row, its menu, the keyboard, sharing and seeding from
 // a row's switches, and opening a listing's copies. Wired once, on the list's body.
 import { shareState } from '../../shared/models/model-status.ts';
-import { saveGroupModels } from '../../store/actions/models.ts';
 import { allModels, chatTargetOf, modelRows } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { $ } from '../../components/dom.ts';
 import { selectedRow } from './model-pane.ts';
-import { openListings, shareableCopies } from './model-table.ts';
-import { chatWith, renderModels, renderModelSelection, saveSharing, shareModels } from './models-view.ts';
+import { openListings } from './model-table.ts';
+import { chatWith, renderModels, renderModelSelection, restrictSharing, saveSharing } from './models-view.ts';
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
 import { setModelSeeding } from './torrent-limits.ts';
 
@@ -32,32 +31,12 @@ export function mountModelList() {
       const name = seg?.dataset.shareModel;
       const mode = modeBtn.dataset.shareMode;
       if (!name || !mode) return;
+      // Off and Swarms take the model off the public network first; Swarms grants the groups only
+      // once that held, and Off still revokes every group grant (models-view.ts, saveSharing).
+      if (mode === 'off' || mode === 'swarms') return restrictSharing(modeBtn, [name], mode);
       const model = allModels().find(m => m.local && m.name === name);
       const others = (getState().node.settings.shared_models ?? []).filter(n => n !== name);
       const otherOverrides = (getState().node.settings.public_override ?? []).filter(n => n !== name);
-      if (mode === 'off') {
-        await saveSharing(modeBtn, { shared_models: others, public_override: otherOverrides });
-        for (const g of getState().node.groups ?? []) {
-          if (g.shared_models?.includes(name)) {
-            await saveGroupModels({ group_id: g.group_id, shared_models: g.shared_models.filter(n => n !== name) }).catch(() => {});
-          }
-        }
-        return;
-      }
-      if (mode === 'swarms') {
-        const overridable = model && shareState(model).overridable;
-        if (overridable) {
-          await saveSharing(modeBtn, { shared_models: [...others, name], public_override: otherOverrides });
-        } else {
-          await saveSharing(modeBtn, { shared_models: others, public_override: otherOverrides });
-          for (const g of getState().node.groups ?? []) {
-            if (!g.shared_models?.includes(name)) {
-              await saveGroupModels({ group_id: g.group_id, shared_models: [...(g.shared_models ?? []), name] }).catch(() => {});
-            }
-          }
-        }
-        return;
-      }
       if (mode === 'public') {
         const patch: { shared_models: string[]; public_override?: string[] } = { shared_models: [...others, name] };
         if (model && shareState(model).overridable) patch.public_override = [...otherOverrides, name];
@@ -111,9 +90,7 @@ export function mountModelList() {
       }
     } else if (e.key === ' ' && getState().selectedKey && !onDisclosure) {
       const row = selectedRow();
-      const tr = rows[at];
-      const box = tr?.querySelector('[data-share], [data-share-group]') ?? null;
-      if (toggleRowSharing(row, box)) e.preventDefault();
+      if (toggleRowSharing(row)) e.preventDefault();
     } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && getState().selectedKey) {
       const tr = rows[at];
       const btn = tr?.querySelector<HTMLElement>('[data-expand]');
@@ -135,14 +112,6 @@ export function mountModelList() {
   });
   $('models-tbody').addEventListener('change', (e: Event & { target: HTMLElement }) => {
     const group = e.target.closest<HTMLInputElement>('[data-share-group]');
-    if (group) {
-      const names = shareableCopies(modelRows().find(row => row.key === group.dataset.shareGroup)).map(copy => copy.name);
-      const others = getState().node.settings.shared_models.filter(name => !names.includes(name));
-      return shareModels(group, group.checked ? [...others, ...names] : others);
-    }
-    const box = e.target.closest<HTMLInputElement>('[data-share]');
-    if (!box) return;
-    const others = getState().node.settings.shared_models.filter(name => name !== box.dataset.share);
-    shareModels(box, box.checked ? [...others, box.dataset.share] : others);
+    if (group) toggleRowSharing(modelRows().find(row => row.key === group.dataset.shareGroup));
   });
 }

@@ -5,10 +5,10 @@
 // (the state the node pushes, a starter download, a chat reply) are in events.ts.
 import { ApiClient } from '../shared/protocol/api-client.ts';
 import type {
-  AcceptPaymentDisclosureBody, CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
-  DownloadModelBody, DownloadTorrentBody, DownloadTorrentLegacyBody, FindModelBody, GetWalletRecoveryKeyBody, InviteToGroupBody, JoinGroupBody,
+  CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
+  DownloadModelBody, DownloadTorrentBody, DownloadTorrentLegacyBody, FindModelBody, InviteToGroupBody, JoinGroupBody,
   LeaveGroupBody, PairClusterMachineBody, PickPathBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
-  StartManagedEngineBody, StartPipelineBody, SyncTorrentIndexBody, UpdateSettingsBody, WithdrawFromWalletBody,
+  StartManagedEngineBody, StartPipelineBody, SyncTorrentIndexBody, UpdateSettingsBody,
 } from '../shared/protocol/api-client.ts';
 
 const api = new ApiClient();
@@ -76,12 +76,3 @@ export const startClusterPairing = () => api.openClusterPairing();
 export const pairCluster = (body: PairClusterMachineBody) => api.pairClusterMachine(body);
 export const startCluster = () => api.startClusterEngine();
 export const stopCluster = () => api.stopClusterEngine();
-
-// --- Payments ---
-export const acceptPaymentDisclosure = (body: AcceptPaymentDisclosureBody) => api.acceptPaymentDisclosure(body);
-export const fetchWallet = () => api.getWallet();
-export const fetchBindingStatement = (address: string) => api.getWalletBindingStatement({ address });
-export const withdraw = (body: WithdrawFromWalletBody) => api.withdrawFromWallet(body);
-export const fetchRecoveryKey = (body: GetWalletRecoveryKeyBody) => api.getWalletRecoveryKey(body);
-// The payments CSV, downloaded by a link rather than fetched.
-export const paymentsExportUrl = api.url('exportPayments');

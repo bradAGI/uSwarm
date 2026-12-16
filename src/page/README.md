@@ -28,8 +28,8 @@ Views reach the node only through `store/actions/`: an action that takes the nod
 store (`saveSettings`, `startPipeline`), or one of the node's commands that an action module
 re-exports for a view to hand to `sendCommand` or `sendRequest` (`store/actions/node.ts`), which
 take the state the node answers with (`startManagedEngine`, `downloadModel`, `createGroup`). The one
-exception is a link: a view takes the URL of a download the node serves (`activityExportUrl`,
-`paymentsExportUrl`) from `node-api/client.ts` as it is, since building a URL calls nothing.
+exception is a link: a view takes the URL of a download the node serves (`activityExportUrl`)
+from `node-api/client.ts` as it is, since building a URL calls nothing.
 
 ## Components
 
@@ -157,4 +157,4 @@ the scales, and class names in BEM (`block__element--modifier`).
 
 The layers are there so that a framework can take the page over one layer at a time: `views/`
 first, then `store/`, while `node-api/`, `lib/` and `src/shared/` stay. The plan is in
-[Architecture](../../docs/22-architecture.md#the-plan).
+[Architecture](../../docs/21-architecture.md#the-plan).

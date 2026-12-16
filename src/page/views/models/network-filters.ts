@@ -15,7 +15,7 @@ import { checkbox } from '../../components/switch.ts';
 
 const EXPLORE_SORT_NAMES = {
   popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
-  cheapest: ['Lowest cost', 'Lowest price in credits per million tokens written, then read'],
+  cheapest: ['Lowest cost', 'Lowest rate in Swarm Points per million tokens written, then read'],
   fastest: ['Fastest', 'Most tokens per second any provider wrote for you, then the quickest first token'],
 };
 const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images' };

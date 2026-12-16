@@ -93,7 +93,7 @@
       <option value="off">Off (1 local)</option>
       <option value="all_cloud">All Cloud (0 local)</option>
     </select>
-    <span class="visually-hidden" id="pool-privacy-hint">Keeps prompts and replies on this device while cloud or swarm GPUs run middle layers</span>
+    <span class="visually-hidden" id="pool-privacy-hint">Which layers run here and which on remote helper GPUs: Standard, Enhanced and Maximum send intermediate activations, not raw text; All Cloud sends full prompts</span>
   </label>
   <label class="pool-lend-wrap" data-views="pool">
     <span class="pool-lend-wrap__label">Lend GPU</span>
@@ -129,12 +129,17 @@
     <aside class="chat-list" id="chat-list" aria-label="Conversations">
       <div class="chat-list-head"><h3>Conversations</h3><button type="button" class="btn" id="chat-new" data-tip="Start a new conversation"><span data-icon="plus"></span>New</button></div>
       <ul id="conversations"></ul>
+      <button type="button" class="btn" id="chat-export" data-tip="Save every conversation to a JSON file"><span data-icon="download"></span>Export chats as JSON</button>
     </aside>
     <div class="chat-main">
       <div class="strip chat-strip">
         <button type="button" class="btn chat-list-toggle" id="chat-list-toggle" aria-expanded="false" aria-controls="chat-list" data-tip="Show or hide your conversations"><span data-icon="chat"></span>Chats</button>
         <span class="spacer"></span>
         <button type="button" class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row" data-tip="Give the model standing instructions for this conversation"><span data-icon="edit"></span>System prompt</button>
+      </div>
+      <div class="chat-editing" role="alert" id="chat-save-issue" hidden>
+        <span id="chat-save-reason"></span>
+        <button type="button" class="btn btn-sm" id="chat-trim" hidden data-tip="Drop the oldest conversations until the rest fit, then save">Trim oldest and save</button>
       </div>
       <div class="chat-system" id="chat-system-row" hidden>
         <textarea id="chat-system" rows="2" maxlength="8000" aria-label="System prompt for this conversation" placeholder="Optional. Instructions the model is given before this conversation, such as a role or a tone."></textarea>
@@ -188,7 +193,7 @@
       <div class="filter-pop">
         <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false" data-tip="Filter by the most it may cost">Price<span data-icon="chevronDown"></span></button>
         <div class="filter-pop-menu" id="pop-price" hidden>
-          <span class="hint">Most credits per M tokens written (used under load)</span>
+          <span class="hint">Most Swarm Points per M tokens written (used under load)</span>
           <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value" data-tip="The most a million tokens may cost">
           <div class="explore-range"><span>0</span><output id="explore-price-value" for="explore-price"></output></div>
         </div>
@@ -426,19 +431,19 @@
 
         <label>Privacy &amp; access</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded" data-tip="The first and last layers run here, so helpers never see your text"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so cloud, public, or paired helper GPUs only process middle layers and never see raw text.</span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud" data-tip="Run every layer on other machines"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Works on Public Swarm, Groups, or paired cloud GPUs (prompts are processed on remote GPUs).</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded" data-tip="The first and last layers run here, so helpers receive activations, not your text"><span class="choice-main"><strong>Run input &amp; output layers locally (Shielded)</strong><span>Remote helpers only receive intermediate hidden-state activations for middle layers, not raw prompt or reply text. Best-effort heuristic defense, not cryptographic encryption.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud" data-tip="Run every layer on other machines"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Full prompts and replies are sent to and processed by remote GPUs.</span></span></label>
           <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access" data-tip="Machines that lend GPUs may use the pooled model too"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
         </div>
         <p class="hint" id="pool-shielded-note"></p>
 
-        <label for="c-pipeline_privacy_shield">Prompt &amp; output shield</label>
+        <label for="c-pipeline_privacy_shield">Activation shield strength</label>
         <select id="c-pipeline_privacy_shield" data-cluster-setting="pipeline_privacy_shield" aria-label="Prompt and output activation shield">
-          <option value="standard">Standard — Local input &amp; output layers (fastest, bit-exact)</option>
-          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle noise</option>
+          <option value="standard">Standard — Local opening &amp; closing layers (fastest, bit-exact; sends intermediate activations)</option>
+          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle Stage-0 noise</option>
           <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
         </select>
-        <p class="hint">Defends against activation-inversion attacks by running deeper opening/closing layers locally, padding prompt lengths to 32-token buckets (zero accuracy loss), and adding subtle Stage-0 activation noise.</p>
+        <p class="hint">Best-effort heuristic defense against activation-inversion attacks (not cryptographic encryption): runs deeper opening/closing layers locally, pads prompt lengths to 32-token buckets, and adds subtle Stage-0 noise. For sensitive prompts, run the full model locally.</p>
 
         <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
         <div class="inline inline--center">
@@ -547,7 +552,7 @@
           <button type="button" role="tab" data-tab="general" data-tip="Who this peer is and how it connects">General</button>
           <button type="button" role="tab" data-tab="models" id="peer-models-tab" data-tip="The models this peer serves">Models offered</button>
           <button type="button" role="tab" data-tab="checks" data-tip="Checks that the peer serves the model it claims">Spot checks</button>
-          <button type="button" role="tab" data-tab="exchanges" data-tip="Credit you and this peer exchanged">Exchanges</button>
+          <button type="button" role="tab" data-tab="exchanges" data-tip="Swarm Points you and this peer exchanged">Exchanges</button>
           <button type="button" class="pane-toggle" id="peers-pane-toggle" aria-expanded="true" data-tip="Hide the details pane">Hide</button>
         </div>
         <div class="scroll" id="peer-pane"></div>
@@ -597,10 +602,9 @@
         <button type="button" role="tab" data-section="engines" id="settings-tab-engines" aria-controls="settings-panel-engines" data-tip="The engines that run your models"><span data-icon="cpu"></span><span>Engines</span></button>
         <button type="button" role="tab" data-section="sharing" id="settings-tab-sharing" aria-controls="settings-panel-sharing" data-tip="What you share with peers, and when"><span data-icon="upload"></span><span>Sharing &amp; seeding</span></button>
         <button type="button" role="tab" data-section="privacy" id="settings-tab-privacy" aria-controls="settings-panel-privacy" data-tip="What peers can see, and the content check"><span data-icon="shield"></span><span>Privacy</span></button>
-        <button type="button" role="tab" data-section="limits" id="settings-tab-limits" aria-controls="settings-panel-limits" data-tip="Limits on serving, and the prices you ask and pay"><span data-icon="sliders"></span><span>Limits &amp; prices</span></button>
+        <button type="button" role="tab" data-section="limits" id="settings-tab-limits" aria-controls="settings-panel-limits" data-tip="Limits on serving, and the rates you ask and pay"><span data-icon="sliders"></span><span>Limits &amp; rates</span></button>
         <button type="button" role="tab" data-section="discovery" id="settings-tab-discovery" aria-controls="settings-panel-discovery" data-tip="How this node finds peers"><span data-icon="network"></span><span>Discovery</span></button>
         <button type="button" role="tab" data-section="keys" id="settings-tab-keys" aria-controls="settings-panel-keys" data-tip="The local API and its keys"><span data-icon="key"></span><span>API</span></button>
-        <button type="button" role="tab" data-section="payments" id="settings-tab-payments" aria-controls="wallet-form" data-tip="Buying and selling credit with USDC"><span data-icon="link"></span><span>Payments (optional)</span></button>
       </div>
       <div class="settings__main">
         <label class="settings__picker"><span class="visually-hidden">Settings section</span>
@@ -609,10 +613,9 @@
             <option value="engines">Engines</option>
             <option value="sharing">Sharing &amp; seeding</option>
             <option value="privacy">Privacy</option>
-            <option value="limits">Limits &amp; prices</option>
+            <option value="limits">Limits &amp; rates</option>
             <option value="discovery">Discovery</option>
             <option value="keys">API</option>
-            <option value="payments">Payments (optional)</option>
           </select>
         </label>
         <form id="settings-form" class="settings__form scroll" novalidate>
@@ -729,7 +732,7 @@
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-share_new_models" aria-describedby="s-share_new_models-hint" data-tip="Offer each new model whose license allows it to peers"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-idle_seeding">Serve peers past their credit while idle</label><p class="setting-row__hint" id="s-idle_seeding-hint">While nothing else is being served, peers out of credit are still answered; peers that share models or lend a GPU always are. Each answer is still billed.</p></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-idle_seeding">Serve peers past their points while idle</label><p class="setting-row__hint" id="s-idle_seeding-hint">While nothing else is being served, peers out of Swarm Points are still answered; peers that share models or lend a GPU always are. Each answer still counts toward the swarm ratio and point limits.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-idle_seeding" aria-describedby="s-idle_seeding-hint" data-tip="Seed model files only while the computer is idle"></div>
               </div>
               <div class="setting-row">
@@ -766,11 +769,11 @@
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-pipeline_privacy_shield">Prompt &amp; output shield</label><p class="setting-row__hint" id="s-pipeline_privacy_shield-hint">Makes prompts and outputs much harder to reconstruct from middle-layer activations during GPU pooling.</p></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-pipeline_privacy_shield">Activation shield strength</label><p class="setting-row__hint" id="s-pipeline_privacy_shield-hint">Best-effort heuristic defense during GPU pooling (not cryptographic encryption): helpers receive intermediate activations rather than raw text. Run the full model locally for sensitive prompts.</p></div>
                 <div class="setting-row__control setting-row__control--wide">
                   <select id="s-pipeline_privacy_shield" aria-describedby="s-pipeline_privacy_shield-hint">
-                    <option value="standard">Standard — Local input &amp; output layers (fastest)</option>
-                    <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle noise</option>
+                    <option value="standard">Standard — Local opening &amp; closing layers (fastest; sends intermediate activations)</option>
+                    <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle Stage-0 noise</option>
                     <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
                   </select>
                 </div>
@@ -779,7 +782,7 @@
           </div>
 
           <div class="settings__section" data-section="limits" role="tabpanel" id="settings-panel-limits" aria-labelledby="settings-tab-limits" hidden>
-            <h2 class="settings__title">Limits &amp; prices</h2>
+            <h2 class="settings__title">Limits &amp; rates</h2>
             <div class="settings-card">
               <h3 class="settings-card__title">Serving peers</h3>
               <div class="setting-row">
@@ -807,34 +810,34 @@
               </div>
             </div>
             <div class="settings-card">
-              <h3 class="settings-card__title">Prices and credit</h3>
+              <h3 class="settings-card__title">Rates and Swarm Points</h3>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-price_floor">When idle, drop to</label></div>
-                <div class="setting-row__control"><input type="number" class="input--number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× base price</span></div>
+                <div class="setting-row__control"><input type="number" class="input--number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× base rate</span></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-price_ceiling">When busy, rise to</label></div>
-                <div class="setting-row__control"><input type="number" class="input--number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× base price</span></div>
+                <div class="setting-row__control"><input type="number" class="input--number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× base rate</span></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-max_price">Highest price vs. others</label></div>
-                <div class="setting-row__control"><input type="number" class="input--number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer price</span></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-max_price">Highest rate vs. others</label></div>
+                <div class="setting-row__control"><input type="number" class="input--number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer rate</span></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-price_cap_per_million">Highest price</label></div>
-                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits / M tokens</span></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-price_cap_per_million">Highest rate</label></div>
+                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">points / M tokens</span></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-newcomer_credit">Starter allowance for a new peer</label></div>
-                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-newcomer_credit" spellcheck="false" aria-describedby="s-newcomer_credit-unit"><span class="unit" id="s-newcomer_credit-unit">credits</span></div>
+                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-newcomer_credit" spellcheck="false" aria-describedby="s-newcomer_credit-unit"><span class="unit" id="s-newcomer_credit-unit">points</span></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-receipt_credit_cap">Most credit from others' receipts</label></div>
-                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false" aria-describedby="s-receipt_credit_cap-unit"><span class="unit" id="s-receipt_credit_cap-unit">credits</span></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-receipt_credit_cap">Most points from others' receipts</label></div>
+                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false" aria-describedby="s-receipt_credit_cap-unit"><span class="unit" id="s-receipt_credit_cap-unit">points</span></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-newcomer_credit_budget">Most starter allowance across new peers</label></div>
-                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false" aria-describedby="s-newcomer_credit_budget-unit"><span class="unit" id="s-newcomer_credit_budget-unit">credits</span></div>
+                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false" aria-describedby="s-newcomer_credit_budget-unit"><span class="unit" id="s-newcomer_credit_budget-unit">points</span></div>
               </div>
             </div>
           </div>
@@ -894,7 +897,7 @@
                 <div class="setting-row__control"><input type="text" class="input--number" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="such as 200k"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="k-max_price_per_million">Most credits per M tokens</label></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="k-max_price_per_million">Most points per M tokens</label></div>
                 <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="such as 200"></div>
               </div>
               <div class="setting-row setting-row--stacked">
@@ -911,83 +914,7 @@
           </div>
         </form>
 
-        <form id="wallet-form" class="settings__form settings__section scroll" data-section="payments" role="tabpanel" aria-labelledby="settings-tab-payments" novalidate hidden>
-          <h2 class="settings__title">Payments (optional)</h2>
-          <div class="banner" id="payments-banner"></div>
-          <div class="settings-card">
-            <h3 class="settings-card__title">Balance &amp; address</h3>
-            <div class="settings-card__body form" id="wallet-panel"></div>
-          </div>
-          <div class="settings-card">
-            <h3 class="settings-card__title">USDC settlement</h3>
-            <div class="setting-row">
-              <div class="setting-row__text"><label class="setting-row__label" for="p-accept_payments">Sell credit for USDC</label><p class="setting-row__hint" id="p-accept_payments-hint">Sell credit to peers that run out, for models whose license allows paid serving. On Base Sepolia (testnet) the x402.org facilitator settles payments; on Base Mainnet this node settles them itself over Base RPC unless you name a facilitator under Advanced.</p></div>
-              <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="p-accept_payments" aria-describedby="p-accept_payments-hint" data-tip="Let peers buy credit from you with USDC"></div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-row__text"><label class="setting-row__label" for="p-pay_automatically">Auto-top-up when out of credits</label><p class="setting-row__hint" id="p-pay_automatically-hint">Buys credit from a peer in USDC when you run out, within your daily cap.</p></div>
-              <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="p-pay_automatically" aria-describedby="p-pay_automatically-hint" data-tip="Buy credit with USDC by itself when you run out"></div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-row__text"><label class="setting-row__label" for="p-payment_max_per_day">Daily spend cap</label><p class="setting-row__hint" id="p-daily-cap-hint">Per-payment cap auto-scales unless set under Advanced.</p></div>
-              <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false" aria-describedby="p-payment_max_per_day-unit p-daily-cap-hint"><span class="unit" id="p-payment_max_per_day-unit">USDC</span></div>
-            </div>
-          </div>
-          <details class="settings-card settings-card--fold" id="wallet-advanced">
-            <summary class="settings-card__summary" data-tip="Facilitator, RPC address and other settings"><span data-icon="chevronRight"></span>Advanced settlement settings</summary>
-            <div class="settings-card__body">
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-payment_max_per_payment">Most in one payment</label></div>
-                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false" aria-describedby="p-payment_max_per_payment-unit"><span class="unit" id="p-payment_max_per_payment-unit">USDC</span></div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-payment_min_sale">Smallest sale to ask for</label><p class="setting-row__hint">A payment buys one credit for each 0.01 USDC with the peer paid, and is final.</p></div>
-                <div class="setting-row__control"><input type="text" class="input--number" inputmode="decimal" id="p-payment_min_sale" spellcheck="false" aria-describedby="p-payment_min_sale-unit"><span class="unit" id="p-payment_min_sale-unit">USDC</span></div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-payment_network">Network &amp; token</label></div>
-                <div class="setting-row__control setting-row__control--wide"><select id="p-payment_network"></select></div>
-              </div>
-              <div class="setting-row setting-row--stacked">
-                <div class="setting-row__text"><span class="setting-row__label" id="p-settler-label">Who settles received payments</span></div>
-                <div class="setting-row__control setting-row__control--wide">
-                  <div class="choices" role="radiogroup" aria-labelledby="p-settler-label">
-                    <label class="choice"><input type="radio" name="p-settler" value="facilitator" data-tip="A facilitator checks and submits each payment"><span class="choice-main"><strong>A facilitator (gas-sponsored)</strong><span>Checks, submits, and pays Base gas for each payment.</span></span></label>
-                    <label class="choice"><input type="radio" name="p-settler" value="self" data-tip="This node submits payments through your RPC address"><span class="choice-main"><strong>This node itself</strong><span>Submits directly through your RPC server; needs Base ETH for gas.</span></span></label>
-                  </div>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-payment_facilitator">Facilitator URL</label><p class="setting-row__hint" id="p-payment_facilitator-hint">Base Sepolia uses https://x402.org/facilitator when this is empty; Base Mainnet has none by default.</p></div>
-                <div class="setting-row__control setting-row__control--wide"><input type="url" id="p-payment_facilitator" spellcheck="false" aria-describedby="p-payment_facilitator-hint"></div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-payment_rpc_url">Custom RPC server</label><p class="setting-row__hint" id="p-rpc-note"></p></div>
-                <div class="setting-row__control setting-row__control--wide"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off" aria-describedby="p-rpc-note"><button type="button" class="btn" id="p-rpc-remove" data-tip="Go back to the default RPC address">Reset to default</button></div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-sanctions_list_url">Sanctions list URL</label><p class="setting-row__hint" id="p-sanctions-note"></p></div>
-                <div class="setting-row__control setting-row__control--wide"><input type="url" id="p-sanctions_list_url" placeholder="Empty: bundled snapshot only" spellcheck="false" aria-describedby="p-sanctions-note"></div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="p-payment_pay_to">Receive at another address</label><p class="setting-row__hint" id="p-payment_pay_to-hint">Optional. Empty: receive into this node's wallet (recommended).</p></div>
-                <div class="setting-row__control setting-row__control--wide"><input type="text" id="p-payment_pay_to" spellcheck="false" aria-describedby="p-payment_pay_to-hint"></div>
-              </div>
-              <div id="p-binding" hidden>
-                <div class="setting-row setting-row--stacked">
-                  <div class="setting-row__text"><label class="setting-row__label" for="p-binding-statement">Text to sign with that wallet</label><p class="setting-row__hint">Sign once with that wallet; your node never sees its private key.</p></div>
-                  <div class="setting-row__control setting-row__control--wide"><textarea id="p-binding-statement" rows="3" readonly></textarea></div>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-row__text"><label class="setting-row__label" for="p-payment_pay_to_signature">Its signature</label></div>
-                  <div class="setting-row__control setting-row__control--wide"><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false"></div>
-                </div>
-              </div>
-              <div class="settings-card__actions"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save" data-tip="Save the settings above">Save advanced settings</button></div>
-            </div>
-          </details>
-        </form>
-        <div class="form-actions"><span class="hint" id="settings-instant-note">Changes apply immediately.</span><span class="status-msg" id="settings-status" role="status"></span><span class="status-msg" id="payments-status" role="status"></span></div>
+        <div class="form-actions"><span class="hint" id="settings-instant-note">Changes apply immediately.</span><span class="status-msg" id="settings-status" role="status"></span></div>
       </div>
     </div>
   </section>
@@ -997,9 +924,8 @@
   <button type="button" id="peer-count" data-state="idle" aria-label="Peers: open Peers" data-tip="Open Peers">Connecting</button>
   <button type="button" id="live-transfers" hidden data-tip="Open your downloads and uploads"></button>
   <button type="button" id="privacy-state" hidden data-tip="Peers reach you only through relays; open Privacy settings"><span data-icon="shield"></span>Relay only</button>
-  <button type="button" id="ratio" data-tip="Credit you shared against credit you used; open Activity"></button>
+  <button type="button" id="ratio" data-tip="Swarm Points you earned sharing against points you used; open Activity"></button>
   <button type="button" id="sharing-state" data-tip="What you share now; open Sharing settings"></button>
-  <button type="button" id="payments-state" hidden data-tip="USDC payments; open Payments settings"></button>
   <button type="button" id="engine-count" data-tip="Engines answering now; open Engines settings"></button>
   <span class="spacer"></span>
   <button type="button" id="update-status" hidden data-tip="Update status; open General settings"></button>
@@ -1015,15 +941,15 @@
   <div class="welcome-main">
   <img class="welcome-art art-dark" src="images/splash-hero.jpg" alt="" aria-hidden="true">
   <img class="welcome-art art-light" src="images/splash-hero-light.jpg" alt="" aria-hidden="true">
-  <h1 class="welcome-title" id="welcome-heading">Peer-to-peer AI<br>on your computer.</h1>
-  <p class="welcome-lede">Run models on this device, or share encrypted inference with peers.</p>
+  <h1 class="welcome-title" id="welcome-heading">Run AI on the<br>computers you own.</h1>
+  <p class="welcome-lede">Start with one computer. Connect more devices when you need a larger model.</p>
   <button type="button" class="welcome-cta" id="disclaimer-accept-btn" data-tip="Agree to the terms and set up µSwarm">Get started<span data-icon="arrowRight"></span></button>
   </div>
   <div class="welcome-foot">
   <div class="welcome-details" id="welcome-details" hidden>
     <p><strong>Neutral local software.</strong> The µSwarm project trains no models, hosts no weights, and runs no central servers; your device seeds only what you choose to share.</p>
     <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
-    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer is seen by that peer; use local execution or Shielded GPU Pool mode (which runs input and output layers locally) to keep prompts on your device. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
+    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer or in All Cloud GPU Pool mode is seen by that peer. Shielded GPU Pool mode runs opening and closing layers locally so helpers receive intermediate hidden-state activations rather than raw text (a best-effort defense, not cryptographic encryption); run the full model locally for sensitive prompts. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle" data-tip="Read the terms and privacy notice">Terms &amp; privacy notice</button>.</p>
@@ -1039,29 +965,29 @@
   <div class="welcome-main">
   <img class="welcome-emblem art-dark" src="images/splash-how.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" alt="" aria-hidden="true">
-  <h1 class="welcome-title">How µSwarm works</h1>
-  <p class="welcome-lede">Run open-weight models locally, seed verified files over BitTorrent, and pool GPUs privately across your devices or the swarm.</p>
+  <h1 class="welcome-title">Chat and sharing</h1>
+  <p class="welcome-lede">Check the destination in Chat. A peer running the whole model can read your prompt and prior messages.</p>
   <div class="welcome-pillars" id="welcome-how-pillars">
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon gold" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5m0 0L3 9m4-4l4 4M17 7v12m0 0l4-4m-4 4l-4-4"/></svg>
       </span>
       <strong>Free swarm ratio</strong>
-      <p>Share permissively licensed models or lend idle GPU layers to build your swarm ratio. No central billing or wallet required.</p>
+      <p>Earn Swarm Points by answering requests from peers. You can chat locally without sharing anything.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon green" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
       </span>
       <strong>Verified open-weight seeding</strong>
-      <p>Downloaded open-weight files are verified by SHA-256 (never running remote code) and seeded over standard BitTorrent.</p>
+      <p>Seeding lets peers download verified model files from your computer. Choose whether to allow it in Settings.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
       </span>
       <strong>Shielded GPU pooling</strong>
-      <p>Split large open-weight models across Macs, Linux, and Windows GPUs while keeping prompts and outputs on your own device.</p>
+      <p>Pair devices in Friends &amp; Devices. Shielded mode runs opening &amp; closing layers locally (helpers receive intermediate activations, not raw text); All Cloud sends full prompts to remote GPUs.</p>
     </div>
   </div>
   <button type="button" class="welcome-cta" id="welcome-how-next-btn" data-tip="Go to the next step">Continue<span data-icon="arrowRight"></span></button>
@@ -1078,7 +1004,7 @@
   <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Engine &amp; first model</h1>
-  <p class="welcome-lede">µSwarm needs a local engine and a model to run on this device or share with peers.</p>
+  <p class="welcome-lede">For local chat, install the engine and download the model below. Already have an engine? Continue without downloading.</p>
   <div class="welcome-card">
     <div class="welcome-card-section" id="welcome-engine"></div>
     <div class="welcome-card-section">
@@ -1106,7 +1032,7 @@
   <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Preferences &amp; privacy</h1>
-  <p class="welcome-lede">Choose how µSwarm connects to peers and runs on this device.</p>
+  <p class="welcome-lede">Automatic sharing lets public peers use eligible new models. File sharing lets peers download weights. You can change both in Settings.</p>
   <ul class="welcome-checks" id="welcome-checks" aria-label="What your node can do now"></ul>
   <div class="welcome-card" id="welcome-toggles"></div>
   <p class="welcome-status" id="welcome-downloading" data-tone="ok" hidden></p>

@@ -20,9 +20,6 @@ export type ModelId = string;
 // A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
 export type PeerId = string;
 
-// An EVM wallet address, `0x` and 40 hexadecimal digits in either case.
-export type WalletAddress = string;
-
 // Whole base units of credit (10,000 to a credit).
 export type BaseUnits = number;
 
@@ -649,8 +646,6 @@ export type Problem = {
   /** The request's id, as in its `x-request-id` header and the node's log lines about it. */
   request_id?: string;
   code: ErrorCode;
-  /** With `payment_refused`: the payment core's own reason, such as `rpc_unavailable` or `wrong_amount`. */
-  reason?: string;
   /** The OpenAI-style error these routes answered with before Problem Details, kept for older clients. */
   error: {
     /** The same text as `detail`. */
@@ -720,7 +715,7 @@ export type ReadinessChecks = {
 };
 
 // A stable code for why a request failed (`src/server/core/error-codes.ts` is the one list).
-export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "unsupported_media_type" | "payload_too_large" | "not_found" | "host_not_local" | "foreign_origin" | "control_token_required" | "invalid_api_key" | "model_not_allowed" | "rate_limited" | "too_many_keys" | "invalid_settings" | "feature_unavailable" | "too_many_streams" | "not_ready" | "internal_error" | "cluster_refused" | "pipeline_env_refused" | "transfer_refused" | "managed_engine_refused" | "starter_refused" | "group_refused" | "payment_refused" | "model_not_found" | "content_declined" | "insufficient_credit" | "upstream_failed" | "peers_busy" | "engine_failed" | "engine_refused" | "peer_failed" | "peer_unavailable" | "peer_repriced" | "peer_declined_content" | "peer_excluded" | "peer_incapable" | "peer_short_of_credit" | "peer_wants_payment" | "invalid_gguf" | "invalid_rad" | "invalid_license_overrides" | "sanctioned_address" | "wrong_chain" | "release_download_failed" | "program_failed" | "tunnel_closed" | "cli_usage" | "node_client_failed";
+export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "unsupported_media_type" | "payload_too_large" | "not_found" | "host_not_local" | "foreign_origin" | "control_token_required" | "invalid_api_key" | "model_not_allowed" | "rate_limited" | "too_many_keys" | "invalid_settings" | "feature_unavailable" | "too_many_streams" | "not_ready" | "internal_error" | "cluster_refused" | "pipeline_env_refused" | "transfer_refused" | "managed_engine_refused" | "starter_refused" | "group_refused" | "model_not_found" | "content_declined" | "insufficient_credit" | "upstream_failed" | "peers_busy" | "engine_failed" | "engine_refused" | "peer_failed" | "peer_unavailable" | "peer_repriced" | "peer_declined_content" | "peer_excluded" | "peer_incapable" | "peer_short_of_credit" | "invalid_gguf" | "invalid_rad" | "invalid_license_overrides" | "release_download_failed" | "program_failed" | "tunnel_closed" | "cli_usage" | "node_client_failed";
 
 // The limits of an API key.
 export type ApiKeyLimits = {
@@ -732,39 +727,6 @@ export type ApiKeyLimits = {
   max_price_per_million?: number | null;
   /** The only model names a request through the key may name in `model` and `models`, written exactly, 1 to 64 of them. */
   models?: string[] | null;
-};
-
-// One payment in the journal, made (`paid`) or received (`received`).
-export type PaymentEntry = {
-  /** When the payment was first recorded, as ISO 8601 UTC. */
-  timestamp?: string;
-  /** `paid` when this node paid a peer for credit, `received` when a peer paid this node. */
-  direction?: "paid" | "received";
-  /** The other party's peer id. */
-  peer_id?: PeerId;
-  /** The other party's wallet address. */
-  wallet?: WalletAddress;
-  /** The amount in the token's base units, as decimal text. */
-  amount?: string;
-  /** The same amount in whole tokens (USDC), as exact decimal text. */
-  usd?: string;
-  /** The chain, as a CAIP-2 id. */
-  network?: string;
-  /** The token's contract address on that chain. */
-  asset?: string;
-  /** The settling transaction's hash; empty until there is one. */
-  transaction?: string;
-  /** The EIP-3009 transfer authorization's nonce, which names the payment. */
-  nonce?: string;
-  /** Received: `settling`, then `settled` (counts as credit) or `not_settled`. */
-  status?: "settling" | "settled" | "not_settled" | "signed" | "confirmed" | "unconfirmed" | "lapsed";
-  /** The Unix second the transfer authorization expires. */
-  valid_before?: number;
-  /** On a received payment: the address it was paid to. */
-  pay_to?: string;
-  /** On a received payment: the chain's newest block number when settling began, as decimal text; null when no RPC server was there to ask. */
-  from_block?: string | null;
-  [key: string]: any;
 };
 
 // Options for a GPU Pool.
@@ -859,18 +821,6 @@ export type SettingsUpdate = {
   privacy_relay_only?: boolean;
   /** The `host:port` of the keyed listener, for API-key holders; empty for none. */
   api_listen?: string;
-  /** Sell credit for USDC to a peer that has none left. */
-  accept_payments?: boolean;
-  /** Buy credit for USDC from a provider that refuses for lack of it, within the payment limits. */
-  pay_automatically?: boolean;
-  /** Who settles payments received: an x402 facilitator's http or https URL, `self` (the node settles over `payment_rpc_url`, which `self` then needs), or empty for none. */
-  payment_facilitator?: string;
-  /** The chain's JSON-RPC server (http or https), for balances and settling; empty for none. */
-  payment_rpc_url?: string;
-  /** The most paid in one payment, in USDC base units (6 decimals). */
-  payment_max_per_payment?: number;
-  /** The most paid in any 24 hours, in USDC base units. */
-  payment_max_per_day?: number;
   /** Desktop app only: serve peers only once keyboard and mouse have been untouched for `idle_minutes`. */
   share_when_idle?: boolean;
   /** Desktop app only: the minutes untouched before `share_when_idle` serves peers. 0 or more. */
@@ -904,26 +854,6 @@ export type SettingsUpdate = {
   seed_models_dir?: boolean;
   /** The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`. */
   models_dir?: string;
-  /** The least a peer is asked to pay at a time, in USDC base units, so a payment is worth its fee. */
-  payment_min_sale?: number;
-  /** An address (`0x` and 40 hexadecimal digits) to be paid at instead of the node's own wallet, or empty. */
-  payment_pay_to?: string;
-  /** That wallet's signature of the binding statement, in `0x` hexadecimal, or empty. */
-  payment_pay_to_signature?: string;
-  /** The chain payments are made on, as a CAIP-2 id: `eip155:8453` (Base, the default) or `eip155:84532` (Base Sepolia, a test network). */
-  payment_network?: string;
-  /** The token payments are made in, with its EIP-712 domain. */
-  payment_asset?: {
-    address: WalletAddress;
-    /** The token's EIP-712 domain name. */
-    name: string;
-    /** The token's EIP-712 domain version. */
-    version: string;
-    /** Always 6: a payment buys one base unit of credit per base unit of the token. */
-    decimals: 6;
-  };
-  /** Where the list of sanctioned wallet addresses is fetched from (http or https), at once and daily while a payment switch is on; empty to never fetch. */
-  sanctions_list_url?: string;
   /** Peer ids of the owner's other machines, normally added by pairing (`POST /api/cluster/pair`). */
   own_machines?: PeerId[];
   /** As the main machine: the helpers to spread the cluster's model across. */
@@ -1275,57 +1205,11 @@ export type RevokeApiKeyBody = {
 };
 export type RevokeApiKeyAnswer = State;
 
-// GET /api/wallet: Get the wallet
-export type GetWalletAnswer = { [key: string]: any };
-
-// GET /api/payments: List payments
-export type ListPaymentsAnswer = PaymentEntry[];
-
-// GET /api/wallet/binding-statement: Get the wallet binding statement
-export interface GetWalletBindingStatementQuery {
-  /** The wallet address to be paid at, `0x` and 40 hexadecimal digits. */
-  address: WalletAddress;
-}
-export type GetWalletBindingStatementAnswer = {
-  /** The statement for that wallet to sign, binding it to this node's peer id. */
-  statement: string;
-};
-
-// POST /api/payments/disclosure: Accept the payment disclosure
-export type AcceptPaymentDisclosureBody = {
-  /** The version of the disclosure accepted, as the state's `payments.disclosure.version` shows it. */
-  version: string;
-};
-export type AcceptPaymentDisclosureAnswer = State;
-
-// POST /api/wallet/recovery-key: Reveal the wallet's recovery key
-export type GetWalletRecoveryKeyBody = {
-  /** Must be `true`, to say the key is really wanted. */
-  confirm: true;
-};
-export type GetWalletRecoveryKeyAnswer = {
-  /** The wallet's private key; null when no wallet exists yet. */
-  recovery_key: string | null;
-};
-
-// POST /api/wallet/withdraw: Withdraw from the wallet
-export type WithdrawFromWalletBody = {
-  /** The address to send to, `0x` and 40 hexadecimal digits. */
-  to: WalletAddress;
-  /** The amount in USDC base units (6 decimals: 1000000 is 1 USDC), from 1 to 10^12. */
-  amount: number;
-  /** Must be `true`, to say the send is really meant. */
-  confirm: true;
-};
-export type WithdrawFromWalletAnswer = { [key: string]: any };
-
 // GET /api/activity/export: Export activity as CSV
 export interface ExportActivityQuery {
   /** The period in days, up to today: 7, 30 or 90. */
   days: 7 | 30 | 90;
 }
-
-// GET /api/payments/export: Export payments as CSV
 
 // POST /api/updates/check: Check for an update
 export type CheckForUpdatesAnswer = { [key: string]: any };
@@ -1416,14 +1300,7 @@ export const OPERATIONS = {
   shareWithGroup: { method: 'PUT', path: '/api/groups/models' },
   createApiKey: { method: 'POST', path: '/api/keys' },
   revokeApiKey: { method: 'POST', path: '/api/keys/revoke' },
-  getWallet: { method: 'GET', path: '/api/wallet' },
-  listPayments: { method: 'GET', path: '/api/payments' },
-  getWalletBindingStatement: { method: 'GET', path: '/api/wallet/binding-statement' },
-  acceptPaymentDisclosure: { method: 'POST', path: '/api/payments/disclosure' },
-  getWalletRecoveryKey: { method: 'POST', path: '/api/wallet/recovery-key' },
-  withdrawFromWallet: { method: 'POST', path: '/api/wallet/withdraw' },
   exportActivity: { method: 'GET', path: '/api/activity/export' },
-  exportPayments: { method: 'GET', path: '/api/payments/export' },
   checkForUpdates: { method: 'POST', path: '/api/updates/check' },
   installUpdate: { method: 'POST', path: '/api/updates/install' },
   pickPath: { method: 'POST', path: '/api/dialog/pick' },
@@ -1773,44 +1650,9 @@ export class ApiClient {
     return this.#json('revokeApiKey', { body: body, ...options });
   }
 
-  // GET /api/wallet: Get the wallet
-  getWallet(options?: CallOptions): Promise<GetWalletAnswer> {
-    return this.#json('getWallet', { ...options });
-  }
-
-  // GET /api/payments: List payments
-  listPayments(options?: CallOptions): Promise<ListPaymentsAnswer> {
-    return this.#json('listPayments', { ...options });
-  }
-
-  // GET /api/wallet/binding-statement: Get the wallet binding statement
-  getWalletBindingStatement(query: GetWalletBindingStatementQuery, options?: CallOptions): Promise<GetWalletBindingStatementAnswer> {
-    return this.#json('getWalletBindingStatement', { query, ...options });
-  }
-
-  // POST /api/payments/disclosure: Accept the payment disclosure
-  acceptPaymentDisclosure(body: AcceptPaymentDisclosureBody, options?: CallOptions): Promise<AcceptPaymentDisclosureAnswer> {
-    return this.#json('acceptPaymentDisclosure', { body: body, ...options });
-  }
-
-  // POST /api/wallet/recovery-key: Reveal the wallet's recovery key
-  getWalletRecoveryKey(body: GetWalletRecoveryKeyBody, options?: CallOptions): Promise<GetWalletRecoveryKeyAnswer> {
-    return this.#json('getWalletRecoveryKey', { body: body, ...options });
-  }
-
-  // POST /api/wallet/withdraw: Withdraw from the wallet
-  withdrawFromWallet(body: WithdrawFromWalletBody, options?: CallOptions): Promise<WithdrawFromWalletAnswer> {
-    return this.#json('withdrawFromWallet', { body: body, ...options });
-  }
-
   // GET /api/activity/export: Export activity as CSV
   exportActivity(query: ExportActivityQuery, options?: CallOptions): Promise<Response> {
     return this.send('exportActivity', { query, ...options });
-  }
-
-  // GET /api/payments/export: Export payments as CSV
-  exportPayments(options?: CallOptions): Promise<Response> {
-    return this.send('exportPayments', { ...options });
   }
 
   // POST /api/updates/check: Check for an update

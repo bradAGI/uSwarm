@@ -22,10 +22,10 @@
   #self-id { min-width: 0; flex: 0 1 auto; }
   #self-id-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* A phone-sized window keeps the peers, sharing and this node's id; the ratio, engines and
-     payments are a click away in Activity and Settings. Nothing scrolls sideways. */
+     live transfers are a click away in their own views. Nothing scrolls sideways. */
   @media (max-width: 600px) {
     #statusbar { overflow: hidden; }
-    #statusbar > :is(#ratio, #engine-count, #payments-state, #live-transfers) { display: none; }
+    #statusbar > :is(#ratio, #engine-count, #live-transfers) { display: none; }
     #statusbar > #sharing-state { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
   }
   /* On a phone the bar's text is 12px and its cells a touch taller, over the home indicator's edge. */

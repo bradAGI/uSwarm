@@ -51,7 +51,7 @@ Every command that talks to a node takes these:
 
 Options given here are saved as settings, so the next start needs none of them. Every switch has a
 `--no-` form that turns it off again (`--no-share-new-models`, `--no-peer-images`). Defaults and
-details are in [Settings](17-settings.md).
+details are in [Settings](16-settings.md).
 
 | Option | Setting |
 |---|---|
@@ -67,14 +67,11 @@ details are in [Settings](17-settings.md).
 | `--newcomer-credit <n>`, `--receipt-credit-cap <n>`, `--newcomer-credit-budget <n>` | `newcomer_credit`, `receipt_credit_cap`, `newcomer_credit_budget` |
 | `--price-floor <x>`, `--price-ceiling <x>`, `--max-price <x>` | `price_floor`, `price_ceiling`, `max_price` |
 | `--price-cap-per-million <n>` | `price_cap_per_million` |
-| `--payment-facilitator <url>` | `payment_facilitator` |
-| `--payment-max-per-payment <amount>`, `--payment-max-per-day <amount>` | `payment_max_per_payment`, `payment_max_per_day` |
 | `--no-public-network` | `public_network` |
 | `--nostr-relays <a,b>`, `--dht-bootstrap <a,b>`, `--iroh-relays <a,b>` | `nostr_relays`, `dht_bootstrap`, `iroh_relays` (`""` for none) |
 | `--api-listen <host:port>` | `api_listen` |
 
-Credit options take credits (`0.2`, `2k`), kept as base units, 10,000 to a credit. Payment limits
-take the payment token (`0.10`).
+Credit options take credits (`0.2`, `2k`), kept as base units, 10,000 to a credit.
 
 These five are not settings; give them at each start:
 
@@ -82,7 +79,7 @@ These five are not settings; give them at each start:
 |---|---|
 | `--port <n>` | Port for the page and API (default 8000; `0` picks a free one) |
 | `--host <address>` | Interface to listen on (default `127.0.0.1`). Beyond loopback, other machines need the control token the node prints at start |
-| `--data-dir <dir>` | Where the identity, settings, ledger, receipts and wallet are kept (default `~/.sidecar`) |
+| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.sidecar`) |
 | `--log-level <level>` | `error`, `warn`, `info` (default) or `debug`, which adds a line per HTTP request with its `request_id` |
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 
@@ -161,7 +158,7 @@ terminal; elsewhere it deletes nothing without `--yes` (`-y`).
 `uswarm config list | get <key> | set <key> <value> [--url <url>] [--json]`
 
 Reads and changes the node's settings one at a time, as the page does. Values are as the node keeps
-them, so credit is in whole base units ([Settings](17-settings.md)).
+them, so credit is in whole base units ([Settings](16-settings.md)).
 
 ```text
 $ uswarm config get nickname
@@ -180,9 +177,8 @@ The node refused the change (HTTP 400):
   JSON.
 - `set` reads the value as JSON when it is JSON (`5`, `true`, `["a","b"]`), and as text otherwise;
   `'"123"'` is the text 123. A refused change saves nothing and names each setting at fault.
-- Secrets never appear: `engine_keys` shows `(set)` for engines that have a key, and
-  `payment_rpc_url` is masked. Both are set only from stdin:
-  `uswarm config set payment_rpc_url - < rpc-url.txt`.
+- Secrets never appear: `engine_keys` shows `(set)` for engines that have a key, and is set only from stdin:
+  `uswarm config set engine_keys - < keys.json`.
 
 ## keys
 

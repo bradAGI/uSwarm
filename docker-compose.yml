@@ -20,7 +20,7 @@ services:
       - no-new-privileges:true
     # Options of `node src/server/cli.ts --help`, added to the image's own, for example:
     # command: ["--engine", "http://host.docker.internal:11434/v1", "--share", "qwen2.5:0.5b"]
-    # The image's HEALTHCHECK asks GET /healthz; GET /readyz says whether the node can serve (docs/13-server.md).
+    # The image's HEALTHCHECK asks GET /healthz; GET /readyz says whether the node can serve (docs/12-server.md).
     restart: unless-stopped
 
 volumes:

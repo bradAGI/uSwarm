@@ -1,10 +1,9 @@
 // The Models list's row menu, and deleting a model from this device.
 import { deleteModel, downloadModel } from '../../store/actions/models.ts';
 import { modelName } from '../../shared/models/model-name.ts';
-import { shareState } from '../../shared/models/model-status.ts';
 import { fmtSize } from '../../lib/format.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
-import { chatTargetOf, copiesOf, rowKey } from '../../store/selectors.ts';
+import { chatTargetOf, copiesOf } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { menuItem, menuSeparator, openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
@@ -16,8 +15,8 @@ import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
 import { setModelSeeding } from './torrent-limits.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
-import { closeAllMenus, shareableCopies } from './model-table.ts';
-import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, shareModels } from './models-view.ts';
+import { closeAllMenus, rowSharing } from './model-table.ts';
+import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, restrictSharing, saveSharing } from './models-view.ts';
 
 // Whether a row can be chatted with: at least one of its copies supports chat.
 export function canChatRow(row) {
@@ -26,20 +25,14 @@ export function canChatRow(row) {
 }
 
 // Toggles sharing for a local model or listing row, whether or not the Sharing column is visible.
-export function toggleRowSharing(row, control = null) {
-  if (!row?.local) return false;
-  if (row.listing) {
-    const shareable = shareableCopies(row);
-    if (!shareable.length) return false;
-    const names = shareable.map(copy => copy.name);
-    const allShared = shareable.every(copy => copy.share_requested);
-    const others = getState().node.settings.shared_models.filter(name => !names.includes(name));
-    shareModels(control, allShared ? others : [...others, ...names]);
-    return true;
-  }
-  if (shareState(row).box === null) return false;
-  const others = getState().node.settings.shared_models.filter(name => name !== row.name);
-  shareModels(control, row.share_requested ? others : [...others, row.name]);
+export function toggleRowSharing(row, fromMenu = false) {
+  if (!row?.local || getState().sharingBusy) return false;
+  const { requested, additions, all } = rowSharing(row);
+  if (additions.length) {
+    saveSharing(null, { shared_models: [...new Set([...getState().node.settings.shared_models, ...additions])] });
+  } else if (all || (fromMenu && requested.length)) {
+    restrictSharing(null, requested, 'off');
+  } else return false;
   return true;
 }
 
@@ -57,8 +50,8 @@ export function showRowMenu(x, y, row) {
   const menu = $('row-menu');
   const target = chatTargetOf(row);
   const chatable = canChatRow(row);
-  const canShare = row.local && (row.listing ? shareableCopies(row).length > 0 : shareState(row).box !== null);
-  const isShared = row.local && (row.listing ? shareableCopies(row).every(c => c.share_requested) : Boolean(row.share_requested));
+  const { requested, additions } = rowSharing(row);
+  const canShare = !getState().sharingBusy && (requested.length || additions.length);
   const canSeedToggle = row.local && !row.listing && row.shareable && (row.seeded_only || row.can_seed_files);
   const isSeedEnabled = canSeedToggle && !row.seeding_disabled;
   const hubRepo = row.listing?.base ?? (row.converted_from || row.repository || (row.fingerprint?.kind === REVISION_KIND ? row.fingerprint.value.split('@')[0] : null));
@@ -67,7 +60,7 @@ export function showRowMenu(x, y, row) {
   const items = [
     chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: 'Enter', tone: 'primary', data: { rowAct: 'chat' } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
-    canShare ? menuItem({ tip: isShared ? 'Stop offering it to peers' : 'Offer it to peers', label: isShared ? 'Make private' : 'Share with peers', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
+    canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
     canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over BitTorrent' : 'Seed its files over BitTorrent', label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
     canSeedToggle ? menuItem({ tip: 'Cap how fast its files download and upload', label: 'Set torrent speed limits…', data: { rowAct: 'torrent-limits' } }) : '',
     (chatable || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
@@ -148,8 +141,7 @@ export function mountRowMenu() {
       renderModelSelection();
       $('model-price-input')?.focus();
     } else if (act === 'toggle-share') {
-      const tr = $('models-tbody').querySelector(`tr[data-key="${CSS.escape(rowKey(row))}"]`);
-      toggleRowSharing(row, tr?.querySelector('[data-share], [data-share-group]') ?? null);
+      toggleRowSharing(row, true);
     } else if (act === 'toggle-seed' && row.local && !row.listing) {
       setModelSeeding(null, row, Boolean(row.seeding_disabled));
     } else if (act === 'torrent-limits' && row.local && !row.listing) {

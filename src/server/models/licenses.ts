@@ -46,9 +46,8 @@ const PERMISSION_FIELDS = ['paid_serving', 'sharing'];
 
 // A model may be offered to the owner's private groups unless its license is known to forbid
 // it; one that declares no license, or one nobody has read, can still go to people the owner
-// chose. It is for sale only when its license is known to allow that.
+// chose.
 export const mayShare = record => record.sharing !== 'forbidden';
-export const maySell = record => record.paid_serving === 'allowed';
 // Whether the license is known to let the model be shared: what sharing a model unasked needs.
 export const allowsSharing = record => record.sharing === 'allowed';
 // Whether a model may reach strangers on the public network: only when its license is known to

@@ -7,7 +7,7 @@ vLLM, LM Studio, radiance), and can start llama-server, Ollama or the GPU Pool's
 
 1. Each node asks its engines which models they serve, works out which exact weights each one is, and offers its peers the models its owner has chosen to share.
 2. Nodes find each other from memory, through each other, on public Nostr relays and in the BitTorrent DHT, and talk over QUIC, directly wherever the network allows it.
-3. A chat for a model one of your engines serves is answered there. Otherwise it goes to the best peer that serves it, and on to the next if that peer is busy, refuses, has changed its price or drops out before sending any text. Before a node answers a peer, it checks the conversation; one the check declines never reaches an engine.
+3. Chat sends a request to your configured engines or to peers according to the destination shown. A peer request can move to the next peer if the first is busy, refuses, has changed its price or drops out before sending any text. Before a node answers a peer, it checks the conversation; one the check declines never reaches an engine.
 4. The reply is passed on piece by piece as the engine writes it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it.
 5. Both sides book the exchange at the price the provider posted: the provider's `served` and the asker's `used` grow by the same number of credits.
 6. The provider signs a receipt for it, the asker checks it against its own figures and signs it too, and both pass it on to their peers.
@@ -55,7 +55,7 @@ itself. A **listing** gathers them, by what each file declares and never by name
 A fine-tune's or merge's base models (`general.base_model.*`, other card bases) name other weights
 and never group. A model that declares nothing, and has no stated source, is a listing of its own.
 What a peer declares, and what an owner states, is a claim nothing checks
-([Safety and licenses](12-safety-and-licenses.md)). A request for `hf:<repository>` asks for any
+([Safety and licenses](11-safety-and-licenses.md)). A request for `hf:<repository>` asks for any
 copy in the listing ([Listings](06-api.md#listings)).
 
 When more peers serve a different copy under the same name as one of yours, the model's details
@@ -89,9 +89,16 @@ answer. The answer is kept per fingerprint.
 
 ## Sharing and credit
 
-Every model is private until you share it. A shared model reaches the public network only when its
-license is known to allow sharing, or when you override a license that neither allows nor forbids
-it; otherwise only your private groups get it. A license that forbids sharing blocks it everywhere.
+In Library, **Swarms** clears the public request and shares with all current private groups.
+To choose individual groups, use **Friends & Devices**. **Off** removes both public and group
+access. If any update fails, check the reported groups and retry. **Public pending** means
+public access was requested but is currently blocked. It can take effect later. A license
+that forbids sharing blocks it everywhere. See [Model licenses](11-safety-and-licenses.md#model-licenses).
+
+The listing checkbox, row menu and Space shortcut can add eligible copies to public
+sharing. They skip copies already reserved for private groups and models with unclear
+terms. To make one of those public, expand the listing and choose **Public** on that
+copy. Wait for a sharing change to finish before starting another in the same window.
 
 Peers pay for answers in credits. A peer may run below zero up to its credit line: what its
 standing with you allows, plus a small allowance for newcomers ([Economy](10-economy.md)). Three
@@ -101,8 +108,7 @@ cases are served without that limit:
 - **Idle seeding** (`idle_seeding`, on by default): while your node serves no other peer request, it
   answers any peer that has run out of credit, and it always does so for a peer that shares models
   or lends a public GPU. The reply is still booked and receipted, so that peer's balance goes
-  further below zero. This does not apply to a model for sale while you accept payments
-  ([Payments](11-payments.md)).
+  further below zero.
 - **Pausing** stops all of it: the tray's **Pause sharing**, or the rules "only while I am away" and
   "only on AC power" ([Install](03-install.md#background-and-tray)).
 
@@ -153,6 +159,15 @@ default); a reply that hit the limit while thinking offers a retry with twice th
 thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
 before it deletes a conversation's messages.
 
+Check the destination beside the model. Chat pins a local selection to the node's engines,
+including any configured LAN engines or pools. If no eligible local copy is available, the
+request fails. A peer running the whole model receives prior turns and your system prompt.
+A fresh chat can start directly with a displayed peer. If a local engine disappears before
+you send the first message, Chat asks before sending the draft to a peer. It also asks
+before moving history or a system prompt to a different off-device route or model.
+Canceling keeps your draft. Peer approval covers any provider serving that model in the
+conversation. Returning to this device or clearing the chat revokes approval.
+
 The model chip at the bottom left of the message box opens the model picker, which lists listings
 under **Any copy**, then exact files. **Route**, beside it, picks the peer:
 **Balanced**, **Cheapest**, **Fastest** or **Quickest first token**
@@ -163,8 +178,23 @@ When every peer refuses for lack of credit, the chat offers **Retry with N token
 reply the credit those peers last reported allows. A new node's empty chat lists three steps:
 **Connect an engine** (or **Download a model**), **Choose what to share** and **Meet peers**.
 
-Conversations live in the browser profile's `localStorage`, never on the node: at most 50
-conversations of 200 messages, about four million characters in all, oldest dropped first.
+Chat saves history in the browser profile's `localStorage`. Changes to different conversations
+merge across tabs. If two tabs change the same conversation, saving can pause. Export the
+unsaved version before reloading. Exports merge independent edits from other tabs. When
+there is a conflict or unreadable history, the export contains this tab’s copy. Keep the
+JSON file private because it includes system prompts.
+
+On normal page exit, pending edits are recorded separately for recovery the next time
+the page opens. If a closed tab and another writer changed the same chat, recovery keeps
+a separate copy without prior peer approval. Recovery depends on available browser storage.
+If recovery cannot finish saving, export the recovered copy before closing the page.
+A crash or forced quit can prevent the browser from recording pending edits.
+
+At 50 conversations, 200 messages per conversation or four million characters in total,
+further changes that exceed the limit stay in memory. Use **Export chats as JSON** in
+Conversations before choosing **Trim oldest and save**. Trimming takes effect only after a successful save. If another tab changes the history
+after the warning, review the updated export before trying again. Chat sends at most
+the latest 200 nonempty user and assistant messages plus the system prompt.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

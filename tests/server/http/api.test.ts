@@ -11,15 +11,15 @@ import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 
 import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../../src/shared/economy/credits.ts';
-import { TOKEN_DECIMALS, fromBaseUnits } from '../../../src/shared/economy/money.ts';
+import { fromBaseUnits } from '../../../src/shared/economy/money.ts';
 import { cost } from '../../../src/shared/economy/pricing.ts';
 import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, Reply } from '../../../src/shared/protocol/protocol.ts';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, inferenceRequest } from '../../../src/shared/protocol/inference-request.ts';
 import { ALONE, ENGINES, llamaServerOrStandIn, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 600_000;
-// A price as OpenRouter's `provider.max_price` takes it: numbers per million tokens, each 1 a million credits.
-const atThePeg = ({ input, output }) => ({ prompt: Number(fromBaseUnits(input, TOKEN_DECIMALS)), completion: Number(fromBaseUnits(output, TOKEN_DECIMALS)) });
+// A price as OpenRouter's `provider.max_price` takes it: numbers per million tokens, each 1 a million base units of credit.
+const atThePeg = ({ input, output }) => ({ prompt: Number(fromBaseUnits(input, 6)), completion: Number(fromBaseUnits(output, 6)) });
 // Real models for what the tiny fixture cannot do, each a GGUF file named by an environment variable:
 // a chat model whose template takes tools (Qwen2.5-0.5B-Instruct), a thinking model (Qwen3-0.6B),
 // and a vision model with its projector (SmolVLM-256M-Instruct and its mmproj).

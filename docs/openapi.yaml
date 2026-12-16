@@ -29,12 +29,13 @@ info:
     - **Request ids.** Every answer, on both listeners, carries `x-request-id` (the `XRequestId` header): the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, else a new UUID. The node's log lines about the request carry it too, and a Problem Details body names it as `request_id`.
     - **Errors in the route's own shape.** The `/v1/*` routes answer OpenAI's `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`. The node's own routes (`/api/*` and the rest) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details as `application/problem+json` (the `Problem` schema): `type` (`https://uswarm.dev/problems/<code>`, an identifier, not a page), `title`, `status`, `detail`, `instance`, a stable `code` from `ErrorCode`, and, for clients written before, the same OpenAI-style `error` object they read then.
 
-    ## Credit
+    ## Swarm Points (credit)
 
-    A credit is a unit for counting work, **10,000 base units** to a credit. Every amount of credit the
-    API takes or gives (prices, costs, balances) is a **whole number of base units**. Prices are
-    `{ input, output }` in base units per million tokens read and written. Credit is not money, has no
-    cash value and is never cashed out. Only fields ending in `_usd` are money (USDC as exact decimal text).
+    One Swarm Point (named `credit` in API fields and settings for compatibility) is a unit for counting
+    work, **10,000 base units** per point. Every amount the API takes or gives (prices, costs, balances)
+    is a **whole number of base units**. Prices are `{ input, output }` in base units per million tokens
+    read and written. Swarm Points are non-monetary ratio units only: they are not money, have no cash
+    value, and cannot be bought, transferred or cashed out.
   contact:
     name: µSwarm Contributors
     url: https://github.com/bradAGI/uswarm
@@ -184,19 +185,12 @@ tags:
     description: |
       Creates and revokes the API keys that open the keyed listener (`api_listen`) to other people and
       programs. Keys are made only here, never through the keyed listener.
-  - name: Payments
-    summary: Wallet & payments
-    parent: node-api
-    kind: nav
-    description: |
-      Optional USDC settlement (x402 on Base), off by default: the wallet, the payment journal and the
-      disclosure. Nothing here pays a peer; only `withdraw` moves money, to an address you name.
   - name: Activity
     summary: Activity exports
     parent: node-api
     kind: nav
     description: |
-      CSV exports of the credit served and used, and of payments, for the owner's records. Each
+      CSV exports of the credit served and used, for the owner's records. Each
       answer is offered as a file to keep.
   - name: Desktop
     summary: Desktop app
@@ -210,7 +204,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [Health, Metrics, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
+    tags: [Health, Metrics, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Activity, Desktop]
 
 # The control listener needs no authentication from this machine (the control token from others);
 # the keyed listener needs one of the two schemes. Inference routes declare all three alternatives.
@@ -595,8 +589,8 @@ paths:
         or settings that conflict are refused with 400, and nothing is saved. The 400 body's
         `errors` (and `error.errors`, as before) maps each setting at fault to what is wrong with it.
 
-        Amounts of credit are whole base units; payment limits are base units of the payment token.
-        `engine_keys` names only the keys it sets (`""` removes one). See `docs/17-settings.md` for every setting.
+        Amounts of credit are whole base units.
+        `engine_keys` names only the keys it sets (`""` removes one). See `docs/16-settings.md` for every setting.
       requestBody:
         required: true
         content:
@@ -1570,134 +1564,6 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
 
-  # ════════════════════════════ Payments ════════════════════════════
-  /api/wallet:
-    get:
-      operationId: getWallet
-      tags: [Payments]
-      summary: Get the wallet
-      description: |
-        Returns the node's wallet address, its balance as the RPC server reports it (`balance_error` says
-        why when it cannot), the totals earned and spent (`earned_usd`, `spent_usd`, as USDC decimal
-        text), and the latest payments. Changes nothing.
-      responses:
-        '200': { $ref: '#/components/responses/Ok' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /api/payments:
-    get:
-      operationId: listPayments
-      tags: [Payments]
-      summary: List payments
-      description: |
-        Returns the payment journal: every payment this node made or received, as a list of entries.
-        Changes nothing. For a file to keep, use `GET /api/payments/export`.
-      responses:
-        '200':
-          summary: The payment journal
-          description: Every payment made or received, one entry each, in no promised order.
-          content:
-            application/json:
-              schema: { type: array, items: { $ref: '#/components/schemas/PaymentEntry' } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /api/wallet/binding-statement:
-    get:
-      operationId: getWalletBindingStatement
-      tags: [Payments]
-      summary: Get the wallet binding statement
-      description: |
-        Returns the text a wallet at `address` signs to be paid in place of the node's own wallet. Put
-        the address in `payment_pay_to` and the signature in `payment_pay_to_signature`. Changes nothing.
-        Answers 400 for an address that is not `0x` and 40 hexadecimal digits.
-      parameters:
-        - { name: address, in: query, required: true, description: 'The wallet address to be paid at, `0x` and 40 hexadecimal digits.', schema: { $ref: '#/components/schemas/WalletAddress' } }
-      responses:
-        '200':
-          summary: The statement
-          description: The text to sign.
-          content:
-            application/json:
-              schema: { type: object, required: [statement], properties: { statement: { type: string, description: 'The statement for that wallet to sign, binding it to this node''s peer id.' } } }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /api/payments/disclosure:
-    post:
-      operationId: acceptPaymentDisclosure
-      tags: [Payments]
-      summary: Accept the payment disclosure
-      description: |
-        Records that the owner accepted the payment disclosure. Neither payment switch
-        (`accept_payments`, `pay_automatically`) can be turned on until the disclosure in force is
-        accepted. Answers with the node's whole state. Answers 409 for a version that is not in force.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [version], properties: { version: { type: string, description: 'The version of the disclosure accepted, as the state''s `payments.disclosure.version` shows it.', examples: ['2026-12-14.1'] } } }
-      responses:
-        '200': { $ref: '#/components/responses/State' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
-  /api/wallet/recovery-key:
-    post:
-      operationId: getWalletRecoveryKey
-      tags: [Payments]
-      summary: Reveal the wallet's recovery key
-      description: |
-        Returns the wallet's private key. This is the one place it leaves the node; whoever sees it can
-        spend the wallet. Answers 400 unless the body says `confirm: true`. From another machine it needs
-        the control token, like every route.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [confirm], properties: { confirm: { const: true, description: 'Must be `true`, to say the key is really wanted.' } } }
-      responses:
-        '200':
-          summary: The recovery key
-          description: Keep it secret.
-          content:
-            application/json:
-              schema: { type: object, required: [recovery_key], properties: { recovery_key: { type: [string, 'null'], description: 'The wallet''s private key; null when no wallet exists yet.' } } }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
-  /api/wallet/withdraw:
-    post:
-      operationId: withdrawFromWallet
-      tags: [Payments]
-      summary: Withdraw from the wallet
-      description: |
-        Sends USDC from the node's own wallet to an address, on the chain set in `payment_network`.
-        This moves real money and cannot be undone. Answers 400 for a bad address or amount or without
-        `confirm: true`, and 409 with no wallet, no RPC server, a sanctioned address, or a failed send.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [to, amount, confirm]
-              properties:
-                to: { $ref: '#/components/schemas/WalletAddress', description: 'The address to send to, `0x` and 40 hexadecimal digits.' }
-                amount: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The amount in USDC base units (6 decimals: 1000000 is 1 USDC), from 1 to 10^12.' }
-                confirm: { const: true, description: 'Must be `true`, to say the send is really meant.' }
-      responses:
-        '200': { $ref: '#/components/responses/Ok' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/TooLarge' }
-        '415': { $ref: '#/components/responses/UnsupportedMedia' }
-
   # ════════════════════════════ Activity ════════════════════════════
   /api/activity/export:
     get:
@@ -1706,25 +1572,12 @@ paths:
       summary: Export activity as CSV
       description: |
         Downloads the activity of the last `days` days as CSV, one row per UTC day, peer and model.
-        `served_credits` and `used_credits` are in credits as exact decimal text; `received_usd` and
-        `paid_usd` in USDC. Answers 400 for a period it does not offer.
+        `served_credits` and `used_credits` are in credits as exact decimal text. Answers 400 for a period it does not offer.
       parameters:
         - { name: days, in: query, required: true, description: 'The period in days, up to today: 7, 30 or 90.', schema: { type: integer, enum: [7, 30, 90] } }
       responses:
         '200': { $ref: '#/components/responses/Csv' }
         '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /api/payments/export:
-    get:
-      operationId: exportPayments
-      tags: [Activity]
-      summary: Export payments as CSV
-      description: |
-        Downloads every payment this node made or received, one row each, as a CSV file to keep
-        (`uswarm-payments.csv`). For the same records as JSON, use `GET /api/payments`.
-      responses:
-        '200': { $ref: '#/components/responses/Csv' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -2028,10 +1881,6 @@ components:
       type: string
       pattern: '^[0-9a-f]{32}$'
       description: A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
-    WalletAddress:
-      type: string
-      pattern: '^0x[0-9a-fA-F]{40}$'
-      description: An EVM wallet address, `0x` and 40 hexadecimal digits in either case.
     BaseUnits:
       type: integer
       minimum: 0
@@ -2688,7 +2537,6 @@ components:
         instance: { type: string, description: 'The path that was asked.' }
         request_id: { type: string, description: 'The request''s id, as in its `x-request-id` header and the node''s log lines about it.' }
         code: { $ref: '#/components/schemas/ErrorCode' }
-        reason: { type: string, description: 'With `payment_refused`: the payment core''s own reason, such as `rpc_unavailable` or `wrong_amount`.' }
         error:
           type: object
           required: [message, type]
@@ -2778,14 +2626,13 @@ components:
         | `managed_engine_refused` | 400, 404, 409, 502, 504 | The managed llama-server could not be installed, started or stopped. |
         | `starter_refused` | 400, 409, 502 | Ollama could not be started, or the starter model downloaded. |
         | `group_refused` | 400 | A group change refused by the group rules. |
-        | `payment_refused` | 409 | A payments request that cannot be met as things stand; `reason` is the payment core's own. |
         | `model_not_found` | 404 | No engine or peer serves the model (inference routes). |
         | `content_declined` | 422 | The content check declined the request (inference routes). |
         | `insufficient_credit` | 502 | Every provider refused for lack of credit (inference routes). |
         | `upstream_failed` | 502 | An engine or the peers failed (inference routes). |
         | `peers_busy` | 503 | Every peer serving the model was busy (inference routes). |
-        | `engine_failed`, `engine_refused`, `peer_failed`, `peer_unavailable`, `peer_repriced`, `peer_declined_content`, `peer_excluded`, `peer_incapable`, `peer_short_of_credit`, `peer_wants_payment`, `invalid_gguf`, `invalid_rad`, `invalid_license_overrides`, `sanctioned_address`, `wrong_chain`, `release_download_failed`, `program_failed`, `tunnel_closed`, `cli_usage`, `node_client_failed` | — | Inside the node only: an error with one of these reaches a client as `internal_error`, or turned into one of the codes above. Listed so that the list is whole. |
-      enum: [invalid_request, invalid_url, invalid_json, unsupported_media_type, payload_too_large, not_found, host_not_local, foreign_origin, control_token_required, invalid_api_key, model_not_allowed, rate_limited, too_many_keys, invalid_settings, feature_unavailable, too_many_streams, not_ready, internal_error, cluster_refused, pipeline_env_refused, transfer_refused, managed_engine_refused, starter_refused, group_refused, payment_refused, model_not_found, content_declined, insufficient_credit, upstream_failed, peers_busy, engine_failed, engine_refused, peer_failed, peer_unavailable, peer_repriced, peer_declined_content, peer_excluded, peer_incapable, peer_short_of_credit, peer_wants_payment, invalid_gguf, invalid_rad, invalid_license_overrides, sanctioned_address, wrong_chain, release_download_failed, program_failed, tunnel_closed, cli_usage, node_client_failed]
+        | `engine_failed`, `engine_refused`, `peer_failed`, `peer_unavailable`, `peer_repriced`, `peer_declined_content`, `peer_excluded`, `peer_incapable`, `peer_short_of_credit`, `invalid_gguf`, `invalid_rad`, `invalid_license_overrides`, `release_download_failed`, `program_failed`, `tunnel_closed`, `cli_usage`, `node_client_failed` | — | Inside the node only: an error with one of these reaches a client as `internal_error`, or turned into one of the codes above. Listed so that the list is whole. |
+      enum: [invalid_request, invalid_url, invalid_json, unsupported_media_type, payload_too_large, not_found, host_not_local, foreign_origin, control_token_required, invalid_api_key, model_not_allowed, rate_limited, too_many_keys, invalid_settings, feature_unavailable, too_many_streams, not_ready, internal_error, cluster_refused, pipeline_env_refused, transfer_refused, managed_engine_refused, starter_refused, group_refused, model_not_found, content_declined, insufficient_credit, upstream_failed, peers_busy, engine_failed, engine_refused, peer_failed, peer_unavailable, peer_repriced, peer_declined_content, peer_excluded, peer_incapable, peer_short_of_credit, invalid_gguf, invalid_rad, invalid_license_overrides, release_download_failed, program_failed, tunnel_closed, cli_usage, node_client_failed]
     # ──────────── Node ────────────
     ApiKeyLimits:
       type: object
@@ -2795,32 +2642,6 @@ components:
         tokens_per_day: { type: [integer, 'null'], minimum: 1, description: 'Tokens read and written per UTC day, counted as a peer request is billed. A request holds its prompt and reply against the day while it runs; its reply is cut to what is left, and a request whose prompt alone does not fit, or one made once the day is spent, gets 429 with `Retry-After` until midnight UTC.' }
         max_price_per_million: { type: [integer, 'null'], minimum: 1, description: 'Base units of credit per million tokens, read or written: no peer that asks more is asked for this key.' }
         models: { type: [array, 'null'], minItems: 1, maxItems: 64, items: { type: string, minLength: 1, maxLength: 256 }, description: 'The only model names a request through the key may name in `model` and `models`, written exactly, 1 to 64 of them. A request naming no model is then refused with 403.' }
-    PaymentEntry:
-      type: object
-      description: |
-        One payment in the journal, made (`paid`) or received (`received`). A payment's later status
-        replaces its earlier one. Older entries may carry other fields, such as `credits`.
-      additionalProperties: true
-      properties:
-        timestamp: { type: string, format: date-time, description: 'When the payment was first recorded, as ISO 8601 UTC.' }
-        direction: { type: string, enum: [paid, received], description: '`paid` when this node paid a peer for credit, `received` when a peer paid this node.' }
-        peer_id: { $ref: '#/components/schemas/PeerId', description: 'The other party''s peer id.' }
-        wallet: { $ref: '#/components/schemas/WalletAddress', description: 'The other party''s wallet address.' }
-        amount: { type: string, pattern: '^[0-9]+$', description: 'The amount in the token''s base units, as decimal text. It is also the base units of credit it bought.' }
-        usd: { type: string, description: 'The same amount in whole tokens (USDC), as exact decimal text.' }
-        network: { type: string, examples: ['eip155:8453'], description: 'The chain, as a CAIP-2 id.' }
-        asset: { type: string, description: 'The token''s contract address on that chain.' }
-        transaction: { type: string, description: 'The settling transaction''s hash; empty until there is one.' }
-        nonce: { type: string, description: 'The EIP-3009 transfer authorization''s nonce, which names the payment.' }
-        status:
-          type: string
-          enum: [settling, settled, not_settled, signed, confirmed, unconfirmed, lapsed]
-          description: |
-            Received: `settling`, then `settled` (counts as credit) or `not_settled`. Paid: `signed`, then
-            `confirmed` (seen on the chain), `unconfirmed` (no RPC server to check) or `lapsed` (never collected).
-        valid_before: { type: integer, description: 'The Unix second the transfer authorization expires.' }
-        pay_to: { type: string, description: 'On a received payment: the address it was paid to.' }
-        from_block: { type: [string, 'null'], description: 'On a received payment: the chain''s newest block number when settling began, as decimal text; null when no RPC server was there to ask.' }
     PipelineStart:
       type: object
       description: Options for a GPU Pool. All are optional; the `pipeline_*` settings fill in what is left out.
@@ -2839,11 +2660,10 @@ components:
       type: object
       description: |
         Any subset of the settings; those left out stay as they are. Every setting is listed here
-        (`RULES` in `src/server/config/settings-store.ts`); `docs/17-settings.md` explains each. An
-        unknown setting, a bad value, or settings that do not hold together (`payment_max_per_day` below
-        `payment_max_per_payment`, `pipeline_helpers` outside `own_machines`...) are refused with 400
-        and nothing is saved. Defaults are those of a new node. Amounts of credit are whole base units;
-        payment amounts are base units of the payment token.
+        (`RULES` in `src/server/config/settings-store.ts`); `docs/16-settings.md` explains each. An
+        unknown setting, a bad value, or settings that do not hold together (`price_ceiling` below
+        `price_floor`, `pipeline_helpers` outside `own_machines`...) are refused with 400
+        and nothing is saved. Defaults are those of a new node. Amounts of credit are whole base units.
       additionalProperties: false
       properties:
         nickname: { type: string, maxLength: 24, description: 'The name peers see beside this node''s peer id, at most 24 characters. Not unique. Default empty.' }
@@ -2877,12 +2697,6 @@ components:
         iroh_relays: { type: array, maxItems: 16, items: { type: string, format: uri }, description: 'iroh relays (http or https URLs) that carry traffic between nodes that cannot connect directly. At most 16; empty for direct connections only.' }
         privacy_relay_only: { type: boolean, description: 'Relay-only mode: hide this node''s IP addresses and nickname from peers, connect only through relays, and stop DHT announcements and BitTorrent. Needs at least one `iroh_relays` entry. Default false.' }
         api_listen: { type: string, examples: ['127.0.0.1:8090'], description: 'The `host:port` of the keyed listener, for API-key holders; empty for none. The host is an address of this machine (`127.0.0.1`, `[::1]`, `0.0.0.0` for every interface) or `localhost`. Refused when the address cannot be had. It does not encrypt: put TLS in front of it.' }
-        accept_payments: { type: boolean, description: 'Sell credit for USDC to a peer that has none left. Needs the accepted disclosure and `payment_facilitator`. Default false.' }
-        pay_automatically: { type: boolean, description: 'Buy credit for USDC from a provider that refuses for lack of it, within the payment limits. Needs the accepted disclosure. Default false.' }
-        payment_facilitator: { type: string, description: 'Who settles payments received: an x402 facilitator''s http or https URL, `self` (the node settles over `payment_rpc_url`, which `self` then needs), or empty for none. `accept_payments` needs one. Default empty.' }
-        payment_rpc_url: { type: string, description: 'The chain''s JSON-RPC server (http or https), for balances and settling; empty for none. Shown back masked.' }
-        payment_max_per_payment: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The most paid in one payment, in USDC base units (6 decimals). Default 100,000 (0.10 USDC).' }
-        payment_max_per_day: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The most paid in any 24 hours, in USDC base units. At least `payment_max_per_payment`. Default 1,000,000 (1 USDC).' }
         share_when_idle: { type: boolean, description: 'Desktop app only: serve peers only once keyboard and mouse have been untouched for `idle_minutes`. Default false.' }
         idle_minutes: { type: integer, minimum: 0, description: 'Desktop app only: the minutes untouched before `share_when_idle` serves peers. 0 or more. Default 10.' }
         share_on_ac_only: { type: boolean, description: 'Desktop app only: serve peers only while the machine is not on battery. Default false.' }
@@ -2891,18 +2705,12 @@ components:
         cluster_helper: { type: boolean, description: 'Lend this machine''s memory to your other machines'' llama.cpp RPC cluster. Needs `cluster_interface` and `cluster_network_trusted`. Default false.' }
         cluster_interface: { type: string, description: 'The IP address of the one network interface a helper''s tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. `cluster_helper` needs it.' }
         cluster_network_trusted: { type: boolean, description: 'The owner''s word that the network on `cluster_interface` is trusted, which helping needs. Default false.' }
-        idle_seeding: { type: boolean, description: 'While this node serves no request, serve any peer past its credit line; a peer that shares models or lends a public GPU is served past it even when busy (up to `max_concurrent`). Never for a model sold while `accept_payments` is on. Paired machines and group members are served without credit limits whatever this says. Default true.' }
+        idle_seeding: { type: boolean, description: 'While this node serves no request, serve any peer past its credit line; a peer that shares models or lends a public GPU is served past it even when busy (up to `max_concurrent`). Paired machines and group members are served without credit limits whatever this says. Default true.' }
         unseeded_models: { type: array, maxItems: 256, items: { type: string }, description: 'Names or repositories of local models whose file seeding (peer-to-peer and BitTorrent) the owner turned off one by one.' }
         torrent_limits: { type: object, maxProperties: 256, additionalProperties: { type: object, minProperties: 1, additionalProperties: false, properties: { upload_bps: { type: integer, minimum: 1, description: 'Upload cap in bytes per second.' }, download_bps: { type: integer, minimum: 1, description: 'Download cap in bytes per second.' } } }, description: 'Per-torrent bandwidth caps by model name or repository, `{ upload_bps, download_bps }` in whole bytes per second, either optional.' }
         share_model_files: { type: boolean, description: 'Let peers download the verified weights of the models this node shares. Default true.' }
         seed_models_dir: { type: boolean, description: 'Seed the verified models in `models_dir` to peers even when no engine has them loaded. Default true.' }
         models_dir: { type: string, maxLength: 4096, description: 'The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`.' }
-        payment_min_sale: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The least a peer is asked to pay at a time, in USDC base units, so a payment is worth its fee. Default 10,000 (0.01 USDC).' }
-        payment_pay_to: { type: string, description: 'An address (`0x` and 40 hexadecimal digits) to be paid at instead of the node''s own wallet, or empty. Goes with `payment_pay_to_signature`: `GET /api/wallet/binding-statement` gives the text to sign.' }
-        payment_pay_to_signature: { type: string, maxLength: 2048, description: 'That wallet''s signature of the binding statement, in `0x` hexadecimal, or empty. Set together with `payment_pay_to`.' }
-        payment_network: { type: string, pattern: '^eip155:[1-9][0-9]{0,15}$', description: 'The chain payments are made on, as a CAIP-2 id: `eip155:8453` (Base, the default) or `eip155:84532` (Base Sepolia, a test network).' }
-        payment_asset: { type: object, required: [address, name, version, decimals], additionalProperties: false, description: 'The token payments are made in, with its EIP-712 domain. Must have 6 decimals. Default USDC on Base.', properties: { address: { $ref: '#/components/schemas/WalletAddress' }, name: { type: string, minLength: 1, maxLength: 64, description: 'The token''s EIP-712 domain name.' }, version: { type: string, minLength: 1, maxLength: 64, description: 'The token''s EIP-712 domain version.' }, decimals: { const: 6, description: 'Always 6: a payment buys one base unit of credit per base unit of the token.' } } }
-        sanctions_list_url: { type: string, description: 'Where the list of sanctioned wallet addresses is fetched from (http or https), at once and daily while a payment switch is on; empty to never fetch. Default the US Treasury''s SDN list.' }
         own_machines: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peer ids of the owner''s other machines, normally added by pairing (`POST /api/cluster/pair`). They are served without credit limits and are the only cluster helpers and private GPU Pool helpers.' }
         cluster_helpers: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'As the main machine: the helpers to spread the cluster''s model across. Each must be in `own_machines`.' }
         cluster_model: { type: string, maxLength: 4096, description: 'As the main machine: the full path of the GGUF file the cluster runs; empty for none.' }
@@ -2935,8 +2743,7 @@ components:
       additionalProperties: true
       properties:
         peer_id: { $ref: '#/components/schemas/PeerId' }
-        settings: { type: object, additionalProperties: true, description: 'The settings in force. `engine_keys` is left out and `payment_rpc_url` masked.' }
-        payments: { type: object, additionalProperties: true, description: 'Whether payments are accepted and made, the wallet''s address, payments awaiting an answer, the sanctions list and the payments disclosure.' }
+        settings: { type: object, additionalProperties: true, description: 'The settings in force. `engine_keys` is left out.' }
         engines:
           type: array
           description: Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.

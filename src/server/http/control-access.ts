@@ -7,8 +7,8 @@
 // - as `Authorization: Bearer <token>`, which is how SDKs send an API key;
 // - as `x-api-key: <token>`;
 // - in the `uswarm_control` cookie, which `/?token=<token>` sets for a browser.
-// Without this, anyone who could reach the port could send `Host: localhost` and take the
-// wallet's recovery key.
+// Without this, anyone who could reach the port could send `Host: localhost` and control the
+// node or read its settings and API keys.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';

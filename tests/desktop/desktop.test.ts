@@ -10,18 +10,16 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import electronBinary from 'electron';
 import OpenAI from 'openai';
 import { _electron as electron } from 'playwright';
-import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../src/shared/economy/activity.ts';
-import { CREDIT_DECIMALS, formatCredits, formatTokenAmount, fromBaseUnits, typedCredits } from '../../src/shared/economy/money.ts';
+import { CREDIT_DECIMALS, formatCredits, fromBaseUnits, typedCredits } from '../../src/shared/economy/money.ts';
 import { postedPrice, suggestedPrice } from '../../src/shared/economy/pricing.ts';
 import { RECENT_REQUESTS } from '../../src/shared/economy/provider-score.ts';
 import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
 import { SHARING } from '../../src/server/network/sharing-gate.ts';
-import { startChain } from '../support/chain.ts';
 import { MOE_RAD, writtenRad } from '../support/rad-file.ts';
 import {
-  ALONE, CHAT, untimed, ENGINES, freePort, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, publicly, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  acceptNotice, ALONE, CHAT, untimed, ENGINES, freePort, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, publicly, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
 } from '../support/helpers.ts';
 
@@ -58,20 +56,9 @@ async function openApp(t, profile, executablePath?) {
   return { app, page, node: { url: new URL(page.url()).origin } };
 }
 
-// The first-run notice is kept per page address, and a free port gives each launch a new one,
-// so it may or may not be showing. The page decides that in the same turn in which it first
-// draws the sidebar's entries, so those are what is waited for: the empty sidebar is there
-// before the page has run at all.
-async function acceptNotice(page) {
-  const notice = page.locator('#disclaimer-accept-btn');
-  await page.locator('#nav button').first().waitFor();
-  if (await notice.isVisible()) await notice.click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
-}
-
 // A value as a CSS attribute selector reads it: a Windows path's backslashes would otherwise escape.
 const cssValue = (value: string) => value.replace(/[\\"]/g, '\\$&');
+
 // Opens one section of the Settings view.
 // Answers yes to the confirmation a consequential button now asks for.
 const confirmYes = page => page.locator('#modal [data-confirm="yes"]').click();
@@ -424,7 +411,8 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   const engine = await ENGINES['llama-server'](t, MODEL, { options: GREEDY });
   const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
   await acceptNotice(page);
-  const store = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), CONVERSATIONS_KEY);
+  // Queue the read behind any saves requested by the preceding UI action.
+  const store = () => page.evaluate(key => navigator.locks.request(key, () => JSON.parse(localStorage.getItem(key))), CONVERSATIONS_KEY);
   // Resolves once the stored message at that place has the field, which is when its reply has ended that way.
   const storedMessageHas = (conversation, message, field) => page.waitForFunction(
     ([key, c, m, f]) => JSON.parse(localStorage.getItem(key)).conversations[c]?.messages[m]?.[f],
@@ -641,10 +629,13 @@ test('a first run walks from no engine to choosing what to share, and the models
   await answered(page, page.locator('#s-share_new_models').check());
   assert.equal((await stored()).share_new_models, true);
 
+  assert.equal((await request(node, 'POST', '/api/groups', { name: 'Team' })).status, 200);
   // Shared with no known license, a model needs its owner's attention, and the filter chip shows it alone.
   await page.locator('#nav [data-filter="local"]').click();
   const idOf = async name => (await stateOf(node)).engines.flatMap(engine => engine.models).find(model => model.name === name).model_id;
   await answered(page, page.locator('#models-tbody [data-share-model="silent-stories"] [data-share-mode="swarms"]').click());
+  assert.deepEqual((await stored()).shared_models, ['open-stories']);
+  await pushedStateWhen(node, state => state.groups.some(group => group.shared_models.includes('silent-stories')));
   await page.locator('#model-filters [data-filter="attention"]').click();
   const rows = () => page.locator('#models-tbody tr[data-model-id]').evaluateAll(found => found.map(row => row.dataset.modelId));
   const unknownTerms = await idOf('silent-stories');
@@ -697,6 +688,23 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   const retry = page.locator('#chat-messages [data-act="retry-shorter"]');
   await retry.waitFor({ timeout: TIMEOUT_MS });
   await page.locator('#chat-messages [data-act="earn-credit"]').waitFor();
+
+  // Choosing public models to earn credit must leave an existing private grant alone.
+  const file = await rewrittenGguf(MODEL, join(await scratchDir(), 'private.gguf'), { 'general.license': 'apache-2.0' });
+  const local = await startKeyedEngine(t, '', 'private', file);
+  assert.equal((await request(node, 'PUT', '/api/settings', { engines: [local.url] })).status, 200);
+  const created = await request(node, 'POST', '/api/groups', { name: 'Team' });
+  const { group_id } = created.body.groups[0];
+  assert.equal((await request(node, 'PUT', '/api/groups/models', { group_id, shared_models: [local.model] })).status, 200);
+  await pushedStateWhen(node, state => state.engines[0].models.some(model => model.shared));
+  await page.locator('#chat-messages [data-act="earn-credit"]').click();
+  await page.locator('#earn-share').click();
+  await answered(page, page.locator('#share-confirm').click());
+  const after = await stateOf(node);
+  assert.deepEqual(after.settings.shared_models, []);
+  assert.deepEqual(after.groups[0].shared_models, [local.model]);
+
+
   // The retry asks for a reply the credit holds, and the peer answers it.
   const retried = nextChatRequest();
   await retry.click();
@@ -752,8 +760,8 @@ test('a price its owner types in credits on a provider\'s page is what a peer\'s
   await stateWhen(provider, state => state.totals.served === cost);
   assert.ok(cost > 0 && cost < 100, `${cost} base units of credit for a short chat`);
   assert.ok(!Object.hasOwn(reply.answered_by, 'cost_usd'));
-  // The reply line and the status bar give that figure in credits, and no amount on the page is in dollars.
-  await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} credit` }).waitFor();
+  // The reply line and the status bar give that figure in Swarm Points, and no amount on the page is in dollars.
+  await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} point` }).waitFor();
   await page.waitForFunction(spent => document.querySelector<HTMLElement>('#ratio').dataset.spent === spent, formatCredits(cost));
   assert.ok(!(await page.locator('body').innerText()).includes('$'));
 });
@@ -840,7 +848,7 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   const source = { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` };
   await promisify(execFile)('llama-quantize', [MODEL, join(dir, 'q8-bare.gguf'), 'Q8_0']);
   const [fullCopy, q8Copy] = await Promise.all([
-    rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
+    rewrittenGguf(MODEL, join(dir, 'full.gguf'), { ...source, 'general.license': 'apache-2.0' }), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
   ]);
   const [fullEngine, q8Engine, relay] = await Promise.all([
     ENGINES['llama-server'](t, fullCopy, { alias: 'full' } as any), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' } as any), startRelay(t),
@@ -893,6 +901,28 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   assert.equal(await page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').getAttribute('aria-pressed'), 'true');
   await answered(page, page.locator('#models-tbody [data-share-group]').check());
   assert.deepEqual((await sharedModels()).sort(), ['full', 'q8']);
+
+  // A mixed listing's bulk action must leave private grants alone and skip unclear licenses.
+  const listing = page.locator('#models-tbody [data-share-group]');
+  await answered(page, listing.uncheck());
+  const created = await request(node, 'POST', '/api/groups', { name: 'Private' });
+  assert.equal(created.status, 200);
+  const privateCopy = page.locator('#models-tbody [data-share-model="q8"] [data-share-mode="swarms"]');
+  await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/groups/models')), privateCopy.click()]);
+  await answered(page, listing.check());
+  assert.deepEqual(await sharedModels(), ['full']);
+  assert.deepEqual((await stateOf(node)).groups[0].shared_models, ['q8']);
+  await answered(page, page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').click());
+  await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click();
+  await answered(page, page.locator('#models-tbody').press('Space'));
+  assert.deepEqual(await sharedModels(), ['full']);
+  assert.deepEqual((await stateOf(node)).groups[0].shared_models, ['q8']);
+  await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/groups/models')), listing.uncheck()]);
+  await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click({ button: 'right' });
+  await answered(page, page.locator('[data-row-act="toggle-share"]').click());
+  assert.deepEqual(await sharedModels(), ['full']);
+  assert.deepEqual((await stateOf(node)).settings.public_override, []);
+  assert.equal(await listing.isDisabled(), true);
 });
 
 // Resolves once the network rows shown in Models are exactly the entries `ids`, in that order.
@@ -1074,116 +1104,26 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   assert.deepEqual(await readJson(join(profile, 'settings.json')), kept);
 });
 
-test('payments are switched on in the page only through the disclosure, the page shows the node\'s own wallet and its balance, and the export holds every payment', { timeout: TIMEOUT_MS }, async t => {
-  // A chain in this process: the app pays on it, and no public chain or server is involved.
-  const chain = await startChain();
-  t.after(() => chain.close());
+test('the Activity view shows credits used, exports CSV, and Wanted lists models peers asked for', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
-  const asset = { address: await chain.deployToken(), name: 'USD Coin', version: '2', decimals: 6 };
-  // No sanctions list is fetched: the public one is not for a test to reach.
-  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl, sanctions_list_url: '' };
-  const accept = async node => {
-    const { version } = (await stateOf(node)).payments.disclosure;
-    assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version })).status, 200);
-  };
+  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
 
-  // A provider that gives no credit and sells it: a base unit of credit for each base unit of USDC.
-  const providerDir = await scratchDir();
-  await writeFile(join(providerDir, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' } }));
-  const provider = await startNode(t, { ...swarm, ...sharing(engine), newcomer_credit: 1, payment_facilitator: 'self', payment_min_sale: 1 }, providerDir);
-  await accept(provider);
-  await chain.fundGas((await request(provider, 'PUT', '/api/settings', { accept_payments: true })).body.payments.wallet);
-
-  const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
+  const provider = await startNode(t, { ...swarm, ...sharing(engine), idle_seeding: true });
+  const { page, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
-  await page.locator('#nav [data-view="settings"]').click();
-  await page.locator('#settings-tabs [data-section="payments"]').click();
-  await page.locator('#wallet-advanced > summary').click();
-  await page.locator('#p-payment_max_per_payment').fill('0.05');
-  await page.locator('#wallet-advanced > summary').click();
-  // The switch shows only what the node does. Every frame it is drawn in is sampled from here
-  // until just before the disclosure is accepted, all of which time the node has it off.
-  const payingSwitch = page.locator('#p-pay_automatically');
-  await page.evaluate(() => {
-    window.switchShown = [];
-    const sample = () => {
-      if (!window.switchShown) return;
-      window.switchShown.push((document.getElementById('p-pay_automatically') as HTMLInputElement).checked);
-      requestAnimationFrame(sample);
-    };
-    sample();
-  });
-  const stopSampling = () => page.evaluate(() => {
-    const shown = window.switchShown;
-    window.switchShown = null;
-    return shown;
-  });
 
-  // Switching on shows the disclosure. Until it is accepted nothing is switched on, no wallet
-  // exists, and the switch still shows off; canceling leaves everything as it was.
-  await payingSwitch.click();
-  await page.locator('#modal [data-confirm="yes"]').waitFor();
-  const before = await stateOf(node);
-  assert.deepEqual([before.settings.pay_automatically, before.payments.paying, before.payments.wallet, before.payments.disclosure.accepted], [false, false, null, null]);
-  await assert.rejects(readFile(join(profile, 'wallet.json')), { code: 'ENOENT' });
-  assert.equal(await payingSwitch.isChecked(), false);
-  await page.locator('#modal [data-confirm="no"]').click();
-  await page.locator('#modal [data-confirm="yes"]').waitFor({ state: 'detached' });
-  assert.equal(await payingSwitch.isChecked(), false);
-  assert.equal((await stateOf(node)).settings.pay_automatically, false);
-  await payingSwitch.click();
-  await page.locator('#modal [data-confirm="yes"]').waitFor();
-  const frames = await stopSampling();
-  assert.ok(frames.length > 0 && frames.every(checked => !checked), JSON.stringify(frames));
-  await answered(page, page.locator('#modal [data-confirm="yes"]').click());
-  const on = await stateOf(node);
-  assert.deepEqual([on.settings.pay_automatically, on.settings.payment_max_per_payment, on.payments.paying, on.payments.disclosure.accepted.version], [true, 50_000, true, on.payments.disclosure.version]);
-  // Once the node reports it on, the switch shows on.
-  await page.locator('#p-pay_automatically:checked').waitFor();
-
-  // The address the page shows is that of the key in the profile, and its balance is the chain's.
-  await page.locator('#wallet-address').waitFor();
-  const shown = await page.locator('#wallet-address').inputValue();
-  assert.equal(shown, privateKeyToAccount((await readJson(join(profile, 'wallet.json'))).privateKey).address);
-  const funds = 10_000_000n;
-  await chain.mint(asset.address, shown, funds);
-
-  // The app has no credit with the provider: its chat is paid for from that wallet.
   await pushedStateWhen(node, state => state.network_models.length > 0);
   const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  const journal = (await request(node, 'GET', '/api/payments')).body;
-  assert.deepEqual(journal.map(entry => [entry.direction, entry.status]), [['paid', 'confirmed']]);
-  const left = await chain.balanceOf(asset.address, shown);
-  assert.equal(left, funds - BigInt(journal[0].amount));
-  await page.waitForFunction(balance => document.querySelector<HTMLInputElement>('#wallet-balance')?.value.startsWith(`${balance} `), formatTokenAmount(left));
 
-  // Verify the simple Withdraw USDC button moves real USDC on-chain to an external address!
-  await chain.fundGas(shown);
-  const destAddr = '0x000000000000000000000000000000000000dEaD';
-  await page.locator('#wallet-withdraw').click();
-  await page.locator('#withdraw-to').fill(destAddr);
-  await page.locator('#withdraw-amount').fill('1.25');
-  await page.locator('#withdraw-confirm').click();
-  await page.locator('#withdraw-ok:not([hidden])').waitFor();
-  assert.equal(await chain.balanceOf(asset.address, destAddr), 1_250_000n);
-  await page.locator('#withdraw-close').click();
-
-  // What the page's export link gives is the journal, row for row.
-  const csv = await page.evaluate(async () => (await fetch(document.querySelector<HTMLAnchorElement>('#payments-export').href)).text());
-  const [header, ...rows] = csv.trimEnd().split('\n').map(line => line.split(','));
-  assert.deepEqual(
-    rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
-    journal.map(({ nonce, valid_before, ...entry }) => entry));
-
-  // The Activity view shows what the ledger and the journal hold, for the period chosen, and
+  // The Activity view shows what the ledger holds, for the period chosen, and
   // its export is the node's rows for that period.
   const signed = await pushedStateWhen(node, ({ activity: { ledger, receipted } }) => ledger.used > 0 && receipted.used === ledger.used);
   await page.locator('#ratio').click();
   await page.locator('#activity-periods [data-days="7"]').click();
-  // Credit used is shown in credits, and money paid in the token it was paid in, exactly.
+  await page.waitForFunction(expected => document.querySelector('#activity-totals [data-total="used"] strong')?.textContent === expected, formatCredits(signed.totals.used));
   const shownTotal = key => page.locator(`#activity-totals [data-total="${key}"] strong`).textContent();
-  assert.deepEqual([await shownTotal('used'), await shownTotal('paid_usd')], [formatCredits(signed.totals.used), formatTokenAmount(journal[0].amount)]);
+  assert.equal(await shownTotal('used'), formatCredits(signed.totals.used));
   const exported = await page.evaluate(async () => {
     const link = document.querySelector<HTMLAnchorElement>('#activity-export');
     return { href: link.getAttribute('href'), csv: await (await fetch(link.href)).text() };
@@ -1192,7 +1132,7 @@ test('payments are switched on in the page only through the disclosure, the page
   const [columns, ...lines] = exported.csv.trimEnd().split('\n').map(line => line.split(','));
   const inCredits = row => ({ ...row, served_credits: fromBaseUnits(row.served, CREDIT_DECIMALS), used_credits: fromBaseUnits(row.used, CREDIT_DECIMALS) });
   assert.deepEqual(lines.map(line => line.join(',')), signed.activity.rows.map(inCredits).map(row => columns.map(column => row[column]).join(',')));
-  assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used, received_usd: '0', paid_usd: journal[0].usd });
+  assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used });
 
   // The Wanted filter lists what this node asked for and nobody serves, and what a peer says it
   // wants, with the exact identifier to fetch each by where one is known.
@@ -1328,4 +1268,52 @@ test('the built app starts, updates enabled but not checking when told not to, a
   // Linux); with automatic checks off it has not gone looking.
   assert.deepEqual([shell.can_start_at_login, shell.updates], [process.platform !== 'linux', { status: 'idle', version: null }]);
   assert.deepEqual(await quitFromMenu(app), { code: 0, signal: null });
+});
+
+test('turning sharing off reloads the node after a group disappears during the save and still revokes the others', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const { page, node } = await launchApp(t, { ...ALONE, engines: [engine.url] });
+  await acceptNotice(page);
+  for (const name of ['First', 'Second']) {
+    const { body } = await request(node, 'POST', '/api/groups', { name });
+    const { group_id } = body.groups.find(group => group.name === name);
+    assert.equal((await request(node, 'PUT', '/api/groups/models', { group_id, shared_models: [engine.model] })).status, 200);
+  }
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.route('**/api/groups/models', async route => {
+    const { group_id } = route.request().postDataJSON();
+    assert.equal((await request(node, 'POST', '/api/groups/leave', { group_id })).status, 200);
+    await route.continue();
+  }, { times: 1 });
+  const reloaded = page.waitForResponse(response => response.url().endsWith('/api/state'));
+  await page.locator('#models-tbody [data-share-mode="off"]').click();
+  const { groups } = await (await reloaded).json();
+  assert.deepEqual(groups.map(group => group.shared_models), [[]]);
+  await page.locator('#models-alert').waitFor();
+});
+
+test('a pending group write blocks another sharing mode even after the settings response redraws the table', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const { page, node } = await launchApp(t, { ...ALONE, ...publicly(engine), engines: [engine.url] });
+  await acceptNotice(page);
+  assert.equal((await request(node, 'POST', '/api/groups', { name: 'Team' })).status, 200);
+  await page.locator('#nav [data-filter="local"]').click();
+  const held = page.waitForRequest(request => request.url().endsWith('/api/groups/models'));
+  let release: () => void;
+  const resumed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/groups/models', async route => {
+    await resumed;
+    await route.continue();
+  }, { times: 1 });
+  await page.locator('#models-tbody [data-share-mode="swarms"]').click();
+  await held;
+  const publicButton = page.locator('#models-tbody [data-share-mode="public"]');
+  const blocked = await publicButton.isDisabled();
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/groups/models'));
+  release();
+  await saved;
+  assert.equal(blocked, true);
+  assert.deepEqual((await stateOf(node)).settings.shared_models, []);
+  await answered(page, publicButton.click());
+  assert.deepEqual((await stateOf(node)).settings.shared_models, [engine.model]);
 });
