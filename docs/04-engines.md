@@ -52,11 +52,11 @@ An engine behind a proxy or on a private server may need a bearer key.
   engine, never shown again, and deleted when the engine is removed. `settings.json` is readable by
   its owner only, and the desktop app encrypts the keys in it with the operating system's key store.
 - **On the command line:** never as an argument, which other users can read. Give
-  `SIDECAR_ENGINE_KEYS`, entries `<engine url>=<key>` separated by spaces, each URL one of the
+  `USWARM_ENGINE_KEYS`, entries `<engine url>=<key>` separated by spaces, each URL one of the
   node's engines ([Environment variables](18-reference.md#environment-variables)):
 
 ```bash
-SIDECAR_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start -- --engine https://engine.example/v1
+USWARM_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start -- --engine https://engine.example/v1
 ```
 
 ## Engines in a container

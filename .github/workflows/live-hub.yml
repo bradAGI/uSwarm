@@ -24,4 +24,4 @@ jobs:
       - run: npm ci
       - run: node --test --test-name-pattern "huggingface.co itself" tests/server/models/hf-hub.test.ts
         env:
-          SIDECAR_LIVE_HUB: '1'
+          USWARM_LIVE_HUB: '1'

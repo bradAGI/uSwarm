@@ -10,7 +10,7 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 
 ## What a change needs
 
-- **A test that fails without it.** Tests use real pieces: a real `llama-server` with the small model in `tests/fixtures`, real nodes, a local Nostr relay and DHT, and the real desktop app through Playwright. Tests that need real models are skipped without `SIDECAR_TOOL_MODEL`, `SIDECAR_THINKING_MODEL`, `SIDECAR_VISION_MODEL` and `SIDECAR_VISION_MMPROJ`; `node tests/models/fetch-models.ts <dir>` downloads them all.
+- **A test that fails without it.** Tests use real pieces: a real `llama-server` with the small model in `tests/fixtures`, real nodes, a local Nostr relay and DHT, and the real desktop app through Playwright. Tests that need real models are skipped without `USWARM_TOOL_MODEL`, `USWARM_THINKING_MODEL`, `USWARM_VISION_MODEL` and `USWARM_VISION_MMPROJ`; `node tests/models/fetch-models.ts <dir>` downloads them all.
 - **No test that reaches a public server.** Every test node names its relays and DHT entry points.
 - **Rules in one place.** Change a rule where it lives (`billedRequest` in `src/shared/economy/credits.ts`, `cost` in `src/shared/economy/pricing.ts`, credit lines in `src/shared/economy/standing.ts`), never at a call site.
 - **The layout and naming rules** of AGENTS.md, Structure and naming. Tests check file names (`tests/packaging/file-names.test.ts`), that every page module is served (`tests/packaging/page-modules.test.ts`) and the page's stylesheet order (`tests/packaging/page-styles.test.ts`).

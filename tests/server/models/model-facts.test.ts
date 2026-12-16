@@ -3,7 +3,7 @@
 //
 // The Ollama test runs a real Ollama in a throwaway Docker container and downloads a
 // model into it, so it runs only when asked:
-//   SIDECAR_OLLAMA_DOCKER=1 node --test tests/server/models/model-facts.test.ts
+//   USWARM_OLLAMA_DOCKER=1 node --test tests/server/models/model-facts.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -774,7 +774,7 @@ test('what a fingerprinted model can do is remembered across restarts, can be fo
 });
 
 test('Ollama states the SHA-256 of the weights it holds, the same its registry publishes, and repeats what the file declares', {
-  timeout: OLLAMA_TIMEOUT_MS, skip: !process.env.SIDECAR_OLLAMA_DOCKER && 'set SIDECAR_OLLAMA_DOCKER=1 to run Ollama in Docker',
+  timeout: OLLAMA_TIMEOUT_MS, skip: !process.env.USWARM_OLLAMA_DOCKER && 'set USWARM_OLLAMA_DOCKER=1 to run Ollama in Docker',
 }, async t => {
   const port = await freePort();
   const container = `sidecar-test-ollama-${port}`;

@@ -3,7 +3,7 @@
 // HTTP against a server on this machine that gives those answers (tests/support/hub-replay.ts).
 //
 // One test asks huggingface.co itself, once, and runs only when asked:
-//   SIDECAR_LIVE_HUB=1 node --test tests/server/models/hf-hub.test.ts
+//   USWARM_LIVE_HUB=1 node --test tests/server/models/hf-hub.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -567,7 +567,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   assert.equal((await hub.seen()).length, asked.length);
 });
 
-test('huggingface.co itself answers a lookup as the saved answers say it does', { skip: !process.env.SIDECAR_LIVE_HUB && 'set SIDECAR_LIVE_HUB=1 to ask huggingface.co once' }, async t => {
+test('huggingface.co itself answers a lookup as the saved answers say it does', { skip: !process.env.USWARM_LIVE_HUB && 'set USWARM_LIVE_HUB=1 to ask huggingface.co once' }, async t => {
   const cards = new HubCards({ enabled: () => true });
   t.after(() => cards.close());
 
@@ -575,7 +575,7 @@ test('huggingface.co itself answers a lookup as the saved answers say it does', 
   assert.deepEqual([record.card, record.url], [DECLARED.permissive.card, HUB_ANSWERS.permissive.url]);
 });
 
-test('huggingface.co itself confirms a conversion\'s license from its base\'s card', { skip: !process.env.SIDECAR_LIVE_HUB && 'set SIDECAR_LIVE_HUB=1 to ask huggingface.co twice' }, async t => {
+test('huggingface.co itself confirms a conversion\'s license from its base\'s card', { skip: !process.env.USWARM_LIVE_HUB && 'set USWARM_LIVE_HUB=1 to ask huggingface.co twice' }, async t => {
   const target = targetOf(HUB_ANSWERS['conversion-with-license']);
   const hubCache = await scratchDir();
   await cachedWithoutCard(hubCache, target);

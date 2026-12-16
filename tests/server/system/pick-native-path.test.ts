@@ -60,8 +60,8 @@ test('pickNativePath prefers Electron shell.pickPath when present and falls back
     exec: (async (bin, args, opts) => {
       assert.equal(bin, 'powershell.exe');
       assert.ok(args.includes('-STA'));
-      assert.equal(opts.env.SIDECAR_PICK_TITLE, 'Choose GGUF');
-      assert.match(opts.env.SIDECAR_PICK_FILTER, /\*\.gguf/);
+      assert.equal(opts.env.USWARM_PICK_TITLE, 'Choose GGUF');
+      assert.match(opts.env.USWARM_PICK_FILTER, /\*\.gguf/);
       return { stdout: 'C:\\Models\\qwen3-4b.gguf\r\n' };
     }) as PickExec,
   });

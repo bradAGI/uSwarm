@@ -4,7 +4,7 @@
 not supported: the transport, [iroh](https://www.iroh.computer), ships no `x86_64` macOS build.
 
 Some names are spelled `sidecar` because they name data or cross the wire, and they never change: the
-`~/.sidecar` data directory, the `SIDECAR_*` environment variables, the Docker volume
+`~/.sidecar` data directory, the `USWARM_*` environment variables, the Docker volume
 `sidecar-data`. File and app names are spelled `uSwarm` (`uSwarm.app`, `uSwarm-<version>-...`).
 
 ## Desktop app (recommended)

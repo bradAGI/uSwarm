@@ -49,7 +49,7 @@ test('helper shard path blocks directory traversal in repo and revision', () => 
 });
 
 test('worker subprocess env strips ambient secrets while preserving GPU/HF runtime vars', () => {
-  const env = sanitizedWorkerEnv({ SIDECAR_TEST_FLAG: '1' }, {
+  const env = sanitizedWorkerEnv({ USWARM_TEST_FLAG: '1' }, {
     PATH: '/usr/bin:/bin',
     HOME: '/Users/alice',
     CUDA_VISIBLE_DEVICES: '0',
@@ -65,7 +65,7 @@ test('worker subprocess env strips ambient secrets while preserving GPU/HF runti
   assert.equal(env.HOME, '/Users/alice');
   assert.equal(env.CUDA_VISIBLE_DEVICES, '0');
   assert.equal(env.HF_HOME, '/Users/alice/.cache/huggingface');
-  assert.equal(env.SIDECAR_TEST_FLAG, '1');
+  assert.equal(env.USWARM_TEST_FLAG, '1');
   assert.equal(env.GITHUB_TOKEN, undefined);
   assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
   assert.equal(env.OPENAI_API_KEY, undefined);

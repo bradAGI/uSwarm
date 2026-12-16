@@ -26,7 +26,7 @@ const atThePeg = ({ input, output }) => ({ prompt: Number(fromBaseUnits(input, 6
 // The real models run under a name of their own, as an owner names them with --alias: an engine
 // started on a bare path is known to peers by the file's name only, which node.test.ts covers.
 const ALIAS = 'api-model';
-const { SIDECAR_TOOL_MODEL: TOOL_MODEL, SIDECAR_THINKING_MODEL: THINKING_MODEL, SIDECAR_VISION_MODEL: VISION_MODEL, SIDECAR_VISION_MMPROJ: VISION_MMPROJ } = process.env;
+const { USWARM_TOOL_MODEL: TOOL_MODEL, USWARM_THINKING_MODEL: THINKING_MODEL, USWARM_VISION_MODEL: VISION_MODEL, USWARM_VISION_MMPROJ: VISION_MMPROJ } = process.env;
 const MLX_THINKING_MODEL = 'mlx-community/Qwen3-0.6B-4bit';
 const needs = (value, name) => (value ? false : `set ${name} to the model's GGUF file`);
 
@@ -89,7 +89,7 @@ function billedChat(nodes, body, { text = '', reasoning = '', calls = [] }, usag
 // Each of the two ways a client reaches a model: the provider's own engine, and a peer.
 const routes = nodes => [['local', nodes.provider], ['peer', nodes.consumer]];
 
-test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions and JSON output, locally and through a peer', { timeout: TIMEOUT_MS, skip: needs(TOOL_MODEL, 'SIDECAR_TOOL_MODEL') }, async t => {
+test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions and JSON output, locally and through a peer', { timeout: TIMEOUT_MS, skip: needs(TOOL_MODEL, 'USWARM_TOOL_MODEL') }, async t => {
   const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] } as any);
   const nodes = await pair(t, engine);
   const listed = await openai(nodes.consumer).models.list();
@@ -152,7 +152,7 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
   await assert.rejects(openai(nodes.consumer).chat.completions.create({ model: engine.model, messages: [WEATHER_QUESTION], n: 2 }), { status: 400, message: /n must be 1/ });
 });
 
-test('Anthropic SDK: tool use and its result, the exact event stream, models and errors, locally and through a peer', { timeout: TIMEOUT_MS, skip: needs(TOOL_MODEL, 'SIDECAR_TOOL_MODEL') }, async t => {
+test('Anthropic SDK: tool use and its result, the exact event stream, models and errors, locally and through a peer', { timeout: TIMEOUT_MS, skip: needs(TOOL_MODEL, 'USWARM_TOOL_MODEL') }, async t => {
   const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] } as any);
   const nodes = await pair(t, engine);
   const tool = { name: WEATHER_TOOL.function.name, description: WEATHER_TOOL.function.description, input_schema: WEATHER_TOOL.function.parameters };
@@ -350,7 +350,7 @@ function pngDataUrl(size, [r, g, b] = [255, 0, 0]) {
   return `data:image/png;base64,${png.toString('base64')}`;
 }
 
-test('a vision model reads an image sent through a peer that takes images, billed at the flat image charge, and a peer that does not refuses it', { timeout: TIMEOUT_MS, skip: needs(VISION_MODEL && VISION_MMPROJ, 'SIDECAR_VISION_MODEL and SIDECAR_VISION_MMPROJ') }, async t => {
+test('a vision model reads an image sent through a peer that takes images, billed at the flat image charge, and a peer that does not refuses it', { timeout: TIMEOUT_MS, skip: needs(VISION_MODEL && VISION_MMPROJ, 'USWARM_VISION_MODEL and USWARM_VISION_MMPROJ') }, async t => {
   const engine = await ENGINES['llama-server'](t, VISION_MODEL, { alias: ALIAS, options: ['--mmproj', VISION_MMPROJ] } as any);
   const nodes = await pair(t, engine, { peer_images: true });
   const red = pngDataUrl(32);
@@ -433,7 +433,7 @@ async function thinksApart(t, engine) {
   }
 }
 
-test('a thinking model under llama-server thinks apart from its answer, locally and through a peer, and answers directly when asked not to think', { timeout: TIMEOUT_MS, skip: needs(THINKING_MODEL, 'SIDECAR_THINKING_MODEL') }, async t => {
+test('a thinking model under llama-server thinks apart from its answer, locally and through a peer, and answers directly when asked not to think', { timeout: TIMEOUT_MS, skip: needs(THINKING_MODEL, 'USWARM_THINKING_MODEL') }, async t => {
   await thinksApart(t, await ENGINES['llama-server'](t, THINKING_MODEL, { alias: ALIAS, options: ['--jinja', '--reasoning-format', 'deepseek'] } as any));
 });
 

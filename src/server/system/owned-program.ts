@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { deleteEnv } from '../config/env.ts';
 import { UswarmError } from '../core/uswarm-error.ts';
 import { log } from '../core/logger.ts';
 
@@ -13,11 +14,11 @@ const STOP_GRACE_MS = 5_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 const PROBE_CONNECT_TIMEOUT_MS = 1_000;
 
-// Never leak µSwarm's own secret env vars (e.g. SIDECAR_ENGINE_KEYS) to child processes.
+// Never leak µSwarm's own secret env vars (the engines' keys, in either spelling) to child processes.
 export function childEnv(env) {
   if (!env) return env;
   const clean = { ...env };
-  delete clean.SIDECAR_ENGINE_KEYS;
+  deleteEnv('ENGINE_KEYS', clean);
   return clean;
 }
 

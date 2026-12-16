@@ -78,7 +78,7 @@ The maintainers measured these on one setup: an Apple M5 Max (MLX, 4-bit) and an
 
 ### Measure a local three-node pool
 
-On Apple Silicon, set `SIDECAR_PIPELINE_MLX_PYTHON` and `SIDECAR_PIPELINE_TORCH_PYTHON` to the Python executables for the MLX and PyTorch workers. Set `SIDECAR_PIPELINE_MODEL` to a local model directory both workers support. From the repository root after `npm ci`, run
+On Apple Silicon, set `USWARM_PIPELINE_MLX_PYTHON` and `USWARM_PIPELINE_TORCH_PYTHON` to the Python executables for the MLX and PyTorch workers. Set `USWARM_PIPELINE_MODEL` to a local model directory both workers support. From the repository root after `npm ci`, run
 
 ```sh
 node --test --test-name-pattern='LIVE 3-node Direct TLS' tests/server/pipeline/pipeline.test.ts

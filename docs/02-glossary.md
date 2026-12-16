@@ -5,7 +5,7 @@ The words µSwarm uses, each with the page that explains it in full.
 ## Names
 
 - **µSwarm** is the product, in prose. Some identifiers are spelled `sidecar` and stay so, because
-  they cross the wire or name data: `uswarm_v1`, `~/.sidecar`, `SIDECAR_*`, `sidecar_conversations`,
+  they cross the wire or name data: `uswarm_v1`, `~/.sidecar`, `USWARM_*`, `sidecar_conversations`,
   the `sidecar` fields of API replies, the Docker volume `sidecar-data`. Those strings never change.
 - **uSwarm** is the spelling for file and app names only: `uSwarm.app`, `uSwarm-<version>-...`.
 - **One name per feature:** **GPU Pool** (one model split by layers across GPUs; pipeline

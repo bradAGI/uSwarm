@@ -30,11 +30,11 @@ declare global {
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
 // The app's windows open behind the owner's work without taking the focus while the suite runs.
-const APP_ENV = { ...process.env, SIDECAR_PORT: '0', SIDECAR_IN_BACKGROUND: '1' };
+const APP_ENV = { ...process.env, USWARM_PORT: '0', USWARM_IN_BACKGROUND: '1' };
 // An idle time no machine reaches, so the idle rule holds peers off however long this one has sat untouched.
 const NEVER_IDLE_MINUTES = 10_000_000;
 // A built app to test as well, e.g. dist/mac-arm64/uSwarm.app/Contents/MacOS/uSwarm after `npm run dist -- --dir`.
-const BUILT_APP = process.env.SIDECAR_BUILT_APP;
+const BUILT_APP = process.env.USWARM_BUILT_APP;
 
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const GREEDY = ['--temp', '0'];
@@ -560,9 +560,9 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
 });
 
 // A thinking model's GGUF file (Qwen3-0.6B), for llama-server.
-const THINKING_MODEL = process.env.SIDECAR_THINKING_MODEL;
+const THINKING_MODEL = process.env.USWARM_THINKING_MODEL;
 
-test('a thinking model shows its reasoning apart from its answer, and a reply that was all thinking says so and is retried without thinking', { timeout: TIMEOUT_MS, skip: !THINKING_MODEL && 'set SIDECAR_THINKING_MODEL to a thinking model\'s GGUF file' }, async t => {
+test('a thinking model shows its reasoning apart from its answer, and a reply that was all thinking says so and is retried without thinking', { timeout: TIMEOUT_MS, skip: !THINKING_MODEL && 'set USWARM_THINKING_MODEL to a thinking model\'s GGUF file' }, async t => {
   const engine = await ENGINES['llama-server'](t, THINKING_MODEL, { options: ['--jinja', '--reasoning-format', 'deepseek'] });
   const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
   await acceptNotice(page);
@@ -1261,7 +1261,7 @@ test('copy buttons write to the clipboard inside Electron and keep Peer ID visib
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), peerId);
 });
 
-test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {
+test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set USWARM_BUILT_APP to the built executable' }, async t => {
   const { app, node } = await launchApp(t, { ...ALONE, auto_update: false }, BUILT_APP);
   const { shell } = await stateOf(node);
   assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);

@@ -3,7 +3,7 @@
 //
 // The Ollama test runs a real Ollama in a throwaway Docker container and downloads a
 // model into it, so it runs only when asked:
-//   SIDECAR_OLLAMA_DOCKER=1 node --test tests/server/engines/loaded.test.ts
+//   USWARM_OLLAMA_DOCKER=1 node --test tests/server/engines/loaded.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -113,7 +113,7 @@ test('an engine that does not say what is loaded is left to sleep between listin
 });
 
 test('Ollama says which models it holds in memory: none until one is asked, then that one', {
-  timeout: OLLAMA_TIMEOUT_MS, skip: !process.env.SIDECAR_OLLAMA_DOCKER && 'set SIDECAR_OLLAMA_DOCKER=1 to run Ollama in Docker',
+  timeout: OLLAMA_TIMEOUT_MS, skip: !process.env.USWARM_OLLAMA_DOCKER && 'set USWARM_OLLAMA_DOCKER=1 to run Ollama in Docker',
 }, async t => {
   const port = await freePort();
   const container = `sidecar-test-ollama-${port}`;

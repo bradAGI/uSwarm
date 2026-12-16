@@ -26,37 +26,41 @@ only what must not appear on a command line, or what other programs set.
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `SIDECAR_ENGINE_KEYS` | `uswarm start` | Bearer keys of the engines that need one: `"<engine url>=<key> ..."`, pairs separated by spaces. Each must name one of the engines. The node removes it from its environment before it starts any other program. |
+| `USWARM_ENGINE_KEYS` | `uswarm start` | Bearer keys of the engines that need one: `"<engine url>=<key> ..."`, pairs separated by spaces. Each must name one of the engines. The node removes it from its environment before it starts any other program. |
 | `USWARM_CONTROL_TOKEN` | `uswarm status`, `models`, `config`, `keys`, `chat`, `doctor` | The control token of a node on another machine, sent as a bearer token. |
-| `SIDECAR_PORT` | the desktop app; the installer's launcher | The port of the page and the API. The desktop app's default is 47600, and 0 picks a free port. In the installer's options file it becomes `--port`. |
-| `SIDECAR_IN_BACKGROUND` | the desktop app | `1` opens the window behind other windows without taking focus, and keeps the app out of the macOS Dock. Used by scripted launches and the tests. |
+| `USWARM_PORT` | the desktop app; the installer's launcher | The port of the page and the API. The desktop app's default is 47600, and 0 picks a free port. In the installer's options file it becomes `--port`. |
+| `USWARM_IN_BACKGROUND` | the desktop app | `1` opens the window behind other windows without taking focus, and keeps the app out of the macOS Dock. Used by scripted launches and the tests. |
 | `USWARM_RELEASE_PUBLIC_KEY_PEM` | the desktop app, on macOS | An Ed25519 public key (PEM). When set, an update is installed only if `latest-mac.yml.sig` is a valid signature of the release manifest. Releases do not publish that signature yet. |
 | `HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME` | the node | Where Hugging Face's cache of model snapshots is looked for, in that order of precedence. The default is `~/.cache/huggingface/hub`. |
 | `VIRTUAL_ENV`, `CONDA_PREFIX` | the GPU Pool | Python environments it checks, with the system's `python3`, for a PyTorch or MLX install to reuse before it downloads a runtime of its own. `pipeline_python` names one outright. |
 | `CUDA_VISIBLE_DEVICES` | the GPU Pool | The GPUs workers may use; a worker pinned to one GPU gets a narrowed copy. |
-| `SIDECAR_TORCH_KV_BITS`, `SIDECAR_MLX_KV_BITS` | GPU Pool workers | `8` stores a PyTorch worker's KV cache in 8 bits; `4` or `8` does so for an MLX worker. Off by default. |
+| `USWARM_TORCH_KV_BITS`, `USWARM_MLX_KV_BITS` | GPU Pool workers | `8` stores a PyTorch worker's KV cache in 8 bits; `4` or `8` does so for an MLX worker. Off by default. |
 | `XDG_CONFIG_HOME` | the installer | Where a per-user install keeps its options file and systemd unit. The default is `~/.config`. |
 | `NO_COLOR`, `TERM` | the command line | A non-empty `NO_COLOR`, or `TERM=dumb`, turns colour off. |
 
 The installer's options file (`/etc/uswarm/uswarm.env`, or `${XDG_CONFIG_HOME:-~/.config}/uswarm/uswarm.env`
-for a per-user install) sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
-`SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each into
-the matching option ([Server](12-server.md)). It also takes each spelled `USWARM_` (`USWARM_ENGINES`,
-`USWARM_PORT`, ...), from the file or its environment; where both are set, the `USWARM_` one wins. Of
-these options-file variables, the node itself reads only the `SIDECAR_` spelling.
+for a per-user install) sets `USWARM_ENGINES`, `USWARM_SHARE`, `USWARM_NICKNAME`, `USWARM_PORT`,
+`USWARM_NOSTR_RELAYS`, `USWARM_IROH_RELAYS` and `USWARM_ENGINE_KEYS`. The launcher turns each into
+the matching option ([Server](12-server.md)).
+
+Every variable of µSwarm is named `USWARM_<NAME>`. For one release, a variable still spelled with the
+earlier name's prefix is read where its `USWARM_` spelling is not set, with one warning per variable
+(`envOf` in `src/server/config/env.ts`, and the installer's launcher for its options file); the
+`USWARM_` spelling always wins. Rename such variables: the old spelling stops working in the next
+release ([CHANGELOG](../CHANGELOG.md)).
 
 GPU Pool workers get only an allowlist of the node's environment: the Hugging Face cache and download
-variables, the library paths, and the CUDA, ROCm, NCCL and `SIDECAR_` variables (`sanitizedWorkerEnv`
+variables, the library paths, and the CUDA, ROCm, NCCL and `USWARM_` variables (`sanitizedWorkerEnv`
 in `src/server/pipeline/cluster/stage-worker.ts`). The node sets some for them itself, which are not
-for anyone to set: `SIDECAR_IPC_TOKEN`, `SIDECAR_TLS_CERT_PEM`, `SIDECAR_TLS_KEY_PEM`,
-`SIDECAR_MAX_VRAM_MB` and `SIDECAR_MLX_TP_BACKEND`.
+for anyone to set: `USWARM_IPC_TOKEN`, `USWARM_TLS_CERT_PEM`, `USWARM_TLS_KEY_PEM`,
+`USWARM_MAX_VRAM_MB` and `USWARM_MLX_TP_BACKEND`.
 
 ## Ports
 
 | Port | Protocol | What listens | Reached from |
 |---|---|---|---|
 | 8000 (`--port`) | HTTP | The CLI node's page and API | This machine only, by default (`--host 127.0.0.1`) |
-| 47600 (`SIDECAR_PORT`) | HTTP | The desktop app's page and API | This machine only |
+| 47600 (`USWARM_PORT`) | HTTP | The desktop app's page and API | This machine only |
 | `api_listen`, e.g. 8090 | HTTP | The keyed listener, when set | Wherever the owner points it; put TLS in front of it |
 | Derived from the node's identity | UDP | iroh QUIC to peers: one port on both IPv4 and IPv6, IPv4 alone where there is no IPv6, a random port if the derived one is taken | Peers; the log names the port at start |
 | Derived from the node's identity, separate from iroh's | UDP | The BitTorrent DHT, for discovery | Anyone on the DHT |

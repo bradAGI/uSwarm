@@ -690,7 +690,7 @@ test('each engine is sent its own key and no other, the page never sees one, and
 test('a node run from the command line takes each engine\'s key from its environment, never from its arguments', { timeout: TIMEOUT_MS }, async t => {
   const [a, open] = await Promise.all([startKeyedEngine(t, 'key-of-a', 'model-a'), startKeyedEngine(t, '', 'model-open')]);
   const dataDir = await scratchDir();
-  const env = { ...process.env, SIDECAR_ENGINE_KEYS: `${a.url}=key-of-a` };
+  const env = { ...process.env, USWARM_ENGINE_KEYS: `${a.url}=key-of-a` };
   const node = await startNodeProcess(t, dataDir, ['--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup', '--engine', a.url, '--engine', open.url], env);
   const { body } = await request(node, 'GET', '/api/state');
   assert.deepEqual(enginesListed(body), [[a.url, true, true, ['model-a']], [open.url, false, true, ['model-open']]]);
@@ -700,9 +700,9 @@ test('a node run from the command line takes each engine\'s key from its environ
 
   // An entry that names no engine stops the node before it starts, and what it was given is not repeated.
   const given = `${a.url}=key-of-a stray-secret`;
-  const refused = await run(process.execPath, [join(ROOT, 'src/server/cli.ts'), '--port', '0', '--data-dir', dataDir], { env: { ...process.env, SIDECAR_ENGINE_KEYS: given } }).then(() => null, e => e);
+  const refused = await run(process.execPath, [join(ROOT, 'src/server/cli.ts'), '--port', '0', '--data-dir', dataDir], { env: { ...process.env, USWARM_ENGINE_KEYS: given } }).then(() => null, e => e);
   assert.equal(refused?.code, 1);
-  assert.ok(refused.stderr.includes('SIDECAR_ENGINE_KEYS') && !refused.stderr.includes('stray-secret') && !refused.stderr.includes('key-of-a'), refused.stderr);
+  assert.ok(refused.stderr.includes('USWARM_ENGINE_KEYS') && !refused.stderr.includes('stray-secret') && !refused.stderr.includes('key-of-a'), refused.stderr);
 });
 
 // Asks the network, whether or not the node has the model itself.

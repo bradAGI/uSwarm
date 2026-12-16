@@ -26,7 +26,7 @@ test('a spot check kept from before credit took its present size keeps what it f
 const TIMEOUT_MS = 600_000;
 // A real model other than the fixture, served by an impostor under the fixture's fingerprint: a GGUF
 // file of a few hundred megabytes at most, such as SmolLM2-135M-Instruct.
-const IMPOSTOR_MODEL = process.env.SIDECAR_IMPOSTOR_MODEL;
+const IMPOSTOR_MODEL = process.env.USWARM_IMPOSTOR_MODEL;
 // What the tests' nodes ask for the fixture at a pinned price.
 const MODEL_PRICE = TOKEN_PRICE;
 const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 8 };
@@ -72,7 +72,7 @@ async function impostor(t, relay, engine, price, askerId) {
 
 for (const ownCopy of [true, false]) {
   const against = ownCopy ? 'its own copy' : 'other providers';
-  test(`checked against ${against}, a provider of the fingerprint's file passes; one serving other weights under it is marked after the minimum sample and asked no more; probes are billed on both ledgers`, { timeout: TIMEOUT_MS, skip: IMPOSTOR_MODEL ? false : 'set SIDECAR_IMPOSTOR_MODEL to the path of a small GGUF model other than the fixture' }, async t => {
+  test(`checked against ${against}, a provider of the fingerprint's file passes; one serving other weights under it is marked after the minimum sample and asked no more; probes are billed on both ledgers`, { timeout: TIMEOUT_MS, skip: IMPOSTOR_MODEL ? false : 'set USWARM_IMPOSTOR_MODEL to the path of a small GGUF model other than the fixture' }, async t => {
     const [honestEngine, liarEngine, relay] = await Promise.all([ENGINES['llama-server'](t), ENGINES['llama-server'](t, IMPOSTOR_MODEL), startRelay(t)]);
     const swarm = { nostr_relays: [relay.url], dht_bootstrap: [], iroh_relays: [], price_floor: 1, price_ceiling: 1 };
     const honest = await Promise.all((ownCopy ? [1] : [1, 2]).map(() => startNode(t, { ...swarm, ...sharing(honestEngine) })));

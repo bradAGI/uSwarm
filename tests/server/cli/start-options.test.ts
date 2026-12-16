@@ -37,10 +37,13 @@ test('numbers are taken only as plain decimals', () => {
 });
 
 test('engine keys come from the environment, and an empty variable names none', () => {
-  assert.deepEqual(settingsOf([], { SIDECAR_ENGINE_KEYS: 'http://a/v1=k1  http://b/v1=k=2' }).engine_keys, { 'http://a/v1': 'k1', 'http://b/v1': 'k=2' });
-  assert.equal(settingsOf([], { SIDECAR_ENGINE_KEYS: '' }).engine_keys, undefined);
-  assert.equal(settingsOf([], { SIDECAR_ENGINE_KEYS: '   ' }).engine_keys, undefined);
-  assert.throws(() => read([], { SIDECAR_ENGINE_KEYS: 'secret-without-url' }), (e: Error) => e instanceof InvalidSettingsError && !e.message.includes('secret'));
+  assert.deepEqual(settingsOf([], { USWARM_ENGINE_KEYS: 'http://a/v1=k1  http://b/v1=k=2' }).engine_keys, { 'http://a/v1': 'k1', 'http://b/v1': 'k=2' });
+  assert.equal(settingsOf([], { USWARM_ENGINE_KEYS: '' }).engine_keys, undefined);
+  assert.equal(settingsOf([], { USWARM_ENGINE_KEYS: '   ' }).engine_keys, undefined);
+  assert.throws(() => read([], { USWARM_ENGINE_KEYS: 'secret-without-url' }), (e: Error) => e instanceof InvalidSettingsError && !e.message.includes('secret'));
+  // The deprecated spelling is read for one release where the new one is not set; the new one wins.
+  assert.deepEqual(settingsOf([], { SIDECAR_ENGINE_KEYS: 'http://a/v1=old' }).engine_keys, { 'http://a/v1': 'old' });
+  assert.deepEqual(settingsOf([], { SIDECAR_ENGINE_KEYS: 'http://a/v1=old', USWARM_ENGINE_KEYS: 'http://a/v1=new' }).engine_keys, { 'http://a/v1': 'new' });
 });
 
 test('a port must be a whole number from 0 to 65535', () => {

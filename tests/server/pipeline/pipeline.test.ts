@@ -569,12 +569,12 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   await stateWhen(helper, s => s.pipeline.helping.length === 0);
 });
 
-const LIVE_MLX_PY = process.env.SIDECAR_PIPELINE_MLX_PYTHON;
-const LIVE_TORCH_PY = process.env.SIDECAR_PIPELINE_TORCH_PYTHON;
-const LIVE_MODEL_DIR = process.env.SIDECAR_PIPELINE_MODEL;
+const LIVE_MLX_PY = process.env.USWARM_PIPELINE_MLX_PYTHON;
+const LIVE_TORCH_PY = process.env.USWARM_PIPELINE_TORCH_PYTHON;
+const LIVE_MODEL_DIR = process.env.USWARM_PIPELINE_MODEL;
 
 test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwarm nodes (iroh QUIC)', {
-  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set USWARM_PIPELINE_MLX_PYTHON, USWARM_PIPELINE_TORCH_PYTHON, USWARM_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
   const helper = await startNode(t, {
@@ -661,7 +661,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
 });
 
 test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user Continuous Batching + Prompt-Lookup Tree Spec', {
-  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set USWARM_PIPELINE_MLX_PYTHON, USWARM_PIPELINE_TORCH_PYTHON, USWARM_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
   const h1 = await startNode(t, {
@@ -722,7 +722,7 @@ test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user 
 });
 
 test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> MLX Tail) + Symmetric Helper Co-op Chat', {
-  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set USWARM_PIPELINE_MLX_PYTHON, USWARM_PIPELINE_TORCH_PYTHON, USWARM_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
   const helper = await startNode(t, {
@@ -843,8 +843,8 @@ finally:
   const { stdout } = await execFileAsync(pyBin, ['-c', script], {
     env: {
       PATH: '', // Proves openssl CLI is never invoked!
-      SIDECAR_TLS_CERT_PEM: certPem,
-      SIDECAR_TLS_KEY_PEM: keyPem as string,
+      USWARM_TLS_CERT_PEM: certPem,
+      USWARM_TLS_KEY_PEM: keyPem as string,
     },
     timeout: 15_000,
   });
@@ -1022,7 +1022,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
       exec: (async (bin, args) => {
         if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
         if (bin === 'python' && args[0] === '-c') {
-          return { stdout: 'SIDECAR_PY_OK:C:\\Users\\friend\\miniconda3\\python.exe\r\n' };
+          return { stdout: 'USWARM_PY_OK:C:\\Users\\friend\\miniconda3\\python.exe\r\n' };
         }
         throw new Error('not found');
       }) as any,
@@ -1035,7 +1035,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
     const direct = await detectExistingPython({
       profile: 'cuda',
       platform: 'win32',
-      exec: (async () => ({ stdout: 'SIDECAR_PY_OK:C:\\Py\\python.exe\n' })) as any,
+      exec: (async () => ({ stdout: 'USWARM_PY_OK:C:\\Py\\python.exe\n' })) as any,
     });
     assert.equal(direct, 'C:\\Py\\python.exe');
   } finally {
@@ -1599,7 +1599,7 @@ test('1-click local TP launcher: builds torch.distributed.run (NCCL) and mlx.dis
   const ring = buildLocalTpWorkerCommand({ command: base, backend: 'mlx', tpSize: 4 });
   assert.ok(ring.command.includes('ring'));
   assert.ok(ring.command.includes('4'));
-  assert.equal((ring.env as Record<string, string>).SIDECAR_MLX_TP_BACKEND, 'ring');
+  assert.equal((ring.env as Record<string, string>).USWARM_MLX_TP_BACKEND, 'ring');
 });
 
 test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stageMs)+1 up to 6', async () => {

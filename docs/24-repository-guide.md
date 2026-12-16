@@ -87,6 +87,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `src/server/config/data-dir.ts` | The default data directory, `~/.uswarm`, and the one-time move of the directory of the earlier name to it |
+| `src/server/config/env.ts` | `envOf`: reads `USWARM_<NAME>` variables, and for one release their deprecated spelling with a warning |
 | `src/server/config/secret-box.ts` | Seals local secrets such as engine keys with the OS keychain when the desktop app offers one; plain text otherwise |
 | `src/server/config/settings-store.ts` | Every setting's default and check, and `settings.json`: read, carried forward from older versions, and written |
 
@@ -706,6 +707,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/core.test.ts` | Wire sessions, the parser, identity files, the ledger and reservations, at the node's core |
 | `tests/server/node.test.ts` | Real nodes, real engines and a relay: the whole node end to end |
 | `tests/server/config/data-dir.test.ts` | The default data directory and the one-time move of the earlier name's |
+| `tests/server/config/env.test.ts` | The `USWARM_` variables and the deprecated spelling read for one release |
 | `tests/server/cli/banner.test.ts` | The banner's art, layout and colour |
 | `tests/server/cli/cli-commands.test.ts` | `help`, `version`, usage errors and the small commands |
 | `tests/server/cli/commands/config-command.test.ts` | `uswarm config` against a stand-in node |

@@ -83,7 +83,7 @@ These five are not settings; give them at each start:
 | `--log-level <level>` | `error`, `warn`, `info` (default) or `debug`, which adds a line per HTTP request with its `request_id` |
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 
-An engine's key is never an option: give it in `SIDECAR_ENGINE_KEYS`
+An engine's key is never an option: give it in `USWARM_ENGINE_KEYS`
 ([Keys](04-engines.md#keys)). The node removes it from the environment before starting anything.
 
 **Output.** On a terminal, `start` prints a banner and a summary: the page, the OpenAI and Anthropic

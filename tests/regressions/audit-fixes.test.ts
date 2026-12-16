@@ -247,7 +247,7 @@ test('HTTP API blocks cross-origin GET and Sec-Fetch-Site: cross-site requests a
   assert.equal(ok.headers.get('referrer-policy'), 'no-referrer');
 });
 
-test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedPeers survives corrupt JSON, readCardFile blocks non-alphanumeric YAML aliases, childEnv strips SIDECAR_ENGINE_KEYS, ReceiptGossip survives eviction, sseEvents cancels reader', async () => {
+test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedPeers survives corrupt JSON, readCardFile blocks non-alphanumeric YAML aliases, childEnv strips USWARM_ENGINE_KEYS, ReceiptGossip survives eviction, sseEvents cancels reader', async () => {
   const dir = await scratchDir();
   const id = await newIdentity();
   const groups = await Groups.open(join(dir, 'groups.json'), id);
@@ -264,7 +264,7 @@ test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedP
   await writeFile(cardPath, `---\na: &.0 [1]\nb: [${aliases}]\n---\n`);
   assert.equal(await readCardFile(cardPath), null);
 
-  assert.equal(childEnv({ PATH: '/usr/bin', SIDECAR_ENGINE_KEYS: 'http://x=secret' }).SIDECAR_ENGINE_KEYS, undefined);
+  assert.equal(childEnv({ PATH: '/usr/bin', USWARM_ENGINE_KEYS: 'http://x=secret' }).USWARM_ENGINE_KEYS, undefined);
 
   // ReceiptGossip.#name safely skips evicted receipt IDs.
   const store = await ReceiptStore.open(join(dir, 'receipts.jsonl'), id.peerId);

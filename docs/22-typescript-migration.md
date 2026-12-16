@@ -71,7 +71,7 @@ At the start of the migration many identifiers in code, docs and data were spell
 2. **Public API contract. Keep, or alias with deprecation.**
    - The `sidecar` object on every inference response.
    - The `sidecar` routing field (`sidecar.min_bits_per_weight`).
-   - The `SIDECAR_*` environment variables: 32 distinct at the start, against 1 `USWARM_*`. Today `src/` and `scripts/` read 17 `SIDECAR_` names; the installer's launcher also reads each one spelled `USWARM_` (which wins where both are set), and `USWARM_CONTROL_TOKEN` and `USWARM_RELEASE_PUBLIC_KEY_PEM` exist only under the new name.
+   - The `USWARM_*` environment variables: 32 distinct at the start, against 1 `USWARM_*`. Today `src/` and `scripts/` read 17 `USWARM_` names; the installer's launcher also reads each one spelled `USWARM_` (which wins where both are set), and `USWARM_CONTROL_TOKEN` and `USWARM_RELEASE_PUBLIC_KEY_PEM` exist only under the new name.
    - Clients and scripts depend on all of these. Aliases come first, and an old name is removed only in a major version.
 3. **Stored user data. Rename only with a migration.**
    - 11 `localStorage` keys (`sidecar_conversations`, `sidecar_theme`, ...). Renaming them silently loses every conversation.

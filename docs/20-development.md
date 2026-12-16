@@ -58,7 +58,7 @@ node --test tests/server/http/api-contract.test.ts   # one file
 - **The engine:** `npm run test:setup` downloads the llama.cpp build pinned in `tests/engines/llama-cpp.json` (a CPU build for this machine, checked against its SHA-256), and `tests/support/test-engines.ts` puts it first on `PATH` for every test, with `llama-server`, `llama-gguf-split` and `llama-quantize`. Without it, the tests use whatever `llama-server` is on `PATH`. To move to a newer build, change the tag and every asset's digest in that file; CI reads the same file.
 - **No public servers:** tests run a local Nostr relay, a private DHT, iroh with its relays off, and replay saved Hugging Face answers. No test reaches a public server.
 - **Apple Silicon:** the MLX tests run `mlx_lm.server` through `uvx` as an engine (`mlx-community/SmolLM-135M-Instruct-4bit`, and `mlx-community/Qwen3-0.6B-4bit` for thinking), downloaded on first run.
-- **The packaged app:** build it with `npm run dist -- --dir`, then `SIDECAR_BUILT_APP=<built executable> npm test` also runs the desktop test against it.
+- **The packaged app:** build it with `npm run dist -- --dir`, then `USWARM_BUILT_APP=<built executable> npm test` also runs the desktop test against it.
 
 ### Optional pieces and skipped tests
 
@@ -82,13 +82,13 @@ Real models and services stay opt-in through their variables, below.
 
 ### Real-model tests
 
-Tests that need more than the fixture model skip unless their variable names a model: `SIDECAR_TOOL_MODEL`, `SIDECAR_THINKING_MODEL`, `SIDECAR_VISION_MODEL` with `SIDECAR_VISION_MMPROJ`, `SIDECAR_SAFETY_MODEL` and `SIDECAR_IMPOSTOR_MODEL`. Each model is pinned by repository, commit and SHA-256 in `tests/models/models.json`; one command downloads them all (about 2.5 GB) and prints the variables:
+Tests that need more than the fixture model skip unless their variable names a model: `USWARM_TOOL_MODEL`, `USWARM_THINKING_MODEL`, `USWARM_VISION_MODEL` with `USWARM_VISION_MMPROJ`, `USWARM_SAFETY_MODEL` and `USWARM_IMPOSTOR_MODEL`. Each model is pinned by repository, commit and SHA-256 in `tests/models/models.json`; one command downloads them all (about 2.5 GB) and prints the variables:
 
 ```bash
 env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
 ```
 
-`SIDECAR_OLLAMA_DOCKER=1` also runs the tests that need Ollama in Docker, and `SIDECAR_LIVE_HUB=1` the one test that asks huggingface.co itself.
+`USWARM_OLLAMA_DOCKER=1` also runs the tests that need Ollama in Docker, and `USWARM_LIVE_HUB=1` the one test that asks huggingface.co itself.
 
 ---
 
@@ -96,8 +96,8 @@ env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
 
 | Workflow | Runs on | Jobs |
 |---|---|---|
-| [`test.yml`](../.github/workflows/test.yml) | every push to `main` and every pull request, Ubuntu 24.04 | `typecheck`: `npm run typecheck` (0 errors) and `npm run docs:api:lint`. `test`: `npm run test:coverage` under Xvfb, then an AppImage is built and started. `real-models`: the files that hold real-model tests (listed in the workflow), with the pinned models cached and `SIDECAR_OLLAMA_DOCKER=1`. |
-| [`live-hub.yml`](../.github/workflows/live-hub.yml) | weekly, and on demand | the `SIDECAR_LIVE_HUB=1` test against huggingface.co |
+| [`test.yml`](../.github/workflows/test.yml) | every push to `main` and every pull request, Ubuntu 24.04 | `typecheck`: `npm run typecheck` (0 errors) and `npm run docs:api:lint`. `test`: `npm run test:coverage` under Xvfb, then an AppImage is built and started. `real-models`: the files that hold real-model tests (listed in the workflow), with the pinned models cached and `USWARM_OLLAMA_DOCKER=1`. |
+| [`live-hub.yml`](../.github/workflows/live-hub.yml) | weekly, and on demand | the `USWARM_LIVE_HUB=1` test against huggingface.co |
 | [`docs.yml`](../.github/workflows/docs.yml) | a push to `main` that changes `docs/openapi.yaml`, `package.json` or the workflow, and on demand | lints the spec, builds the API reference and publishes it with the spec to [GitHub Pages](https://bradagi.github.io/uswarm/). The owner must once set **Settings → Pages → Source** to **GitHub Actions**; until then the deploy job fails and nothing else depends on it. |
 | [`release.yml`](../.github/workflows/release.yml) | a `v*` tag | every desktop installer, each platform on its own runner, into a draft release (below) |
 

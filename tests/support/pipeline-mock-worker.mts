@@ -31,7 +31,7 @@ const arg = name => {
 const socketPath = arg('--socket');
 const tcpPortArg = arg('--tcp-port');
 const useTcp = tcpPortArg !== null;
-const ipcToken = process.env.SIDECAR_IPC_TOKEN ? Buffer.from(process.env.SIDECAR_IPC_TOKEN, 'hex') : null;
+const ipcToken = process.env.USWARM_IPC_TOKEN ? Buffer.from(process.env.USWARM_IPC_TOKEN, 'hex') : null;
 const backend = arg('--backend') || 'mock';
 const device = arg('--device') || process.env.MOCK_STAGE_DEVICE || 'mock-gpu';
 const bandwidthGbps = Number(process.env.MOCK_STAGE_BANDWIDTH_GBPS || 400);

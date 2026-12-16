@@ -25,9 +25,9 @@ Install the node as a service, then tell it which engine to use and which models
 curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/main/scripts/install.sh
 sudo sh install.sh --ref main
 sudoedit /etc/uswarm/uswarm.env
-#   SIDECAR_ENGINES="http://localhost:11434/v1"
-#   SIDECAR_SHARE="qwen2.5:0.5b"
-#   SIDECAR_NICKNAME="my-server"
+#   USWARM_ENGINES="http://localhost:11434/v1"
+#   USWARM_SHARE="qwen2.5:0.5b"
+#   USWARM_NICKNAME="my-server"
 sudo systemctl restart uswarm
 uswarm status                               # engines, models, peers and credit
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
@@ -94,7 +94,7 @@ Uninstalling removes what the installer created: files, the `uswarm` command, op
 
 Releases up to 3.2.0 installed the node as `sidecar` (`sidecar.service`, `/opt/sidecar`, `/etc/sidecar/sidecar.env`, the account `sidecar`, the data directory `/var/lib/sidecar` or `~/.sidecar`). Run the new installer the same way you ran the old one. It installs the new files first, stops the old service, moves the options file unchanged, and removes the old files and the old command. Then it moves the data directory to `/var/lib/uswarm` or `~/.uswarm` by one rename, so the node keeps its identity and credit, and for a machine-wide install gives it to the `uswarm` account and removes the `sidecar` account the old installer made. An install the installer of the in-between releases made (named `uswarm`, still on the old data directory and account, with a `sidecar` command that runs `uswarm`) is moved the same way. A data directory already at the new path is left as it is, and the old one beside it. If the installer finds an old install without its manifest, it stops before changing anything: remove the old install with its own `install.sh --uninstall`, which keeps the data, then run the installer again.
 
-Options spelled `SIDECAR_<NAME>` in the options file still work for this release, each read as its `USWARM_<NAME>`, which wins where both are set; the launcher names them on stderr at every start. Rename them: the old spelling stops working in the next release.
+Options in the options file still spelled with the earlier name's prefix work for this release, each read as its `USWARM_<NAME>`, which wins where both are set; the launcher names them on stderr at every start. Rename them: the old spelling stops working in the next release.
 
 ## Docker volume
 

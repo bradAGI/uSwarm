@@ -154,12 +154,12 @@ test('the earlier install is found where its launcher says, and an options file 
   // Installed with --prefix: only its launcher knows where.
   const elsewhere = `${home}/srv/node`;
   mkdirSync(`${home}/.config/uswarm`, { recursive: true });
-  writeFileSync(`${home}/.config/uswarm/uswarm.env`, 'SIDECAR_NICKNAME="newer"\n');
+  writeFileSync(`${home}/.config/uswarm/uswarm.env`, 'USWARM_NICKNAME="newer"\n');
   const { stdout } = await inInstaller(`P="$HOME/srv/node"\n${PREVIOUS}${MIGRATE}`, { home });
   assert.ok(stdout.includes(`previous=${elsewhere}/manifest\n`), stdout);
   assert.ok(stdout.includes('created_config=0\n'), stdout);
   assert.ok(!existsSync(elsewhere) && !existsSync(previous.launcher));
-  assert.equal(readFileSync(`${home}/.config/uswarm/uswarm.env`, 'utf8'), 'SIDECAR_NICKNAME="newer"\n');
+  assert.equal(readFileSync(`${home}/.config/uswarm/uswarm.env`, 'utf8'), 'USWARM_NICKNAME="newer"\n');
   assert.equal(readFileSync(previous.configFile, 'utf8'), 'SIDECAR_NICKNAME="kept"\n');
 });
 

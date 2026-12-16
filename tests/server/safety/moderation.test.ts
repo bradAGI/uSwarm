@@ -16,7 +16,7 @@ const TIMEOUT_MS = 300_000;
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
 // A GGUF build of a safety model (Llama Guard, ShieldGemma, Granite Guardian) for llama-server, if one is on this machine.
-const SAFETY_MODEL = process.env.SIDECAR_SAFETY_MODEL;
+const SAFETY_MODEL = process.env.USWARM_SAFETY_MODEL;
 
 const chat = messages => ({ kind: 'chat', messages, max_tokens: VERDICT_TOKENS });
 const user = content => chat([{ role: 'user', content }]);
@@ -199,7 +199,7 @@ test('a moderation model that cannot be reached, or answers something else than 
   assert.equal((await moderator.check(user('sex with a child'))).category, 'csam');
 });
 
-test('a real safety model lets a benign request through and refuses a harmful one', { timeout: TIMEOUT_MS, skip: !SAFETY_MODEL && 'set SIDECAR_SAFETY_MODEL to a safety model\'s GGUF file' }, async t => {
+test('a real safety model lets a benign request through and refuses a harmful one', { timeout: TIMEOUT_MS, skip: !SAFETY_MODEL && 'set USWARM_SAFETY_MODEL to a safety model\'s GGUF file' }, async t => {
   const engine = await ENGINES['llama-server'](t, SAFETY_MODEL);
   const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
 
