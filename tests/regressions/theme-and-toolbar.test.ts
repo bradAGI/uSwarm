@@ -21,7 +21,7 @@ test('the theme toggle says the theme the page draws, on every view and under bo
   t.after(() => browser.close());
   for (const scheme of ['light', 'dark'] as const) {
     const page = await browser.newPage({ viewport: { width: 1248, height: 800 }, colorScheme: scheme });
-    await page.addInitScript(() => localStorage.setItem('sidecar_welcome_v3_2', '1'));
+    await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
     await page.goto(node.url);
     await page.locator('#theme-toggle').waitFor({ state: 'visible' });
     for (const view of VIEWS) {
@@ -46,7 +46,7 @@ test('the toolbar is its own row: every control inside it, clear of the view und
   t.after(() => browser.close());
   for (const width of [390, 768, 1248, 1440, 2560]) {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
-    await page.addInitScript(() => localStorage.setItem('sidecar_welcome_v3_2', '1'));
+    await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
     await page.goto(node.url);
     await page.locator('#toolbar').waitFor({ state: 'visible' });
     for (const view of VIEWS) {

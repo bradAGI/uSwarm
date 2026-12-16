@@ -170,8 +170,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
     }).observe(document.querySelector('#chat-messages'), { childList: true, subtree: true });
   });
   await page.locator('#chat-prompt').press('Enter');
-  const storedHistory = () => JSON.parse(localStorage.getItem('sidecar_conversations')).conversations[0].messages;
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('sidecar_conversations')).conversations[0].messages[1]?.answered_by, null, { timeout: TIMEOUT_MS });
+  const storedHistory = () => JSON.parse(localStorage.getItem('uswarm_conversations')).conversations[0].messages;
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('uswarm_conversations')).conversations[0].messages[1]?.answered_by, null, { timeout: TIMEOUT_MS });
   const history = await page.evaluate(storedHistory);
   assert.deepEqual(history.map(m => m.role), ['user', 'assistant']);
   // The stored reply is the whole reply: the same text the node gives when asked for it in one piece.
@@ -246,7 +246,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   assert.deepEqual(await exited, { code: 0, signal: null });
 });
 
-const CONVERSATIONS_KEY = 'sidecar_conversations';
+const CONVERSATIONS_KEY = 'uswarm_conversations';
 const ANSWERED_HERE = { mode: 'local', peer: null, nickname: null, price: null, cost: 0, truncated: false };
 // What a reply might write to run code in the page or lead out of it, and one honest link.
 const HOSTILE_REPLY = [

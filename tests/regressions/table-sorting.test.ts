@@ -47,8 +47,8 @@ test('every data column of every grid sorts ascending, descending, then back to 
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
-    localStorage.setItem('sidecar_welcome_v3_2', '1');
-    localStorage.setItem('sidecar_pool_models_v2', JSON.stringify([{ repo: 'org/Small-7B', swarm: 'auto' }, { repo: 'org/large-70B', swarm: 'private' }]));
+    localStorage.setItem('uswarm_welcome_v3_2', '1');
+    localStorage.setItem('uswarm_pool_models_v2', JSON.stringify([{ repo: 'org/Small-7B', swarm: 'auto' }, { repo: 'org/large-70B', swarm: 'private' }]));
   });
   await page.goto(node.url);
   await open(page, 'Library');
@@ -117,11 +117,11 @@ test('every data column of every grid sorts ascending, descending, then back to 
   await page.locator('#swarms-tbody tr').first().waitFor();
   assert.equal(await page.locator('#swarms-table th[aria-sort="descending"] button[data-table-sort="name"]').count(), 1, 'the sort is remembered');
   assert.deepEqual(await rowsOf(page, 'swarms-table'), sorted);
-  assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('sidecar_tables_view')))['swarms-table'], { sort: 'name', descending: true });
+  assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('uswarm_tables_view')))['swarms-table'], { sort: 'name', descending: true });
 
   // A phone-sized window hides the header row of the main lists and the stacked tables, so the
   // control above each sorts it instead, through the same stored sort as the header.
-  await page.evaluate(() => localStorage.removeItem('sidecar_tables_view'));
+  await page.evaluate(() => localStorage.removeItem('uswarm_tables_view'));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await page.locator('#sidebar [data-nav]').first().waitFor({ state: 'attached' });
