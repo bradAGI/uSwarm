@@ -69,6 +69,37 @@
     :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 400; font-size: var(--studio-text-13); color: var(--studio-text-3); }
     :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { order: -2; display: inline-flex; align-items: center; gap: var(--studio-space-8); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
     :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden])::before { content: '/'; font-weight: 400; color: var(--studio-text-4); }
+    /* Until 1280 px the header shares the width with the inspector (or a narrow window): the view's name stays and
+       its part gives way, buttons show their icons (their tooltips name them), the GPU Pool selects keep their
+       labels for assistive technology only, and the search may narrow, so the bar keeps one line. */
+    /* One line, always: the search gives up width before anything moves to a second row. */
+    :root[data-design="studio"] #toolbar { flex-wrap: nowrap; }
+    :root[data-design="studio"] #toolbar > :not(#list-search):not(.spacer):not(.toolbar-crumb) { flex-shrink: 0; }
+    :root[data-design="studio"] #toolbar > .toolbar-crumb { min-width: 0; }
+    @media (max-width: 1439px) {
+      :root[data-design="studio"] #toolbar .pool-lend-wrap select { width: auto; max-width: 112px; }
+    }
+    @media (max-width: 1279px) {
+      :root[data-design="studio"] #toolbar .btn__label { display: none; }
+      :root[data-design="studio"] #toolbar .btn { min-width: var(--studio-h-32); justify-content: center; }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap__label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      :root[data-design="studio"] #list-search { min-width: 96px; }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap > [data-icon] { display: none; }
+      :root[data-design="studio"] #toolbar { padding: 0 var(--studio-space-16); }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap select { max-width: 84px; }
+      :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { display: none; }
+      :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 600; font-size: var(--studio-text-14); color: var(--studio-text); }
+    }
+    @media (max-width: 767px) {
+      :root[data-design="studio"] #toolbar { gap: var(--studio-space-4); }
+      :root[data-design="studio"] #toolbar .pool-lend-wrap select { max-width: 80px; }
+    }
+    @media (max-width: 1023px) {
+      /* The labelled sidebar beside the header already names the view, so the header gives its name back to the controls. */
+      :root[data-design="studio"] #toolbar > :is(.toolbar-title, .toolbar-count) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      :root[data-design="studio"] #toolbar > .toolbar-crumb:not([hidden]) { display: none; }
+      :root[data-design="studio"] #toolbar:has(> .toolbar-crumb:not([hidden])) > .toolbar-title { font-weight: 600; font-size: var(--studio-text-14); color: var(--studio-text); }
+    }
     :root[data-design="studio"] :is(#list-search, #discover-search) { height: var(--studio-h-32); padding: 0 var(--studio-space-12); }
     :root[data-design="studio"] #list-search { flex: 1 1 160px; min-width: 120px; max-width: 280px; }
     :root[data-design="studio"] :is(#list-search, #discover-search):hover { border-color: var(--studio-line-strong); }
