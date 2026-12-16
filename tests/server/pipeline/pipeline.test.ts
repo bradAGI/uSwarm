@@ -1948,3 +1948,123 @@ test('MoE Expert RAM Offloading: prefers pure VRAM when it fits, falls back to V
   assert.equal(soloPlan.effectiveQuantizeBits, 4);
   assert.deepEqual(soloPlan.headSplit, { start_layer: 0, end_layer: 48 });
 });
+
+test('pipeline workers: _load_hf_config_safe maps qwen4_moe -> qwen4_exp_text and kimi_k25 -> deepseek_v3 without bare PreTrainedConfig, and _load_tokenizer falls back to PreTrainedTokenizerFast', { skip: await absent('python') }, async () => {
+  const py = await requirement('python') as string;
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-qwen4-cfg-'));
+  try {
+    const qwen4Dir = join(dir, 'qwen4');
+    const kimiDir = join(dir, 'kimi');
+    const unknownDir = join(dir, 'unknown');
+    await Promise.all([mkdir(qwen4Dir), mkdir(kimiDir), mkdir(unknownDir)]);
+    await writeFile(join(qwen4Dir, 'config.json'), JSON.stringify({
+      model_type: 'qwen4_moe',
+      quantization_config: { quant_method: 'fp8' },
+      text_config: { model_type: 'qwen4_moe_text', num_hidden_layers: 40, hidden_size: 2048 },
+    }));
+    await writeFile(join(kimiDir, 'config.json'), JSON.stringify({
+      model_type: 'kimi_k25',
+      text_config: { model_type: 'kimi_k25', kv_lora_rank: 512, num_hidden_layers: 61 },
+    }));
+    await writeFile(join(unknownDir, 'config.json'), JSON.stringify({
+      model_type: 'totally_unknown_arch_v99',
+      num_hidden_layers: 4,
+    }));
+
+    const script = `
+import ast, json, sys, types
+from pathlib import Path
+
+# Extract _load_hf_config_safe from stage_torch.py so the test runs even on hosts without torch installed.
+torch_src = Path(${JSON.stringify(join(ROOT, 'workers/pipeline/stage_torch.py'))}).read_text(encoding='utf-8')
+tree = ast.parse(torch_src)
+fn_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_load_hf_config_safe')
+fn_mod = ast.Module(body=[fn_node], type_ignores=[])
+ast.fix_missing_locations(fn_mod)
+
+class FakeConfig:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+class FakeQwen4ExpTextConfig(FakeConfig):
+    pass
+
+class FakeDeepseekV3Config(FakeConfig):
+    pass
+
+fake_auto_cfg = types.ModuleType('transformers.models.auto.configuration_auto')
+fake_auto_cfg.CONFIG_MAPPING = {
+    'qwen4_exp_text': FakeQwen4ExpTextConfig,
+    'deepseek_v3': FakeDeepseekV3Config,
+}
+fake_tf = types.ModuleType('transformers')
+class FakeAutoConfig:
+    @staticmethod
+    def from_pretrained(*a, **kw):
+        raise ValueError('unrecognized model_type')
+class FakeAutoTokenizer:
+    @staticmethod
+    def from_pretrained(*a, **kw):
+        raise ValueError('requires trust_remote_code')
+class FakeFastTok:
+    def __init__(self, model_dir):
+        self.model_dir = model_dir
+        self.chat_template = 'ok'
+        self.eos_token_id = 2
+    @classmethod
+    def from_pretrained(cls, model_dir, **kw):
+        assert kw.get('local_files_only') is True
+        return cls(model_dir)
+fake_tf.AutoConfig = FakeAutoConfig
+fake_tf.AutoTokenizer = FakeAutoTokenizer
+fake_tf.PreTrainedTokenizerFast = FakeFastTok
+sys.modules['transformers'] = fake_tf
+sys.modules['transformers.models'] = types.ModuleType('transformers.models')
+sys.modules['transformers.models.auto'] = types.ModuleType('transformers.models.auto')
+sys.modules['transformers.models.auto.configuration_auto'] = fake_auto_cfg
+
+ns = {'Any': object, 'Path': Path, 'json': json, 'AutoConfig': FakeAutoConfig}
+exec(compile(fn_mod, 'stage_torch.py', 'exec'), ns)
+load_safe = ns['_load_hf_config_safe']
+
+# 1. qwen4_moe -> FakeQwen4ExpTextConfig (preserves top-level quantization_config)
+q4 = load_safe(Path(${JSON.stringify(qwen4Dir)}))
+assert isinstance(q4, FakeQwen4ExpTextConfig), type(q4)
+assert q4.model_type == 'qwen4_exp_text'
+assert q4.num_hidden_layers == 40
+assert q4.quantization_config == {'quant_method': 'fp8'}
+
+# 2. kimi_k25 -> FakeDeepseekV3Config
+k2 = load_safe(Path(${JSON.stringify(kimiDir)}))
+assert isinstance(k2, FakeDeepseekV3Config), type(k2)
+assert k2.model_type == 'deepseek_v3'
+
+# 3. Unknown architecture raises ValueError cleanly (never returns a bare PreTrainedConfig)
+try:
+    load_safe(Path(${JSON.stringify(unknownDir)}))
+    raise AssertionError('expected ValueError for unknown arch')
+except ValueError:
+    pass
+
+# 4. stage_server._load_tokenizer falls back to PreTrainedTokenizerFast without trust_remote_code
+sys.path.insert(0, ${JSON.stringify(join(ROOT, 'workers/pipeline'))})
+server_src = Path(${JSON.stringify(join(ROOT, 'workers/pipeline/stage_server.py'))}).read_text(encoding='utf-8')
+stree = ast.parse(server_src)
+cls_node = next(n for n in stree.body if isinstance(n, ast.ClassDef) and n.name == 'StageServer')
+tok_fn = next(n for n in cls_node.body if isinstance(n, ast.FunctionDef) and n.name == '_load_tokenizer')
+tok_mod = ast.Module(body=[tok_fn], type_ignores=[])
+ast.fix_missing_locations(tok_mod)
+tns = {'Path': Path, 'json': json}
+exec(compile(tok_mod, 'stage_server.py', 'exec'), tns)
+dummy = types.SimpleNamespace()
+tns['_load_tokenizer'](dummy, ${JSON.stringify(qwen4Dir)})
+assert isinstance(dummy.tokenizer, FakeFastTok)
+assert dummy.eos_token_ids == {2}
+print('ALL_OK')
+`;
+    const { stdout } = await execFileAsync(py, ['-c', script], { timeout: 15_000 });
+    assert.equal(stdout.trim(), 'ALL_OK');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
