@@ -81,6 +81,12 @@
     :root[data-design="studio"] #toolbar .btn:not(.btn-primary) { width: var(--studio-h-32); padding: 0; justify-content: center; }
   }
 
+  /* A narrower section list under 1280 px keeps its system card's rows on one line each. */
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    :root[data-design="studio"] #statusbar { margin: var(--studio-space-8); padding: var(--studio-space-8); }
+    :root[data-design="studio"] #ratio .status-extra__row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  }
+
   @media (min-width: 1440px) and (max-width: 1599px) {
     :root[data-design="studio"] #toolbar .btn:not(.btn-primary, #toggle-sharing) .btn__label { display: none; }
     :root[data-design="studio"] #toolbar .btn:not(.btn-primary, #toggle-sharing) { width: var(--studio-h-32); padding: 0; justify-content: center; }
@@ -147,7 +153,7 @@
     :root[data-design="studio"] #statusbar > :is(span, button) { flex: none; justify-content: flex-start; flex-wrap: wrap; column-gap: var(--studio-space-8); row-gap: 0; height: auto; min-height: var(--studio-h-24); padding: 0 var(--studio-space-4); border: 0; border-radius: var(--studio-radius-4); background: none; color: var(--studio-text-2); }
     :root[data-design="studio"] #statusbar > button:hover { background: var(--studio-hover); color: var(--studio-text); }
     :root[data-design="studio"] #statusbar > .spacer { display: none; }
-    :root[data-design="studio"] #statusbar > #self-id { order: -1; justify-content: space-between; border-left: 0; color: var(--studio-text); font-weight: 500; }
+    :root[data-design="studio"] #statusbar > #self-id { order: -1; flex-wrap: nowrap; justify-content: space-between; border-left: 0; color: var(--studio-text); font-weight: 500; }
     /* Label and value rows: the button's own words stay its name, drawn at no size; its label and
        figure are drawn beside each other. */
     :root[data-design="studio"] #statusbar > :is(#peer-count, #engine-count, #ratio) { justify-content: space-between; font-size: 0; }
@@ -158,10 +164,10 @@
     :root[data-design="studio"] #statusbar > #engine-count::before { content: 'engines'; }
     :root[data-design="studio"] #statusbar > #ratio::before { content: 'ratio'; }
     :root[data-design="studio"] #statusbar > #ratio { flex-wrap: wrap; row-gap: var(--studio-space-8); }
-    :root[data-design="studio"] #ratio .status-extra { display: flex; flex-direction: column; gap: var(--studio-space-8); flex: 1 0 100%; order: 3; font-size: var(--studio-text-12); }
+    :root[data-design="studio"] #ratio .status-extra { min-width: 0; display: flex; flex-direction: column; gap: var(--studio-space-8); flex: 1 0 100%; order: 3; font-size: var(--studio-text-12); }
     :root[data-design="studio"] #ratio .status-extra__meter { display: block; height: 4px; overflow: hidden; border-radius: var(--studio-radius-full); background: var(--studio-line-strong); }
     :root[data-design="studio"] #ratio .status-extra__meter > b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--studio-blue), var(--studio-blue-hi)); }
-    :root[data-design="studio"] #ratio .status-extra__row { display: flex; justify-content: space-between; color: var(--studio-text-3); }
+    :root[data-design="studio"] #ratio .status-extra__row { display: flex; justify-content: space-between; gap: var(--studio-space-8); color: var(--studio-text-3); }
     :root[data-design="studio"] #ratio .status-extra__row strong { font-weight: 500; color: var(--studio-text); }
     :root[data-design="studio"] #statusbar > #sharing-state { order: 4; }
     :root[data-design="studio"] #statusbar > :is(#privacy-state, #update-status) { border: 0; background: none; }

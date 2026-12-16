@@ -82,7 +82,7 @@
     :root[data-design="studio"] .pane::before { content: 'Details'; position: absolute; inset: 0 0 auto; display: flex; align-items: center; height: var(--studio-header); padding: 0 var(--studio-space-24); border-bottom: 1px solid var(--studio-line); font: 500 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-3); }
     /* The tabs on one line: tighter, and sliding sideways under a fade where they still do not fit. */
     :root[data-design="studio"] .pane > .tabs { flex-wrap: nowrap; gap: var(--studio-space-12); padding-inline: var(--studio-space-16); scroll-snap-type: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-    :root[data-design="studio"] .pane > .tabs::after { content: ''; position: sticky; right: calc(-1 * var(--studio-space-16)); flex: none; width: var(--studio-space-32); margin-left: calc(-1 * var(--studio-space-32)); align-self: stretch; background: linear-gradient(90deg, transparent, var(--studio-panel) 75%); pointer-events: none; }
+    :root[data-design="studio"] .pane > .tabs::after { content: ''; position: sticky; right: calc(-1 * var(--studio-space-16)); flex: none; width: var(--studio-space-32); margin-left: auto; align-self: stretch; background: linear-gradient(90deg, transparent, var(--studio-panel) 75%); pointer-events: none; }
     :root[data-design="studio"] .pane > .tabs::-webkit-scrollbar { display: none; }
     :root[data-design="studio"] .pane > .tabs button[role="tab"] { flex: none; white-space: nowrap; }
     :root[data-design="studio"] .inspector-head__copy { display: inline-flex; }
