@@ -77,8 +77,8 @@ const WORKER_ENV_EXACT = new Set([
   'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'VIRTUAL_ENV', 'CONDA_PREFIX',
   // Explicit allowlist of Python GPU worker tuning variables (never admit arbitrary USWARM_* app secrets).
   'USWARM_ADAPTIVE_DRAFT', 'USWARM_AUTO_DRAFT', 'USWARM_CUDA_GRAPHS', 'USWARM_DRAFT_MODEL',
-  'USWARM_HYBRID_MLP_GRAPHS', 'USWARM_MAX_VRAM_MB', 'USWARM_MLX_COMPILE', 'USWARM_MLX_FAST_SYNCH',
-  'USWARM_MLX_KV_BITS', 'USWARM_MLX_TP_BACKEND', 'USWARM_MOE_VRAM_CACHE_MB', 'USWARM_PLE_ON_GPU',
+  'USWARM_HYBRID_MLP_GRAPHS', 'USWARM_LOCAL_TP', 'USWARM_MAX_VRAM_MB', 'USWARM_MLX_COMPILE', 'USWARM_MLX_FAST_SYNCH',
+  'USWARM_MLX_KV_BITS', 'USWARM_MLX_TP_BACKEND', 'USWARM_MOE_VRAM_CACHE_MB', 'USWARM_OP_OPEN_WARMUP', 'USWARM_PLE_ON_GPU',
   'USWARM_PREFER_MLX_CUDA', 'USWARM_PREFIX_CACHE', 'USWARM_PREFIX_CACHE_ENTRIES',
   'USWARM_QUANTIZE_MOE_DENSE', 'USWARM_RAM_OFFLOAD', 'USWARM_TORCH_KV_BITS', 'USWARM_TP_LM_HEAD',
   'USWARM_USE_TORCHAO_FP8',
@@ -186,17 +186,23 @@ export async function spawnStageWorker({
     });
     child.stdout.on('data', chunk => {
       stdoutBuf += chunk.toString('utf8');
-      const nl = stdoutBuf.indexOf('\n');
-      if (nl === -1) return;
-      const line = stdoutBuf.slice(0, nl).trim();
-      clearTimeout(timer);
-      child.off('exit', onExit);
-      try {
-        const parsed = JSON.parse(line);
-        if (!parsed.ready) throw new Error('Missing ready flag');
-        resolveReady(parsed);
-      } catch (err) {
-        rejectReady(new ClusterError(500, `Unexpected stage worker banner: ${line}`));
+      for (;;) {
+        const nl = stdoutBuf.indexOf('\n');
+        if (nl === -1) return;
+        const line = stdoutBuf.slice(0, nl).trim();
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        if (!line) continue;
+        if (Number(tpSize) > 1 && !line.startsWith('{')) continue;
+        clearTimeout(timer);
+        child.off('exit', onExit);
+        try {
+          const parsed = JSON.parse(line);
+          if (!parsed.ready) throw new Error('Missing ready flag');
+          resolveReady(parsed);
+        } catch {
+          rejectReady(new ClusterError(500, `Unexpected stage worker banner: ${line}`));
+        }
+        return;
       }
     });
   });

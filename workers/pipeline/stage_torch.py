@@ -601,6 +601,9 @@ class UniversalPartialTorchModule(nn.Module):
         dtype: torch.dtype,
         layer_devices: Optional[List[torch.device]] = None,
         quantize_bits: int = 0,
+        tp_rank: int = 0,
+        tp_size: int = 1,
+        tp_group: Any = None,
     ) -> int:
         tensor_map = _index_safetensors(model_dir)
         key_map = self._needed_weights(tensor_map)
@@ -877,6 +880,9 @@ class UniversalPartialTorchModule(nn.Module):
                 dtype=dtype,
                 default_block_size=default_block_size,
                 quantize_bits=quantize_bits,
+                tp_rank=int(tp_rank),
+                tp_size=int(tp_size),
+                tp_group=tp_group,
             )
             loaded_bytes += exp_bytes
             if self.prequantized_backend == "none":
@@ -1870,6 +1876,8 @@ class _BlockFP8FusedExperts(nn.Module):
         block_size: Tuple[int, int],
         device: torch.device,
         dtype: torch.dtype,
+        tp_size: int = 1,
+        tp_group: Any = None,
     ) -> None:
         super().__init__()
         self.num_experts = num_experts
@@ -1877,6 +1885,8 @@ class _BlockFP8FusedExperts(nn.Module):
         self.intermediate_dim = intermediate_dim
         self.act_fn = act_fn
         self.block_size = block_size
+        self.tp_size = max(1, int(tp_size))
+        self.tp_group = tp_group
         by, bx = block_size
         self.register_buffer("gate_up_qweight", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim), dtype=torch.float8_e4m3fn, device=device))
         self.register_buffer("gate_up_scale_inv", torch.empty((num_experts, math.ceil((2 * intermediate_dim) / by), math.ceil(hidden_dim / bx)), dtype=dtype, device=device))
@@ -1884,6 +1894,13 @@ class _BlockFP8FusedExperts(nn.Module):
         self.register_buffer("down_scale_inv", torch.empty((num_experts, math.ceil(hidden_dim / by), math.ceil(intermediate_dim / bx)), dtype=dtype, device=device))
         self._triton_ok = _HAS_TRITON and device.type == "cuda"
         self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
+
+    def _maybe_all_reduce(self, out: torch.Tensor) -> torch.Tensor:
+        if self.tp_size > 1:
+            dist = getattr(torch, "distributed", None)
+            if dist is not None and dist.is_available() and dist.is_initialized():
+                dist.all_reduce(out, op=dist.ReduceOp.SUM, group=self.tp_group)
+        return out
 
     def forward(
         self,
@@ -1912,7 +1929,7 @@ class _BlockFP8FusedExperts(nn.Module):
                     if act is not None:
                         dn = _triton_block_fp8_moe_gemv(act, self.down_qweight, self.down_scale_inv, flat_e, self.block_size)
                         if dn is not None:
-                            return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                            return self._maybe_all_reduce((dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
                 except Exception:
                     self._triton_ok = False
             if T <= 32:
@@ -1924,7 +1941,7 @@ class _BlockFP8FusedExperts(nn.Module):
                 act = (self.act_fn(g) * u).unsqueeze(-1)
                 dn_w = _dequant_block_fp8_3d(self.down_qweight.index_select(0, flat_e), self.down_scale_inv.index_select(0, flat_e), self.block_size, dt)
                 out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
-                return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                return self._maybe_all_reduce((out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
 
         final_hidden_states = torch.zeros_like(hidden_states)
         uniq_e = torch.unique(top_k_index)
@@ -1940,7 +1957,7 @@ class _BlockFP8FusedExperts(nn.Module):
                 h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
                 h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
                 final_hidden_states.index_add_(0, tok_idx, h)
-        return final_hidden_states
+        return self._maybe_all_reduce(final_hidden_states)
 
 
 def _dequant_int4_3d(qpacked: torch.Tensor, scales: torch.Tensor, group_size: int, dtype: torch.dtype) -> torch.Tensor:
@@ -1973,6 +1990,8 @@ class _PackedInt4FusedExperts(nn.Module):
         group_size: int,
         device: torch.device,
         dtype: torch.dtype,
+        tp_size: int = 1,
+        tp_group: Any = None,
     ) -> None:
         super().__init__()
         self.num_experts = num_experts
@@ -1980,12 +1999,21 @@ class _PackedInt4FusedExperts(nn.Module):
         self.intermediate_dim = intermediate_dim
         self.act_fn = act_fn
         self.group_size = group_size
+        self.tp_size = max(1, int(tp_size))
+        self.tp_group = tp_group
         self.register_buffer("gate_up_q", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim // 2), dtype=torch.uint8, device=device))
         self.register_buffer("gate_up_s", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim // group_size), dtype=dtype, device=device))
         self.register_buffer("down_q", torch.empty((num_experts, hidden_dim, intermediate_dim // 2), dtype=torch.uint8, device=device))
         self.register_buffer("down_s", torch.empty((num_experts, hidden_dim, intermediate_dim // group_size), dtype=dtype, device=device))
         self._triton_ok = _HAS_TRITON and device.type == "cuda"
         self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
+
+    def _maybe_all_reduce(self, out: torch.Tensor) -> torch.Tensor:
+        if self.tp_size > 1:
+            dist = getattr(torch, "distributed", None)
+            if dist is not None and dist.is_available() and dist.is_initialized():
+                dist.all_reduce(out, op=dist.ReduceOp.SUM, group=self.tp_group)
+        return out
 
     def forward(
         self,
@@ -2014,7 +2042,7 @@ class _PackedInt4FusedExperts(nn.Module):
                     if act is not None:
                         dn = _triton_int4_moe_gemv(act, self.down_q, self.down_s, flat_e, self.group_size)
                         if dn is not None:
-                            return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                            return self._maybe_all_reduce((dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
                 except Exception:
                     self._triton_ok = False
             if T <= 32:
@@ -2025,7 +2053,7 @@ class _PackedInt4FusedExperts(nn.Module):
                 act = (self.act_fn(g) * u).unsqueeze(-1)
                 dn_w = _dequant_int4_3d(self.down_q.index_select(0, flat_e), self.down_s.index_select(0, flat_e), self.group_size, dt)
                 out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
-                return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                return self._maybe_all_reduce((out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
 
         final_hidden_states = torch.zeros_like(hidden_states)
         uniq_e = torch.unique(top_k_index)
@@ -2041,7 +2069,7 @@ class _PackedInt4FusedExperts(nn.Module):
                 h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
                 h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
                 final_hidden_states.index_add_(0, tok_idx, h)
-        return final_hidden_states
+        return self._maybe_all_reduce(final_hidden_states)
 
 
 def _available_host_ram_bytes() -> int:
@@ -2396,9 +2424,14 @@ def _load_fused_fp8_experts_batch(
     dtype: torch.dtype,
     default_block_size: Tuple[int, int] = (128, 128),
     quantize_bits: int = 0,
+    tp_rank: int = 0,
+    tp_size: int = 1,
+    tp_group: Any = None,
 ) -> Tuple[int, str, int]:
-    """Stream all 3D fused FP8 MoE experts across shards in ONE open per shard (with automatic VRAM-LRU + RAM offload!)."""
+    """Stream all 3D fused FP8 MoE experts across shards in ONE open per shard (with automatic VRAM-LRU + RAM offload and direct-on-load TP sharding!)."""
     by, bx = default_block_size
+    eff_tp = max(1, int(tp_size))
+    local_rank = int(tp_rank) % eff_tp
     modules_by_idx: List[nn.Module] = []
     use_int4 = False
     total_bytes = 0
@@ -2417,12 +2450,26 @@ def _load_fused_fp8_experts_batch(
     dev_needed: Dict[str, int] = {}
     spec_expert_bytes: List[int] = []
     spec_is_int4: List[bool] = []
+    spec_tp: List[int] = []
     for _local_mod_path, _ckpt_mod_path, ldev, child in specs:
         E = int(child.num_experts)
         H = int(child.hidden_dim)
-        I = int(child.intermediate_dim)
-        can_int4 = (quantize_bits == 4) and (H % 64 == 0) and (I % 64 == 0)
+        full_I = int(child.intermediate_dim)
+        can_int4 = (quantize_bits == 4) and (H % 64 == 0) and (full_I % 64 == 0)
+        can_tp = (
+            eff_tp > 1
+            and ldev.type == "cuda"
+            and full_I % eff_tp == 0
+            and (
+                ((full_I // eff_tp) % 64 == 0)
+                if can_int4
+                else ((full_I // eff_tp) % by == 0 and (full_I // eff_tp) % bx == 0)
+            )
+        )
+        s_tp = eff_tp if can_tp else 1
+        I = full_I // s_tp
         spec_is_int4.append(can_int4)
+        spec_tp.append(s_tp)
         if can_int4:
             per_e = (
                 (2 * I) * (H // 2)
@@ -2472,10 +2519,11 @@ def _load_fused_fp8_experts_batch(
     for spec_idx, (local_mod_path, ckpt_mod_path, ldev, child) in enumerate(specs):
         E = int(child.num_experts)
         H = int(child.hidden_dim)
-        I = int(child.intermediate_dim)
+        s_tp = spec_tp[spec_idx]
+        I = int(child.intermediate_dim) // s_tp
         act_fn = child.act_fn
         can_int4 = spec_is_int4[spec_idx]
-        target_slots = dev_slots.get(str(ldev)) if ldev.type == "cuda" else None
+        target_slots = dev_slots.get(str(ldev)) if (ldev.type == "cuda" and s_tp == 1) else None
         if target_slots is not None and target_slots < E:
             qmod: nn.Module = _OffloadedFusedExperts(
                 E,
@@ -2494,7 +2542,7 @@ def _load_fused_fp8_experts_batch(
             if can_int4:
                 use_int4 = True
         elif can_int4:
-            qmod = _PackedInt4FusedExperts(E, H, I, act_fn, 64, ldev, dtype)
+            qmod = _PackedInt4FusedExperts(E, H, I, act_fn, 64, ldev, dtype, tp_size=s_tp, tp_group=tp_group if s_tp > 1 else None)
             total_bytes += (
                 qmod.gate_up_q.numel() * qmod.gate_up_q.element_size()
                 + qmod.gate_up_s.numel() * qmod.gate_up_s.element_size()
@@ -2503,7 +2551,7 @@ def _load_fused_fp8_experts_batch(
             )
             use_int4 = True
         else:
-            qmod = _BlockFP8FusedExperts(E, H, I, act_fn, (by, bx), ldev, dtype)
+            qmod = _BlockFP8FusedExperts(E, H, I, act_fn, (by, bx), ldev, dtype, tp_size=s_tp, tp_group=tp_group if s_tp > 1 else None)
             total_bytes += (
                 qmod.gate_up_qweight.numel() * qmod.gate_up_qweight.element_size()
                 + qmod.gate_up_scale_inv.numel() * qmod.gate_up_scale_inv.element_size()
@@ -2527,6 +2575,21 @@ def _load_fused_fp8_experts_batch(
     def _store(spec_idx: int, e: int, proj: str, w_fp8: torch.Tensor, s_inv: torch.Tensor) -> None:
         qmod = modules_by_idx[spec_idx]
         ldev = specs[spec_idx][2]
+        s_tp = spec_tp[spec_idx]
+        if s_tp > 1:
+            local_I = qmod.intermediate_dim
+            if proj in ("gate_proj", "up_proj"):
+                r0 = local_rank * local_I
+                w_fp8 = w_fp8[r0 : r0 + local_I].contiguous()
+                sr0 = r0 // by
+                s_rows = local_I // by
+                s_inv = s_inv[sr0 : sr0 + s_rows].contiguous()
+            else:
+                c0 = local_rank * local_I
+                w_fp8 = w_fp8[:, c0 : c0 + local_I].contiguous()
+                sc0 = c0 // bx
+                s_cols = local_I // bx
+                s_inv = s_inv[:, sc0 : sc0 + s_cols].contiguous()
         if isinstance(qmod, _OffloadedFusedExperts):
             I = qmod.intermediate_dim
             if qmod.mode == "int4":
@@ -2997,15 +3060,22 @@ def _apply_torch_tensor_parallel(
 
             mlp = getattr(layer, "mlp", None) or getattr(layer, "feed_forward", None) or getattr(layer, "ffn", None)
             if mlp is not None:
-                for g_name, u_name, d_name in (("gate_proj", "up_proj", "down_proj"), ("w1", "w3", "w2")):
-                    g_p = getattr(mlp, g_name, None)
-                    u_p = getattr(mlp, u_name, None)
-                    d_p = getattr(mlp, d_name, None)
-                    if _can_col(g_p) and _can_col(u_p) and _can_row(d_p):
-                        setattr(mlp, g_name, _wrap_col(g_p))
-                        setattr(mlp, u_name, _wrap_col(u_p))
-                        setattr(mlp, d_name, _wrap_row(d_p))
-                        break
+                for target_mlp in (mlp, getattr(mlp, "shared_expert", None), getattr(mlp, "shared_experts", None)):
+                    if target_mlp is None:
+                        continue
+                    for g_name, u_name, d_name in (("gate_proj", "up_proj", "down_proj"), ("w1", "w3", "w2")):
+                        g_p = getattr(target_mlp, g_name, None)
+                        u_p = getattr(target_mlp, u_name, None)
+                        d_p = getattr(target_mlp, d_name, None)
+                        if _can_col(g_p) and _can_col(u_p) and _can_row(d_p):
+                            setattr(target_mlp, g_name, _wrap_col(g_p))
+                            setattr(target_mlp, u_name, _wrap_col(u_p))
+                            setattr(target_mlp, d_name, _wrap_row(d_p))
+                            sharded_layers += 1
+                            break
+                experts = getattr(mlp, "experts", None)
+                if isinstance(experts, (_BlockFP8FusedExperts, _PackedInt4FusedExperts)) and getattr(experts, "tp_size", 1) > 1:
+                    sharded_layers += 1
 
         if sharded_layers == 0:
             return 1, "none"
@@ -3271,10 +3341,10 @@ def _rocm_supports_hip_graphs(device: torch.device) -> bool:
         return False
 
 
-def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device) -> int:
-    """Wrap each layer's FFN/MoE block (`mlp`, `block_sparse_moe`, `feed_forward`, `ffn`) with
-    `_CUDAGraphBlockWrapper` for any CUDA/ROCm model that skips full-stage CUDA/HIP Graphs (Qwen4,
-    Qwen3.5, DeepSeek-V3, Kimi K2.5, Mixtral, Gemma 2/3 sliding-window, Jamba, Llama 4 MoE, etc.).
+def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device, include_ffn: bool = True) -> int:
+    """Wrap each layer's FFN/MoE block (`mlp`, `block_sparse_moe`, `feed_forward`, `ffn`) and
+    hyper-connection blocks with `_CUDAGraphBlockWrapper` for any CUDA/ROCm model that skips
+    full-stage CUDA/HIP Graphs (Qwen4, Qwen3.5, DeepSeek-V3, Kimi K2.5, Mixtral, Gemma 2/3, etc.).
     """
     if default_device.type != "cuda":
         return 0
@@ -3288,15 +3358,16 @@ def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device)
         ldev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else default_device
         if ldev.type != "cuda":
             continue
-        for attr in _GRAPHABLE_FFN_ATTRS:
-            block = getattr(layer, attr, None)
-            if block is None or isinstance(block, _CUDAGraphBlockWrapper):
-                continue
-            if any(isinstance(sub, _OffloadedFusedExperts) for sub in block.modules()):
-                continue
-            setattr(layer, attr, _CUDAGraphBlockWrapper(block, ldev))
-            attached += 1
-            break
+        if include_ffn:
+            for attr in _GRAPHABLE_FFN_ATTRS:
+                block = getattr(layer, attr, None)
+                if block is None or isinstance(block, _CUDAGraphBlockWrapper):
+                    continue
+                if any(isinstance(sub, _OffloadedFusedExperts) for sub in block.modules()):
+                    continue
+                setattr(layer, attr, _CUDAGraphBlockWrapper(block, ldev))
+                attached += 1
+                break
         for hc_attr in ("attn_hyper_connection", "mlp_hyper_connection"):
             hc_block = getattr(layer, hc_attr, None)
             if hc_block is None or isinstance(hc_block, _CUDAGraphBlockWrapper):
@@ -4167,6 +4238,26 @@ class TorchStageBackend:
         if start_layer < 0 or end_layer > config.num_hidden_layers or start_layer >= end_layer:
             raise ValueError(f"Invalid layer range [{start_layer}, {end_layer}) for {config.num_hidden_layers} layers")
 
+        # When launched under `torchrun` (`WORLD_SIZE > 1`), auto-enable TP across ranks unless disabled.
+        world_env = int(os.environ.get("WORLD_SIZE", "1") or "1")
+        req_tp = int(tp_size) if int(tp_size) > 1 else (world_env if world_env > 1 else 1)
+        load_tp_rank = 0
+        load_tp_size = 1
+        load_tp_group: Any = None
+        if req_tp > 1 and self.device.type == "cuda":
+            dist = getattr(torch, "distributed", None)
+            if dist is not None and dist.is_available():
+                try:
+                    if not dist.is_initialized() and world_env >= req_tp:
+                        backend = "nccl" if dist.is_nccl_available() else "gloo"
+                        dist.init_process_group(backend=backend)
+                    if dist.is_initialized() and int(dist.get_world_size()) >= req_tp:
+                        load_tp_size = min(req_tp, int(dist.get_world_size()))
+                        load_tp_rank = int(dist.get_rank()) % load_tp_size
+                except Exception:
+                    load_tp_size = 1
+                    load_tp_rank = 0
+
         layer_devices = _resolve_stage_layer_devices(self.device, end_layer - start_layer)
         mod = UniversalPartialTorchModule(config, start_layer, end_layer, layer_devices[0])
         patch_transformers_causal_conv1d()
@@ -4177,13 +4268,16 @@ class TorchStageBackend:
             dtype,
             layer_devices=layer_devices,
             quantize_bits=int(quantize_bits),
+            tp_rank=load_tp_rank,
+            tp_size=load_tp_size,
+            tp_group=load_tp_group,
         )
         quant_backend = mod.prequantized_backend
         applied_bits = mod.prequantized_bits
         applied_tp_size, applied_tp_backend = (1, "none")
-        if int(tp_size) > 1 and quant_backend in ("none", "checkpoint-fp8-block"):
-            applied_tp_size, applied_tp_backend = _apply_torch_tensor_parallel(mod, config, int(tp_size), self.device)
-            if applied_tp_size > 1:
+        if req_tp > 1 and quant_backend in ("none", "checkpoint-fp8-block", "checkpoint-fp8-to-int4"):
+            applied_tp_size, applied_tp_backend = _apply_torch_tensor_parallel(mod, config, req_tp, self.device)
+            if applied_tp_size > 1 and load_tp_size == 1:
                 loaded_bytes = max(1, loaded_bytes // applied_tp_size)
         if quant_backend == "none" and quantize_bits in (4, 8):
             quant_backend, applied_bits = _quantize_stage_module(mod, int(quantize_bits), self.device)
@@ -4320,10 +4414,11 @@ class TorchStageBackend:
         self.hybrid_mlp_graphs = 0
         if self._cuda_graphs is not None:
             self._cuda_graphs.on_open()
-        if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda" and self.tp_size == 1:
-            self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device)
+        if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda":
+            self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device, include_ffn=(self.tp_size == 1))
             if (
-                self.mtp_head is not None
+                self.tp_size == 1
+                and self.mtp_head is not None
                 and hasattr(self.mtp_head, "mtp_layer")
                 and os.environ.get("USWARM_HYBRID_MLP_GRAPHS", "1").strip().lower() not in ("0", "false", "no", "off")
                 and _rocm_supports_hip_graphs(self.tail_device)
@@ -4332,7 +4427,44 @@ class TorchStageBackend:
                 if mtp_mlp is not None and not isinstance(mtp_mlp, _CUDAGraphBlockWrapper) and self.tail_device.type == "cuda":
                     self.mtp_head.mtp_layer.mlp = _CUDAGraphBlockWrapper(mtp_mlp, self.tail_device)
                     self.hybrid_mlp_graphs += 1
+        self._warmup_after_open()
         return self.info()
+
+    @torch.inference_mode()
+    def _warmup_after_open(self) -> None:
+        """Run a tiny 3-step 1-token dummy forward during OP_OPEN so Triton JIT & HIP/CUDA graphs
+        capture at model load time instead of stalling the user's first chat message (~2.9s -> ~0.2s).
+        """
+        if self.device.type != "cuda" or self.model is None:
+            return
+        if os.environ.get("USWARM_OP_OPEN_WARMUP", "1").strip().lower() in ("0", "false", "no", "off"):
+            return
+        sid = "__uswarm_warmup__"
+        try:
+            is_first = bool(self.model.is_first)
+            is_last = bool(self.model.is_last)
+            dummy_payload = b"" if is_first else bytes(self.hidden_size * 2)
+            for _ in range(3):
+                meta: dict[str, Any] = {
+                    "session_id": sid,
+                    "sample": is_last,
+                    "temperature": 0.0,
+                    "wire_dtype": "bf16",
+                    "seq_len": 1,
+                }
+                if is_first:
+                    meta["token_ids"] = [1]
+                if is_last and self.mtp_head is not None:
+                    meta["eagle3_k"] = 1
+                self.forward(meta, dummy_payload)
+            torch.cuda.synchronize(self.device)
+        except Exception:
+            pass
+        finally:
+            try:
+                self.close(sid)
+            except Exception:
+                pass
 
     @staticmethod
     def _split_payload_and_taps(meta: dict[str, Any], payload: bytes) -> Tuple[bytes, bytes, List[dict[str, Any]]]:
