@@ -145,8 +145,6 @@ export function renderViewHeader() {
   document.body.dataset.viewName = VIEW_TITLES[getState().currentView] ?? '';
   const version = getState().node?.shell?.version ?? getState().node?.version ?? '';
   $('brand-version').textContent = version ? `µSwarm v${version}` : '';
-  // The short version at the foot of Studio's rail ("3.2").
-  $('sidebar-foot').dataset.version = version.split('.').slice(0, 2).join('.');
   renderListFeet();
 }
 

@@ -188,7 +188,6 @@
     /* The rail's foot: the round theme button under Settings' cog... held above it by the foot's own
        order: theme, then the room Settings takes, then the short version. */
     :root[data-design="studio"] .sidebar__foot { z-index: 1; grid-column: 1; grid-row: 7; align-self: end; display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-8); padding-bottom: var(--studio-space-12); pointer-events: none; }
-    :root[data-design="studio"] .sidebar__foot::after { content: attr(data-version); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
     :root[data-design="studio"] .sidebar__theme { order: -1; width: 32px; height: 32px; margin-bottom: calc(var(--studio-h-40) + var(--studio-leading-16) + 3 * var(--studio-space-8) + var(--studio-space-12)); padding: 0; justify-content: center; border-radius: var(--studio-radius-full); pointer-events: auto; color: var(--studio-text-2); }
     :root[data-design="studio"] .sidebar__theme:hover:not(:disabled) { color: var(--studio-text); }
     /* The fold: at the panel's top right while it is open; at the top of the rail, under the logo,

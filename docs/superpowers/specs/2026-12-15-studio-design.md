@@ -208,7 +208,7 @@ glyphs.
     logo in the rail's cell, the view's name in the panel's cell. They read as one piece.
   - **Rail**: the logo at the top; each view as an icon (40 px item, blue marker and glow on the active
     one, the attention dot, the tooltip with the view's name); at the foot, from top to bottom, the
-    round **light/dark toggle**, the **Settings cog**, and the short version (`3.2`). The toggle is the
+    round **light/dark toggle**, and the **Settings cog** (the version is the panel's alone, at its foot). The toggle is the
     existing theme control restyled: it shows the current theme's icon (sun, moon, or monitor for
     System), its tooltip names it, and a click moves to the next as the theme button does now.
   - **Panel**: the view's name at the top with the **collapse chevron at the top right**; the view's
