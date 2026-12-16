@@ -116,7 +116,7 @@ test('Ollama says which models it holds in memory: none until one is asked, then
   timeout: OLLAMA_TIMEOUT_MS, skip: !process.env.USWARM_OLLAMA_DOCKER && 'set USWARM_OLLAMA_DOCKER=1 to run Ollama in Docker',
 }, async t => {
   const port = await freePort();
-  const container = `sidecar-test-ollama-${port}`;
+  const container = `uswarm-test-ollama-${port}`;
   // Stopping the foreground client stops the container, and --rm then removes it.
   await startUntil(t, 'docker', ['run', '--rm', '--name', container, '-p', `127.0.0.1:${port}:11434`, OLLAMA_IMAGE], 'stderr', 'Listening on');
   await run('docker', ['exec', container, 'ollama', 'pull', OLLAMA_MODEL]);

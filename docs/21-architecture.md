@@ -315,7 +315,7 @@ fitter of the two, since it needs no change to the CSP.
 - [x] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3): `shared/protocol/node-state.ts`, whose keys `tests/packaging/node-state.test.ts` holds to the spec's `State`, and the spec's to a real node's in `api-contract.test.ts`
 - [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
 - [x] A fake engine and relay so `npm test` passes on any machine (X-2): tests skip what the machine lacks, with the reason (`npm run test:doctor`)
-- [x] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
+- [x] The installer installs as `uswarm` and migrates installs, and their data, of the earlier name (X-1)
 - [x] Desktop installers for every platform, with the terms page: NSIS per user or per machine and a portable zip (Windows), DMG and pkg (macOS), AppImage, deb, rpm and tar.gz (Linux), signed when the repository has the certificates
 
 ### Docs

@@ -61,30 +61,30 @@ Default-mode errors by kind:
 
 Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), the payments core (18; since split into `payment-provider.ts`, `payment-buyer.ts`, `payment-journal.ts` and `chain.ts`), `src/server/network/peer-network.ts` (12), `src/shared/protocol/protocol.ts` (10), `src/server/economy/accounting.ts` (8).
 
-## 2. Identifiers spelled `sidecar`
+## 2. Identifiers of the earlier name
 
-At the start of the migration many identifiers in code, docs and data were spelled `sidecar` (245 in code, 95 in docs, in 63+ files), and `pirateface` 209 times in code. These names fall into **four kinds, and they cannot all be renamed the same way:**
+At the start of the migration many identifiers in code, docs and data were spelled with the project's earlier name (245 in code, 95 in docs, in 63+ files), and `pirateface` 209 times in code. They fell into **four kinds, which could not all be renamed the same way.** All four are now renamed to `uswarm`; the CHANGELOG's Upgrading notes list every old name and its migration.
 
 1. **Cryptographic domain separators and wire identifiers. Renamed only with a protocol version bump (done).** The protocol name, the key-derivation labels (`'uswarm iroh key'`, `'uswarm nostr key'`, `'uswarm iroh port'`, `'uswarm dht port'`, `'uswarm group tag'`, `'uswarm group announcement key'`, `'uswarm group id'`), the signing contexts (`'uswarm-receipt-v1'`, `'uswarm-group-roster-v1'`, `'uswarm-wire-v1'`, `'uswarm-pair-v1'`, `'uswarm-cluster-tunnel-v1'`), the invite prefix, the `uswarm_announcement` KRPC query and the pipeline's `'uswarm-tensor'` name.
    - The iroh key, Nostr key and UDP ports are **derived from these strings**. Changing one gives every node a new network identity and new ports, invalidates every remembered address and every signed receipt, and splits the network.
-   - So they changed all at once, with the protocol name: `uswarm_v1` replaced the old name's last version, and receipts went to version 4. Nodes of the two versions do not connect. AGENTS.md states the rule that they change only with a new protocol name.
-2. **Public API contract. Keep, or alias with deprecation.**
-   - The `sidecar` object on every inference response.
-   - The `sidecar` routing field (`sidecar.min_bits_per_weight`).
-   - The `USWARM_*` environment variables: 32 distinct at the start, against 1 `USWARM_*`. Today `src/` and `scripts/` read 17 `USWARM_` names; the installer's launcher also reads each one spelled `USWARM_` (which wins where both are set), and `USWARM_CONTROL_TOKEN` and `USWARM_RELEASE_PUBLIC_KEY_PEM` exist only under the new name.
-   - Clients and scripts depend on all of these. Aliases come first, and an old name is removed only in a major version.
-3. **Stored user data. Rename only with a migration.**
-   - 11 `localStorage` keys (`sidecar_conversations`, `sidecar_theme`, ...). Renaming them silently loses every conversation.
-   - `ledger.json`'s `unit: "microdollar"` is already handled this way.
-   - Read the old key once, write the new one, and delete the old.
+   - So they changed all at once, with the protocol name: `uswarm_v1` replaced the earlier protocol, and receipts went to version 4. Nodes of the two versions do not connect. AGENTS.md states the rule that they change only with a new protocol name.
+2. **Public API contract. Renamed, with a deprecated alias for one release (done).**
+   - The `uswarm` object on every inference response, and on each model of `/v1/models`.
+   - The `uswarm` routing field (`uswarm.min_bits_per_weight`); the object's earlier name is still read for one release.
+   - The `USWARM_*` environment variables, read through `envOf` (`src/server/config/env.ts`), which for one release also reads the earlier spelling with a warning; the installer's launcher does the same for its options file. Test-only variables were renamed outright.
+   - `StartedApp`'s deprecated alias of `facade` is removed.
+3. **Stored user data. Renamed with a migration (done).**
+   - The page's `localStorage` keys are `uswarm_*`; `src/page/store/storage.ts` moves each key of the earlier name once, as it loads, then deletes it, so no conversation is lost.
+   - The data directory is `~/.uswarm` (`/var/lib/uswarm` for a machine-wide install), moved once by one rename from the earlier name's by the node (`src/server/config/data-dir.ts`), the desktop app (`moveEarlierDataFolder`, `src/desktop/lifecycle/process-setup.ts`) and the installer (`move_data`). The Docker volume is `uswarm-data`, copied by hand.
+   - `ledger.json`'s `unit: "microdollar"` is handled the same way: kept only so that existing ledgers load.
 4. **Internal identifiers. Renamed (done).**
    - The old facade class is now `NodeFacade` (`src/server/facade/node-facade.ts`), started by `startApp` (`src/server/app.ts`).
    - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
-   - The package `name` is `uswarm`. The desktop app moves its data folder of the earlier name into the current one once, when the current one holds no identity, so no identity, ledger or chat is lost (`moveEarlierDataFolder`, `src/desktop/lifecycle/process-setup.ts`); a headless node and the installer move their data directories the same way.
-   - Product text was changed in phase B0: downloads and update checks name the app `uSwarm/<version>`, messages say µSwarm, and the payment disclosure says µSwarm at version `2026-12-14.1`, which asks every owner who accepted the earlier text to accept it again.
+   - The package `name` is `uswarm`. Temporary folders, test names, the hub client name and comments say `uswarm` too.
+   - Product text was changed in phase B0: downloads and update checks name the app `uSwarm/<version>`, messages say µSwarm.
 
 Other naming observations:
-- The stale `skills/sidecar/` copy is removed; `skills/uswarm/SKILL.md` is the agent skill.
+- The stale copy of the agent skill under the earlier name is removed; `skills/uswarm/SKILL.md` is the agent skill.
 - The `/api/pirateface/*` routes duplicate `/api/bt-index/*`. They are marked deprecated in `docs/openapi.yaml`.
 
 ## 3. Layout and conventions

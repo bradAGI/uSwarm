@@ -82,7 +82,7 @@ test('isSafeTorrentModelFile enforces static-file safety allowlist', () => {
 });
 
 test('loadIndexFromDir applies weekly shards in order and honors removed-*.txt', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-shards-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-shards-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   await writeFile(join(dir, '2026-11-30.txt'), [
@@ -100,7 +100,7 @@ test('loadIndexFromDir applies weekly shards in order and honors removed-*.txt',
 });
 
 test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe files, and saves into models_dir', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-mgr-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-mgr-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const modelsDir = join(dir, 'models');
   const payload = Buffer.from('GGUF_MOCK_WEIGHTS_1234567890');
@@ -219,7 +219,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   assert.equal(multi, `http://127.0.0.1:43210/hf/Qwen/Qwen3-32B/${COMMIT_A}/strip/Qwen3-32B/`);
 
   // Verify real localhost 302 redirector strips `<torrent.name>/` and redirects straight to hubUrl!
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-ws-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-ws-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
   await mkdir(shardsDir, { recursive: true });
@@ -262,7 +262,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
 });
 
 test('TorrentIndex.syncSeeding auto-seeds matching local models verify-only and stops immediately when maySeed turns false', { timeout: TIMEOUT_MS }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-seed-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-seed-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
   await mkdir(shardsDir, { recursive: true });
@@ -336,7 +336,7 @@ test('shardsForLayerRange skips Qwen4 model.visual shards and puts mtp + embed_t
 });
 
 test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leechers 100% P2P via BEP-33 DHT', { timeout: TIMEOUT_MS }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-dht-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-dht-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   assert.equal(estimateBloom(Buffer.alloc(256)), 0);
@@ -436,7 +436,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
   let udpBatches = 0;
   let dhtFallbacks = 0;
   const pf3 = new TorrentIndex({
-    dataDir: await mkdtemp(join(tmpdir(), 'sidecar-pf-udp-')),
+    dataDir: await mkdtemp(join(tmpdir(), 'uswarm-pf-udp-')),
     modelsDir: join(dir, 'models'),
     udpScraper: {
       available: () => true,
@@ -470,7 +470,7 @@ test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leecher
 });
 
 test('per-model torrent seeding toggle starts and stops individual seeds cleanly', { timeout: TIMEOUT_MS }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-toggle-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-toggle-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
   await mkdir(shardsDir, { recursive: true });
@@ -541,7 +541,7 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
 });
 
 test('per-torrent upload and download speed limits attach and update live via ThrottleGroup', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-limits-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-limits-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
   await mkdir(shardsDir, { recursive: true });

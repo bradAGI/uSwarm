@@ -86,7 +86,7 @@ test('pickNativePath prefers Electron shell.pickPath when present and falls back
 });
 
 test('HTTP /api/dialog/pick returns the path the shell picked, and /api/local-models lists snapshots and GGUF files', async t => {
-  const pickedDir = await mkdtemp(join(tmpdir(), 'sidecar-picked-'));
+  const pickedDir = await mkdtemp(join(tmpdir(), 'uswarm-picked-'));
   t.after(() => rm(pickedDir, { recursive: true, force: true }));
 
   const node = await startNode(t, ALONE, undefined, {
@@ -110,8 +110,8 @@ test('HTTP /api/dialog/pick returns the path the shell picked, and /api/local-mo
 });
 
 test('UI Choose folder buttons pick and save Swarms model folder and Settings models_dir with zero typing', async t => {
-  const pickedModel = await mkdtemp(join(tmpdir(), 'sidecar-ui-model-'));
-  const pickedModelsDir = await mkdtemp(join(tmpdir(), 'sidecar-ui-mdir-'));
+  const pickedModel = await mkdtemp(join(tmpdir(), 'uswarm-ui-model-'));
+  const pickedModelsDir = await mkdtemp(join(tmpdir(), 'uswarm-ui-mdir-'));
   t.after(() => Promise.all([
     rm(pickedModel, { recursive: true, force: true }),
     rm(pickedModelsDir, { recursive: true, force: true }),

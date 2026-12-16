@@ -6,7 +6,7 @@ can also get with `curl`.
 
 | Where you are | The command |
 |---|---|
-| Installed with `scripts/install.sh` | `uswarm <command>` (an install moved from the name `sidecar` keeps `sidecar <command>` working) |
+| Installed with `scripts/install.sh` | `uswarm <command>` |
 | A copy of the repository | `npm start -- <command>`, or `node src/server/cli.ts <command>` |
 | A copy linked with `npm link` | `uswarm <command>` |
 
@@ -79,7 +79,7 @@ These five are not settings; give them at each start:
 |---|---|
 | `--port <n>` | Port for the page and API (default 8000; `0` picks a free one) |
 | `--host <address>` | Interface to listen on (default `127.0.0.1`). Beyond loopback, other machines need the control token the node prints at start |
-| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.uswarm`; a directory of the earlier name, `~/.sidecar`, is moved there once when this option is not given) |
+| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.uswarm`; without this option, the directory of the earlier name is moved there once) |
 | `--log-level <level>` | `error`, `warn`, `info` (default) or `debug`, which adds a line per HTTP request with its `request_id` |
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 

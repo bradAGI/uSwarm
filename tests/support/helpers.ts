@@ -57,7 +57,7 @@ export function replyOf(text) {
   return reply;
 }
 
-export const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
+export const scratchDir = () => mkdtemp(join(tmpdir(), 'uswarm-test-'));
 
 export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');

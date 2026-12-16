@@ -566,7 +566,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `scripts/generate-api-client.ts` | Writes `src/shared/protocol/api-client.ts` from `docs/openapi.yaml` (`npm run api:client`) |
-| `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an old `sidecar` install, and uninstalls by its manifest |
+| `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an install of the earlier name and its data, and uninstalls by its manifest |
 | `scripts/make-tray-icons.ts` | Makes the Windows and Linux tray icons from `build/icon.png` (`npm run icons:tray`) |
 | `scripts/test-doctor.ts` | Prints which optional test pieces this machine has (llama.cpp, Python, Chromium, links) and which test files skip without each (`npm run test:doctor`) |
 | `skills/uswarm/SKILL.md` | The agent skill: how a coding agent uses a running node's APIs and pools |

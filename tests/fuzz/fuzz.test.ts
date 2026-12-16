@@ -139,7 +139,7 @@ async function wireSamples() {
   const { consumer_signature: _, ...offer } = receipt;
   const job_id = randomUUID();
   const requests = clientRequests();
-  const groups = await Groups.open(join(await mkdtemp(join(tmpdir(), 'sidecar-fuzz-')), 'groups.json'), provider);
+  const groups = await Groups.open(join(await mkdtemp(join(tmpdir(), 'uswarm-fuzz-')), 'groups.json'), provider);
   const roster = groups.rosterOf(await groups.create('friends'));
 
   return [
@@ -385,7 +385,7 @@ test('frames a stranger slips into a connection are never delivered and never st
 });
 
 test('an invite or roster changed in any way is refused with GroupError or changes nothing the owner signed', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-fuzz-groups-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-fuzz-groups-'));
   const [owner, member, later] = await newIdentities(3);
   const owned = await Groups.open(join(dir, 'owner.json'), owner);
   const groupId = await owned.create('friends');

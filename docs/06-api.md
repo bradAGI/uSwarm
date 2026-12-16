@@ -147,7 +147,7 @@ Refused with 400, because no node can honor them: `provider.max_price.image` and
 quantization level, `provider.preferred_min_throughput` and `provider.preferred_max_latency` (use
 `sort`), `provider.data_collection: "deny"`, `provider.zdr: true`,
 `provider.enforce_distillable_text: true`, `provider.sort.partition: "none"`, and any other
-`provider` or `uswarm` field (the deprecated `sidecar` spelling of that object is still read, for one release, where `uswarm` is not given). OpenRouter's `:nitro` and `:floor` suffixes are not read; they are part
+`provider` or `uswarm` field (for one release, the same object under its deprecated earlier name is still read where `uswarm` is not given; see the CHANGELOG). OpenRouter's `:nitro` and `:floor` suffixes are not read; they are part
 of the name.
 
 A request whose own routing leaves no peer that serves the model is answered with 404, and nobody is

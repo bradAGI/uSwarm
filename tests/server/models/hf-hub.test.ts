@@ -328,7 +328,7 @@ test('a lookup sends the repository and its revision, and nothing that tells who
   const [{ path, headers }, ...others] = await hub.seen();
   assert.deepEqual(others, []);
   assert.equal(path, `/api/models/${repo}/revision/${revision}?expand[]=cardData`);
-  assert.equal(headers['user-agent'], 'sidecar');
+  assert.equal(headers['user-agent'], 'uswarm');
   assert.deepEqual(Object.keys(headers).filter(name => !GENERIC_HEADERS.includes(name)), []);
   assert.ok(!JSON.stringify(headers).includes(process.env.HF_TOKEN));
 });

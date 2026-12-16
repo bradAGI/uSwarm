@@ -126,7 +126,7 @@ test('pipeline-wire keeps its wire magic and chunk size, turns a buffer into its
 
 test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with streaming SSE, speculative verify, and clean teardown', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pipeline-cache-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-pipeline-cache-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir);
 
@@ -224,7 +224,7 @@ test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with stream
 
 test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and tears down cleanly when a helper drops', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pipeline3-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-pipeline3-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Giant-70B', '1122334455667788', 30);
 
@@ -387,7 +387,7 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
   }));
   const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 
-  const dest = await mkdtemp(join(tmpdir(), 'sidecar-shards-'));
+  const dest = await mkdtemp(join(tmpdir(), 'uswarm-shards-'));
   t.after(() => rm(dest, { recursive: true, force: true }));
   const res = await ensureStageShards({
     repo: 'TestOrg/Sharded-70B',
@@ -409,7 +409,7 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
 
 test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 4-user batched decode', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-ring-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-ring-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Ring-70B', 'feedface12345678', 30);
 
@@ -492,7 +492,7 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   assert.equal(shares.length, 2);
 
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-shielded-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-shielded-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Private-70B', 'abcd1234567890ef', 28);
 
@@ -886,7 +886,7 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
   assert.ok(macMlx.packages.includes('torch'));
 
   // 3. Full zero-CLI install -> probe -> uninstall lifecycle on mocked Windows RTX 3090
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-penv-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-penv-'));
   try {
     const calls = [];
     const envMgr = new PipelineEnvManager({
@@ -1013,7 +1013,7 @@ test('detect: discovers Windows llama-server.exe on arbitrary custom ports via t
 });
 
 test('pipeline-env: reuses existing Windows CUDA Python automatically with zero venv creation', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-syspy-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-syspy-'));
   try {
     const envMgr = new PipelineEnvManager({
       dataDir: dir,
@@ -1045,7 +1045,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
 
 test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shielded Privacy, and run a pooled model end to end', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pubpool-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-pubpool-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Public-70B', 'cafebabe11223344', 12);
 
@@ -1161,7 +1161,7 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
 
 test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by group members, hidden from strangers', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-grppool-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-grppool-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Group-70B', 'feedface11223344', 12);
 
@@ -1204,7 +1204,7 @@ test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by gro
 
 test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap to peers, and rejects invalid values', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-memcap-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-memcap-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Cap-70B', '1122334455667788', 12);
 
@@ -1235,7 +1235,7 @@ test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap
 
 test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fits, or opens a waiting swarm that auto-launches when a helper joins', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-solo-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-solo-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const smallDir = await createFakeSnapshot(cacheDir, 'TestOrg/Fits-Local', 'aaaa111122223333', 8);
 
@@ -1305,7 +1305,7 @@ test('Swarm Ratio: computePayoutShares weights layers × measured GPU speed and 
 });
 
 test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and prefers peers with warm cached shards', async t => {
-  const tmpModels = await mkdtemp(join(tmpdir(), 'sidecar-lru-'));
+  const tmpModels = await mkdtemp(join(tmpdir(), 'uswarm-lru-'));
   t.after(() => rm(tmpModels, { recursive: true, force: true }));
 
   // Create 3 cached shard folders of 100 KB each with distinct timestamps (oldest -> newest)
@@ -1333,8 +1333,8 @@ test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and pr
 
   // Warm-first peer selection: among two public helpers, the peer advertising cached_models for the target model is selected first!
   const relay = await startRelay(t);
-  const coldCache = await mkdtemp(join(tmpdir(), 'sidecar-cold-'));
-  const warmCache = await mkdtemp(join(tmpdir(), 'sidecar-warm-'));
+  const coldCache = await mkdtemp(join(tmpdir(), 'uswarm-cold-'));
+  const warmCache = await mkdtemp(join(tmpdir(), 'uswarm-warm-'));
   t.after(() => Promise.all([rm(coldCache, { recursive: true, force: true }), rm(warmCache, { recursive: true, force: true })]));
   const warmSnap = await createFakeSnapshot(warmCache, 'TestOrg/Warm-70B', '1111aaaa2222bbbb', 12);
   await writeFile(join(warmSnap, 'shard-00001.safetensors'), Buffer.alloc(1024, 2));
@@ -1531,7 +1531,7 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
   assert.equal(linuxRocmNamed.vram_mb, 65248);
   assert.equal(linuxRocmNamed.label, 'AMD ROCm (2× AMD Radeon AI PRO R9700)');
 
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-mlxcuda-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-mlxcuda-'));
   try {
     const envMgr = new PipelineEnvManager({
       dataDir: dir,
@@ -1614,7 +1614,7 @@ test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stage
 });
 
 test('resumable shard downloads preserve .part on abort and resume via HTTP 206 Range without re-downloading prior bytes', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-resume-shard-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-resume-shard-'));
   try {
     const fullShard = Buffer.alloc(16 * 1024);
     for (let i = 0; i < fullShard.length; i++) fullShard[i] = i & 0xff;
@@ -1711,7 +1711,7 @@ test('SocketFrameClient custom closeMessage reports real worker exit reason & le
 
 test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stage 0 + tokenizer to cloud helper, and streams chat cleanly', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-allcloud-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-allcloud-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Cloud-70B', 'feedface87654321', 30);
 
@@ -1772,7 +1772,7 @@ test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stag
 });
 
 test('describeModelDir excludes CPU-offloaded PLE tables from GPU VRAM so FP8 models stay native FP8 on 64 GB GPUs', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-ple-fp8-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-ple-fp8-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, 'config.json'), JSON.stringify({
     model_type: 'qwen4_moe',

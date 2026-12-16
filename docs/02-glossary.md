@@ -4,9 +4,10 @@ The words µSwarm uses, each with the page that explains it in full.
 
 ## Names
 
-- **µSwarm** is the product, in prose. Some identifiers are spelled `sidecar` and stay so, because
-  they cross the wire or name data: `uswarm_v1`, `~/.sidecar`, `USWARM_*`, `sidecar_conversations`,
-  the `sidecar` fields of API replies, the Docker volume `sidecar-data`. Those strings never change.
+- **µSwarm** is the product, in prose. Identifiers are spelled `uswarm`: the protocol `uswarm_v1`,
+  the data directory `~/.uswarm`, the `USWARM_*` environment variables, the page's `uswarm_*` keys,
+  the `uswarm` object of API replies, the Docker volume `uswarm-data`. No other name remains; what
+  was renamed, and how each old name is migrated, is in the CHANGELOG's Upgrading notes.
 - **uSwarm** is the spelling for file and app names only: `uSwarm.app`, `uSwarm-<version>-...`.
 - **One name per feature:** **GPU Pool** (one model split by layers across GPUs; pipeline
   parallelism is the technique), **Cluster** (llama.cpp RPC across your own machines), **private
@@ -49,7 +50,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Listing** | Every copy of one model, gathered by the repository each file declares, such as `hf:Qwen/Qwen3-32B`. A request may name a listing instead of one copy. | [How it works](01-how-it-works.md#listings-and-copies), [Listings](06-api.md#listings) |
 | **Magnet index** | The index of BitTorrent magnet links for models, synced over the DHT and used to download what peers seed. Its routes are `/api/bt-index/*` (`/api/pirateface/*` are the older names); `pirateface` and `bt_index` appear only as API values. | [API](06-api.md) |
 | **Managed engine** | A `llama-server` the node installs, runs on loopback and stops itself. | [Engines](04-engines.md#managed-llama-server) |
-| **Model id** | The id of one exact set of weights, from its fingerprint (or its name, when it has none). `sidecar.model_id` in API replies. | [How it works](01-how-it-works.md#what-counts-as-the-same-model) |
+| **Model id** | The id of one exact set of weights, from its fingerprint (or its name, when it has none). `uswarm.model_id` in API replies. | [How it works](01-how-it-works.md#what-counts-as-the-same-model) |
 | **Newcomer credit** | How far below zero a peer with nothing behind it may go (0.2 credits by default), within `newcomer_credit_budget` for all such peers together. | [Economy](10-economy.md) |
 | **Node** | One running µSwarm: the CLI (`uswarm start`) or the desktop app. | [How it works](01-how-it-works.md) |
 | **Own machines** | Peers you paired as your own (`own_machines`), by an 8-character code shown on the other machine. They may use your Cluster and are served with no credit limit. | [Cluster](14-cluster.md) |

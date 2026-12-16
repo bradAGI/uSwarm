@@ -21,8 +21,8 @@ const TIMEOUT_MS = 1_200_000;
 const OLLAMA_IMAGE = 'ollama/ollama:latest';
 const OLLAMA_PORT = 11434;
 const OLLAMA_READY_TEXT = 'Listening on';
-const NODE_IMAGE = 'sidecar-starter-test:node';
-const NODE_WITH_OLLAMA_IMAGE = 'sidecar-starter-test:ollama';
+const NODE_IMAGE = 'uswarm-starter-test:node';
+const NODE_WITH_OLLAMA_IMAGE = 'uswarm-starter-test:ollama';
 const MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+json';
 const LICENSE_LAYER = 'application/vnd.ollama.image.license';
 // How each permissive license names itself in its own text.

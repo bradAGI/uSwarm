@@ -92,20 +92,13 @@ Uninstalling removes what the installer created: files, the `uswarm` command, op
 
 ### Moving an install from the earlier name
 
-Releases up to 3.2.0 installed the node as `sidecar` (`sidecar.service`, `/opt/sidecar`, `/etc/sidecar/sidecar.env`, the account `sidecar`, the data directory `/var/lib/sidecar` or `~/.sidecar`). Run the new installer the same way you ran the old one. It installs the new files first, stops the old service, moves the options file unchanged, and removes the old files and the old command. Then it moves the data directory to `/var/lib/uswarm` or `~/.uswarm` by one rename, so the node keeps its identity and credit, and for a machine-wide install gives it to the `uswarm` account and removes the `sidecar` account the old installer made. An install the installer of the in-between releases made (named `uswarm`, still on the old data directory and account, with a `sidecar` command that runs `uswarm`) is moved the same way. A data directory already at the new path is left as it is, and the old one beside it. If the installer finds an old install without its manifest, it stops before changing anything: remove the old install with its own `install.sh --uninstall`, which keeps the data, then run the installer again.
+Releases up to 3.2.0 installed the node under the earlier name, with its own command, service, prefix, options file, account and data directory. Run the new installer the same way you ran the old one. It installs the new files first, stops the old service, moves the options file unchanged, and removes the old files and the old command. Then it moves the data directory to `/var/lib/uswarm` or `~/.uswarm` by one rename, so the node keeps its identity and credit, and for a machine-wide install gives it to the `uswarm` account and removes the old account the old installer made. An install the installer of the in-between releases made (named `uswarm`, but still on the old data directory and account, with a command of the old name that runs `uswarm`) is moved the same way. A data directory already at the new path is left as it is, and the old one beside it. If the installer finds an old install without its manifest, it stops before changing anything: remove the old install with its own `install.sh --uninstall`, which keeps the data, then run the installer again. The old names are listed in the CHANGELOG's Upgrading notes.
 
 Options in the options file still spelled with the earlier name's prefix work for this release, each read as its `USWARM_<NAME>`, which wins where both are set; the launcher names them on stderr at every start. Rename them: the old spelling stops working in the next release.
 
 ## Docker volume
 
-`docker-compose.yml` keeps the node's data in the volume `uswarm-data` (Compose names it `<project>_uswarm-data`). Before the rename it was `sidecar-data`. To keep the same identity and ledger, copy the old volume into the new one once, before the first `docker compose up`:
-
-```bash
-docker volume create uswarm_uswarm-data
-docker run --rm -v uswarm_sidecar-data:/from:ro -v uswarm_uswarm-data:/to alpine cp -a /from/. /to/
-```
-
-(`uswarm` is the project name, the folder's name by default; `docker volume ls` shows yours.) Remove the old volume once the node has started with its peer id: `docker volume rm uswarm_sidecar-data`.
+`docker-compose.yml` keeps the node's data in the volume `uswarm-data` (Compose names it `<project>_uswarm-data`). A project started before the rename kept it in a volume of the earlier name: copy that volume into the new one once, before the first `docker compose up`, or the node starts with a new identity and an empty ledger. The CHANGELOG's Upgrading notes give the two commands.
 
 ## Reaching a node on a server
 
@@ -168,7 +161,7 @@ npm ci --omit=dev
 node src/server/cli.ts
 ```
 
-The data directory is `%USERPROFILE%\.uswarm` (a `%USERPROFILE%\.sidecar` of the earlier name is moved there the first time the node starts without `--data-dir`). To start the node when you sign in, create a Task Scheduler task that runs the last command in that folder. The desktop app is the other way ([Getting started](03-install.md)).
+The data directory is `%USERPROFILE%\.uswarm` (the directory of the earlier name is moved there the first time the node starts without `--data-dir`). To start the node when you sign in, create a Task Scheduler task that runs the last command in that folder. The desktop app is the other way ([Getting started](03-install.md)).
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

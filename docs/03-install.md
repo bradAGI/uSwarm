@@ -3,9 +3,10 @@
 µSwarm runs on macOS (Apple Silicon), Linux (x64, arm64) and Windows (x64, arm64). Intel Macs are
 not supported: the transport, [iroh](https://www.iroh.computer), ships no `x86_64` macOS build.
 
-Some names are spelled `sidecar` because they name data or cross the wire, and they never change: the
-`~/.sidecar` data directory, the `USWARM_*` environment variables, the Docker volume
-`sidecar-data`. File and app names are spelled `uSwarm` (`uSwarm.app`, `uSwarm-<version>-...`).
+Identifiers are spelled `uswarm`: the `~/.uswarm` data directory, the `USWARM_*` environment
+variables, the Docker volume `uswarm-data`. File and app names are spelled `uSwarm` (`uSwarm.app`,
+`uSwarm-<version>-...`). Data, settings and installs of releases made under the earlier name are
+moved to these names the first time the new version runs ([CHANGELOG](../CHANGELOG.md)).
 
 ## Desktop app (recommended)
 
@@ -93,7 +94,7 @@ docker compose up -d --build                      # the page and API on http://l
 
 `scripts/install.sh` installs a headless node on Linux or macOS as the `uswarm` command and service
 ([Run on a server](12-server.md)). Until the next release is tagged, its default is v3.2.0, which
-installs the `sidecar` command; `--ref main` installs the current code as `uswarm`.
+installs under the earlier name; `--ref main` installs the current code as `uswarm`.
 
 ## First engine and model
 

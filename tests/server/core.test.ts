@@ -24,7 +24,7 @@ import { generator } from '../support/receipt-fixtures.ts';
 // so typed loosely on purpose. The node itself works with the typed PeerMessage.
 const parseMessage = (json: string): any => parsePeerMessage(json);
 
-const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
+const scratchDir = () => mkdtemp(join(tmpdir(), 'uswarm-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
 // What a peer has given this node less what it has taken.
 const balanceOf = (ledger, peerId) => ledger.account(peerId).used - ledger.account(peerId).served;
@@ -560,7 +560,7 @@ test('POST /api/models/delete removes models strictly inside models_dir and refu
   await assert.rejects(() => stat(snapDir), { code: 'ENOENT' });
 
   // 3) Refuse deleting a file outside models_dir (direct path or via symlink inside models_dir)
-  const outsideDir = await mkdtemp(join(tmpdir(), 'sidecar-outside-'));
+  const outsideDir = await mkdtemp(join(tmpdir(), 'uswarm-outside-'));
   const outsideFile = join(outsideDir, 'keep-me.txt');
   await writeFile(outsideFile, 'precious');
   const escapeLink = join(modelsDir, 'escape-link.gguf');

@@ -125,7 +125,7 @@ with it, so it follows the spec's version and changes only when the spec does
 (`tests/packaging/api-client.test.ts`). Its methods are named by `operationId`, which is why renaming
 one is breaking. What `src/server/app.ts` and `src/shared/` export (`startApp`, `StartedApp`,
 `NodeShell`, `NodeFacade`) follows the app's version under the same rules; an old name is kept and
-marked `@deprecated` for a release before it goes, as `StartedApp.sidecar` was for `facade` before
+marked `@deprecated` for a release before it goes, as the old name of `StartedApp.facade` was before
 this release removed it.
 
 ### The peer protocol

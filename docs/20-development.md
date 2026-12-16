@@ -85,7 +85,7 @@ Real models and services stay opt-in through their variables, below.
 Tests that need more than the fixture model skip unless their variable names a model: `USWARM_TOOL_MODEL`, `USWARM_THINKING_MODEL`, `USWARM_VISION_MODEL` with `USWARM_VISION_MMPROJ`, `USWARM_SAFETY_MODEL` and `USWARM_IMPOSTOR_MODEL`. Each model is pinned by repository, commit and SHA-256 in `tests/models/models.json`; one command downloads them all (about 2.5 GB) and prints the variables:
 
 ```bash
-env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
+env $(node tests/models/fetch-models.ts ~/uswarm-test-models) npm test
 ```
 
 `USWARM_OLLAMA_DOCKER=1` also runs the tests that need Ollama in Docker, and `USWARM_LIVE_HUB=1` the one test that asks huggingface.co itself.
