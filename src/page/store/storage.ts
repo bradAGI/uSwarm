@@ -75,6 +75,7 @@ const PREFIX = 'uswarm_';
 const isConversationKey = (key: string) => key === EARLIER_CONVERSATIONS_KEY || key.startsWith(EARLIER_RECOVERY_PREFIX);
 
 export function moveEarlierKeys(store?: Storage) {
+  if (!store && typeof localStorage === 'undefined') return;
   let saved: Storage;
   let keys: string[];
   try {

@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-15
+
 ### Upgrading
 - **Every remaining `sidecar` name is now `uswarm`, protocol included: upgrade every node you run together.** This is a coordinated protocol version bump ([The peer protocol](docs/17-protocol.md#compatibility)):
   - **The peer protocol is `uswarm_v1`, which cannot talk to `sidecar_v9` nodes.** Nodes of the two versions neither connect nor find each other on Nostr or the DHT (the announcement tag, the DHT topic and the `uswarm_announcement` KRPC query all changed).
@@ -29,7 +31,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The API's `sidecar` object is now `uswarm`** on every inference reply (OpenAI and Anthropic, whole and streamed) and on each model of `/v1/models`. Clients that read `sidecar.cost`, `sidecar.peer` and the rest must read `uswarm.*`. The routing request field `sidecar.min_bits_per_weight` is now `uswarm.min_bits_per_weight`; **deprecated:** a request's `sidecar` object is still read, for this release only, where `uswarm` is not given.
 - **Breaking: `startApp()` resolves to `{ facade, url, close }`.** The deprecated `StartedApp.sidecar` alias is removed: use `facade`.
 - **From source, the entry point is `src/server/cli.ts`** (was `server/node.js`); `npm start` runs it.
-- **USDC / x402 payments and the built-in wallet have been removed** (archived on git branch `archive/x402-payments`). µSwarm launches 100% credit-only: credits are non-monetary swarm ratio units with no cash value and cannot be bought, transferred, or cashed out. Existing `settings.json` payment keys are automatically dropped on startup with one warning log line. Any existing `wallet.json` file in your data directory is **never deleted** by µSwarm so you retain full self-custody recovery access to your key if you ever created one.
+- **USDC / x402 payments and the built-in wallet have been removed.** µSwarm launches 100% credit-only: credits (shown in the UI as **Swarm Points**) are non-monetary swarm ratio units with no cash value and cannot be bought, transferred, or cashed out. Existing `settings.json` payment keys are automatically dropped on startup with one warning log line. Any existing `wallet.json` file in your data directory is **never deleted** by µSwarm so you retain full self-custody recovery access to your key if you ever created one.
 
 ### Added
 - **MoE expert RAM offloading (`pipeline_ram_offload`, default `true`)** in GPU Pool PyTorch stages: keeps hot MoE experts in a GPU VRAM-LRU cache and streams cold experts from host system RAM over PCIe via a shared pinned staging buffer, allowing 185B–350B MoE models to run on 24–64 GB GPUs without OOMing while adding zero overhead when a model fits in VRAM.
@@ -187,7 +189,8 @@ First tagged release.
 - **Desktop app** (Electron) with a tray.
 - **Server installer** (`scripts/install.sh`) and a Docker image.
 
-[Unreleased]: https://github.com/bradAGI/uswarm/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/bradAGI/uswarm/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/bradAGI/uswarm/compare/v3.2.0...v4.0.0
 [3.2.0]: https://github.com/bradAGI/uswarm/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/bradAGI/uswarm/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/bradAGI/uswarm/releases/tag/v3.0.0

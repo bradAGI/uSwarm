@@ -134,14 +134,20 @@ export function renderPrivacyUi() {
 
 // Engines in use and reachable first, then those found, then those not reachable.
 const STATUS_ORDER = { ok: 0, '': 1, err: 2 };
+// Custom engine addresses unticked during this session stay listed (unticked) so they can be ticked back on.
+const untickedEngines = new Set<string>();
 
 export function renderEngineChoices() {
   const configured = chosenEngines().map(engine => engine.url);
+  for (const url of configured) untickedEngines.delete(url);
+  const detectedUrls = new Set(getState().detectedEngines.map(engine => engine.url));
   const names = new Map(getState().detectedEngines.map(engine => [engine.url, engine.name]));
   const rows = [
     ...chosenEngines().map(engine => ({ url: engine.url, on: true, tone: engine.error ? 'err' : 'ok', status: `${engine.error ? 'Not reachable' : plural(engine.models.length, 'model')}${engine.has_key ? ', key saved' : ''}` })),
     ...getState().detectedEngines.filter(engine => !configured.includes(engine.url))
       .map(engine => ({ url: engine.url, on: false, tone: '', status: `Found, ${plural(engine.models.length, 'model')}` })),
+    ...[...untickedEngines].filter(url => !configured.includes(url) && !detectedUrls.has(url))
+      .map(url => ({ url, on: false, tone: '', status: 'Not in use' })),
   ];
   const labelFor = url => {
     const detected = names.get(url);
@@ -272,7 +278,12 @@ export function mountEngines() {
     }
   });
 
-  $('engine-choices').addEventListener('change', () => {
+  $('engine-choices').addEventListener('change', e => {
+    const input = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-engine-url]');
+    if (input?.dataset.engineUrl) {
+      if (input.checked) untickedEngines.delete(input.dataset.engineUrl);
+      else untickedEngines.add(input.dataset.engineUrl);
+    }
     useEngines([...$('engine-choices').querySelectorAll<HTMLInputElement>('input:checked')].map(box => box.dataset.engineUrl));
   });
   $('engine-add').addEventListener('click', async () => {
