@@ -47,7 +47,7 @@ import { absent, requirement } from '../../support/requirements.ts';
 // moment longer to be reachable for pool requests, and is refused as not connected until it is.
 async function startPool(node, body) {
   // The helpers it is paired with must count as connected first, as the page shows before Start.
-  const { own_machines: own = [], pipeline_helpers: helpers = [] } = node.sidecar.state().settings;
+  const { own_machines: own = [], pipeline_helpers: helpers = [] } = node.facade.state().settings;
   const paired = helpers.filter(id => own.includes(id));
   if (paired.length) await stateWhen(node, s => paired.every(id => s.cluster.machines.some(m => m.peer_id === id && m.connected)));
   const until = Date.now() + 15_000;
@@ -126,7 +126,7 @@ test('pipeline-wire keeps its wire magic and chunk size, turns a buffer into its
 
 test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with streaming SSE, speculative verify, and clean teardown', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pipeline-cache-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-pipeline-cache-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir);
 
@@ -139,7 +139,7 @@ test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with stream
     hfCacheDir: cacheDir,
   });
 
-  const helperId = helper.sidecar.peerId;
+  const helperId = helper.facade.peerId;
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helperId));
 
   // Unpaired node cannot start a pipeline using helper.
@@ -148,7 +148,7 @@ test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with stream
 
   // Pair helper and head using µSwarm's existing HMAC pairing flow.
   await request(helper, 'POST', '/api/cluster/pairing', {});
-  const code = helper.sidecar.state().cluster.pairing.code;
+  const code = helper.facade.state().cluster.pairing.code;
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
   assert.equal((await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] })).status, 200);
 
@@ -161,11 +161,11 @@ test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with stream
   assert.equal(pState.stages[0].start_layer, 0);
   assert.equal(pState.stages[1].end_layer, 28);
   assert.equal(pState.stages[0].end_layer, pState.stages[1].start_layer);
-  assert.equal(helper.sidecar.state().pipeline.helping.length, 1);
+  assert.equal(helper.facade.state().pipeline.helping.length, 1);
 
   // Verify µSwarm's EngineRegistry automatically discovered the pipeline engine & its model!
   await stateWhen(head, s => s.engines.some(e => e.url === pState.url && e.models.length > 0));
-  const listedEngine = head.sidecar.state().engines.find(e => e.url === pState.url);
+  const listedEngine = head.facade.state().engines.find(e => e.url === pState.url);
   assert.equal(listedEngine.cluster?.mode, 'pipeline');
   assert.equal(listedEngine.models[0].name, 'TestOrg/TestModel-32B');
 
@@ -224,7 +224,7 @@ test('two paired µSwarm nodes run a 2-stage pipeline over iroh QUIC with stream
 
 test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and tears down cleanly when a helper drops', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pipeline3-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-pipeline3-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Giant-70B', '1122334455667788', 30);
 
@@ -241,8 +241,8 @@ test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and
     hfCacheDir: cacheDir,
   });
 
-  const h1Id = helper1.sidecar.peerId;
-  const h2Id = helper2.sidecar.peerId;
+  const h1Id = helper1.facade.peerId;
+  const h2Id = helper2.facade.peerId;
   await stateWhen(head, s =>
     s.peers.some(p => p.peer_id === h1Id)
     && s.peers.some(p => p.peer_id === h2Id),
@@ -250,8 +250,8 @@ test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and
 
   for (const h of [helper1, helper2]) {
     await request(h, 'POST', '/api/cluster/pairing', {});
-    const code = h.sidecar.state().cluster.pairing.code;
-    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+    const code = h.facade.state().cluster.pairing.code;
+    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.facade.peerId, code })).status, 200);
   }
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
 
@@ -289,12 +289,12 @@ test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and
   ]);
   assert.equal(r1.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   assert.equal(r2.choices[0].message.content, 'µSwarm runs fast across GPUs!');
-  assert.ok(head.sidecar.state().pipeline.metrics?.tokens_per_second > 0);
+  assert.ok(head.facade.state().pipeline.metrics?.tokens_per_second > 0);
 
   // Dropping helper2 triggers Petals-style hot failover onto surviving helper1 (failover_count = 1)!
   await helper2.close();
   await stateWhen(head, s => s.pipeline.failover_count === 1 && s.pipeline.status === 'running');
-  assert.equal(head.sidecar.state().pipeline.replicas, 1);
+  assert.equal(head.facade.state().pipeline.replicas, 1);
   const afterFailover = await fetch(`${startedReplicas.body.pipeline.url}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -305,7 +305,7 @@ test('3-stage multi-GPU pipeline spans 3 paired µSwarm nodes over iroh QUIC and
   // Dropping the last surviving helper (helper1) tears down cleanly with a clear status.
   await helper1.close();
   await stateWhen(head, s => s.pipeline.status === 'failed');
-  assert.match(head.sidecar.state().pipeline.error, /disconnected/i);
+  assert.match(head.facade.state().pipeline.error, /disconnected/i);
 });
 
 test('pipeline-tuner scales speculative k* across LAN/Metro/Regional/Cross-Country and plans 2D TP x PP topology', () => {
@@ -387,7 +387,7 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
   }));
   const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 
-  const dest = await mkdtemp(join(tmpdir(), 'sidecar-shards-'));
+  const dest = await mkdtemp(join(tmpdir(), 'uswarm-shards-'));
   t.after(() => rm(dest, { recursive: true, force: true }));
   const res = await ensureStageShards({
     repo: 'TestOrg/Sharded-70B',
@@ -409,7 +409,7 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
 
 test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 4-user batched decode', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-ring-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-ring-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Ring-70B', 'feedface12345678', 30);
 
@@ -426,19 +426,19 @@ test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 
     hfCacheDir: cacheDir,
   });
 
-  const h1Id = helper1.sidecar.peerId;
-  const h2Id = helper2.sidecar.peerId;
+  const h1Id = helper1.facade.peerId;
+  const h2Id = helper2.facade.peerId;
   await stateWhen(head, s => s.peers.some(p => p.peer_id === h1Id) && s.peers.some(p => p.peer_id === h2Id));
   await stateWhen(helper1, s => s.peers.some(p => p.peer_id === h2Id));
 
   // Pair Head -> H1, Head -> H2, AND H1 <-> H2 so H1 can ring-chain directly to H2!
   for (const h of [helper1, helper2]) {
     await request(h, 'POST', '/api/cluster/pairing', {});
-    const code = h.sidecar.state().cluster.pairing.code;
-    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+    const code = h.facade.state().cluster.pairing.code;
+    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.facade.peerId, code })).status, 200);
   }
   await request(helper2, 'POST', '/api/cluster/pairing', {});
-  const h2Code = helper2.sidecar.state().cluster.pairing.code;
+  const h2Code = helper2.facade.state().cluster.pairing.code;
   assert.equal((await request(helper1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
   // H1 chains to H2 only once each counts the other as a connected machine of its own.
   await stateWhen(helper1, s => s.cluster.machines.some(m => m.peer_id === h2Id && m.connected));
@@ -492,7 +492,7 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   assert.equal(shares.length, 2);
 
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-shielded-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-shielded-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Private-70B', 'abcd1234567890ef', 28);
 
@@ -505,10 +505,10 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
     hfCacheDir: cacheDir,
   });
 
-  const helperId = helper.sidecar.peerId;
+  const helperId = helper.facade.peerId;
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helperId));
   await request(helper, 'POST', '/api/cluster/pairing', {});
-  const code = helper.sidecar.state().cluster.pairing.code;
+  const code = helper.facade.state().cluster.pairing.code;
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] });
 
@@ -540,11 +540,11 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   }
 
   // Verify Symmetric Co-op Access: Helper's OWN EngineRegistry automatically discovers the pooled model!
-  const helperHelping = helper.sidecar.state().pipeline.helping[0];
+  const helperHelping = helper.facade.state().pipeline.helping[0];
   assert.equal(helperHelping.shielded, true);
   assert.ok(helperHelping.coop_url, 'Helper should expose a local co-op OpenAI URL automatically');
   await stateWhen(helper, s => s.engines.some(e => e.url === helperHelping.coop_url && e.models.length > 0));
-  const coopEngine = helper.sidecar.state().engines.find(e => e.url === helperHelping.coop_url);
+  const coopEngine = helper.facade.state().engines.find(e => e.url === helperHelping.coop_url);
   assert.equal(coopEngine.cluster?.mode, 'pipeline-coop');
 
   // Helper chats with the pooled model directly through its OWN local co-op endpoint (JSON & SSE)!
@@ -569,12 +569,12 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   await stateWhen(helper, s => s.pipeline.helping.length === 0);
 });
 
-const LIVE_MLX_PY = process.env.SIDECAR_PIPELINE_MLX_PYTHON;
-const LIVE_TORCH_PY = process.env.SIDECAR_PIPELINE_TORCH_PYTHON;
-const LIVE_MODEL_DIR = process.env.SIDECAR_PIPELINE_MODEL;
+const LIVE_MLX_PY = process.env.USWARM_PIPELINE_MLX_PYTHON;
+const LIVE_TORCH_PY = process.env.USWARM_PIPELINE_TORCH_PYTHON;
+const LIVE_MODEL_DIR = process.env.USWARM_PIPELINE_MODEL;
 
 test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwarm nodes (iroh QUIC)', {
-  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set USWARM_PIPELINE_MLX_PYTHON, USWARM_PIPELINE_TORCH_PYTHON, USWARM_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
   const helper = await startNode(t, {
@@ -598,10 +598,10 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
     pipelineWorkerCommand: [LIVE_MLX_PY, DEFAULT_STAGE_SERVER],
   });
 
-  const helperId = helper.sidecar.peerId;
+  const helperId = helper.facade.peerId;
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helperId));
   await request(helper, 'POST', '/api/cluster/pairing', {});
-  const code = helper.sidecar.state().cluster.pairing.code;
+  const code = helper.facade.state().cluster.pairing.code;
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] });
 
@@ -629,7 +629,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
   assert.ok(reply.length > 10, `Expected real model reply, got: ${JSON.stringify(reply)}`);
   assert.match(reply.toLowerCase(), /lighthouse|light|ship|coast|tower/);
   assert.ok(body.usage.completion_tokens > 0);
-  const m = head.sidecar.state().pipeline.metrics;
+  const m = head.facade.state().pipeline.metrics;
   t.diagnostic(`LIVE Apple MLX [${stages[0].start_layer}..${stages[0].end_layer}] -> iroh QUIC -> PyTorch [${stages[1].start_layer}..${stages[1].end_layer}] (${m?.tokens_per_second} tok/s, ${m?.first_token_ms}ms TTFT) reply: ${JSON.stringify(reply)}`);
 
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
@@ -654,14 +654,14 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real µSwa
   });
   assert.equal(specRes.status, 200);
   const specBody = await specRes.json();
-  const sm = head.sidecar.state().pipeline.metrics;
+  const sm = head.facade.state().pipeline.metrics;
   assert.ok(specBody.choices[0].message.content.length > 10);
   t.diagnostic(`LIVE SPECULATIVE (k=5, Q4 MLX -> Direct TLS 1.3 -> PyTorch): ${sm?.tokens_per_second} tok/s, ${sm?.first_token_ms}ms TTFT, accept=${Math.round((sm?.speculative_accept_rate ?? 0) * 100)}%`);
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
 });
 
 test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user Continuous Batching + Prompt-Lookup Tree Spec', {
-  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set USWARM_PIPELINE_MLX_PYTHON, USWARM_PIPELINE_TORCH_PYTHON, USWARM_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
   const h1 = await startNode(t, {
@@ -674,18 +674,18 @@ test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user 
     ...ALONE, nostr_relays: [relay.url], nickname: 'LiveRingHead', pipeline_backend: 'mlx', pipeline_model_dir: LIVE_MODEL_DIR,
   }, undefined, { pipelineWorkerCommand: [LIVE_MLX_PY, DEFAULT_STAGE_SERVER] });
 
-  const h1Id = h1.sidecar.peerId;
-  const h2Id = h2.sidecar.peerId;
+  const h1Id = h1.facade.peerId;
+  const h2Id = h2.facade.peerId;
   await stateWhen(head, s => s.peers.some(p => p.peer_id === h1Id) && s.peers.some(p => p.peer_id === h2Id));
   await stateWhen(h1, s => s.peers.some(p => p.peer_id === h2Id));
 
   for (const h of [h1, h2]) {
     await request(h, 'POST', '/api/cluster/pairing', {});
-    const code = h.sidecar.state().cluster.pairing.code;
-    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+    const code = h.facade.state().cluster.pairing.code;
+    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.facade.peerId, code })).status, 200);
   }
   await request(h2, 'POST', '/api/cluster/pairing', {});
-  const h2Code = h2.sidecar.state().cluster.pairing.code;
+  const h2Code = h2.facade.state().cluster.pairing.code;
   assert.equal((await request(h1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
 
@@ -722,7 +722,7 @@ test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user 
 });
 
 test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> MLX Tail) + Symmetric Helper Co-op Chat', {
-  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set USWARM_PIPELINE_MLX_PYTHON, USWARM_PIPELINE_TORCH_PYTHON, USWARM_PIPELINE_MODEL' : false,
 }, async t => {
   const relay = await startRelay(t);
   const helper = await startNode(t, {
@@ -732,10 +732,10 @@ test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> 
     ...ALONE, nostr_relays: [relay.url], nickname: 'LiveShieldHead', pipeline_backend: 'mlx', pipeline_model_dir: LIVE_MODEL_DIR,
   }, undefined, { pipelineWorkerCommand: [LIVE_MLX_PY, DEFAULT_STAGE_SERVER] });
 
-  const helperId = helper.sidecar.peerId;
+  const helperId = helper.facade.peerId;
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helperId));
   await request(helper, 'POST', '/api/cluster/pairing', {});
-  const code = helper.sidecar.state().cluster.pairing.code;
+  const code = helper.facade.state().cluster.pairing.code;
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] });
 
@@ -769,7 +769,7 @@ test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> 
   const tps = (rHead.usage?.completion_tokens || 0) / dt;
 
   // 2. Helper chats with the exact same pooled model via its auto-registered co-op OpenAI endpoint!
-  const coopUrl = helper.sidecar.state().pipeline.helping[0]?.coop_url;
+  const coopUrl = helper.facade.state().pipeline.helping[0]?.coop_url;
   assert.ok(coopUrl, 'Helper should expose co-op URL');
   const rCoop = await fetch(`${coopUrl}/chat/completions`, {
     method: 'POST',
@@ -815,7 +815,7 @@ test('windows-compat: loopback TCP IPC authenticates valid worker client and dro
 });
 
 test('windows-compat: zero-dep ephemeral TLS cert runs direct_transport.py TLS 1.3 with no openssl on PATH', { skip: await absent('python') }, async () => {
-  const { certPem, keyPem, certSha256 } = generateEphemeralTlsCert('sidecar-tensor');
+  const { certPem, keyPem, certSha256 } = generateEphemeralTlsCert('uswarm-tensor');
   assert.match(certSha256, /^[0-9a-f]{64}$/);
 
   // By its full path: with PATH empty, nothing could be found by name.
@@ -843,8 +843,8 @@ finally:
   const { stdout } = await execFileAsync(pyBin, ['-c', script], {
     env: {
       PATH: '', // Proves openssl CLI is never invoked!
-      SIDECAR_TLS_CERT_PEM: certPem,
-      SIDECAR_TLS_KEY_PEM: keyPem as string,
+      USWARM_TLS_CERT_PEM: certPem,
+      USWARM_TLS_KEY_PEM: keyPem as string,
     },
     timeout: 15_000,
   });
@@ -886,7 +886,7 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
   assert.ok(macMlx.packages.includes('torch'));
 
   // 3. Full zero-CLI install -> probe -> uninstall lifecycle on mocked Windows RTX 3090
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-penv-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-penv-'));
   try {
     const calls = [];
     const envMgr = new PipelineEnvManager({
@@ -1013,7 +1013,7 @@ test('detect: discovers Windows llama-server.exe on arbitrary custom ports via t
 });
 
 test('pipeline-env: reuses existing Windows CUDA Python automatically with zero venv creation', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-syspy-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-syspy-'));
   try {
     const envMgr = new PipelineEnvManager({
       dataDir: dir,
@@ -1022,7 +1022,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
       exec: (async (bin, args) => {
         if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
         if (bin === 'python' && args[0] === '-c') {
-          return { stdout: 'SIDECAR_PY_OK:C:\\Users\\friend\\miniconda3\\python.exe\r\n' };
+          return { stdout: 'USWARM_PY_OK:C:\\Users\\friend\\miniconda3\\python.exe\r\n' };
         }
         throw new Error('not found');
       }) as any,
@@ -1035,7 +1035,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
     const direct = await detectExistingPython({
       profile: 'cuda',
       platform: 'win32',
-      exec: (async () => ({ stdout: 'SIDECAR_PY_OK:C:\\Py\\python.exe\n' })) as any,
+      exec: (async () => ({ stdout: 'USWARM_PY_OK:C:\\Py\\python.exe\n' })) as any,
     });
     assert.equal(direct, 'C:\\Py\\python.exe');
   } finally {
@@ -1045,7 +1045,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
 
 test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shielded Privacy, and run a pooled model end to end', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pubpool-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-pubpool-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Public-70B', 'cafebabe11223344', 12);
 
@@ -1060,7 +1060,7 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
   });
 
   // Head automatically discovers Helper's public GPU Pool advertisement with zero pairing and zero checkboxes!
-  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true && p.gpu_pool?.busy === false));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.facade.peerId && p.gpu_pool?.public === true && p.gpu_pool?.busy === false));
 
   // Even if Head passes shielded: false, µSwarm enforces Shielded Head-and-Tail Privacy on public swarm helpers!
   const started = await startPool(head, { shielded: false });
@@ -1068,7 +1068,7 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
   assert.equal(started.body.pipeline.swarm, 'auto');
   assert.equal(started.body.pipeline.shielded, true);
   assert.equal(started.body.pipeline.stages.length, 3);
-  assert.equal(started.body.pipeline.stages[1].peer_id, helper.sidecar.peerId);
+  assert.equal(started.body.pipeline.stages[1].peer_id, helper.facade.peerId);
 
   const res = await fetch(`${started.body.pipeline.url}/chat/completions`, {
     method: 'POST',
@@ -1081,7 +1081,7 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
 
   // Turning off pipeline_public_helper stops helping and removes the Public Swarm GPU advertisement.
   await request(helper, 'PUT', '/api/settings', { pipeline_public_helper: false });
-  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool === null));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.facade.peerId && p.gpu_pool === null));
 });
 
 test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model — each pulls ONLY its own layer shards', async t => {
@@ -1134,14 +1134,14 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
     pipelineWorkerCommand: MOCK_WORKER,
   });
 
-  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.facade.peerId && p.gpu_pool?.public === true));
   const started = await startPool(head, { shard_origin: shardOrigin });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   assert.equal(started.body.pipeline.shielded, true);
   assert.ok(!requestedFiles.includes('vision-00001.safetensors'), 'Vision shards must NEVER be downloaded');
 
   // Verify Head's folder does NOT hold the Helper's middle layer shards!
-  const headShardDir = join(head.sidecar.state().models_dir, 'pipeline-shards', 'TestOrg--Mega-1T', 'main');
+  const headShardDir = join(head.facade.state().models_dir, 'pipeline-shards', 'TestOrg--Mega-1T', 'main');
   const headFiles = await readdir(headShardDir);
   const midStage = started.body.pipeline.stages[1];
   for (let l = midStage.start_layer; l < midStage.end_layer; l++) {
@@ -1161,7 +1161,7 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
 
 test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by group members, hidden from strangers', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-grppool-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-grppool-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Group-70B', 'feedface11223344', 12);
 
@@ -1183,14 +1183,14 @@ test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by gro
   assert.equal(created.status, 200);
   const groupId = created.body.groups.find(g => g.name === 'Lab Friends')?.group_id;
   assert.ok(groupId, 'group_id should be created');
-  const inv = await request(member, 'POST', '/api/groups/invite', { group_id: groupId, peer_id: helper.sidecar.peerId });
+  const inv = await request(member, 'POST', '/api/groups/invite', { group_id: groupId, peer_id: helper.facade.peerId });
   assert.equal(inv.status, 200);
   const joined = await request(helper, 'POST', '/api/groups/join', { invite: inv.body.invite });
   assert.equal(joined.status, 200);
 
   // Member sees helper's private GPU advertisement; stranger sees helper connected but gpu_pool is null!
-  await stateWhen(member, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.private === true && p.gpu_pool?.public === false));
-  await stateWhen(stranger, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool === null));
+  await stateWhen(member, s => s.peers.some(p => p.peer_id === helper.facade.peerId && p.gpu_pool?.private === true && p.gpu_pool?.public === false));
+  await stateWhen(stranger, s => s.peers.some(p => p.peer_id === helper.facade.peerId && p.gpu_pool === null));
 
   // Member selects the Private Group swarm and clicks Start with zero manual GPU selection.
   await request(member, 'PUT', '/api/settings', { pipeline_swarm: groupId });
@@ -1199,12 +1199,12 @@ test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by gro
   assert.equal(started.body.pipeline.swarm, groupId);
   assert.equal(started.body.pipeline.shielded, true);
   assert.equal(started.body.pipeline.stages.length, 3);
-  assert.equal(started.body.pipeline.stages[1].peer_id, helper.sidecar.peerId);
+  assert.equal(started.body.pipeline.stages[1].peer_id, helper.facade.peerId);
 });
 
 test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap to peers, and rejects invalid values', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-memcap-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-memcap-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Cap-70B', '1122334455667788', 12);
 
@@ -1223,7 +1223,7 @@ test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap
   assert.equal(bad.status, 400);
 
   // Helper advertises capped vram_mb <= 6144 MB to Head.
-  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true && p.gpu_pool.vram_mb > 0 && p.gpu_pool.vram_mb <= 6144));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.facade.peerId && p.gpu_pool?.public === true && p.gpu_pool.vram_mb > 0 && p.gpu_pool.vram_mb <= 6144));
 
   const started = await startPool(head, {});
   assert.equal(started.status, 200, JSON.stringify(started.body));
@@ -1235,7 +1235,7 @@ test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap
 
 test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fits, or opens a waiting swarm that auto-launches when a helper joins', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-solo-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-solo-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const smallDir = await createFakeSnapshot(cacheDir, 'TestOrg/Fits-Local', 'aaaa111122223333', 8);
 
@@ -1279,7 +1279,7 @@ test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fi
     hfCacheDir: cacheDir,
   });
   const promoted: any = await stateWhen(solo, s => s.pipeline.status === 'running' && s.pipeline.stages.length === 3);
-  assert.equal(promoted.pipeline.stages[1].peer_id, helper.sidecar.peerId);
+  assert.equal(promoted.pipeline.stages[1].peer_id, helper.facade.peerId);
   assert.equal(promoted.pipeline.shielded, true);
 });
 
@@ -1305,7 +1305,7 @@ test('Swarm Ratio: computePayoutShares weights layers × measured GPU speed and 
 });
 
 test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and prefers peers with warm cached shards', async t => {
-  const tmpModels = await mkdtemp(join(tmpdir(), 'sidecar-lru-'));
+  const tmpModels = await mkdtemp(join(tmpdir(), 'uswarm-lru-'));
   t.after(() => rm(tmpModels, { recursive: true, force: true }));
 
   // Create 3 cached shard folders of 100 KB each with distinct timestamps (oldest -> newest)
@@ -1333,8 +1333,8 @@ test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and pr
 
   // Warm-first peer selection: among two public helpers, the peer advertising cached_models for the target model is selected first!
   const relay = await startRelay(t);
-  const coldCache = await mkdtemp(join(tmpdir(), 'sidecar-cold-'));
-  const warmCache = await mkdtemp(join(tmpdir(), 'sidecar-warm-'));
+  const coldCache = await mkdtemp(join(tmpdir(), 'uswarm-cold-'));
+  const warmCache = await mkdtemp(join(tmpdir(), 'uswarm-warm-'));
   t.after(() => Promise.all([rm(coldCache, { recursive: true, force: true }), rm(warmCache, { recursive: true, force: true })]));
   const warmSnap = await createFakeSnapshot(warmCache, 'TestOrg/Warm-70B', '1111aaaa2222bbbb', 12);
   await writeFile(join(warmSnap, 'shard-00001.safetensors'), Buffer.alloc(1024, 2));
@@ -1353,13 +1353,13 @@ test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and pr
   });
 
   // Verify Head sees warmHelper advertising 'TestOrg/Warm-70B' in gpu_pool.cached_models!
-  await stateWhen(head, s => s.peers.some(p => p.peer_id === warmHelper.sidecar.peerId && p.gpu_pool?.cached_models?.includes('TestOrg/Warm-70B')));
-  await stateWhen(head, s => s.peers.some(p => p.peer_id === coldHelper.sidecar.peerId && p.gpu_pool?.public === true));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === warmHelper.facade.peerId && p.gpu_pool?.cached_models?.includes('TestOrg/Warm-70B')));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === coldHelper.facade.peerId && p.gpu_pool?.public === true));
 
   // Starting with stagesPerReplica=2 (1 helper active, 1 standby) MUST pick WarmGPU first!
   const started = await startPool(head, { stagesPerReplica: 2 });
   assert.equal(started.status, 200, JSON.stringify(started.body));
-  assert.equal(started.body.pipeline.stages[1].peer_id, warmHelper.sidecar.peerId);
+  assert.equal(started.body.pipeline.stages[1].peer_id, warmHelper.facade.peerId);
 });
 
 test('min-hop greedy packer + pairwise-RTT ring TSP + speculative tree & async WAN lookahead tuning', () => {
@@ -1531,7 +1531,7 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
   assert.equal(linuxRocmNamed.vram_mb, 65248);
   assert.equal(linuxRocmNamed.label, 'AMD ROCm (2× AMD Radeon AI PRO R9700)');
 
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-mlxcuda-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-mlxcuda-'));
   try {
     const envMgr = new PipelineEnvManager({
       dataDir: dir,
@@ -1599,7 +1599,7 @@ test('1-click local TP launcher: builds torch.distributed.run (NCCL) and mlx.dis
   const ring = buildLocalTpWorkerCommand({ command: base, backend: 'mlx', tpSize: 4 });
   assert.ok(ring.command.includes('ring'));
   assert.ok(ring.command.includes('4'));
-  assert.equal((ring.env as Record<string, string>).SIDECAR_MLX_TP_BACKEND, 'ring');
+  assert.equal((ring.env as Record<string, string>).USWARM_MLX_TP_BACKEND, 'ring');
 });
 
 test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stageMs)+1 up to 6', async () => {
@@ -1614,7 +1614,7 @@ test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stage
 });
 
 test('resumable shard downloads preserve .part on abort and resume via HTTP 206 Range without re-downloading prior bytes', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-resume-shard-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-resume-shard-'));
   try {
     const fullShard = Buffer.alloc(16 * 1024);
     for (let i = 0; i < fullShard.length; i++) fullShard[i] = i & 0xff;
@@ -1711,7 +1711,7 @@ test('SocketFrameClient custom closeMessage reports real worker exit reason & le
 
 test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stage 0 + tokenizer to cloud helper, and streams chat cleanly', async t => {
   const relay = await startRelay(t);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-allcloud-'));
+  const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-allcloud-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Cloud-70B', 'feedface87654321', 30);
 
@@ -1736,18 +1736,18 @@ test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stag
     hfCacheDir: cacheDir,
   });
 
-  const c1Id = cloud1.sidecar.peerId;
-  const c2Id = cloud2.sidecar.peerId;
+  const c1Id = cloud1.facade.peerId;
+  const c2Id = cloud2.facade.peerId;
   await stateWhen(local, s => s.peers.some(p => p.peer_id === c1Id) && s.peers.some(p => p.peer_id === c2Id));
   await stateWhen(cloud1, s => s.peers.some(p => p.peer_id === c2Id));
 
   for (const h of [cloud1, cloud2]) {
     await request(h, 'POST', '/api/cluster/pairing', {});
-    const code = h.sidecar.state().cluster.pairing.code;
-    assert.equal((await request(local, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+    const code = h.facade.state().cluster.pairing.code;
+    assert.equal((await request(local, 'POST', '/api/cluster/pair', { peer_id: h.facade.peerId, code })).status, 200);
   }
   await request(cloud2, 'POST', '/api/cluster/pairing', {});
-  assert.equal((await request(cloud1, 'POST', '/api/cluster/pair', { peer_id: c2Id, code: cloud2.sidecar.state().cluster.pairing.code })).status, 200);
+  assert.equal((await request(cloud1, 'POST', '/api/cluster/pair', { peer_id: c2Id, code: cloud2.facade.state().cluster.pairing.code })).status, 200);
   await request(local, 'PUT', '/api/settings', { pipeline_helpers: [c1Id, c2Id] });
 
   const started = await startPool(local, {});
@@ -1772,7 +1772,7 @@ test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stag
 });
 
 test('describeModelDir excludes CPU-offloaded PLE tables from GPU VRAM so FP8 models stay native FP8 on 64 GB GPUs', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-ple-fp8-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-ple-fp8-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, 'config.json'), JSON.stringify({
     model_type: 'qwen4_moe',

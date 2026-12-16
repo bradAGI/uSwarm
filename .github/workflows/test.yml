@@ -49,7 +49,7 @@ jobs:
       - name: The AppImage starts
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: SIDECAR_BUILT_APP="$(ls "$PWD"/dist/*.AppImage)" xvfb-run -a node --test --test-name-pattern "built app" tests/desktop/desktop.test.ts
+        run: USWARM_BUILT_APP="$(ls "$PWD"/dist/*.AppImage)" xvfb-run -a node --test --test-name-pattern "built app" tests/desktop/desktop.test.ts
 
   # The tests that need a real model beyond the fixture, or Ollama in Docker, beside the job above
   # so that it stays as fast as it was. The models are pinned in tests/models/models.json.
@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      SIDECAR_OLLAMA_DOCKER: '1'
+      USWARM_OLLAMA_DOCKER: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -66,5 +66,5 @@ jobs:
           path: ${{ runner.temp }}/models
           key: test-models-${{ hashFiles('tests/models/models.json') }}
       - run: node tests/models/fetch-models.ts "$RUNNER_TEMP/models" >> "$GITHUB_ENV"
-      # The files that hold a test gated on one of those models or on SIDECAR_OLLAMA_DOCKER.
+      # The files that hold a test gated on one of those models or on USWARM_OLLAMA_DOCKER.
       - run: xvfb-run -a node --test tests/server/http/api.test.ts tests/server/safety/moderation.test.ts tests/server/economy/spot-checks.test.ts tests/desktop/desktop.test.ts tests/server/models/model-facts.test.ts tests/server/engines/loaded.test.ts

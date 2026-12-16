@@ -74,7 +74,8 @@ async function probe(url) {
       : null;
   if (!items) return null;
   // Another µSwarm node answers the same API; using it as an engine would relay requests in a loop.
-  if (items.some(model => model?.sidecar)) return null;
+  // A node of a release before the rename marks its models `sidecar` (migration only: still refused).
+  if (items.some(model => model?.uswarm || model?.sidecar)) return null;
   return items
     .map(model => (typeof model?.id === 'string' ? model.id : typeof model?.name === 'string' ? model.name : null))
     .filter(Boolean);

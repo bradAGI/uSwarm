@@ -25,9 +25,9 @@ Install the node as a service, then tell it which engine to use and which models
 curl -fsSLO https://raw.githubusercontent.com/bradAGI/uswarm/main/scripts/install.sh
 sudo sh install.sh --ref main
 sudoedit /etc/uswarm/uswarm.env
-#   SIDECAR_ENGINES="http://localhost:11434/v1"
-#   SIDECAR_SHARE="qwen2.5:0.5b"
-#   SIDECAR_NICKNAME="my-server"
+#   USWARM_ENGINES="http://localhost:11434/v1"
+#   USWARM_SHARE="qwen2.5:0.5b"
+#   USWARM_NICKNAME="my-server"
 sudo systemctl restart uswarm
 uswarm status                               # engines, models, peers and credit
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
@@ -64,12 +64,12 @@ The script never calls `sudo` itself. What it does depends on who runs it:
 | Files | `/opt/uswarm` | `~/.local/share/uswarm` |
 | Command | `/usr/local/bin/uswarm` | `~/.local/bin/uswarm` |
 | Options | `/etc/uswarm/uswarm.env` | `${XDG_CONFIG_HOME:-~/.config}/uswarm/uswarm.env` |
-| Data (identity, settings, ledger) | `/var/lib/sidecar` | `~/.sidecar` |
-| Runs as | a new system user, `uswarm` (`sidecar` for an install moved from that name) | you |
+| Data (identity, settings, ledger) | `/var/lib/uswarm` | `~/.uswarm` |
+| Runs as | a new system user, `uswarm` | you |
 | Service | systemd unit `uswarm.service` | systemd user unit `uswarm.service` (Linux), launchd agent `app.uswarm.node` (macOS) |
 | Log | the journal | the journal (Linux), `~/Library/Logs/uswarm.log` (macOS) |
 
-The data directory holds the identity key and the credit ledger; keep it when you upgrade or reinstall. `~/.sidecar` is also the default `--data-dir` of a node started by hand.
+The data directory holds the identity key and the credit ledger; keep it when you upgrade or reinstall. `~/.uswarm` is also the default `--data-dir` of a node started by hand.
 
 On macOS only the per-user install exists. The system unit runs the node with no new privileges, a read-only file system apart from its data directory, no access to home directories, and a private `/tmp`. For that reason a system-wide install refuses a Node.js that lives in a home directory (nvm, for instance). A systemd user unit stops when you log out unless lingering is on: `loginctl enable-linger $USER`. On a system without systemd, such as Alpine, everything but the service is installed, and the installer prints the command for your init system to run.
 
@@ -88,11 +88,17 @@ sudo sh /opt/uswarm/install.sh --uninstall            # as yourself: sh ~/.local
 sudo sh /opt/uswarm/install.sh --uninstall --purge    # the data directory too
 ```
 
-Uninstalling removes what the installer created: files, the `uswarm` command and any `sidecar` command it left, options, service and service user. It leaves the data directory unless you add `--purge`.
+Uninstalling removes what the installer created: files, the `uswarm` command, options, service and service user. It leaves the data directory unless you add `--purge`.
 
-### Moving an install from the name `sidecar`
+### Moving an install from the earlier name
 
-Releases up to 3.2.0 installed the node as `sidecar` (`sidecar.service`, `/opt/sidecar`, `/etc/sidecar/sidecar.env`). Run the new installer the same way you ran the old one. It installs the new files first, stops the `sidecar` service, moves the options file unchanged, and removes the old files. The data directory, and for a machine-wide install the `sidecar` account the node runs as, are kept, so the node keeps its identity and credit. `sidecar` stays as a command that runs `uswarm`. If the installer finds an old install without its manifest, it stops before changing anything: remove the old install with its own `install.sh --uninstall`, which keeps the data, then run the installer again.
+Releases up to 3.2.0 installed the node under the earlier name, with its own command, service, prefix, options file, account and data directory. Run the new installer the same way you ran the old one. It installs the new files first, stops the old service, moves the options file unchanged, and removes the old files and the old command. Then it moves the data directory to `/var/lib/uswarm` or `~/.uswarm` by one rename, so the node keeps its identity and credit, and for a machine-wide install gives it to the `uswarm` account and removes the old account the old installer made. An install the installer of the in-between releases made (named `uswarm`, but still on the old data directory and account, with a command of the old name that runs `uswarm`) is moved the same way. A data directory already at the new path is left as it is, and the old one beside it. If the installer finds an old install without its manifest, it stops before changing anything: remove the old install with its own `install.sh --uninstall`, which keeps the data, then run the installer again. The old names are listed in the CHANGELOG's Upgrading notes.
+
+Options in the options file still spelled with the earlier name's prefix work for this release, each read as its `USWARM_<NAME>`, which wins where both are set; the launcher names them on stderr at every start. Rename them: the old spelling stops working in the next release.
+
+## Docker volume
+
+`docker-compose.yml` keeps the node's data in the volume `uswarm-data` (Compose names it `<project>_uswarm-data`). A project started before the rename kept it in a volume of the earlier name: copy that volume into the new one once, before the first `docker compose up`, or the node starts with a new identity and an empty ledger. The CHANGELOG's Upgrading notes give the two commands.
 
 ## Reaching a node on a server
 
@@ -155,7 +161,7 @@ npm ci --omit=dev
 node src/server/cli.ts
 ```
 
-The data directory is `%USERPROFILE%\.sidecar`. To start the node when you sign in, create a Task Scheduler task that runs the last command in that folder. The desktop app is the other way ([Getting started](03-install.md)).
+The data directory is `%USERPROFILE%\.uswarm` (the directory of the earlier name is moved there the first time the node starts without `--data-dir`). To start the node when you sign in, create a Task Scheduler task that runs the last command in that folder. The desktop app is the other way ([Getting started](03-install.md)).
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 

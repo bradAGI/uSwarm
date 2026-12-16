@@ -744,7 +744,7 @@ class UniversalPartialTorchModule(nn.Module):
                         pass
         # Load sharded FP8 PLE n-gram embeddings (CPU-offloaded by default so 20-48 GB table uses 0 GB VRAM!).
         if sharded_fp8_embed_specs:
-            ple_on_gpu = os.environ.get("SIDECAR_PLE_ON_GPU", "0").strip().lower() in ("1", "true", "yes")
+            ple_on_gpu = os.environ.get("USWARM_PLE_ON_GPU", "0").strip().lower() in ("1", "true", "yes")
             for local_mod_path, ckpt_mod_path, ldev, _child in sharded_fp8_embed_specs:
                 embed_dev = ldev if ple_on_gpu else torch.device("cpu")
                 prefix_s = f"{ckpt_mod_path}.shard_"
@@ -2291,8 +2291,8 @@ def _load_fused_fp8_experts_batch(
     shard_tasks: Dict[Path, List[Tuple[int, int, str, str, str]]] = {}
     cross_shard_tasks: List[Tuple[int, int, str, str, str]] = []
 
-    ram_offload_enabled = os.environ.get("SIDECAR_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
-    cache_cap_env = os.environ.get("SIDECAR_MOE_VRAM_CACHE_MB", "").strip()
+    ram_offload_enabled = os.environ.get("USWARM_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
+    cache_cap_env = os.environ.get("USWARM_MOE_VRAM_CACHE_MB", "").strip()
     forced_cache_mb = int(float(cache_cap_env)) if cache_cap_env else 0
 
     # Pre-plan per-GPU VRAM expert cache slots so huge MoEs (185B-350B) automatically spill cold
@@ -3162,7 +3162,7 @@ def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device)
     """
     if default_device.type != "cuda":
         return 0
-    if os.environ.get("SIDECAR_HYBRID_MLP_GRAPHS", "1").strip().lower() in ("0", "false", "no", "off"):
+    if os.environ.get("USWARM_HYBRID_MLP_GRAPHS", "1").strip().lower() in ("0", "false", "no", "off"):
         return 0
     if not _rocm_supports_hip_graphs(default_device):
         return 0
@@ -3249,7 +3249,7 @@ def _quantize_stage_module(
             target_dev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else device
             layer.to(target_dev)
 
-    allow_torchao_fp8 = os.environ.get("SIDECAR_USE_TORCHAO_FP8", "0").strip().lower() in ("1", "true", "yes")
+    allow_torchao_fp8 = os.environ.get("USWARM_USE_TORCHAO_FP8", "0").strip().lower() in ("1", "true", "yes")
     if device.type == "cuda" and (bits == 4 or (bits == 8 and (not use_fp8 or allow_torchao_fp8))):
         try:
             from torchao.quantization import (  # type: ignore
@@ -3885,7 +3885,7 @@ class TorchStageBackend:
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.set_float32_matmul_precision("high")
         self.device_label, raw_vram_mb, self.bandwidth_gbps = _detect_torch_device_profile(self.device)
-        cap_raw = os.environ.get("SIDECAR_MAX_VRAM_MB", "").strip()
+        cap_raw = os.environ.get("USWARM_MAX_VRAM_MB", "").strip()
         try:
             cap_mb = int(float(cap_raw)) if cap_raw else 0
         except ValueError:
@@ -3920,13 +3920,13 @@ class TorchStageBackend:
         self.sessions: Dict[str, _TorchSession] = {}
         self._prefix_cache_cap = (
             0
-            if os.environ.get("SIDECAR_PREFIX_CACHE", "1").strip().lower() in ("0", "false", "no", "off")
-            else max(0, int(os.environ.get("SIDECAR_PREFIX_CACHE_ENTRIES", "16")))
+            if os.environ.get("USWARM_PREFIX_CACHE", "1").strip().lower() in ("0", "false", "no", "off")
+            else max(0, int(os.environ.get("USWARM_PREFIX_CACHE_ENTRIES", "16")))
         )
         self._prefix_cache: collections.OrderedDict[str, Tuple[int, str, Any]] = collections.OrderedDict()
         self._kv_slab_pool: List[StaticStageKVCache] = []
         self._kv_slab_pool_cap = 8
-        kv_env = os.environ.get("SIDECAR_TORCH_KV_BITS", "0").strip().lower()
+        kv_env = os.environ.get("USWARM_TORCH_KV_BITS", "0").strip().lower()
         self.kv_bits = 8 if kv_env in ("8", "fp8", "int8") else 0
         self.kv_mode = ("fp8" if (self.kv_bits == 8 and hasattr(torch, "float8_e4m3fn") and _cuda_supports_fp8(self.device)) else ("int8" if self.kv_bits == 8 else "bf16"))
         # 16-slot persistent batched GPU KV pool: zero torch.cat allocations & zero thrashing up to D=16!
@@ -3950,7 +3950,7 @@ class TorchStageBackend:
         self._local_tap_indices: List[Tuple[int, int]] = []
         self.eagle3_head: Optional[Eagle3DraftHead] = None
         self.mtp_head: Optional[NativeMTPDraftHead] = None
-        cg_env = os.environ.get("SIDECAR_CUDA_GRAPHS", "1").strip().lower()
+        cg_env = os.environ.get("USWARM_CUDA_GRAPHS", "1").strip().lower()
         use_cg = (
             self.device.type == "cuda"
             and cg_env not in ("0", "false", "no", "off")
@@ -3980,7 +3980,7 @@ class TorchStageBackend:
         }
 
     def info(self) -> dict[str, Any]:
-        ram_offload_on = os.environ.get("SIDECAR_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
+        ram_offload_on = os.environ.get("USWARM_RAM_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off")
         avail_ram_mb = int(_available_host_ram_bytes() // (1024 * 1024)) if ram_offload_on else 0
         return {
             "backend": "torch",
@@ -4073,7 +4073,7 @@ class TorchStageBackend:
             quant_backend in ("checkpoint-fp8-to-int4", "checkpoint-compressed-int4", "checkpoint-fp8-block")
             and quantize_bits in (4, 8)
             and self.device.type == "cuda"
-            and os.environ.get("SIDECAR_QUANTIZE_MOE_DENSE", "0").strip().lower() in ("1", "true", "yes")
+            and os.environ.get("USWARM_QUANTIZE_MOE_DENSE", "0").strip().lower() in ("1", "true", "yes")
         ):
             # Optional opt-in quantization of remaining dense projections on prequantized MoE checkpoints
             # (disabled by default: MoE checkpoints intentionally keep tiny attention/SSM linears in BF16
@@ -4135,7 +4135,7 @@ class TorchStageBackend:
             and len(unique_cuda_devs) >= 2
             and isinstance(mod.lm_head, nn.Linear)
             and mod.lm_head.out_features >= 32768
-            and os.environ.get("SIDECAR_TP_LM_HEAD", "1").strip().lower() not in ("0", "false", "no", "off")
+            and os.environ.get("USWARM_TP_LM_HEAD", "1").strip().lower() not in ("0", "false", "no", "off")
         ):
             try:
                 mod.lm_head = _ParallelLmHead(mod.lm_head, unique_cuda_devs, self.tail_device)
@@ -4203,7 +4203,7 @@ class TorchStageBackend:
             if (
                 self.mtp_head is not None
                 and hasattr(self.mtp_head, "mtp_layer")
-                and os.environ.get("SIDECAR_HYBRID_MLP_GRAPHS", "1").strip().lower() not in ("0", "false", "no", "off")
+                and os.environ.get("USWARM_HYBRID_MLP_GRAPHS", "1").strip().lower() not in ("0", "false", "no", "off")
                 and _rocm_supports_hip_graphs(self.tail_device)
             ):
                 mtp_mlp = getattr(self.mtp_head.mtp_layer, "mlp", None)
@@ -4306,7 +4306,7 @@ class TorchStageBackend:
                     }
                 return None
             total_k = eagle_k + lookahead_k
-            adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+            adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("USWARM_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
             min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
             max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
             drafts = self.mtp_head.ingest_and_draft(
@@ -4362,7 +4362,7 @@ class TorchStageBackend:
                 }
             return None
         total_k = eagle_k + lookahead_k
-        adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+        adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("USWARM_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
         min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
         max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
         drafts = self.eagle3_head.ingest_and_draft(

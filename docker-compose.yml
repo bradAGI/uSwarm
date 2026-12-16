@@ -1,5 +1,5 @@
 services:
-  sidecar:
+  uswarm:
     build: .
     ports:
       # Published on loopback only. Requests through Docker's gateway need the control token
@@ -7,7 +7,7 @@ services:
       - "127.0.0.1:${PORT:-8001}:8000"
     volumes:
       # The identity key, settings and ledger outlive the container.
-      - sidecar-data:/data
+      - uswarm-data:/data
     extra_hosts:
       # Lets the node reach an engine on the host as http://host.docker.internal:<port>/v1
       - "host.docker.internal:host-gateway"
@@ -24,4 +24,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  sidecar-data:
+  uswarm-data:

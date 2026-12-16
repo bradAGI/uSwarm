@@ -55,7 +55,7 @@ test('a model nobody serves is wanted where it was asked for and at its peers, a
 
   const reply = await request(asker, 'POST', '/v1/chat/completions', { ...CHAT, model: name });
   assert.equal(reply.status, 404);
-  const here = wantedOf(asker.sidecar.state());
+  const here = wantedOf(asker.facade.state());
   assert.deepEqual([here.name, here.asked_here, here.peers, here.requests], [name, true, 0, 1]);
   // The asker's peer is told and counts it as one peer that wants the model.
   const there = wantedOf((await stateWhen(other, state => wantedOf(state))));
@@ -63,7 +63,7 @@ test('a model nobody serves is wanted where it was asked for and at its peers, a
 
   // A peer driven by hand claims the model over and over, beside more models than a message may name.
   const flooder = await joinAsPeer(t, relay.url);
-  const link = (): any => [...flooder.links].find((candidate: any) => candidate.remotePeerId === other.sidecar.peerId);
+  const link = (): any => [...flooder.links].find((candidate: any) => candidate.remotePeerId === other.facade.peerId);
   await flooder.until(link);
   const junk = Array.from({ length: MAX_WANTED_MODELS - 1 }, (_, i) => named(`junk-${i}`));
   link().send({ type: 'wanted', models: Array.from({ length: MAX_WANTED_MODELS + 1 }, (_, i) => named(`too-many-${i}`)) });
@@ -74,7 +74,7 @@ test('a model nobody serves is wanted where it was asked for and at its peers, a
     link().send({ type: 'request', job_id: `job-${i}`, model_id: modelId, request: { kind: 'chat', messages: CHAT.messages, max_tokens: 4 }, price: { input: 1, output: 4 }, nonce: `nonce-${i}` });
   }
   await flooder.until(() => flooder.inbox.filter(message => message.type === 'response').length === requests);
-  const flooded = other.sidecar.state();
+  const flooded = other.facade.state();
   assert.deepEqual([wantedOf(flooded).peers, wantedOf(flooded).requests], [2, requests]);
   assert.equal(flooded.wanted.some(entry => entry.name?.startsWith('too-many-')), false);
   assert.ok(flooded.wanted.length <= 1 + MAX_WANTED_MODELS, String(flooded.wanted.length));

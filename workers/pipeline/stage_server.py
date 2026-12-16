@@ -71,7 +71,7 @@ def _create_backend(name: str, device: str = "auto"):
                 return MLXStageBackend()
             except ImportError:
                 pass
-        if sys.platform == "linux" and os.environ.get("SIDECAR_PREFER_MLX_CUDA", "0").strip().lower() in ("1", "true", "yes"):
+        if sys.platform == "linux" and os.environ.get("USWARM_PREFER_MLX_CUDA", "0").strip().lower() in ("1", "true", "yes"):
             if _mlx_cuda_available():
                 from stage_mlx import MLXStageBackend
 
@@ -118,14 +118,14 @@ class StageServer:
         # Zero-copy pinned-TLS 1.3 direct tensor transport (server for inbound, client for next stage)
         # Dedicated 1-thread GPU executor ensures Apple MLX Metal Stream(gpu, 0) always runs on ONE
         # consistent thread while 2-4 network threads overlap WAN TLS 1.3 transit in parallel!
-        self._gpu_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sidecar-gpu")
+        self._gpu_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uswarm-gpu")
         self._lock = threading.RLock()
         self.direct_server: Optional[DirectTensorServer] = None
         self.direct_next: Optional[DirectTensorClient] = None
         self._direct_needs_ple_ids = False
 
     def _run_on_gpu(self, fn):
-        if threading.current_thread().name.startswith("sidecar-gpu"):
+        if threading.current_thread().name.startswith("uswarm-gpu"):
             return fn()
         return self._gpu_exec.submit(fn).result()
 
@@ -467,7 +467,7 @@ class StageServer:
                     print(f"[stage_server] tokenizer load failed for {model_dir}: {tok_err}", file=sys.stderr, flush=True)
                 draft_dir = meta.get("draft_dir")
                 draft_repo = meta.get("draft_repo")
-                if not draft_dir and not draft_repo and (meta.get("auto_draft") or os.environ.get("SIDECAR_AUTO_DRAFT", "0").strip() == "1"):
+                if not draft_dir and not draft_repo and (meta.get("auto_draft") or os.environ.get("USWARM_AUTO_DRAFT", "0").strip() == "1"):
                     try:
                         from draft_discovery import discover_auto_draft_repo
 
@@ -714,7 +714,7 @@ class StageServer:
                 draft_alt_tok: Optional[int] = None
                 if self.draft_backend is not None:
                     k = int(meta.get("k", 5))
-                    adaptive = bool(meta.get("draft_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+                    adaptive = bool(meta.get("draft_adaptive", os.environ.get("USWARM_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
                     min_prob = float(meta.get("draft_min_prob", 0.25)) if adaptive else 0.0
                     max_k = min(10, int(meta.get("draft_max_k", k + 4))) if adaptive else k
                     truncate_to = meta.get("truncate_to")
@@ -995,7 +995,7 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                 pass
         return
 
-    ipc_token_hex = os.environ.get("SIDECAR_IPC_TOKEN", "").strip()
+    ipc_token_hex = os.environ.get("USWARM_IPC_TOKEN", "").strip()
     ipc_token = bytes.fromhex(ipc_token_hex) if ipc_token_hex else None
 
     use_tcp = tcp_port is not None

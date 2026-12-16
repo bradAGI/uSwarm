@@ -50,14 +50,36 @@ test('an invite admits only the peer it was made for, and carries nothing that s
   await assert.rejects(friend.invite(groupId, (await newIdentity()).peerId), GroupError);
   const decoded = Buffer.from(invite.slice(invite.indexOf(':') + 1), 'base64url').toString();
   assert.ok(!decoded.includes('"d"'), 'no private key in the invite');
-  await assert.rejects(friend.join('sidecar-invite:not an invite'), GroupError);
+  await assert.rejects(friend.join('uswarm-invite:not an invite'), GroupError);
+});
+
+test('groups kept from an earlier protocol are signed again by their owner and left by their members', async () => {
+  const [ownerId, friendId] = [await newIdentity(), await newIdentity()];
+  const [ownerDir, friendDir] = [await scratchDir(), await scratchDir()];
+  const owner = await openGroups(ownerId, ownerDir);
+  const friend = await openGroups(friendId, friendDir);
+  const groupId = await owner.create('Team');
+  await friend.join(await owner.invite(groupId, friendId.peerId));
+  await Promise.all([owner.close(), friend.close()]);
+  // As a group made under the earlier labels reads now: an id and a signature that do not hold.
+  const aged = async dir => {
+    const path = join(dir, 'groups.json');
+    const [group] = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify([{ ...group, group_id: 'f'.repeat(32), roster: { ...group.roster, group_id: 'f'.repeat(32) } }]));
+  };
+  await Promise.all([aged(ownerDir), aged(friendDir)]);
+
+  const ownerAgain = await openGroups(ownerId, ownerDir);
+  assert.deepEqual(ownerAgain.list().map(group => [group.group_id, group.version, group.members.sort()]), [[groupId, 3, [ownerId.peerId, friendId.peerId].sort()]]);
+  assert.deepEqual(JSON.parse(await readFile(join(ownerDir, 'groups.json'), 'utf8')).map(group => group.group_id), [groupId]);
+  assert.deepEqual((await openGroups(friendId, friendDir)).list(), []);
 });
 
 test('an invite whose roster nests too deep to write out is refused as not an invite', async () => {
   const { friend, invite } = await ownerAndFriend();
   const content = Buffer.from(invite.slice(invite.indexOf(':') + 1), 'base64url').toString();
   const roster = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
-  const crafted = `sidecar-invite:${Buffer.from(content.replace(/"roster":\{.*\}\}$/, `"roster":${roster}}`)).toString('base64url')}`;
+  const crafted = `uswarm-invite:${Buffer.from(content.replace(/"roster":\{.*\}\}$/, `"roster":${roster}}`)).toString('base64url')}`;
   await assert.rejects(friend.join(crafted), GroupError);
 });
 
@@ -129,15 +151,15 @@ const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_to
 // Nodes on a local relay and a private DHT only, at a pinned price so credit figures are exact.
 const network = (relay, dht) => ({ nostr_relays: [relay.url], dht_bootstrap: dht, iroh_relays: [], price_floor: 1, price_ceiling: 1 });
 const PRIVATE = { public_network: false };
-const idOf = node => node.sidecar.peerId;
+const idOf = node => node.facade.peerId;
 const peerRow = (state, peerId) => state.peers.find(peer => peer.peer_id === peerId);
 const askPeers = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
 
 // Every peer a node lists from now on.
 function everListed(node) {
   const seen = new Set();
-  const note = () => node.sidecar.state().peers.forEach(peer => seen.add(peer.peer_id));
-  node.sidecar.on('changed', note);
+  const note = () => node.facade.state().peers.forEach(peer => seen.add(peer.peer_id));
+  node.facade.on('changed', note);
   note();
   return seen;
 }
@@ -170,8 +192,8 @@ test('two members find each other only through their group and trade credit as a
   assert.deepEqual(seen.groups.map(group => [group.name, group.owner, group.members.every(member => member.is_self || member.connected)]), [['Team', false, true]]);
   const reply = await askPeers(friend);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  assert.equal(reply.body.sidecar.peer, idOf(owner));
-  const { cost: credits } = reply.body.sidecar;
+  assert.equal(reply.body.uswarm.peer, idOf(owner));
+  const { cost: credits } = reply.body.uswarm;
   assert.ok(credits > 0);
   await Promise.all([
     stateWhen(owner, state => peerRow(state, idOf(friend))?.served === credits && state.receipts_held === 1),
@@ -188,7 +210,7 @@ test('two members find each other only through their group and trade credit as a
   await writeFile(join(dialingDir, 'peers.json'), JSON.stringify({ owner: { ...remembered, seen: Date.now() } }));
   const dialing = await startNode(t, { ...swarm, nickname: 'dialing' }, dialingDir);
   const offeredToDialing = new Set();
-  dialing.sidecar.on('changed', () => dialing.sidecar.state().network_models.forEach(model => offeredToDialing.add(model.model_id)));
+  dialing.facade.on('changed', () => dialing.facade.state().network_models.forEach(model => offeredToDialing.add(model.model_id)));
   await stateWhen(owner, state => state.refused_peers > 0);
   await stateWhen(dialing, state => !peerRow(state, idOf(owner)));
   assert.deepEqual([...offeredToDialing], []);
@@ -271,7 +293,7 @@ test('a model whose license is not known reaches a group member and no stranger 
   // The owner's override puts it on the public network, and taking it back takes it off.
   assert.equal((await request(owner, 'PUT', '/api/settings', { public_override: [engine.model] })).status, 200);
   await outsider.until(() => offeredToOutsider().includes(MODEL_ID));
-  assert.equal(ownModel(owner.sidecar.state()).shared_publicly, true);
+  assert.equal(ownModel(owner.facade.state()).shared_publicly, true);
   assert.equal((await request(owner, 'PUT', '/api/settings', { public_override: [] })).status, 200);
   await outsider.until(() => offeredToOutsider().length === 0);
 });

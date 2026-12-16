@@ -1,13 +1,13 @@
 // A seeded generator of hostile input for the fuzz tests: random JSON-like values of every type,
 // and mutations of valid ones. The same seed gives the same values, so a failure reproduces with
-// SIDECAR_FUZZ_SEED set to the seed it reports; SIDECAR_FUZZ_RUNS runs each target longer.
+// USWARM_FUZZ_SEED set to the seed it reports; USWARM_FUZZ_RUNS runs each target longer.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const DEFAULT_SEED = 0x5eed;
 const DEFAULT_RUNS = 300;
-export const FUZZ_SEED = Number(process.env.SIDECAR_FUZZ_SEED ?? DEFAULT_SEED);
-export const FUZZ_RUNS = Number(process.env.SIDECAR_FUZZ_RUNS ?? DEFAULT_RUNS);
+export const FUZZ_SEED = Number(process.env.USWARM_FUZZ_SEED ?? DEFAULT_SEED);
+export const FUZZ_RUNS = Number(process.env.USWARM_FUZZ_RUNS ?? DEFAULT_RUNS);
 
 // Far above what any input here takes to read, and far below what a catastrophic regular
 // expression or an unbounded loop would take.
@@ -67,7 +67,7 @@ export async function fuzz(name, check, runs = FUZZ_RUNS) {
     try {
       await check(rng, timed);
     } catch (e) {
-      e.message = `${e.message}\n  fuzz target "${name}", iteration ${i}: reproduce with SIDECAR_FUZZ_SEED=${FUZZ_SEED}`;
+      e.message = `${e.message}\n  fuzz target "${name}", iteration ${i}: reproduce with USWARM_FUZZ_SEED=${FUZZ_SEED}`;
       throw e;
     }
   }

@@ -20,7 +20,10 @@ const execFileAsync = promisify(execFileCb);
 
 const UV_RELEASE_API = 'https://api.github.com/repos/astral-sh/uv/releases/latest';
 const MAX_UV_ARCHIVE_BYTES = 256 * 1024 * 1024;
-const READY_MARKER = '.sidecar-ready.json';
+const READY_MARKER = '.uswarm-ready.json';
+// Migration only: the marker an environment set up under the earlier name carries, so that it is
+// not set up again.
+const EARLIER_READY_MARKER = '.sidecar-ready.json';
 
 export class PipelineEnvError extends UswarmError {
   static code = 'pipeline_env_refused' as const;
@@ -268,15 +271,15 @@ export async function detectExistingPython({
   }
 
   const checkCode = profile === 'mlx'
-    ? 'import sys, mlx.core, mlx_lm, transformers, safetensors, numpy; print("SIDECAR_PY_OK:" + sys.executable)'
-    : 'import sys, torch, transformers, safetensors, numpy; assert torch.cuda.is_available(); print("SIDECAR_PY_OK:" + sys.executable)';
+    ? 'import sys, mlx.core, mlx_lm, transformers, safetensors, numpy; print("USWARM_PY_OK:" + sys.executable)'
+    : 'import sys, torch, transformers, safetensors, numpy; assert torch.cuda.is_available(); print("USWARM_PY_OK:" + sys.executable)';
 
   for (const bin of candidates) {
     try {
       const { stdout } = await exec(bin, ['-c', checkCode], { timeout: 3500 });
-      const line = String(stdout || '').split(/\r?\n/).find(l => l.startsWith('SIDECAR_PY_OK:'));
+      const line = String(stdout || '').split(/\r?\n/).find(l => l.startsWith('USWARM_PY_OK:'));
       if (line) {
-        const exe = line.slice('SIDECAR_PY_OK:'.length).trim();
+        const exe = line.slice('USWARM_PY_OK:'.length).trim();
         if (exe) return exe;
       }
     } catch {}
@@ -373,7 +376,7 @@ export class PipelineEnvManager extends EventEmitter {
     try {
       const managedPy = venvPythonPath(this.venvDir, this.#platform);
       await access(managedPy, constants.F_OK);
-      const marker = JSON.parse(await readFile(join(this.venvDir, READY_MARKER), 'utf8'));
+      const marker = JSON.parse(await readFile(join(this.venvDir, READY_MARKER), 'utf8').catch(() => readFile(join(this.venvDir, EARLIER_READY_MARKER), 'utf8')));
       if (marker && marker.profile) {
         this.#status = 'ready';
         this.#source = 'managed';

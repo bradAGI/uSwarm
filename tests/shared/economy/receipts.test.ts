@@ -34,7 +34,7 @@ test('a receipt signed by both peers verifies for a third party and names what w
 
 test('the canonical form is the documented one, byte for byte', () => {
   const body = bodyFor(provider, consumer, { tokens: 5, price: 4, nonce: 'n-1', timestamp: 1234, modelId: 'm/1' });
-  const expected = ['sidecar-receipt-v3', 3, provider.peerId, consumer.peerId, provider.publicKey, consumer.publicKey,
+  const expected = ['uswarm-receipt-v1', 4, provider.peerId, consumer.peerId, provider.publicKey, consumer.publicKey,
     'm/1', 1_000_000, 4_000_000, 0, 5, 20, 'n-1', 1234].join('\n');
   assert.equal(new TextDecoder().decode(canonicalBytes(body)), expected);
 });

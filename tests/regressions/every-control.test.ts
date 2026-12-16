@@ -40,7 +40,7 @@ test('every control on every view and tab fits, shows, is big enough and says wh
   t.after(() => browser.close());
   for (const [width, height] of [[390, 844], [768, 1024], [1440, 900]]) {
     const page = await browser.newPage({ viewport: { width, height } });
-    await page.addInitScript(() => localStorage.setItem('sidecar_welcome_v3_2', '1'));
+    await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(node.url);

@@ -71,17 +71,17 @@ units and speeds, `timeSort` for dates and times, `textSort` for text (compared 
 and naturally), `rankSort([...])` for a status in an order that means something; empty values
 sort last in both directions (`src/shared/ui/table-sort.ts`, one comparator, `compareValues`).
 A filter applies before the sort. One listener per view root, `wireTableSorts(root, redraw)`,
-steps the sort and redraws; the sort is kept by the table's id under `sidecar_tables_view` in
+steps the sort and redraws; the sort is kept by the table's id under `uswarm_tables_view` in
 localStorage, so it survives the node's state pushes and a reload, and the selected row stays
 selected since rows are selected by id. The Library, Peers and Get Models lists keep their own
-views (`sidecar_models_view_v2`, `sidecar_peers_view`, `sidecar_discover_view`) and cycle the
+views (`uswarm_models_view_v2`, `uswarm_peers_view`, `uswarm_discover_view`) and cycle the
 same way. Below 600 px the main lists and the `table--stack` tables hide their header row, so
 `mountSortControls` draws a control right above each table with an id that has a sortable column
 (`sortControl`): a "Sort by" select of the same columns, "Default order" first, and a direction
 button with the arrow icon, shown by `tables.css` only where the header is hidden. It keeps no sort
 of its own: it reads the header's buttons and `aria-sort`, and a choice presses those buttons
 (`sortPresses`), so the view's own listener keeps and draws the sort, and the header and the control
-always show the same one. Every table with an id has resizable columns, widths kept under `sidecar_col_widths`.
+always show the same one. Every table with an id has resizable columns, widths kept under `uswarm_col_widths`.
 
 **Phones.** Under 600 px (`PHONE_QUERY` in `components/splitter.ts`, `@media (max-width: 599px)` in
 the stylesheets) the page is laid out for a phone, and 600 px and up are left as they are. A view's

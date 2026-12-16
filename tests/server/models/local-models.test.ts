@@ -7,7 +7,7 @@ import test from 'node:test';
 import { discoverLocalModels } from '../../../src/server/models/local-models.ts';
 
 test('discoverLocalModels finds HF .safetensors snapshots (including VLM text_config) and .gguf files', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'sidecar-discover-'));
+  const root = await mkdtemp(join(tmpdir(), 'uswarm-discover-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const hfCache = join(root, 'hf-hub');

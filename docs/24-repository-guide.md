@@ -87,6 +87,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
+| `src/server/config/data-dir.ts` | The default data directory, `~/.uswarm`, and the one-time move of the directory of the earlier name to it |
+| `src/server/config/env.ts` | `envOf`: reads `USWARM_<NAME>` variables, and for one release their deprecated spelling with a warning |
 | `src/server/config/secret-box.ts` | Seals local secrets such as engine keys with the OS keychain when the desktop app offers one; plain text otherwise |
 | `src/server/config/settings-store.ts` | Every setting's default and check, and `settings.json`: read, carried forward from older versions, and written |
 
@@ -338,7 +340,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/protocol/identity.ts` | Peer identity: P-256 keys, the peer id derived from the public key, signing and verifying |
 | `src/shared/protocol/inference-request.ts` | The one inference request shape all routes and the wire share, its limits, and the asker's routing preferences |
 | `src/shared/protocol/node-state.ts` | `NodeState`, the type of the state the node pushes and the page draws |
-| `src/shared/protocol/protocol.ts` | The peer protocol (`sidecar_v9`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
+| `src/shared/protocol/protocol.ts` | The peer protocol (`uswarm_v1`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
 | `src/shared/protocol/sse-events.ts` | Reads an OpenAI-style server-sent-events body one JSON document at a time |
 | `src/shared/protocol/wire-session.ts` | The authenticated session over one link: `hello`, `auth`, then signed and checked frames |
 
@@ -536,7 +538,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `src/desktop/main.ts` | The Electron entry: runs a node in-process, shows its page, keeps it running from the tray |
 | `src/desktop/lifecycle/environment.ts` | This launch's configuration: file locations, icons, port, platform abilities |
-| `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the legacy data folder |
+| `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the one-time move of the earlier name's data folder |
 | `src/desktop/lifecycle/shutdown.ts` | `Shutdown`: the one way out, closing the node before the process ends |
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
 | `src/desktop/system/external-links.ts` | Receives `magnet:` and `uswarm:` links from the OS and holds them until the node is ready |
@@ -565,7 +567,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `scripts/generate-api-client.ts` | Writes `src/shared/protocol/api-client.ts` from `docs/openapi.yaml` (`npm run api:client`) |
-| `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an old `sidecar` install, and uninstalls by its manifest |
+| `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an install of the earlier name and its data, and uninstalls by its manifest |
 | `scripts/make-tray-icons.ts` | Makes the Windows and Linux tray icons from `build/icon.png` (`npm run icons:tray`) |
 | `scripts/test-doctor.ts` | Prints which optional test pieces this machine has (llama.cpp, Python, Chromium, links) and which test files skip without each (`npm run test:doctor`) |
 | `skills/uswarm/SKILL.md` | The agent skill: how a coding agent uses a running node's APIs and pools |
@@ -698,6 +700,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/tabs.test.ts` | Tab lists move with the arrow keys and name their panels |
 | `tests/page/components/toast.test.ts` | Status lines write text, never markup |
 | `tests/page/components/tooltip.test.ts` | Tooltips: placement inside the window, hover delay, focus, Escape and blur, and every control in the page's markup having one |
+| `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |
 
 ### tests/server
 
@@ -705,6 +708,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `tests/server/core.test.ts` | Wire sessions, the parser, identity files, the ledger and reservations, at the node's core |
 | `tests/server/node.test.ts` | Real nodes, real engines and a relay: the whole node end to end |
+| `tests/server/config/data-dir.test.ts` | The default data directory and the one-time move of the earlier name's |
+| `tests/server/config/env.test.ts` | The `USWARM_` variables and the deprecated spelling read for one release |
 | `tests/server/cli/banner.test.ts` | The banner's art, layout and colour |
 | `tests/server/cli/cli-commands.test.ts` | `help`, `version`, usage errors and the small commands |
 | `tests/server/cli/commands/config-command.test.ts` | `uswarm config` against a stand-in node |
@@ -765,6 +770,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
+| `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |

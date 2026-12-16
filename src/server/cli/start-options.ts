@@ -1,10 +1,10 @@
 // What `uswarm start` and the environment ask of a node: `readStartOptions` turns them into
 // `startApp`'s options, and refuses what it cannot read with an InvalidSettingsError.
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { typedCredits } from '../../shared/economy/money.ts';
+import { defaultDataDir } from '../config/data-dir.ts';
+import { envName, envOf } from '../config/env.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { LOG_FORMATS, LOG_LEVELS } from '../core/logger.ts';
 import type { LogFormat, LogLevel } from '../core/logger.ts';
@@ -65,7 +65,7 @@ This node's server
   --api-listen <host:port>      Also serve the inference API alone, to holders of this node's API keys,
                                 on this address ("" for none). It does not encrypt: put TLS in front of it
   --data-dir <dir>              Where the identity, settings, ledger and receipts are kept
-                                (default: ~/.sidecar)
+                                (default: ~/.uswarm)
 
 Logging (to stderr; stdout carries only the ready line or the banner)
   --log-level <level>           error, warn, info or debug (default: info). debug adds a line per
@@ -76,11 +76,12 @@ Units and secrets
   Swarm Points are given in points, to four decimals at most (0.0001), with k, M, B or T for thousands and
   up (2k), and kept in base units, 10,000 per point. An engine's key is given in the environment,
   because a command line is visible to every user of the machine:
-  SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
+  USWARM_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
   of the engines. Each key is sent to its own engine only.`;
 
-// The environment variable that carries engines' keys, and what separates an engine's URL from its key.
-export const ENGINE_KEYS_VARIABLE = 'SIDECAR_ENGINE_KEYS';
+// The environment variable that carries engines' keys (envOf's name), and what separates an engine's URL from its key.
+export const ENGINE_KEYS = 'ENGINE_KEYS';
+const ENGINE_KEYS_VARIABLE = envName(ENGINE_KEYS);
 const KEY_SEPARATOR = '=';
 
 // The engine keys given in the environment, as the `engine_keys` setting takes them. A bad
@@ -143,7 +144,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       'nostr-relays': { type: 'string' },
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
-      'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
+      'data-dir': { type: 'string' },
       'log-level': { type: 'string' },
       'log-format': { type: 'string' },
       help: { type: 'boolean', default: false },
@@ -175,7 +176,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
     // Set but empty, the variable names no keys, and the saved ones stand.
-    engine_keys: env[ENGINE_KEYS_VARIABLE]?.trim() ? engineKeysFrom(env[ENGINE_KEYS_VARIABLE]) : undefined,
+    engine_keys: envOf(ENGINE_KEYS, env)?.trim() ? engineKeysFrom(envOf(ENGINE_KEYS, env)) : undefined,
   };
   const port = Number(values.port);
   if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port < 0 || port > 65535) {
@@ -187,7 +188,9 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
   if (logFormat !== undefined && !LOG_FORMATS.includes(logFormat)) throw new InvalidSettingsError({ log_format: `Must be one of: ${LOG_FORMATS.join(', ')}` });
   return {
     help: false as const,
-    dataDir: values['data-dir'],
+    dataDir: values['data-dir'] ?? defaultDataDir(),
+    // Only the default directory takes over the one of the earlier name (src/server/config/data-dir.ts).
+    dataDirGiven: values['data-dir'] !== undefined,
     port,
     host: values.host,
     // How the node logs, only when asked: the default is info, as text.

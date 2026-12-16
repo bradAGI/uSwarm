@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { withCurrentNames } from '../../config/env.ts';
 import { generateEphemeralTlsCert } from '../ephemeral-tls.ts';
 import { ClusterError } from '../../cluster/cluster-error.ts';
 import { SocketFrameClient } from '../pipeline-wire.ts';
@@ -43,7 +44,7 @@ export function buildLocalTpWorkerCommand({
     return {
       command: [pyBin, ...launchArgs],
       env: {
-        SIDECAR_MLX_TP_BACKEND: mlxBackend,
+        USWARM_MLX_TP_BACKEND: mlxBackend,
         ...(isJaccl ? { MLX_IBV_DEVICES: String(tpIbvDevices), MLX_METAL_FAST_SYNCH: '1' } : {}),
         ...(tpHostfile ? { MLX_HOSTFILE: String(tpHostfile) } : {}),
       },
@@ -74,11 +75,12 @@ const WORKER_ENV_EXACT = new Set([
   'PYTORCH_ENABLE_MPS_FALLBACK', 'TRITON_CACHE_DIR', 'PYTHONUNBUFFERED', 'PYTHONUTF8',
   'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'VIRTUAL_ENV', 'CONDA_PREFIX',
 ]);
-const WORKER_ENV_PREFIXES = ['LC_', 'SIDECAR_', 'MLX_', 'CUDA_', 'TORCH_', 'PYTORCH_', 'ROCM_', 'HIP_', 'TRITON_'];
+const WORKER_ENV_PREFIXES = ['LC_', 'USWARM_', 'MLX_', 'CUDA_', 'TORCH_', 'PYTORCH_', 'ROCM_', 'HIP_', 'TRITON_'];
 
 export function sanitizedWorkerEnv(extra: Record<string, any> = {}, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, any> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(baseEnv || {})) {
+  // The workers read only USWARM_ names: a tuning variable still spelled the deprecated way is renamed here.
+  for (const [k, v] of Object.entries(withCurrentNames(baseEnv || {}))) {
     if (v === undefined) continue;
     const upper = k.toUpperCase();
     if (WORKER_ENV_EXACT.has(upper) || WORKER_ENV_PREFIXES.some(p => upper.startsWith(p))) {
@@ -105,10 +107,10 @@ export async function spawnStageWorker({
   timeoutMs = WORKER_READY_TIMEOUT_MS,
   useTcpIpc = process.platform === 'win32',
 }) {
-  const dir = useTcpIpc ? null : await mkdtemp(join(tmpdir(), 'sidecar-stage-'));
+  const dir = useTcpIpc ? null : await mkdtemp(join(tmpdir(), 'uswarm-stage-'));
   const socketPath = dir ? join(dir, 'stage.sock') : null;
   const ipcToken = useTcpIpc ? randomBytes(32) : null;
-  const tlsCreds = generateEphemeralTlsCert('sidecar-tensor');
+  const tlsCreds = generateEphemeralTlsCert('uswarm-tensor');
   const launched = buildLocalTpWorkerCommand({ command, backend, tpSize, tpHostfile, tpIbvDevices });
   const [bin, ...baseArgs] = launched.command;
   const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];
@@ -126,8 +128,8 @@ export async function spawnStageWorker({
   const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', effectiveDevice];
   const env = sanitizedWorkerEnv({
     ...launched.env,
-    SIDECAR_TLS_CERT_PEM: tlsCreds.certPem,
-    SIDECAR_TLS_KEY_PEM: tlsCreds.keyPem,
+    USWARM_TLS_CERT_PEM: tlsCreds.certPem,
+    USWARM_TLS_KEY_PEM: tlsCreds.keyPem,
     ...(cudaVisibleOverride !== null
       ? {
           CUDA_VISIBLE_DEVICES: cudaVisibleOverride,
@@ -135,9 +137,9 @@ export async function spawnStageWorker({
           ROCR_VISIBLE_DEVICES: cudaVisibleOverride,
         }
       : {}),
-    ...(ipcToken ? { SIDECAR_IPC_TOKEN: ipcToken.toString('hex') } : {}),
-    ...(maxVramMb > 0 ? { SIDECAR_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
-    SIDECAR_RAM_OFFLOAD: ramOffload ? '1' : '0',
+    ...(ipcToken ? { USWARM_IPC_TOKEN: ipcToken.toString('hex') } : {}),
+    ...(maxVramMb > 0 ? { USWARM_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
+    USWARM_RAM_OFFLOAD: ramOffload ? '1' : '0',
   });
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
 

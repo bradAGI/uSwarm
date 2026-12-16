@@ -214,7 +214,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.locator('#pool-inline-repo').fill('bad repo??');
   await page.locator('#pool-inline-repo').press('Enter');
   await page.waitForFunction(() => document.getElementById('pool-status')?.classList.contains('err'));
-  const storedPool = await page.evaluate(() => localStorage.getItem('sidecar_pool_models_v2') || '');
+  const storedPool = await page.evaluate(() => localStorage.getItem('uswarm_pool_models_v2') || '');
   assert.ok(!storedPool.includes('bad repo??'), 'invalid repo must not be persisted to localStorage');
   assert.equal(await page.locator('#pool-add-bar').isVisible(), true, 'add bar should stay open on validation error');
   await page.locator('#pool-add-cancel').click();

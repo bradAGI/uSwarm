@@ -28,7 +28,7 @@ The page puts them in these places:
 | Setting | Flag | Default | Description |
 |---|---|---|---|
 | `engines` | `--engine` (repeat it) | none | Base URLs of your inference servers, at most 16 |
-| `engine_keys` | `SIDECAR_ENGINE_KEYS` in the environment | none | Bearer keys by engine URL; each URL must be in `engines`, and each key goes to its own engine only. A change names only the keys it sets, and `""` removes one: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_key` |
+| `engine_keys` | `USWARM_ENGINE_KEYS` in the environment | none | Bearer keys by engine URL; each URL must be in `engines`, and each key goes to its own engine only. A change names only the keys it sets, and `""` removes one: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_key` |
 | `engine_paths` | — | none | For an engine in a container, where the folders it names model files by are on this machine: `{"http://127.0.0.1:8000/v1": {"/models": "/data/models/rad"}}`. Each engine must be in `engines`, with at most 8 folders, full paths without `.`, `..` or a trailing slash. A file is read only if it lies inside the mapped folder once links are followed ([Engines in a container](04-engines.md#engines-in-a-container)) |
 | `models_dir` | — | (empty: `models` in the data directory) | Absolute folder where downloaded model files are saved |
 | `license_lookup` | `--license-lookup` / `--no-license-lookup` | `true` | For a Hugging Face model whose card is not on this device, ask huggingface.co what license the repository declares, and for a conversion what its base declares. Only repository names and revisions are sent ([Model licenses](11-safety-and-licenses.md#model-licenses)) |
@@ -140,7 +140,7 @@ Earlier versions shared every model except those in `private_models`. A file tha
 
 ## Data directory
 
-The data directory is `~/.sidecar` for a node started by hand (`%USERPROFILE%\.sidecar` on Windows), `/var/lib/sidecar` for a machine-wide service, or the app's own folder for the desktop app. Keep it across upgrades: it holds the identity and credit.
+The data directory is `~/.uswarm` for a node started by hand (`%USERPROFILE%\.uswarm` on Windows), `/var/lib/uswarm` for a machine-wide service, or the app's own folder for the desktop app. Keep it across upgrades: it holds the identity and credit. A node, the desktop app and the installer each move the directory of the earlier name to the new path once, when nothing is there yet.
 
 | File | Holds | Written by |
 |---|---|---|

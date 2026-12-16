@@ -3,7 +3,7 @@
 // id whose private key it does not hold.
 const KEY_ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256' };
 const SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' };
-const SIGNING_CONTEXT = 'sidecar-wire-v3';
+const SIGNING_CONTEXT = 'uswarm-wire-v1';
 const UNCOMPRESSED_P256_BYTES = 65;
 const NONCE_BYTES = 16;
 const PEER_ID_BYTES = 16;

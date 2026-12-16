@@ -17,7 +17,7 @@ import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
 
 import { startApp } from '../server/app.ts';
 import { APP_USER_MODEL_ID, ICON, IN_BACKGROUND, PORT, POWER_EVENTS, startsHidden } from './lifecycle/environment.ts';
-import { guardBrokenStdio, keepLegacyDataFolder, keepRendererAwake } from './lifecycle/process-setup.ts';
+import { guardBrokenStdio, moveEarlierDataFolder, keepRendererAwake } from './lifecycle/process-setup.ts';
 import { Shutdown } from './lifecycle/shutdown.ts';
 import { createAppMenus } from './menus/app-menus.ts';
 import { ExternalLinks, extractProtocolUrl, registerProtocolClient } from './system/external-links.ts';
@@ -31,7 +31,7 @@ const DOCS_URL = 'https://github.com/bradAGI/uswarm#readme';
 
 guardBrokenStdio();
 keepRendererAwake(app);
-keepLegacyDataFolder(app);
+moveEarlierDataFolder(app);
 // Before any window: Windows groups the taskbar button and names the notifications by it. The
 // app's own id resolves to its icon only through the shortcut its installer makes; run from source
 // there is none, and Windows would draw a blank icon, so the window keeps Electron's id and shows

@@ -71,7 +71,7 @@ const OID_CN = derOid([0x55, 0x04, 0x03]);
 // OID 2.5.29.17 (subjectAltName)
 const OID_SAN = derOid([0x55, 0x1d, 0x11]);
 
-export function generateEphemeralTlsCert(cn = 'sidecar-tensor') {
+export function generateEphemeralTlsCert(cn = 'uswarm-tensor') {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
   const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });

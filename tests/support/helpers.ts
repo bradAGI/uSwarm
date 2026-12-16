@@ -57,7 +57,7 @@ export function replyOf(text) {
   return reply;
 }
 
-export const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
+export const scratchDir = () => mkdtemp(join(tmpdir(), 'uswarm-test-'));
 
 export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -320,7 +320,7 @@ export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output /
 export const publicly = engine => ({ shared_models: [engine.model], public_override: [engine.model] });
 export const sharing = engine => ({ engines: [engine.url], ...publicly(engine), ...tokenPriced(engine) });
 
-// Who answered a reply (its `sidecar` object) without what changes from one reply to the next:
+// Who answered a reply (its `uswarm` object) without what changes from one reply to the next:
 // which exact model answered and how fast. Those are checked for their kind here, so a test can
 // compare the rest whole.
 export function untimed({ model_id, first_token_ms, tokens_per_second, ...answer }) {
@@ -338,7 +338,7 @@ export const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 // Spot checks are off: a probe is billed and receipted like any request, and one drawn at random
 // after a chat would add to the figures and receipts these tests count (tests/server/economy/spot-checks.test.ts covers them).
 export const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, spot_check_every: 0 });
-export const idOf = node => node.sidecar.peerId;
+export const idOf = node => node.facade.peerId;
 // Resolves once the peers `node` sees offering a model are exactly `providers`.
 export const offering = (node, ...providers) => stateWhen(node, state =>
   state.peers.filter(peer => peer.models.length > 0).map(peer => peer.peer_id).sort().join() === providers.map(idOf).sort().join());
@@ -437,12 +437,12 @@ export async function openStream(node, body, signal?) {
 export function stateWhen(node, accept): Promise<any> {
   return new Promise(resolve => {
     const check = () => {
-      const state = node.sidecar.state();
+      const state = node.facade.state();
       if (!accept(state)) return;
-      node.sidecar.off('changed', check);
+      node.facade.off('changed', check);
       resolve(state);
     };
-    node.sidecar.on('changed', check);
+    node.facade.on('changed', check);
     check();
   });
 }

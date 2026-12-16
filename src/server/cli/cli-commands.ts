@@ -4,6 +4,8 @@
 // it. `runCli` reads the command from the first argument, and a first argument that is an option
 // (or none at all) means `start`, as before commands existed.
 import { formatCredits } from '../../shared/economy/money.ts';
+import { earlierDataDir, moveDataDir } from '../config/data-dir.ts';
+import { deleteEnv } from '../config/env.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { APP_VERSION } from '../system/app-version.ts';
 import { banner } from './banner.ts';
@@ -15,7 +17,7 @@ import { keysCommand } from './commands/keys-command.ts';
 import { modelsCommand } from './commands/models-command.ts';
 import { DEFAULT_NODE_URL, NodeClientError } from './node-client.ts';
 import type { AnsweredBy, ChatTurn } from './node-client.ts';
-import { ENGINE_KEYS_VARIABLE, readStartOptions, START_USAGE } from './start-options.ts';
+import { ENGINE_KEYS, readStartOptions, START_USAGE } from './start-options.ts';
 import { columns } from './terminal-style.ts';
 import type { TerminalStyle } from './terminal-style.ts';
 import { createLogger, log, setDefaultLogger } from '../core/logger.ts';
@@ -62,7 +64,7 @@ export const COMMANDS: Record<string, CliCommand> = {
     async run(args, io) {
       const options = readStartOptions({ args, env: io.env });
       // Engine keys must not reach the programs the node starts.
-      delete io.env[ENGINE_KEYS_VARIABLE];
+      deleteEnv(ENGINE_KEYS, io.env);
       if (options.help !== false) {
         println(io.stdout, START_USAGE);
         return 0;
@@ -84,10 +86,14 @@ export const COMMANDS: Record<string, CliCommand> = {
         });
       }
       const { startApp } = await import('../app.ts');
-      const { logLevel, logFormat, help, ...startOptions } = options;
+      const { logLevel, logFormat, help, dataDirGiven, ...startOptions } = options;
       // The command's own lines, and the node's, go through the logger asked for.
       const logger = createLogger({ level: logLevel, format: logFormat });
       setDefaultLogger(logger);
+      // A node started on the default directory takes over the one it had under the earlier name, once.
+      if (!dataDirGiven && moveDataDir(earlierDataDir(), startOptions.dataDir)) {
+        logger.warn(`[data] moved ${earlierDataDir()} to ${startOptions.dataDir}`);
+      }
       node = await startApp({ ...startOptions, logger });
       if (stopping) {
         stop();
@@ -211,9 +217,8 @@ Commands
 ${list}
 
 Run "uswarm help <command>" for a command's options. With no command, or options alone, uswarm
-starts a node. The installer's command is uswarm too (sidecar still works where an install
-was moved from that name); from a copy of the repository, run "npm start -- <command>" or
-"node src/server/cli.ts <command>".`;
+starts a node. The installer's command is uswarm too; from a copy of the repository, run
+"npm start -- <command>" or "node src/server/cli.ts <command>".`;
 }
 
 // Runs the command line `argv` (the arguments after the program's name).

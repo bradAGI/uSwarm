@@ -2,19 +2,32 @@
 
 All notable changes to µSwarm are recorded here.
 
-The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`sidecar_v9`) and receipt versions change on their own schedule and are noted where they change.
+The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`uswarm_v1`) and receipt versions change on their own schedule and are noted where they change.
 
 ## [Unreleased]
 
 ### Upgrading
+- **Every remaining `sidecar` name is now `uswarm`, protocol included: upgrade every node you run together.** This is a coordinated protocol version bump ([The peer protocol](docs/17-protocol.md#compatibility)):
+  - **The peer protocol is `uswarm_v1`, which cannot talk to `sidecar_v9` nodes.** Nodes of the two versions neither connect nor find each other on Nostr or the DHT (the announcement tag, the DHT topic and the `uswarm_announcement` KRPC query all changed).
+  - **Identities derive new network keys and ports.** The peer id stays the same, but every key-derivation label changed (`'uswarm iroh key'`, `'uswarm nostr key'`, `'uswarm iroh port'`, `'uswarm dht port'`), so a node has a new iroh key, Nostr key and UDP ports; open the new ports in a firewall that names them. Remembered peer addresses from `sidecar_v9` are not reached.
+  - **Old receipts no longer count.** Receipts are version 4, signed as `uswarm-receipt-v1` (was 3, `sidecar-receipt-v3`); the node drops the old ones from `receipts.jsonl` with one logged line, so standing earned from them starts again. The ledger is kept.
+  - **Group invites and rosters signed under the old context are invalid.** A group you own is signed again under `uswarm-group-roster-v1` when the node starts: send its members new invites (`uswarm-invite:`). A group you joined is left, with one logged line: ask its owner for a new invite. Pairing your own machines and the cluster tunnel use new contexts too (`uswarm-pair-v1`, `uswarm-cluster-tunnel-v1`); machines already paired stay paired, but both must run this version.
 - Review **Public pending** in Library. Older versions could save a private Swarms selection as a public request for a model with unclear terms. Choose **Swarms** again or **Off** to clear it.
 - **Node.js 22.18 or newer** is required (was 22): the code is TypeScript, run by stripping types with no build step. `scripts/install.sh` checks the minor version.
-- **The headless installer installs as `uswarm`.** Run the new installer as you ran the old one: it installs the `uswarm` command, `uswarm.service` (or the launchd agent `app.uswarm.node`), `/opt/uswarm` or `~/.local/share/uswarm` and `/etc/uswarm/uswarm.env` or `~/.config/uswarm/uswarm.env`, then stops `sidecar`, moves its options file unchanged and removes the old files through their manifest. `sidecar` stays as a command that runs `uswarm`, and `--uninstall` removes both ([Moving an install from the name sidecar](docs/12-server.md#moving-an-install-from-the-name-sidecar)).
-- **The data directory keeps its name** (`/var/lib/sidecar`, `~/.sidecar`, and the `sidecar` account of a machine-wide install), since it holds the identity and the credit ledger.
-- **Environment variables keep their `SIDECAR_` names.** The installer's launcher also reads each one spelled `USWARM_`, which wins where both are set.
-- **The desktop app keeps an existing `sidecar` data folder** unless the new folder already holds an identity, so no identity, ledger or chat is lost; a profile given with `--user-data-dir` always wins.
+- **The headless installer installs as `uswarm`.** Run the new installer as you ran the old one: it installs the `uswarm` command, `uswarm.service` (or the launchd agent `app.uswarm.node`), `/opt/uswarm` or `~/.local/share/uswarm` and `/etc/uswarm/uswarm.env` or `~/.config/uswarm/uswarm.env`, then stops `sidecar.service` (or `app.sidecar.node`), moves `/etc/sidecar/sidecar.env` or `~/.config/sidecar/sidecar.env` unchanged and removes `/opt/sidecar` or `~/.local/share/sidecar` and the other old files through their manifest. The `sidecar` command is removed, including the one an in-between release left to run `uswarm` ([Moving an install from the earlier name](docs/12-server.md#moving-an-install-from-the-earlier-name)).
+- **The data directory is `~/.uswarm`, or `/var/lib/uswarm` for a machine-wide install, and the old one is moved there once.** `uswarm start` without `--data-dir` moves `~/.sidecar` to `~/.uswarm` when `~/.uswarm` does not hold a node yet (one rename, logged once), so identity.json, ledger.json, settings.json, receipts and the rest keep the same peer id and credit. The installer moves `/var/lib/sidecar` or `~/.sidecar` the same way, gives a machine-wide install's data to a new `uswarm` account and removes the `sidecar` account it had made. A node started with `--data-dir` is never moved.
+- **Environment variables are `USWARM_*`** (were `SIDECAR_*`): `USWARM_ENGINE_KEYS`, `USWARM_PORT`, `USWARM_IN_BACKGROUND`, the installer's options (`USWARM_ENGINES`, `USWARM_SHARE`, `USWARM_NICKNAME`, `USWARM_PORT`, `USWARM_NOSTR_RELAYS`, `USWARM_IROH_RELAYS`) and the GPU Pool's tuning variables. **Deprecated:** for this release only, the node, the desktop app and the installer's launcher still read a `SIDECAR_<NAME>` where `USWARM_<NAME>` is not set, with one warning per variable; `USWARM_` always wins. Rename them in `uswarm.env` and your scripts before the next release. Test-only variables (`USWARM_TOOL_MODEL`, `USWARM_BUILT_APP`, `USWARM_LIVE_HUB`, ...) are renamed outright.
+- **The desktop app moves its `sidecar` data folder into the `uswarm` one** the first time it starts, unless the new folder already holds an identity, so no identity, ledger, setting or chat is lost (it no longer runs from the old folder); a profile given with `--user-data-dir` always wins.
+- **The page's `localStorage` keys are `uswarm_*`** (were `sidecar_*`). The page moves each old key to its new name once, when it loads, then deletes the old key, so conversations (and closed-tab copies), the theme, the views, table sorts and column widths and the welcome flag survive; a key already under the new name wins.
+- **The Docker Compose service and volume are `uswarm` and `uswarm-data`** (were `sidecar` and `sidecar-data`). Copy the old volume into the new one before the first start, or the node starts with a new identity and an empty ledger ([Docker volume](docs/12-server.md#docker-volume)); with the project named `uswarm` (the folder's name by default; `docker volume ls` shows yours):
+  ```bash
+  docker volume create uswarm_uswarm-data
+  docker run --rm -v uswarm_sidecar-data:/from:ro -v uswarm_uswarm-data:/to alpine cp -a /from/. /to/
+  ```
+  Remove `uswarm_sidecar-data` once the node has come up with its old peer id.
 - **Errors of `/api/*` are Problem Details** (`application/problem+json`, RFC 9457) with a stable `code`. The OpenAI-style `error` object is still in the body, with the same message, so existing clients keep working; `/v1/*` and the keyed listener are unchanged ([Errors](docs/06-api.md#errors)).
-- **`startApp()` resolves to `{ facade, url, close }`.** `sidecar` is a deprecated alias of `facade`.
+- **The API's `sidecar` object is now `uswarm`** on every inference reply (OpenAI and Anthropic, whole and streamed) and on each model of `/v1/models`. Clients that read `sidecar.cost`, `sidecar.peer` and the rest must read `uswarm.*`. The routing request field `sidecar.min_bits_per_weight` is now `uswarm.min_bits_per_weight`; **deprecated:** a request's `sidecar` object is still read, for this release only, where `uswarm` is not given.
+- **Breaking: `startApp()` resolves to `{ facade, url, close }`.** The deprecated `StartedApp.sidecar` alias is removed: use `facade`.
 - **From source, the entry point is `src/server/cli.ts`** (was `server/node.js`); `npm start` runs it.
 - **USDC / x402 payments and the built-in wallet have been removed** (archived on git branch `archive/x402-payments`). µSwarm launches 100% credit-only: credits are non-monetary swarm ratio units with no cash value and cannot be bought, transferred, or cashed out. Existing `settings.json` payment keys are automatically dropped on startup with one warning log line. Any existing `wallet.json` file in your data directory is **never deleted** by µSwarm so you retain full self-custody recovery access to your key if you ever created one.
 
@@ -58,7 +71,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Dependencies:** js-yaml 5, ws 8.23.2, Electron 45.7, Playwright 1.66. Packages that run install scripts are approved by name and version in `allowScripts`.
 - **Internal:** the codebase is TypeScript with `npm run typecheck` at zero errors in CI; code is in `src/` in folders by domain, files are named after what they hold, the page is split into layers and its styles into layered stylesheets, the HTTP routes are split by tag, and the test suite has one file per module with real waits instead of sleeps. Nothing a client sees changed beyond what is listed here.
 
+### Deprecated
+- `SIDECAR_<NAME>` environment variables and options-file entries, read for this release only where `USWARM_<NAME>` is not set, with a warning. Use `USWARM_<NAME>`.
+- A request's `sidecar` routing object (`sidecar.min_bits_per_weight`), read for this release only where `uswarm` is not given. Use `uswarm`.
+
 ### Removed
+- `StartedApp.sidecar`, the deprecated alias of `facade`, and the `sidecar` command an in-between installer left to run `uswarm`.
 - **Optional USDC / x402 payments and built-in EVM wallet** (`src/server/payments/`, `/api/wallet*`, `/api/payments*`, `payment_*` settings/flags, `payment_*` wire messages, and `@x402/*`, `viem`, `hardhat`, `solc` dependencies). Archived on branch `archive/x402-payments`. Existing local `wallet.json` files are left untouched on disk.
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 - Dead code, including the unused hybrid topology planner.
@@ -74,7 +92,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **GPU Pool:** AMD ROCm GPUs are detected without `rocminfo` (from `/dev/kfd` and sysfs), several AMD or NVIDIA GPUs in one machine are counted with their VRAM, FP8 is used only on GPUs that support it (gfx94x, gfx95x, gfx12xx), and helpers no longer stay busy after a model is switched or stopped.
 - **Desktop icons:** Windows shows µSwarm's name and icon in the taskbar and notifications (the app id is `io.uswarm.desktop`), the Windows tray icon is sharp at every scale, and Linux gets a high-density tray icon.
 - **The desktop app launches on Windows** from a repository path with a trailing backslash.
-- **The command line:** every switch can undo a saved choice (`--no-share-new-models`, `--license-lookup`, `--no-peer-images`, `--public-network`); numbers must be plain decimals (`0x10`, `1e3` and empty values are refused); an empty `SIDECAR_ENGINE_KEYS` no longer stops the node; Ctrl-C during start-up shuts down cleanly, and twice exits at once.
+- **The command line:** every switch can undo a saved choice (`--no-share-new-models`, `--license-lookup`, `--no-peer-images`, `--public-network`); numbers must be plain decimals (`0x10`, `1e3` and empty values are refused); an empty `USWARM_ENGINE_KEYS` no longer stops the node; Ctrl-C during start-up shuts down cleanly, and twice exits at once.
 - **Errors:** Anthropic-style errors carry `code` and `retry_max_tokens` when credit runs out, as OpenAI-style ones did; a failure to set up the pipeline environment keeps its status instead of becoming a 500.
 - **The container image includes `workers/`**, which the GPU Pool needs.
 - **Large downloads no longer leak listeners** when the disk falls behind.

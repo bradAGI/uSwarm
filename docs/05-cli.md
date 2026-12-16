@@ -6,7 +6,7 @@ can also get with `curl`.
 
 | Where you are | The command |
 |---|---|
-| Installed with `scripts/install.sh` | `uswarm <command>` (an install moved from the name `sidecar` keeps `sidecar <command>` working) |
+| Installed with `scripts/install.sh` | `uswarm <command>` |
 | A copy of the repository | `npm start -- <command>`, or `node src/server/cli.ts <command>` |
 | A copy linked with `npm link` | `uswarm <command>` |
 
@@ -79,11 +79,11 @@ These five are not settings; give them at each start:
 |---|---|
 | `--port <n>` | Port for the page and API (default 8000; `0` picks a free one) |
 | `--host <address>` | Interface to listen on (default `127.0.0.1`). Beyond loopback, other machines need the control token the node prints at start |
-| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.sidecar`) |
+| `--data-dir <dir>` | Where the identity, settings, ledger and receipts are kept (default `~/.uswarm`; without this option, the directory of the earlier name is moved there once) |
 | `--log-level <level>` | `error`, `warn`, `info` (default) or `debug`, which adds a line per HTTP request with its `request_id` |
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 
-An engine's key is never an option: give it in `SIDECAR_ENGINE_KEYS`
+An engine's key is never an option: give it in `USWARM_ENGINE_KEYS`
 ([Keys](04-engines.md#keys)). The node removes it from the environment before starting anything.
 
 **Output.** On a terminal, `start` prints a banner and a summary: the page, the OpenAI and Anthropic
@@ -146,7 +146,7 @@ once; "not asked yet" is a model of yours it has not asked, which happens once y
 $ uswarm models pull Qwen/Qwen3-0.6B
 Pulling Qwen/Qwen3-0.6B from Hugging Face…
 Qwen3-0.6B  completed  100%  1.5 GB of 1.5 GB
-Done: /home/me/.sidecar/models/Qwen3-0.6B
+Done: /home/me/.uswarm/models/Qwen3-0.6B
 ```
 
 On a terminal the progress is one line, redrawn; elsewhere a line per change (with `--json`, the

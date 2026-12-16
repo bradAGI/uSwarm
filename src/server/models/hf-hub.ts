@@ -27,7 +27,7 @@ export const HUB_URL = 'https://huggingface.co';
 // The revision asked for of a repository none of whose revisions this device holds.
 export const CURRENT_REVISION = 'main';
 // All a request says of its sender.
-const CLIENT_NAME = 'sidecar';
+const CLIENT_NAME = 'uswarm';
 const REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_CONCURRENT = 2;
 // A renamed repository takes one; a second allows for a renamed owner as well.

@@ -4,9 +4,10 @@ The words µSwarm uses, each with the page that explains it in full.
 
 ## Names
 
-- **µSwarm** is the product, in prose. Some identifiers are spelled `sidecar` and stay so, because
-  they cross the wire or name data: `sidecar_v9`, `~/.sidecar`, `SIDECAR_*`, `sidecar_conversations`,
-  the `sidecar` fields of API replies, the Docker volume `sidecar-data`. Those strings never change.
+- **µSwarm** is the product, in prose. Identifiers are spelled `uswarm`: the protocol `uswarm_v1`,
+  the data directory `~/.uswarm`, the `USWARM_*` environment variables, the page's `uswarm_*` keys,
+  the `uswarm` object of API replies, the Docker volume `uswarm-data`. No other name remains; what
+  was renamed, and how each old name is migrated, is in the CHANGELOG's Upgrading notes.
 - **uSwarm** is the spelling for file and app names only: `uSwarm.app`, `uSwarm-<version>-...`.
 - **One name per feature:** **GPU Pool** (one model split by layers across GPUs; pipeline
   parallelism is the technique), **Cluster** (llama.cpp RPC across your own machines), **private
@@ -30,7 +31,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Countersign** | The asker's signature on a receipt, given only when the receipt matches its own figures. A receipt left unsigned for 30 seconds is a lapse; after 3 in a row the provider refuses that peer until it restarts. | [Economy](10-economy.md) |
 | **Credit / Swarm Points** | The non-monetary ratio unit peers count work in (shown in the page and CLI as **Swarm Points** / **points**, and kept in API/settings keys as `credit*`), earned by serving and used by asking. Swarm Points are not money, have no cash value, and cannot be bought, transferred, redeemed or cashed out. | [Economy](10-economy.md) |
 | **Credit line** | How far below zero a peer's balance with you may go: its standing (the part resting on others' receipts capped by `receipt_credit_cap`) plus newcomer credit. | [Economy](10-economy.md) |
-| **Data directory** | Where a node keeps its identity, settings, ledger and receipts: `~/.sidecar` for the CLI, the app's data folder for the desktop app. | [Data folder](03-install.md#data-folder), [Settings](16-settings.md) |
+| **Data directory** | Where a node keeps its identity, settings, ledger and receipts: `~/.uswarm` for the CLI, the app's data folder for the desktop app. | [Data folder](03-install.md#data-folder), [Settings](16-settings.md) |
 | **Demand multiplier** | The factor a model's price moves by as peer requests arrive, between `price_floor` and `price_ceiling` times its base price (1 and 4 by default). | [Economy](10-economy.md) |
 | **Discovery channel** | A place nodes announce themselves: the public channel, or one per private group, each under its own Nostr key and DHT key. | [Network](08-network.md) |
 | **Embedded node** | A node run inside another program with `startApp` (`src/server/app.ts`), as the desktop app runs one. The program gets the node (`facade`), its address and `close()`. | [Build on µSwarm](07-build-on-uswarm.md#a-program-that-embeds-a-node) |
@@ -49,7 +50,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Listing** | Every copy of one model, gathered by the repository each file declares, such as `hf:Qwen/Qwen3-32B`. A request may name a listing instead of one copy. | [How it works](01-how-it-works.md#listings-and-copies), [Listings](06-api.md#listings) |
 | **Magnet index** | The index of BitTorrent magnet links for models, synced over the DHT and used to download what peers seed. Its routes are `/api/bt-index/*` (`/api/pirateface/*` are the older names); `pirateface` and `bt_index` appear only as API values. | [API](06-api.md) |
 | **Managed engine** | A `llama-server` the node installs, runs on loopback and stops itself. | [Engines](04-engines.md#managed-llama-server) |
-| **Model id** | The id of one exact set of weights, from its fingerprint (or its name, when it has none). `sidecar.model_id` in API replies. | [How it works](01-how-it-works.md#what-counts-as-the-same-model) |
+| **Model id** | The id of one exact set of weights, from its fingerprint (or its name, when it has none). `uswarm.model_id` in API replies. | [How it works](01-how-it-works.md#what-counts-as-the-same-model) |
 | **Newcomer credit** | How far below zero a peer with nothing behind it may go (0.2 credits by default), within `newcomer_credit_budget` for all such peers together. | [Economy](10-economy.md) |
 | **Node** | One running µSwarm: the CLI (`uswarm start`) or the desktop app. | [How it works](01-how-it-works.md) |
 | **Own machines** | Peers you paired as your own (`own_machines`), by an 8-character code shown on the other machine. They may use your Cluster and are served with no credit limit. | [Cluster](14-cluster.md) |
@@ -58,7 +59,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Posted price** | What a node asks for a model now: its base price (the owner's, or the suggested price) times the demand multiplier, in base units per million tokens read and written. | [Economy](10-economy.md) |
 | **Private group** | An invite-only set of peers whose roster its owner signs. Members are served with no credit limit. Shown under Friends & Devices. | [Network](08-network.md) |
 | **Probe** | One spot-check request. It is billed and receipted like any other. | [Choosing a peer](09-choosing-peers.md) |
-| **Protocol name** | The name peers connect under, `sidecar_v9`. Nodes on different names do not connect; a change older peers would misread needs a new name. | [Versioning](18-reference.md#versioning) |
+| **Protocol name** | The name peers connect under, `uswarm_v1`. Nodes on different names do not connect; a change older peers would misread needs a new name. | [Versioning](18-reference.md#versioning) |
 | **Provider** | The node that answers a request. The node that sent it is the asker. | [Choosing a peer](09-choosing-peers.md) |
 | **Public network** | Every node that has not opted out (`--no-public-network`). | [Network](08-network.md) |
 | **Quantization level** | OpenRouter's name for a precision (`int4`, `int8`, `fp4`, `fp8`, `bf16`...), which a request may ask for in `provider.quantizations`. | [How it works](01-how-it-works.md#quantization-and-context) |

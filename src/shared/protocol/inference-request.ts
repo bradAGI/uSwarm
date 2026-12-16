@@ -333,7 +333,7 @@ export function inferenceRequest(raw): InferenceRequest {
 }
 
 // What a client asks of the providers that answer it, read from OpenRouter's `provider` object,
-// its `models` list of fallbacks, and µSwarm's own `sidecar` object. It is the asker's alone:
+// its `models` list of fallbacks, and µSwarm's own `uswarm` object. It is the asker's alone:
 // none of it is sent to a peer. Peers are named by peer id, since a nickname is not unique.
 //   models               more models to try, in order, when the one asked for finds no provider that answers
 //   sort                 one of ROUTE_SORTS (src/shared/economy/provider-score.ts), or null for the balanced order
@@ -445,10 +445,12 @@ export function routePreferences(body): Route {
   if (provider.allow_fallbacks === false) route.allow_fallbacks = false;
   if (given(provider.max_price)) route.max_price = routeMaxPriceOf(provider.max_price);
   if (given(provider.quantizations)) route.quantizations = quantizationsOf(provider.quantizations);
-  const own = objectOrNothing(body.sidecar, 'sidecar');
-  for (const field of Object.keys(own)) if (given(own[field]) && !OWN.includes(field)) invalid(`sidecar.${field} is not supported`);
+  // Deprecated, read for one release only: the object under the earlier name, where `uswarm` is not given.
+  const ownName = given(body.uswarm) || !given(body.sidecar) ? 'uswarm' : 'sidecar';
+  const own = objectOrNothing(body[ownName], ownName);
+  for (const field of Object.keys(own)) if (given(own[field]) && !OWN.includes(field)) invalid(`${ownName}.${field} is not supported`);
   if (given(own.min_bits_per_weight)) {
-    if (!bitsPerWeight(own.min_bits_per_weight)) invalid(`sidecar.min_bits_per_weight must be a number above 0 and at most ${MAX_BITS_PER_WEIGHT}`);
+    if (!bitsPerWeight(own.min_bits_per_weight)) invalid(`${ownName}.min_bits_per_weight must be a number above 0 and at most ${MAX_BITS_PER_WEIGHT}`);
     route.min_bits_per_weight = own.min_bits_per_weight;
   }
   return route;

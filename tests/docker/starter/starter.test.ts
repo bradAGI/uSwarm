@@ -21,8 +21,8 @@ const TIMEOUT_MS = 1_200_000;
 const OLLAMA_IMAGE = 'ollama/ollama:latest';
 const OLLAMA_PORT = 11434;
 const OLLAMA_READY_TEXT = 'Listening on';
-const NODE_IMAGE = 'sidecar-starter-test:node';
-const NODE_WITH_OLLAMA_IMAGE = 'sidecar-starter-test:ollama';
+const NODE_IMAGE = 'uswarm-starter-test:node';
+const NODE_WITH_OLLAMA_IMAGE = 'uswarm-starter-test:ollama';
 const MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+json';
 const LICENSE_LAYER = 'application/vnd.ollama.image.license';
 // How each permissive license names itself in its own text.
@@ -101,7 +101,7 @@ test('a download can be canceled, and the page downloads a starter model with it
   }
   assert.deepEqual(events.at(-1), { outcome: 'canceled' });
   assert.equal((await starter()).pull, null);
-  assert.deepEqual([await ollamaModels(), (await settings()).engines, node.sidecar.state().engines], [[], [], []]);
+  assert.deepEqual([await ollamaModels(), (await settings()).engines, node.facade.state().engines], [[], [], []]);
 
   // The same download from the page, to its end.
   const app = await electron.launch({ args: [join(ROOT, 'tests/support/page-window.ts'), node.url] });
@@ -128,7 +128,7 @@ test('a download can be canceled, and the page downloads a starter model with it
   assert.ok(shown.some(bytes => bytes > 0 && bytes < MODEL.size_bytes), JSON.stringify(shown));
   assert.deepEqual(await ollamaModels(), [MODEL.name]);
   assert.deepEqual((await settings()).engines, [engineUrl]);
-  const [engine] = node.sidecar.state().engines;
+  const [engine] = node.facade.state().engines;
   assert.deepEqual([engine.url, engine.error, engine.models.map(model => model.name)], [engineUrl, null, [MODEL.name]]);
   // The offer to share it was left unticked, so the model is private like any other. What it is, is read from
   // the model itself: Ollama states the weights it holds and the license they declare.
@@ -142,5 +142,5 @@ test('a download can be canceled, and the page downloads a starter model with it
   const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL.name });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.ok(reply.body.choices[0].message.content.length > 0);
-  assert.equal(reply.body.sidecar.mode, 'local');
+  assert.equal(reply.body.uswarm.mode, 'local');
 });

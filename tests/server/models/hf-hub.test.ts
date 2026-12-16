@@ -3,7 +3,7 @@
 // HTTP against a server on this machine that gives those answers (tests/support/hub-replay.ts).
 //
 // One test asks huggingface.co itself, once, and runs only when asked:
-//   SIDECAR_LIVE_HUB=1 node --test tests/server/models/hf-hub.test.ts
+//   USWARM_LIVE_HUB=1 node --test tests/server/models/hf-hub.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -328,7 +328,7 @@ test('a lookup sends the repository and its revision, and nothing that tells who
   const [{ path, headers }, ...others] = await hub.seen();
   assert.deepEqual(others, []);
   assert.equal(path, `/api/models/${repo}/revision/${revision}?expand[]=cardData`);
-  assert.equal(headers['user-agent'], 'sidecar');
+  assert.equal(headers['user-agent'], 'uswarm');
   assert.deepEqual(Object.keys(headers).filter(name => !GENERIC_HEADERS.includes(name)), []);
   assert.ok(!JSON.stringify(headers).includes(process.env.HF_TOKEN));
 });
@@ -524,7 +524,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   assert.deepEqual(await hub.seen(), []);
 
   // On: every model's own card is read, then the card of the base it names.
-  await node.sidecar.updateSettings({ license_lookup: true });
+  await node.facade.updateSettings({ license_lookup: true });
   const on = modelsOf(await stateWhen(node, state => fromMlx.every(repo => !pending(modelsOf(state)[repo]))));
   const found = (name, status) => ({ ...NO_CHECK, status, source: 'hugging-face', url: lookedUpUrl(name), checked_at: on[repoOf(name)].license.provenance.checked_at });
   const summary = model => [model.license.license, model.license.base_check?.verdict ?? null, model.license.sharing, model.license.paid_serving, model.shareable];
@@ -563,11 +563,11 @@ test('a node\'s state says, for every model, what was checked for its license an
   for (const repo of fromMlx.filter(repo => repo !== repoOf('relabeled-forbidding'))) assert.deepEqual(kept[repo].license, on[repo].license, repo);
   const owned = kept[repoOf('relabeled-forbidding')].license;
   assert.deepEqual([owned.license, owned.sharing, owned.provenance.source, owned.base_check], ['Terms agreed with Mistral AI', 'allowed', 'owner', null]);
-  await again.sidecar.refreshEngines();
+  await again.facade.refreshEngines();
   assert.equal((await hub.seen()).length, asked.length);
 });
 
-test('huggingface.co itself answers a lookup as the saved answers say it does', { skip: !process.env.SIDECAR_LIVE_HUB && 'set SIDECAR_LIVE_HUB=1 to ask huggingface.co once' }, async t => {
+test('huggingface.co itself answers a lookup as the saved answers say it does', { skip: !process.env.USWARM_LIVE_HUB && 'set USWARM_LIVE_HUB=1 to ask huggingface.co once' }, async t => {
   const cards = new HubCards({ enabled: () => true });
   t.after(() => cards.close());
 
@@ -575,7 +575,7 @@ test('huggingface.co itself answers a lookup as the saved answers say it does', 
   assert.deepEqual([record.card, record.url], [DECLARED.permissive.card, HUB_ANSWERS.permissive.url]);
 });
 
-test('huggingface.co itself confirms a conversion\'s license from its base\'s card', { skip: !process.env.SIDECAR_LIVE_HUB && 'set SIDECAR_LIVE_HUB=1 to ask huggingface.co twice' }, async t => {
+test('huggingface.co itself confirms a conversion\'s license from its base\'s card', { skip: !process.env.USWARM_LIVE_HUB && 'set USWARM_LIVE_HUB=1 to ask huggingface.co twice' }, async t => {
   const target = targetOf(HUB_ANSWERS['conversion-with-license']);
   const hubCache = await scratchDir();
   await cachedWithoutCard(hubCache, target);

@@ -68,17 +68,20 @@ test('a request keeps the fields it was read for and nothing else, and says what
 test('a client\'s routing fields are read into what the node can honor, and every field it cannot honor is refused, not ignored', () => {
   const [a, b] = ['a'.repeat(32), 'b'.repeat(32)];
   assert.deepEqual(routePreferences({}), DEFAULT_ROUTE);
-  assert.deepEqual(routePreferences({ provider: null, sidecar: null, models: null }), DEFAULT_ROUTE);
+  assert.deepEqual(routePreferences({ provider: null, uswarm: null, models: null }), DEFAULT_ROUTE);
   assert.deepEqual(routePreferences({
     models: ['second', 'third', 'second'],
     provider: {
       sort: { by: 'throughput', partition: 'model' }, order: [b, a, b], only: [a, b], ignore: [], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', zdr: false,
       max_price: { completion: 0.5 }, quantizations: ['fp8', 'int4', 'fp8', 'unknown'],
     },
-    sidecar: { min_bits_per_weight: 4.5 },
+    uswarm: { min_bits_per_weight: 4.5 },
   }), {
     models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500_000 }, quantizations: ['fp8', 'int4', 'unknown'], min_bits_per_weight: 4.5,
   });
+  // The object's deprecated name is read for one release, and `uswarm` wins where both are given.
+  assert.equal(routePreferences({ sidecar: { min_bits_per_weight: 6 } }).min_bits_per_weight, 6);
+  assert.equal(routePreferences({ sidecar: { min_bits_per_weight: 6 }, uswarm: { min_bits_per_weight: 8 } }).min_bits_per_weight, 8);
   // Every level OpenRouter names is taken, and an empty list takes no copy at all.
   assert.deepEqual(routePreferences({ provider: { quantizations: QUANTIZATION_LEVELS } }).quantizations, QUANTIZATION_LEVELS);
   assert.deepEqual(routePreferences({ provider: { quantizations: [] } }).quantizations, []);
@@ -106,8 +109,10 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     'provider must be an object': { provider: ['price'] },
     'models must be a list of at most': { models: Array.from({ length: MAX_FALLBACK_MODELS + 1 }, (_, i) => `m${i}`) },
     'models must be a list': { models: [''] },
-    'sidecar.max_price is not supported': { sidecar: { max_price: { input: 5 } } },
-    'sidecar.min_bits_per_weight must be': { sidecar: { min_bits_per_weight: 65 } },
+    'uswarm.max_price is not supported': { uswarm: { max_price: { input: 5 } } },
+    'uswarm.min_bits_per_weight must be': { uswarm: { min_bits_per_weight: 65 } },
+    'uswarm.surprise is not supported': { uswarm: { surprise: true } },
+    // The deprecated spelling is held to the same rules, under its own name.
     'sidecar.surprise is not supported': { sidecar: { surprise: true } },
   };
   for (const [reason, body] of Object.entries(refused)) assert.throws(() => routePreferences(body), { constructor: InvalidRequestError, message: new RegExp(reason) }, reason);

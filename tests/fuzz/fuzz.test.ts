@@ -92,7 +92,7 @@ const ROUTES = { chat: openai.chatCompletions, completion: openai.completions, e
 const ROUTING = {
   models: ['second', 'third'],
   provider: { sort: { by: 'latency', partition: 'model' }, order: ['a'.repeat(32)], only: ['a'.repeat(32), 'b'.repeat(32)], ignore: ['c'.repeat(32)], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', max_price: { prompt: 0.0001, completion: 0.0004 }, quantizations: ['int4', 'fp8', 'unknown'] },
-  sidecar: { min_bits_per_weight: 4 },
+  uswarm: { min_bits_per_weight: 4 },
 };
 const PIXEL = `data:image/png;base64,${Buffer.from('a pixel').toString('base64')}`;
 const SCHEMA = { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] };
@@ -139,7 +139,7 @@ async function wireSamples() {
   const { consumer_signature: _, ...offer } = receipt;
   const job_id = randomUUID();
   const requests = clientRequests();
-  const groups = await Groups.open(join(await mkdtemp(join(tmpdir(), 'sidecar-fuzz-')), 'groups.json'), provider);
+  const groups = await Groups.open(join(await mkdtemp(join(tmpdir(), 'uswarm-fuzz-')), 'groups.json'), provider);
   const roster = groups.rosterOf(await groups.create('friends'));
 
   return [
@@ -385,15 +385,15 @@ test('frames a stranger slips into a connection are never delivered and never st
 });
 
 test('an invite or roster changed in any way is refused with GroupError or changes nothing the owner signed', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-fuzz-groups-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-fuzz-groups-'));
   const [owner, member, later] = await newIdentities(3);
   const owned = await Groups.open(join(dir, 'owner.json'), owner);
   const groupId = await owned.create('friends');
   const invite = await owned.invite(groupId, member.peerId) as unknown as string;
   await owned.invite(groupId, later.peerId);
   const newer = owned.rosterOf(groupId);
-  const content = JSON.parse(Buffer.from(invite.slice('sidecar-invite:'.length), 'base64url').toString());
-  const encode = value => `sidecar-invite:${Buffer.from(toJson(value)).toString('base64url')}`;
+  const content = JSON.parse(Buffer.from(invite.slice('uswarm-invite:'.length), 'base64url').toString());
+  const encode = value => `uswarm-invite:${Buffer.from(toJson(value)).toString('base64url')}`;
   const signedPart = roster => ({ group_id: roster.group_id, version: roster.version, members: roster.members });
   let joiner = 0;
   await fuzz('groups', async (rng, timed) => {

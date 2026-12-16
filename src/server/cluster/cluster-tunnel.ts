@@ -15,7 +15,7 @@ import { log } from '../core/logger.ts';
 export const CHALLENGE_BYTES = 32;
 const ANSWER_BYTES = 32; // an HMAC-SHA256
 // Keeps an answer for this tunnel from passing for anything else keyed by the same token.
-const CONTEXT = 'sidecar-cluster-tunnel-v1\n';
+const CONTEXT = 'uswarm-cluster-tunnel-v1\n';
 const AUTH_TIMEOUT_MS = 10_000;
 const MAX_TUNNEL_CONNECTIONS = 64;
 // Unauthenticated handshaking sockets are capped separately so LAN attackers cannot starve active tunnels.
