@@ -6,13 +6,13 @@ Date: 2026-12-15 · Branch: `Traves-Theberge/studio-design` (from `Traves-Theber
 
 The page has one design, Classic: a uTorrent-like client with a dense sortable list, detail tabs
 in a bottom pane and a one-line status bar (PR #16). The owner wants a second design, **Studio**,
-modelled on LM Studio's desktop app, that anyone can switch to in Settings and back again. Studio
+that anyone can switch to in Settings and back again. Studio
 changes the skin and the layout; it adds no features and maps onto the same views, components and
 data as Classic.
 
-Success means: an owner who picks Studio in Settings sees, at once and without a reload, an
-LM Studio-like window (roomy rows, a right-hand inspector, the chat list joined to the sidebar,
-no status bar) in light and dark; every control still works, fits and has its tooltip at every size
+Success means: an owner who picks Studio in Settings sees, at once and without a reload, the
+Mono window of section 2 (the HLLM Studio design system with µSwarm's blue and logo: an icon rail,
+a section list, a technical table, a right-hand inspector, no status bar) in light and dark; every control still works, fits and has its tooltip at every size
 from 360 to 2560 px; every table still sorts by every data column; and Classic is unchanged.
 
 Decided by the owner:
@@ -20,10 +20,11 @@ Decided by the owner:
 - Depth: **skin plus layout** (not skin only, not separate views per design).
 - The switch lives **only in Settings**. Classic is the default.
 - A **new PR**, separate from #16.
-- Assumed and not contested: µSwarm keeps its **blue accent** (not LM Studio's purple); none of
-  LM Studio's branding, names or artwork is copied.
+- Look: **HLLM** (the owner's own design system), with **µSwarm's blue** as the accent and
+  **µSwarm's logo** (owner: "HLLM look but should keep ur blue and logos").
 
-The reference is `.loupe/references/lm-studio/` (the owner's screenshots of LM Studio 0.4: Chat,
+LM Studio was the first reference and still informs the layout (right inspector, chats beside the
+navigation); the look is HLLM. The LM Studio reference is `.loupe/references/lm-studio/` (the owner's screenshots of LM Studio 0.4: Chat,
 Library, Model Search, Model Server, Settings) and its `ref.json`.
 
 ## 1. The mechanism
@@ -77,73 +78,73 @@ Library, Model Search, Model Server, Settings) and its `ref.json`.
 
 ## 2. What Studio looks like
 
-Measured from the reference (`ref.json` → `measured`: row ≈ 45 px, nav item ≈ 34 px, radii 4–8 px,
-type 11–18 px).
+**Chosen direction (owner, after four rounds of mocks): "Mono" — the HLLM Studio design system,
+with µSwarm's blue accent and µSwarm's own logo.** The approved mock is
+`C:/Users/trave/AppData/Local/Temp/studio-mocks/distinct.html` → "1 · Mono" (screenshot
+`x-mono.png`); earlier rounds (LM Studio restyle, Aurora/Paper/Console/Bento, Quiet/Soft, Atelier,
+Aurora glass, Pebble) were declined. The design system is the owner's private repository
+`HLLM-Studio/HLLM`, `apps/hllm-studio/src/app/globals.css`, `src/app/styleguide/_data/tokens.ts`
+and `src/components/ui/*`; its values are copied into µSwarm's `tokens.css`, nothing is imported.
 
-### 1024 px and wider
+### The system (from HLLM, adapted)
 
-- **Sidebar**: same items and order; nav items about 34 px; quieter group headings; soft-radius
-  selected item.
-- **Status bar**: hidden. Its facts (peer count, Swarm ratio, what is shared, engines, node name
-  with copy) move to a footer at the bottom of the sidebar, rendered from the same function that
-  draws the status bar today, so the two never disagree.
-- **Top bar**: the view's title centred; the actions stay where they are.
-- **Lists** (Library, Get Models, GPU Pool, Friends & Devices, Peers, Activity, engines): rows
-  about 44 px, quieter headers, more cell padding; formats, quantization and states drawn as pills
-  (the existing `tag` and `stateChip` components restyled). Sorting, column filters, the column
-  chooser and selection are unchanged.
-- **Detail tabs → right inspector**: each view's detail pane sits to the right of its list (CSS
-  grid on the view), resizable by the vertical splitter and collapsible; its tabs become a compact
-  segmented control at its top, as in LM Studio's model panel. Default width about 360 px.
-- **Chat**: the conversation list takes the sidebar's background and loses its divider, so it
-  reads as part of the sidebar (CSS cannot move it into the sidebar's DOM, and we don't). The
-  composer card is already LM Studio-like and keeps its look.
-- **Settings**: already grouped cards; Studio gives the section list the sidebar's roomier items.
-- **Dialogs, menus, tooltips**: Studio's radii and spacing; same components.
+- **Neutrals**: one grey family at hue 220, saturation 10% ("warmer gray like ChatGPT/Claude/
+  Gemini"). Dark: background 9–10% lightness, card 11.5–12%, raised 14%, border 18–20%, strong
+  border 26–28%, text 95% / 58% / 40%. Light: background 100%, card 98%, raised 96%, border 88%,
+  strong border 78%, text 15% / 45% / 60%. Hover and pressed are translucent overlays (4–16%).
+- **Accent: µSwarm blue, not HLLM's green** (owner). It marks selection (a 2 px inset edge on the
+  selected row, the active rail icon, counts in the section list), focus rings (2 px, offset 2 px)
+  and the accent badge (e.g. "swarms"). Status keeps its own semantic colours: success green
+  (hue 142), warning amber (hue 45), error red; "Online" is green, never blue.
+- **Primary button inverted**: near-white on dark, near-black on light (HLLM's `primary =
+  foreground`), with its key hint (↵) in mono at half opacity. Secondary buttons are outlined.
+- **Type**: Inter for text (Segoe UI Variable as the fallback; no web font is downloaded), JetBrains
+  Mono for figures, ids, quantization, sizes, column headers and the system card (Cascadia Code /
+  Consolas fallback). Column headers in mono, 11 px, letter-spaced, uppercase.
+- **Shape**: radii 4 / 6 / 8 / 12 / 16 px (HLLM's xs–xl); controls 8 px, notes 8 px, cards and the
+  inspector 12–16 px, badges fully round. Rounded, modern, squircle where the engine draws it
+  (`corner-shape: squircle`) with `border-radius` as the fallback.
+- **Spacing** 4 / 8 / 12 / 16 / 24 / 32 px; controls 34–36 px high at 13–14 px text; table rows
+  44 px with hairline rules; dashed rules between inspector facts.
+- **Depth** by lightness, not shadow: only cards and popovers carry HLLM's `shadow-sm`.
+- **Motion**: 150 ms for hover and colour, 200 ms for transitions, 300 ms for dialogs, easing
+  `cubic-bezier(0.4, 0, 0.2, 1)`; none under `prefers-reduced-motion`.
+- **Voice** (HLLM): buttons start with a verb; warnings say what is wrong and what to do ("Needs
+  check. Its license isn't stated, so it reaches your groups only. Check the license →").
+- **Logo**: µSwarm's own mark (`src/page/icon.svg`) at the top of the rail, and the word "µSwarm"
+  at the top of the section list. No HLLM branding.
 
-### A visual identity of its own (owner: "we could do so much better" → bolder visuals)
+### Layout at 1024 px and wider
 
-Studio is not Classic with more padding. Same structure and data, a stronger look:
+- **Rail** (about 56 px): the logo, then the sidebar's items as icons only, each with its tooltip
+  (the existing `tooltip` component) and `aria-label`; Settings at the bottom. This is the existing
+  sidebar restyled; its labels are visually hidden, not removed.
+- **Section list** (about 200 px): the word mark, the current view's name in mono caps, and the
+  view's existing filters as a vertical list with counts (Library: All models, On this device, On
+  the network, Needs attention; Peers: Connected peers, Leaderboard; Chat: the conversation list;
+  Settings: its sections). These are the controls each view already has, placed in that column by
+  CSS grid; none is added.
+- **System card** at the foot of the section list, in mono: node name and id, peers (green dot),
+  engines, Swarm ratio, points to spend. It replaces the status bar, which is hidden, and is drawn
+  by the same function that draws the status bar today.
+- **Main**: a 56 px top bar (view title, count in mono, the filter field with its `/` hint, the
+  view's actions as outlined buttons), then the table: mono uppercase headers, 44 px rows, a
+  two-line model cell (name; family · quantization · size in mono), status as a small square dot
+  and word, prices right-aligned in mono, sharing as a round badge (accent for the current state).
+  Sorting, column filters, the column chooser and selection are unchanged.
+- **Inspector** (about 344 px, right; resizable and collapsible by the vertical splitter): header
+  (name, fingerprint in mono, fact badges), underlined tabs, facts as a two-column list with dashed
+  rules and mono values, the warning note, and the actions pinned at the bottom (inverted primary
+  with its key hint, an outlined icon button).
+- **Chat**: the conversation list sits in the section list; the thread is a centred column (at most
+  760 px); the composer is a card with the model chip, options and route; the send button is the
+  inverted primary.
+- **Activity / Peers**: the bar chart and share meter from the earlier revision stay, drawn in the
+  neutral greys with the blue accent for the highlighted series.
+- **Dialogs, menus, tooltips**: card surface, 12 px radius, `shadow-sm`, 150 ms fade.
 
-- **Rounded, squircle, modern** (owner: "rounded and squircle and modern and looking beautiful").
-  Generous, continuous corners everywhere: cards and the inspector 16 px, dialogs and the composer
-  20 px, buttons, inputs, selects and segmented controls 10 px, list rows and nav items 10 px
-  (inset from the edges, so a selected row is a rounded tile, not a full-width bar), pills fully
-  round, avatars and icon tiles squircles. Corners are squircles where the engine draws them
-  (`corner-shape: squircle`, Chromium 139+, so in Electron 45 and current Chrome and Edge), with
-  plain `border-radius` as the fallback elsewhere. Radii are tokens (`--studio-radius-*`).
-- **Depth.** Three surfaces with clear steps: the sidebar the deepest, the canvas above it, and
-  raised cards (inspector sections, settings cards, the composer, dialogs) with a soft, layered
-  shadow. Hairline borders only where surfaces meet the same tone. All of it as tokens in
-  `tokens.css` (`--studio-shadow-*`, `--studio-surface-*`).
-- **Hierarchy.** Each view opens with a header: the title at a larger step of the type scale, a
-  count beside it, and one line saying what the view is for, from text the view already has.
-  Numbers use tabular figures.
-- **Models as objects.** A model row and the inspector's header show a monogram avatar (initials
-  of the model's display name, its colour picked from a fixed token palette by a stable hash of the
-  model id, so the same model always has the same colour) and its facts as pills: parameters,
-  quantization, format, size, capabilities with their icons. The inspector's header is a card with
-  the avatar, name, pills and the view's existing primary actions; its sections are cards below.
-- **Charts from data the page already has.** Activity draws its served and used points per day as
-  a bar chart above the table, and Peers shows each peer's share of what was served as a meter.
-  Drawn as SVG by a small `chart` component in `components/` (with its stylesheet and tests),
-  colours from tokens, a text equivalent for screen readers, and the table remains the source.
-  No new data is fetched or stored.
-- **Empty states.** An icon in a soft accent circle, a short headline, one line, and the view's
-  existing action as a button.
-- **Chat.** The reply column is at most 760 px wide and centred; the assistant's replies carry the
-  model's avatar; the user's messages sit in soft accent-tinted cards; the quick-start prompts are
-  cards with an icon each. The composer card floats above the canvas with the raised shadow.
-- **Sidebar footer.** The status facts as a compact card: peers and engines as dots, the Swarm
-  ratio as a small meter, the node's name with copy.
-- **Accent.** The blue accent is used sparingly and with intent: the primary button, the selected
-  item, focus rings (a 2 px ring with a soft glow), meters and charts.
-- **Motion.** 120–180 ms ease for hover, selection, the inspector opening and tab changes; nothing
-  moves when `prefers-reduced-motion` is set.
-
-The avatar, the pills and the chart are drawn by components (`components/avatar.ts`,
-`components/chart.ts`, the existing `tag`), so Classic may adopt them later; in this change only
-Studio's rules show the avatar and the charts (Classic hides them).
+The monogram avatar from the earlier revision is dropped: in Mono, models are named by text, not
+glyphs.
 
 ### 600–1023 px
 
