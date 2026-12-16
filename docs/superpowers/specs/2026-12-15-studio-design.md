@@ -34,7 +34,7 @@ Library, Model Search, Model Server, Settings) and its `ref.json`.
 - `src/page/views/shell/design.ts` (new), shaped like `theme.ts`: `DESIGNS = ['classic', 'studio']`,
   `applyDesign(design)` sets `document.documentElement.dataset.design` (removed for `classic`),
   stores it, and notifies listeners (the splitters, below); `currentDesign()` reads it back.
-- Stored in `localStorage` under `DESIGN_KEY` in `src/page/store/storage.ts`: `sidecar_design`
+- Stored in `localStorage` under `DESIGN_KEY` in `src/page/store/storage.ts`: `uswarm_design`
   on this branch, renamed with the other keys to `uswarm_design` when PR #17 lands. An unknown or
   missing value means Classic. The choice is per browser and per desktop window, like the theme;
   it is not a node setting and never reaches the node or the API.
@@ -226,7 +226,7 @@ glyphs.
   (`wireEdgeSplitter` in `components/splitter.ts`: `role="separator"`, vertical, arrow keys step 16 px,
   Home and End go to its narrowest and widest, a double click or Enter goes back to the default):
   between 184 and 360 px, never so wide that the view beside it falls under 420 px, kept per
-  browser (`PANEL_WIDTH_KEY`, `sidecar_panel_width`); dragged well under its narrowest it folds.
+  browser (`PANEL_WIDTH_KEY`, `uswarm_panel_width`); dragged well under its narrowest it folds.
   Whatever its width, everything in it fits: words wrap or end with "…", a conversation shows its
   actions only when hovered, focused or open, and no control runs past its edge. Studio only.
 - **Callouts** carry a tone: neutral (information), amber (warning), red (error), each with its icon.

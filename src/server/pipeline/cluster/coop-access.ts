@@ -23,7 +23,7 @@ export function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, ne
           data: [{
             id: modelName,
             object: 'model',
-            owned_by: 'sidecar-pipeline-coop',
+            owned_by: 'uswarm-pipeline-coop',
             ...(modelDir ? { root: modelDir } : {}),
           }],
         }));

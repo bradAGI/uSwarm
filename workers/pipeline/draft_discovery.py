@@ -139,7 +139,7 @@ def discover_auto_draft_repo(
     if target_vocab <= 0:
         return None
 
-    env_draft = os.environ.get("SIDECAR_DRAFT_MODEL", "").strip()
+    env_draft = os.environ.get("USWARM_DRAFT_MODEL", "").strip()
     if env_draft:
         if Path(env_draft).is_dir():
             return {"local_dir": env_draft, "vocab_size": target_vocab}

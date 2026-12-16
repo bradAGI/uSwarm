@@ -4,8 +4,8 @@ import { billedRequest, longestReplyWithin, worstCaseTokens } from '../../shared
 import { meetsPrecision } from '../../shared/models/listings.ts';
 import { cost, withinPriceLimit } from '../../shared/economy/pricing.ts';
 import { Reply } from '../../shared/protocol/protocol.ts';
-import { DEFAULT_ROUTE, capabilitiesNeeded } from '../../shared/protocol/inference-request.ts';
-import type { Route } from '../../shared/protocol/inference-request.ts';
+import { DEFAULT_ROUTE, capabilitiesNeeded, trustAllows } from '../../shared/protocol/inference-request.ts';
+import type { Route, TrustScope } from '../../shared/protocol/inference-request.ts';
 import { afterFailure, afterSuccess, replySpeed, routeProviders } from '../../shared/economy/provider-score.ts';
 import {
   CANCELED, PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerRepricedError, PeerShortOfCreditError, PeerUnavailableError,
@@ -38,10 +38,11 @@ export class PeerAsker {
   #requests;
   #peers;
   #isLive;
+  #sharesGroupWith;
   #changed;
   #replyInactivityMs;
 
-  constructor({ settings, registry, accounting, spotChecks, memory, requests, peers, isLive, changed, replyInactivityMs }) {
+  constructor({ settings, registry, accounting, spotChecks, memory, requests, peers, isLive, sharesGroupWith = (_peerId: string) => false, changed, replyInactivityMs }) {
     this.#settings = settings;
     this.#registry = registry;
     this.#accounting = accounting;
@@ -50,8 +51,15 @@ export class PeerAsker {
     this.#requests = requests;
     this.#peers = peers;
     this.#isLive = isLive;
+    this.#sharesGroupWith = sharesGroupWith;
     this.#changed = changed;
     this.#replyInactivityMs = replyInactivityMs;
+  }
+
+  #peerTrust(peerId: string): TrustScope {
+    if ((this.#settings.get('own_machines') ?? []).includes(peerId)) return 'own';
+    if (this.#sharesGroupWith(peerId)) return 'groups';
+    return 'public';
   }
 
   // Asks the peers that serve any of `modelIds` (one exact model, or the copies of one listing),
@@ -74,6 +82,9 @@ export class PeerAsker {
   }
 
   async #infer(modelIds, request, route, { onDelta, signal }) {
+    if (route.trust_scope === 'local') {
+      throw new PeerExcludedError('Trust scope "local" does not allow remote peers');
+    }
     const needed = capabilitiesNeeded(request);
     const serving = this.#offersOf(modelIds);
     if (!serving.length) throw new PeerError('No peer serves this model right now');
@@ -92,7 +103,11 @@ export class PeerAsker {
     if (!affordable.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
     const checked = affordable.filter(candidate => !candidate.failedChecks);
     if (!checked.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
-    const queue = routeProviders(checked.filter(({ offer }) => withinRoute(offer, route)), performance.now(), route);
+    const trusted = checked.filter(({ peerId }) => trustAllows(route.trust_scope, this.#peerTrust(peerId)));
+    if (!trusted.length) {
+      throw new PeerExcludedError(`No peer serving this model is within trust scope "${route.trust_scope}"`);
+    }
+    const queue = routeProviders(trusted.filter(({ offer }) => withinRoute(offer, route)), performance.now(), route);
     if (!queue.length) throw new PeerExcludedError('No peer that serves this model is one the request allows: its peers, price limit, quantizations or least bits per weight rule out every one');
 
     const failures = [];
@@ -104,8 +119,8 @@ export class PeerAsker {
       if (signal?.aborted) throw new PeerError(CANCELED);
       const { session, peerId, modelId } = candidate;
       const offer = this.#affordable(session, modelId);
-      if (!offer || !withinRoute(offer, route)) {
-        failures.push(new PeerError('A peer no longer offers this model within your price limit'));
+      if (!offer || !withinRoute(offer, route) || !trustAllows(route.trust_scope, this.#peerTrust(peerId))) {
+        failures.push(new PeerExcludedError('A peer no longer matches your price limit or trust scope'));
         continue;
       }
       let reply;

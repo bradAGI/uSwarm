@@ -12,7 +12,7 @@ import { ERROR_CODES } from '../core/error-codes.ts';
 import type { ErrorCode } from '../core/error-codes.ts';
 import * as openai from './openai-api.ts';
 
-export const PROBLEM_TYPE_BASE = 'https://uswarm.dev/problems/';
+export const PROBLEM_TYPE_BASE = 'urn:uswarm:problem:';
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
 export interface Problem {

@@ -25,7 +25,7 @@ A node has two listeners:
 | `POST /v1/completions` | OpenAI | `prompt` (one text), `max_tokens` (default 16), the sampling fields above, `stream`. `echo`, `suffix`, `best_of` and `n` above 1 are refused |
 | `POST /v1/embeddings` | OpenAI | `input` as a text or a list of up to 256 texts, `encoding_format` `float` or `base64`. Token arrays, `dimensions` and `stream: true` are refused. 502 when the answer stopped before every input was embedded |
 | `POST /v1/messages` | Anthropic | `system`, `messages` with `text`, `image` (base64 source), `tool_use` and `tool_result` blocks, `tools` (custom tools only; a server tool is refused), `tool_choice` (`auto`, `any`, `tool`, `none`, `disable_parallel_tool_use`), `max_tokens` (required), `temperature` (0 to 2), `top_p`, `stop_sequences`, `thinking: {"type": "disabled"}`, `stream` with Anthropic's event sequence. `top_k` and `metadata` are ignored. `stop_reason` is `end_turn`, `max_tokens` or `tool_use`; a matched stop sequence reads as `end_turn`, because OpenAI-compatible engines do not say which stop ended a reply. `x-api-key` and `anthropic-version` are accepted and ignored on the control listener |
-| `GET /v1/models` | both | OpenAI's list, with `sidecar.capabilities` per model (`chat`, `completions`, `embeddings`, `tools`, `images`, found by asking the engine once; `null` for a model of yours not asked yet, which happens once you share it). A request with an `anthropic-version` header gets Anthropic's list |
+| `GET /v1/models` | both | OpenAI's list, with `uswarm.capabilities` per model (`chat`, `completions`, `embeddings`, `tools`, `images`, found by asking the engine once; `null` for a model of yours not asked yet, which happens once you share it). A request with an `anthropic-version` header gets Anthropic's list |
 
 Unknown fields are ignored and never passed on. Images travel inside the request as `data:` URLs; a
 node fetches no URLs. What an engine can do depends on how it was started: llama-server needs
@@ -72,9 +72,9 @@ there, the answer is 400.
 Through an API key, `"p2p"` reads as `"auto"`. A peer is asked only if its catalog says its model can
 do what the request needs (tools, images, embeddings).
 
-### The `sidecar` object
+### The `uswarm` object
 
-Every answer adds a `sidecar` object that says who answered and what it cost. A stream carries it in
+Every answer adds a `uswarm` object that says who answered and what it cost. A stream carries it in
 its closing chunk (OpenAI) or its `message_delta` event (Anthropic).
 
 | Field | Meaning |
@@ -115,8 +115,8 @@ A body over 8 MiB is refused before it is read, with 413.
 converted from, in any case (`hf:Qwen/Qwen3-0.6B` and `hf:qwen/qwen3-0.6b` are the same listing).
 [What counts as the same model](01-how-it-works.md#what-counts-as-the-same-model) explains how copies
 are grouped. The request goes to whichever copy the route picks, this device's first. Each reply is
-billed and receipted as the exact file that gave it, named by `sidecar.model_id` and the response's
-`model`. `provider.quantizations` and `sidecar.min_bits_per_weight` narrow the copies.
+billed and receipted as the exact file that gave it, named by `uswarm.model_id` and the response's
+`model`. `provider.quantizations` and `uswarm.min_bits_per_weight` narrow the copies.
 
 The state lists listings as `network_listings` and `local_listings`, beside the per-file
 `network_models`. The `State` schema in the spec and `src/shared/protocol/node-state.ts` give every
@@ -140,14 +140,15 @@ of this is sent to a peer. How peers are ranked is in
 | `models` | Models to try in order after `model`. The next is tried only when the one before found nobody to answer before any reply arrived. A reply that has begun is never continued with another model. When every model fails, the last failure is the answer |
 | `provider.max_price` | `{ "prompt", "completion" }`, either part optional: the most this request pays per million tokens read and written, on top of `max_price` and `price_cap_per_million` ([Settings](16-settings.md)). Each 1 is read as 1,000,000 base units (100 credits), so `{ "prompt": 0.1, "completion": 0.4 }` is 10 and 40 credits per million |
 | `provider.quantizations` | OpenRouter's levels a copy may be in: `int4`, `int8`, `fp4` (also takes `mxfp4` and `nvfp4`), `mxfp4`, `nvfp4`, `fp6`, `fp8` (also takes `mxfp8`), `mxfp8`, `fp16`, `bf16`, `fp32`, and `unknown` for a copy that states none. A copy's level is the scheme and width of its claimed `quantization` (`Q4_K_M` is `int4`, `Q8_0` is `int8`); one in no level, such as `Q5_K_M`, matches no list |
-| `sidecar.min_bits_per_weight` | The fewest bits per weight a copy may have, by its catalog's claim; a copy that states none is left out |
+| `uswarm.min_bits_per_weight` | The fewest bits per weight a copy may have, by its catalog's claim; a copy that states none is left out |
+| `uswarm.trust_scope` | Maximum trust tier allowed to answer the request (`"local"`: on-device loopback engines only; `"own"`: paired devices and configured LAN engines; `"groups"`: paired devices and private group members; `"public"`: any peer). Enforced across local pools, whole-model peers and failover; refused with 404 rather than widened |
 
 Refused with 400, because no node can honor them: `provider.max_price.image` and `.request`, a
 `max_price` part not above 0 or finer than a base unit (more than 6 decimals), an unknown
 quantization level, `provider.preferred_min_throughput` and `provider.preferred_max_latency` (use
 `sort`), `provider.data_collection: "deny"`, `provider.zdr: true`,
 `provider.enforce_distillable_text: true`, `provider.sort.partition: "none"`, and any other
-`provider` or `sidecar` field. OpenRouter's `:nitro` and `:floor` suffixes are not read; they are part
+`provider` or `uswarm` field (for one release, the same object under its deprecated earlier name is still read where `uswarm` is not given; see the CHANGELOG). OpenRouter's `:nitro` and `:floor` suffixes are not read; they are part
 of the name.
 
 A request whose own routing leaves no peer that serves the model is answered with 404, and nobody is
@@ -182,7 +183,7 @@ When every peer refused for lack of credit, the 502 also carries `"code": "insuf
 you, or `null` when not even one token does.
 
 A request that fails after part of the reply was sent ends where it stopped: `finish_reason`
-`"length"` (`stop_reason` `"max_tokens"`), `sidecar.truncated` `true`, and no usage. Closing the
+`"length"` (`stop_reason` `"max_tokens"`), `uswarm.truncated` `true`, and no usage. Closing the
 connection cancels the request, streamed or not, and the engine stops, on your device or the peer's.
 
 The node's own routes (`/api/*`, `/healthz`, `/readyz`, `/metrics`) answer
@@ -190,7 +191,7 @@ The node's own routes (`/api/*`, `/healthz`, `/readyz`, `/metrics`) answer
 
 ```json
 {
-  "type": "https://uswarm.dev/problems/invalid_settings",
+  "type": "urn:uswarm:problem:invalid_settings",
   "title": "Invalid settings",
   "status": 400,
   "detail": "Invalid settings: nickname: Must be 24 characters or less",
@@ -365,23 +366,11 @@ takes no code or pickle files. The state carries `downloads`, `models_dir`, `see
 | `POST /api/models/download/cancel` | Cancels a download (`model_id`) and removes its partial files. |
 | `POST /api/models/download/dismiss` | Removes a finished, canceled or failed download from `downloads`. 409 for one still running. |
 | `POST /api/models/find` | Looks up seeders of a model id or a Hugging Face repository (`query`) on the DHT and Nostr. |
-| `GET /api/models/discover` | Searches peers, Hugging Face and the magnet index (`source`: `all`, `swarm`, `hf`, `pirateface` or `bt_index`; `format`; `sort`; `dir`; `limit` up to 200; `offset`), with seeders beside each. |
+| `GET /api/models/discover` | Searches peers and Hugging Face (`source`: `all`, `swarm` or `hf`; `format`; `sort`; `dir`; `limit` up to 200; `offset`), with peer counts beside each. |
 | `GET /api/models/hf-files` | The files of a Hugging Face repository (`repo`, `revision`) that may be downloaded, with sizes and SHA-256 digests. |
-| `POST /api/models/pull-hf` | Pulls a Hugging Face repository into `models_dir`: from a peer that seeds it, else through the magnet index (at `main`, not in relay-only mode), else over HTTPS. `auto_start` runs a GGUF when it lands; `auto_share` shares it. 409 for a repository of several GGUF files when `file` names none. |
+| `POST /api/models/pull-hf` | Pulls a Hugging Face repository into `models_dir`: from a peer that seeds it over iroh QUIC, else over HTTPS from Hugging Face. `auto_start` runs a GGUF when it lands; `auto_share` shares it. 409 for a repository of several GGUF files when `file` names none. |
 | `POST /api/models/delete` | Deletes a model's files from `models_dir`, by `model_id` or `path`. 403 for a path outside it, 404 when nothing is there. |
 | `GET /api/local-models` | The model files in `models_dir`, served or not. |
-
-### BitTorrent
-
-The magnet index lists Hugging Face repositories by infohash. A download that names a repository is
-checked file by file against the hub's digests.
-
-| Route | What it does |
-|---|---|
-| `POST /api/bt-index/sync` | Syncs the magnet index; `force: false` keeps a recent copy. 409 when the BitTorrent engine is off. |
-| `POST /api/bt-index/download` | Downloads a model by `repo` or `magnet` (and optional `filename`), with Hugging Face as a web seed, into `models_dir`. 409 when the BitTorrent engine is off. |
-| `POST /api/pirateface/sync` | Deprecated name of `POST /api/bt-index/sync`. |
-| `POST /api/pirateface/download` | Deprecated name of `POST /api/bt-index/download`. |
 
 ### Starter
 
@@ -456,7 +445,7 @@ while `status` is `downloading`; `status` is `disabled`, `idle`, `checking`, `do
 | `POST /api/updates/check` | Checks for an update now and downloads it in the background. 409 outside the packaged desktop app, or when updates are disabled. |
 | `POST /api/updates/install` | Closes the node, applies the downloaded update and relaunches. 409 when no update is ready. |
 | `POST /api/dialog/pick` | Opens a native picker for a `directory` or a `file` (`kind`, `title`, `default_path`, `extensions`) and returns `{ path, canceled }`. |
-| `POST /api/external-link` | Holds a `magnet:` or `uswarm://model/` link for the page, as the desktop app does when the system opens one. 400 for any other link. |
+| `POST /api/external-link` | Holds a `uswarm://model/` link for the page, as the desktop app does when the system opens one. 400 for any other link. |
 | `DELETE /api/external-link` | Drops the held link (`?id=`, or whichever is held) and returns the state. |
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->

@@ -1,11 +1,24 @@
 # The peer protocol
 
 Every name on this page crosses the wire: the ALPN, the frame and message `type`s, their fields and
-the refusal texts. None of them may change. A new field or message is added beside the old ones.
+the refusal texts. None of them may change within a protocol name. A new field or message is added
+beside the old ones.
+
+## Compatibility
+
+The protocol is `uswarm_v1`. It replaced the protocol µSwarm spoke under its earlier name, and the
+two do not talk to each other: a `uswarm_v1` node neither dials nor accepts a node of the earlier
+version, and neither finds the other on Nostr or the DHT, whose tags and topics are derived from the
+protocol name. Every label keys are derived from changed with it, so the same identity (the same
+peer id) has a new iroh key, a new Nostr key and new UDP ports, and addresses remembered from the
+earlier version are not reached. Receipts are version 4, signed as `uswarm-receipt-v1`; a node drops
+the receipts of earlier versions when it opens `receipts.jsonl`. Group invites and rosters are signed
+under `uswarm-group-roster-v1`: a group this node owns is signed again when the node starts (its
+members need a new invite), and a group joined under the earlier version is left.
 
 ## Transport
 
-Nodes talk over iroh QUIC connections, on the ALPN `sidecar_v9`. On each connection they exchange
+Nodes talk over iroh QUIC connections, on the ALPN `uswarm_v1`. On each connection they exchange
 JSON frames over one stream. Each frame is preceded by its length as 4 bytes, big-endian, and is at
 most `MAX_FRAME_BYTES` (8 MiB), so frames arrive whole and in order. The code is in
 `src/shared/protocol/`:
@@ -16,8 +29,8 @@ most `MAX_FRAME_BYTES` (8 MiB), so frames arrive whole and in order. The code is
 - `wire-session.ts`: the session that signs and checks frames.
 
 How nodes find each other's addresses is in [The network](08-network.md). Its wire strings are
-contracts too: the NIP-78 announcement (Nostr kind 30078, tagged `sidecar_v9`), the DHT topic (the
-SHA-1 of a channel's tag, `sidecar_v9` for the public network), and the `sidecar_announcement` KRPC
+contracts too: the NIP-78 announcement (Nostr kind 30078, tagged `uswarm_v1`), the DHT topic (the
+SHA-1 of a channel's tag, `uswarm_v1` for the public network), and the `uswarm_announcement` KRPC
 query on the DHT socket.
 
 ## Frames

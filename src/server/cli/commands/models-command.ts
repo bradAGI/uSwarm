@@ -43,7 +43,7 @@ ${NODE_OPTIONS_USAGE}`;
 // The models a node can answer with (GET /v1/models), as a table.
 export function renderModels(models: any[], style: TerminalStyle): string {
   if (!models.length) return style.warn('No models yet: give the node an engine (uswarm start --engine <url>), or wait for peers.');
-  const rows = models.map(m => [m.id, m.owned_by === 'local' ? 'this machine' : 'peers', (m.sidecar?.capabilities ?? []).join(', ') || style.dim('not asked yet')]);
+  const rows = models.map(m => [m.id, m.owned_by === 'local' ? 'this machine' : 'peers', (m.uswarm?.capabilities ?? []).join(', ') || style.dim('not asked yet')]);
   return columns([[style.dim('MODEL'), style.dim('FROM'), style.dim('CAN DO')], ...rows]);
 }
 
@@ -97,7 +97,7 @@ async function pull(client: NodeClient, repo: string, values: Record<string, any
   const json = values.json as boolean;
   const onTerminal = Boolean(io.stdout.isTTY) && !json;
   const style = styleOf(io.stdout, io);
-  if (!json) println(io.stdout, `Pulling ${repo} from ${started.source === 'p2p' ? 'peers' : started.source === 'pirateface' ? 'BitTorrent' : 'Hugging Face'}…`);
+  if (!json) println(io.stdout, `Pulling ${repo} from ${started.source === 'p2p' ? 'peers' : 'Hugging Face'}…`);
   let last = '';
   let missing = 0;
   for (let first = true; ; first = false) {

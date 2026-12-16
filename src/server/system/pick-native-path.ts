@@ -90,24 +90,24 @@ async function pickViaWindows({ kind, title, defaultPath, extensions, exec }) {
     ? [
         'Add-Type -AssemblyName System.Windows.Forms',
         '$d = New-Object System.Windows.Forms.OpenFileDialog',
-        '$d.Title = $env:SIDECAR_PICK_TITLE',
-        '$d.Filter = $env:SIDECAR_PICK_FILTER',
-        'if ($env:SIDECAR_PICK_DEFAULT) { $d.InitialDirectory = $env:SIDECAR_PICK_DEFAULT }',
+        '$d.Title = $env:USWARM_PICK_TITLE',
+        '$d.Filter = $env:USWARM_PICK_FILTER',
+        'if ($env:USWARM_PICK_DEFAULT) { $d.InitialDirectory = $env:USWARM_PICK_DEFAULT }',
         'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }',
       ].join('; ')
     : [
         'Add-Type -AssemblyName System.Windows.Forms',
         '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
-        '$d.Description = $env:SIDECAR_PICK_TITLE',
+        '$d.Description = $env:USWARM_PICK_TITLE',
         '$d.UseDescriptionForTitle = $true',
-        'if ($env:SIDECAR_PICK_DEFAULT) { $d.SelectedPath = $env:SIDECAR_PICK_DEFAULT }',
+        'if ($env:USWARM_PICK_DEFAULT) { $d.SelectedPath = $env:USWARM_PICK_DEFAULT }',
         'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
       ].join('; ');
   const env = {
     ...process.env,
-    SIDECAR_PICK_TITLE: title,
-    SIDECAR_PICK_DEFAULT: defaultPath || '',
-    SIDECAR_PICK_FILTER: filter,
+    USWARM_PICK_TITLE: title,
+    USWARM_PICK_DEFAULT: defaultPath || '',
+    USWARM_PICK_FILTER: filter,
   };
   const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', ps], {
     env,

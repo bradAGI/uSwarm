@@ -4,6 +4,10 @@
 import { toBaseUnits } from '../economy/money.ts';
 import { ROUTE_SORTS } from '../economy/provider-score.ts';
 import { QUANTIZATION_LEVELS } from '../models/quantization.ts';
+import { TRUST_SCOPES, trustAllows, trustRank } from './trust-scope.ts';
+import type { TrustScope } from './trust-scope.ts';
+export { TRUST_SCOPES, trustAllows, trustRank };
+export type { TrustScope };
 
 // Bounds on what one request may carry, so that it fits one frame with room to spare. Its size
 // is counted as a frame holds it (`frameBytes`).
@@ -333,7 +337,7 @@ export function inferenceRequest(raw): InferenceRequest {
 }
 
 // What a client asks of the providers that answer it, read from OpenRouter's `provider` object,
-// its `models` list of fallbacks, and µSwarm's own `sidecar` object. It is the asker's alone:
+// its `models` list of fallbacks, and µSwarm's own `uswarm` object. It is the asker's alone:
 // none of it is sent to a peer. Peers are named by peer id, since a nickname is not unique.
 //   models               more models to try, in order, when the one asked for finds no provider that answers
 //   sort                 one of ROUTE_SORTS (src/shared/economy/provider-score.ts), or null for the balanced order
@@ -358,9 +362,10 @@ export interface Route {
   max_price: { input: number | null; output: number | null } | null;
   quantizations: string[] | null;
   min_bits_per_weight: number | null;
+  trust_scope: TrustScope | null;
 }
 export const DEFAULT_ROUTE: Readonly<Route> = Object.freeze({
-  models: Object.freeze([]), sort: null, order: Object.freeze([]), only: null, ignore: Object.freeze([]), allow_fallbacks: true, max_price: null, quantizations: null, min_bits_per_weight: null,
+  models: Object.freeze([]), sort: null, order: Object.freeze([]), only: null, ignore: Object.freeze([]), allow_fallbacks: true, max_price: null, quantizations: null, min_bits_per_weight: null, trust_scope: null,
 });
 // Peer ids are the first 16 bytes of a SHA-256, in hexadecimal (src/shared/protocol/identity.ts).
 const PEER_ID = /^[0-9a-f]{32}$/;
@@ -376,7 +381,7 @@ const NOT_HONORED = {
 const NO_EFFECT = { data_collection: 'allow', zdr: false, enforce_distillable_text: false };
 // `require_parameters` is taken whatever its value: every peer asked must already be able to do what the request needs (capabilitiesNeeded).
 const TAKEN = ['sort', 'order', 'only', 'ignore', 'allow_fallbacks', 'require_parameters', 'max_price', 'quantizations'];
-const OWN = ['min_bits_per_weight'];
+const OWN = ['min_bits_per_weight', 'trust_scope'];
 // The parts of OpenRouter's `max_price` a price here has, by the part of a price each limits.
 const MAX_PRICE_PARTS = { prompt: 'input', completion: 'output' };
 
@@ -445,11 +450,19 @@ export function routePreferences(body): Route {
   if (provider.allow_fallbacks === false) route.allow_fallbacks = false;
   if (given(provider.max_price)) route.max_price = routeMaxPriceOf(provider.max_price);
   if (given(provider.quantizations)) route.quantizations = quantizationsOf(provider.quantizations);
-  const own = objectOrNothing(body.sidecar, 'sidecar');
-  for (const field of Object.keys(own)) if (given(own[field]) && !OWN.includes(field)) invalid(`sidecar.${field} is not supported`);
+  // Deprecated, read for one release only: the object under the earlier name, where `uswarm` is not given.
+  const ownName = given(body.uswarm) || !given(body.sidecar) ? 'uswarm' : 'sidecar';
+  const own = objectOrNothing(body[ownName], ownName);
+  for (const field of Object.keys(own)) if (given(own[field]) && !OWN.includes(field)) invalid(`${ownName}.${field} is not supported`);
   if (given(own.min_bits_per_weight)) {
-    if (!bitsPerWeight(own.min_bits_per_weight)) invalid(`sidecar.min_bits_per_weight must be a number above 0 and at most ${MAX_BITS_PER_WEIGHT}`);
+    if (!bitsPerWeight(own.min_bits_per_weight)) invalid(`${ownName}.min_bits_per_weight must be a number above 0 and at most ${MAX_BITS_PER_WEIGHT}`);
     route.min_bits_per_weight = own.min_bits_per_weight;
+  }
+  if (given(own.trust_scope)) {
+    if (typeof own.trust_scope !== 'string' || !TRUST_SCOPES.includes(own.trust_scope as TrustScope)) {
+      invalid(`${ownName}.trust_scope must be one of ${TRUST_SCOPES.join(', ')}`);
+    }
+    route.trust_scope = own.trust_scope as TrustScope;
   }
   return route;
 }

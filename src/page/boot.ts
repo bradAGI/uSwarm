@@ -4,7 +4,8 @@
   let theme = null;
   try {
     // A classic script cannot import store/storage.ts: this is its THEME_KEY, read the same way.
-    theme = JSON.parse(localStorage.getItem('sidecar_theme'));
+    // Migration only: before storage.ts has moved it, the theme may still be under the earlier name's key.
+    theme = JSON.parse(localStorage.getItem('uswarm_theme') ?? localStorage.getItem('sidecar_theme'));
   } catch (e) {
     console.warn('[theme] could not read the saved theme:', e);
   }
@@ -14,7 +15,7 @@
   let design = null;
   try {
     // store/storage.ts's DESIGN_KEY, read the same way; views/shell/design.ts keeps it. Classic has no attribute.
-    design = JSON.parse(localStorage.getItem('sidecar_design'));
+    design = JSON.parse(localStorage.getItem('uswarm_design'));
   } catch (e) {
     console.warn('[design] could not read the saved design:', e);
   }
@@ -23,7 +24,7 @@
   // same way): the stored choice, else labelled from 1280 px. Only Studio's stylesheets read it.
   let sidebar = null;
   try {
-    sidebar = JSON.parse(localStorage.getItem('sidecar_sidebar'));
+    sidebar = JSON.parse(localStorage.getItem('uswarm_sidebar'));
   } catch (e) {
     console.warn('[sidebar] could not read the saved sidebar:', e);
   }

@@ -1,4 +1,4 @@
-// The peer protocol's wire contract (`sidecar_v9`): its frames, its messages, their limits and the
+// The peer protocol's wire contract (`uswarm_v1`): its frames, its messages, their limits and the
 // refusals matched verbatim across the wire.
 //
 // A connection carries two kinds of frame: one unsigned `hello` that introduces
@@ -13,7 +13,7 @@ import {
 import { normalizeQuantization } from '../models/quantization.ts';
 import { normalizeNonce, normalizeOffer, normalizeReceipt, normalizeReceiptIds, normalizeReceipts } from '../economy/receipts.ts';
 
-export const EXTENSION_NAME = 'sidecar_v9';
+export const EXTENSION_NAME = 'uswarm_v1';
 
 // Reasons a provider sends as a response's `error`. They are sent verbatim, so
 // the asking side can tell them from any other failure.

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { withCurrentNames } from '../../config/env.ts';
 import { generateEphemeralTlsCert } from '../ephemeral-tls.ts';
 import { ClusterError } from '../../cluster/cluster-error.ts';
 import { SocketFrameClient } from '../pipeline-wire.ts';
@@ -43,7 +44,7 @@ export function buildLocalTpWorkerCommand({
     return {
       command: [pyBin, ...launchArgs],
       env: {
-        SIDECAR_MLX_TP_BACKEND: mlxBackend,
+        USWARM_MLX_TP_BACKEND: mlxBackend,
         ...(isJaccl ? { MLX_IBV_DEVICES: String(tpIbvDevices), MLX_METAL_FAST_SYNCH: '1' } : {}),
         ...(tpHostfile ? { MLX_HOSTFILE: String(tpHostfile) } : {}),
       },
@@ -70,15 +71,24 @@ const WORKER_ENV_EXACT = new Set([
   'HF_HUB_ENABLE_HF_TRANSFER', 'TOKENIZERS_PARALLELISM', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
   'DYLD_FALLBACK_LIBRARY_PATH', 'CUDA_HOME', 'CUDA_PATH', 'CUDA_VISIBLE_DEVICES',
   'HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES', 'HSA_OVERRIDE_GFX_VERSION',
+  'HSA_ENABLE_IPC_MODE_LEGACY', 'FLASH_ATTENTION_TRITON_AMD_ENABLE',
   'NCCL_DEBUG', 'NCCL_SOCKET_IFNAME', 'NCCL_IB_DISABLE', 'NCCL_P2P_DISABLE', 'NCCL_SHM_DISABLE', 'PYTORCH_CUDA_ALLOC_CONF',
   'PYTORCH_ENABLE_MPS_FALLBACK', 'TRITON_CACHE_DIR', 'PYTHONUNBUFFERED', 'PYTHONUTF8',
   'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'VIRTUAL_ENV', 'CONDA_PREFIX',
+  // Explicit allowlist of Python GPU worker tuning variables (never admit arbitrary USWARM_* app secrets).
+  'USWARM_ADAPTIVE_DRAFT', 'USWARM_AUTO_DRAFT', 'USWARM_CUDA_GRAPHS', 'USWARM_DRAFT_MODEL',
+  'USWARM_HYBRID_MLP_GRAPHS', 'USWARM_LOCAL_TP', 'USWARM_MAX_VRAM_MB', 'USWARM_MLX_COMPILE', 'USWARM_MLX_FAST_SYNCH',
+  'USWARM_MLX_KV_BITS', 'USWARM_MLX_TP_BACKEND', 'USWARM_MOE_VRAM_CACHE_MB', 'USWARM_OP_OPEN_WARMUP', 'USWARM_PLE_ON_GPU',
+  'USWARM_PREFER_MLX_CUDA', 'USWARM_PREFIX_CACHE', 'USWARM_PREFIX_CACHE_ENTRIES',
+  'USWARM_QUANTIZE_MOE_DENSE', 'USWARM_RAM_OFFLOAD', 'USWARM_TORCH_KV_BITS', 'USWARM_TP_LM_HEAD',
+  'USWARM_USE_TORCHAO_FP8',
 ]);
-const WORKER_ENV_PREFIXES = ['LC_', 'SIDECAR_', 'MLX_', 'CUDA_', 'TORCH_', 'PYTORCH_', 'ROCM_', 'HIP_', 'TRITON_'];
+const WORKER_ENV_PREFIXES = ['LC_', 'MLX_', 'CUDA_', 'TORCH_', 'PYTORCH_', 'ROCM_', 'HIP_', 'TRITON_'];
 
 export function sanitizedWorkerEnv(extra: Record<string, any> = {}, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, any> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(baseEnv || {})) {
+  // The workers read only USWARM_ names: a tuning variable still spelled the deprecated way is renamed here.
+  for (const [k, v] of Object.entries(withCurrentNames(baseEnv || {}))) {
     if (v === undefined) continue;
     const upper = k.toUpperCase();
     if (WORKER_ENV_EXACT.has(upper) || WORKER_ENV_PREFIXES.some(p => upper.startsWith(p))) {
@@ -87,6 +97,17 @@ export function sanitizedWorkerEnv(extra: Record<string, any> = {}, baseEnv: Nod
   }
   if (!out.PYTORCH_CUDA_ALLOC_CONF && !extra.PYTORCH_CUDA_ALLOC_CONF) {
     out.PYTORCH_CUDA_ALLOC_CONF = 'expandable_segments:True';
+  }
+  const isRocmHost = process.platform === 'linux' && (
+    existsSync('/dev/kfd') || Boolean(out.ROCM_PATH || out.HIP_VISIBLE_DEVICES || out.ROCR_VISIBLE_DEVICES)
+  );
+  if (isRocmHost) {
+    if (!out.FLASH_ATTENTION_TRITON_AMD_ENABLE && !extra.FLASH_ATTENTION_TRITON_AMD_ENABLE) {
+      out.FLASH_ATTENTION_TRITON_AMD_ENABLE = 'TRUE';
+    }
+    if (!out.HSA_ENABLE_IPC_MODE_LEGACY && !extra.HSA_ENABLE_IPC_MODE_LEGACY) {
+      out.HSA_ENABLE_IPC_MODE_LEGACY = '0';
+    }
   }
   return { ...out, ...extra };
 }
@@ -105,10 +126,10 @@ export async function spawnStageWorker({
   timeoutMs = WORKER_READY_TIMEOUT_MS,
   useTcpIpc = process.platform === 'win32',
 }) {
-  const dir = useTcpIpc ? null : await mkdtemp(join(tmpdir(), 'sidecar-stage-'));
+  const dir = useTcpIpc ? null : await mkdtemp(join(tmpdir(), 'uswarm-stage-'));
   const socketPath = dir ? join(dir, 'stage.sock') : null;
   const ipcToken = useTcpIpc ? randomBytes(32) : null;
-  const tlsCreds = generateEphemeralTlsCert('sidecar-tensor');
+  const tlsCreds = generateEphemeralTlsCert('uswarm-tensor');
   const launched = buildLocalTpWorkerCommand({ command, backend, tpSize, tpHostfile, tpIbvDevices });
   const [bin, ...baseArgs] = launched.command;
   const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];
@@ -126,8 +147,8 @@ export async function spawnStageWorker({
   const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', effectiveDevice];
   const env = sanitizedWorkerEnv({
     ...launched.env,
-    SIDECAR_TLS_CERT_PEM: tlsCreds.certPem,
-    SIDECAR_TLS_KEY_PEM: tlsCreds.keyPem,
+    USWARM_TLS_CERT_PEM: tlsCreds.certPem,
+    USWARM_TLS_KEY_PEM: tlsCreds.keyPem,
     ...(cudaVisibleOverride !== null
       ? {
           CUDA_VISIBLE_DEVICES: cudaVisibleOverride,
@@ -135,9 +156,9 @@ export async function spawnStageWorker({
           ROCR_VISIBLE_DEVICES: cudaVisibleOverride,
         }
       : {}),
-    ...(ipcToken ? { SIDECAR_IPC_TOKEN: ipcToken.toString('hex') } : {}),
-    ...(maxVramMb > 0 ? { SIDECAR_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
-    SIDECAR_RAM_OFFLOAD: ramOffload ? '1' : '0',
+    ...(ipcToken ? { USWARM_IPC_TOKEN: ipcToken.toString('hex') } : {}),
+    ...(maxVramMb > 0 ? { USWARM_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
+    USWARM_RAM_OFFLOAD: ramOffload ? '1' : '0',
   });
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
 
@@ -165,17 +186,23 @@ export async function spawnStageWorker({
     });
     child.stdout.on('data', chunk => {
       stdoutBuf += chunk.toString('utf8');
-      const nl = stdoutBuf.indexOf('\n');
-      if (nl === -1) return;
-      const line = stdoutBuf.slice(0, nl).trim();
-      clearTimeout(timer);
-      child.off('exit', onExit);
-      try {
-        const parsed = JSON.parse(line);
-        if (!parsed.ready) throw new Error('Missing ready flag');
-        resolveReady(parsed);
-      } catch (err) {
-        rejectReady(new ClusterError(500, `Unexpected stage worker banner: ${line}`));
+      for (;;) {
+        const nl = stdoutBuf.indexOf('\n');
+        if (nl === -1) return;
+        const line = stdoutBuf.slice(0, nl).trim();
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        if (!line) continue;
+        if (Number(tpSize) > 1 && !line.startsWith('{')) continue;
+        clearTimeout(timer);
+        child.off('exit', onExit);
+        try {
+          const parsed = JSON.parse(line);
+          if (!parsed.ready) throw new Error('Missing ready flag');
+          resolveReady(parsed);
+        } catch {
+          rejectReady(new ClusterError(500, `Unexpected stage worker banner: ${line}`));
+        }
+        return;
       }
     });
   });

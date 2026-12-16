@@ -215,7 +215,7 @@ const PEER_TABS = {
       ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (points)`],
       ['Standing', `${fmtSigned(peer.standing)} points`],
       ['Priority left here', formatCredits(peer.credit)],
-      ['Can spend there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
+      ['Priority available there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
       ['Performance', peer.success_rate === null && peer.tokens_per_second === null && peer.first_token_ms === null
         ? 'No requests answered yet'
         : `Success ${fmtRate(peer.success_rate)} · Speed ${fmtSpeed(peer.tokens_per_second)} · First token ${fmtSeconds(peer.first_token_ms)}`],

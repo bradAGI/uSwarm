@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for reporting. **Security problems go through [private reporting](https://github.com/bradAGI/uswarm/security/advisories/new), never here** (see SECURITY.md).
-        Please leave out prompts, keys, wallet addresses and anything else you would not publish.
+        Please leave out prompts, keys and anything else you would not publish.
   - type: textarea
     id: what-happened
     attributes:
@@ -36,7 +36,6 @@ body:
         - Peer network / discovery
         - GPU Pool or Cluster
         - Model downloads / BitTorrent
-        - Payments
         - Other
     validations:
       required: true
@@ -44,7 +43,7 @@ body:
     id: version
     attributes:
       label: µSwarm version
-      placeholder: v3.2.0, or a commit
+      placeholder: v4.0.0, or a commit
     validations:
       required: true
   - type: input

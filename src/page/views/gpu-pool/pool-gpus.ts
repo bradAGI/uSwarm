@@ -62,7 +62,7 @@ export function renderPoolGpus(view: PoolSnapshot) {
   const headMeta = allCloudOn
     ? '<span class="muted">Cloud relay</span>'
     : shieldedOn
-      ? `<span class="privacy-pill" title="Input &amp; output layers stay on your device so cloud or swarm helpers never see raw text">${esc(shieldPillLabel)}</span>`
+      ? `<span class="privacy-pill" title="Input &amp; output layers stay on your device so helpers receive intermediate activations rather than raw text (use trusted helpers for sensitive chats)">${esc(shieldPillLabel)}</span>`
       : (localStages[0]?.share_pct ? `${Math.round(localStages[0].share_pct)}% share` : '<span class="muted">Local</span>');
 
   const gpuRows: GpuRow[] = [

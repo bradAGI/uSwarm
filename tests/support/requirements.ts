@@ -68,7 +68,7 @@ async function loads(load: () => Promise<unknown>) {
 }
 
 async function makesSymlinks() {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-requirement-'));
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-requirement-'));
   try {
     await writeFile(join(dir, 'target'), '');
     await symlink(join(dir, 'target'), join(dir, 'link'));

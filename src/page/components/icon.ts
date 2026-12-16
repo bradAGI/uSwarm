@@ -44,7 +44,6 @@ export const ICONS = {
   arrowUp: '<path d="M8 13V3M4 7l4-4 4 4"/>',
   arrowDown: '<path d="M8 3v10M4 9l4 4 4-4"/>',
   external: '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4"/>',
-  magnet: '<path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/>',
   refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>',
   copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-3h-8v8h3"/>',
   edit: '<path d="M10.5 2.5l3 3-8 8h-3v-3z"/>',

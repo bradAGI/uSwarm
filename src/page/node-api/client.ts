@@ -6,9 +6,9 @@
 import { ApiClient } from '../shared/protocol/api-client.ts';
 import type {
   CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
-  DownloadModelBody, DownloadTorrentBody, DownloadTorrentLegacyBody, FindModelBody, InviteToGroupBody, JoinGroupBody,
+  DownloadModelBody, FindModelBody, InviteToGroupBody, JoinGroupBody,
   LeaveGroupBody, PairClusterMachineBody, PickPathBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
-  StartManagedEngineBody, StartPipelineBody, SyncTorrentIndexBody, UpdateSettingsBody,
+  StartManagedEngineBody, StartPipelineBody, UpdateSettingsBody,
 } from '../shared/protocol/api-client.ts';
 
 const api = new ApiClient();
@@ -45,9 +45,6 @@ export const cancelModelDownload = (body: CancelModelDownloadBody) => api.cancel
 export const dismissModelDownload = (body: DismissModelDownloadBody) => api.dismissModelDownload(body);
 export const pullHf = (body: PullFromHuggingFaceBody) => api.pullFromHuggingFace(body);
 export const fetchLocalModels = () => api.listLocalModelFiles();
-export const btIndexDownload = (body: DownloadTorrentBody) => api.downloadTorrent(body);
-export const btIndexSync = (body: SyncTorrentIndexBody) => api.syncTorrentIndex(body);
-export const pirateFaceDownload = (body: DownloadTorrentLegacyBody) => api.downloadTorrentLegacy(body);
 
 // --- Private groups (swarms) ---
 export const createGroup = (body: CreateGroupBody) => api.createGroup(body);

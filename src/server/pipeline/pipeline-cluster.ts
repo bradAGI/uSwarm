@@ -273,9 +273,14 @@ export class PipelineCluster extends EventEmitter {
       if (cap > 0) return Math.min(cap, Math.floor(totalMb * 0.90));
       return Math.floor(totalMb * 0.75);
     }
-    const detected = Number(this.#envManager?.state()?.vram_mb || 0);
-    if (cap > 0) return detected > 0 ? Math.min(cap, detected) : cap;
-    return detected;
+    const env = this.#envManager?.state();
+    const detected = Number(env?.vram_mb || 0);
+    // When idle (not currently holding our own GPU Pool session), prefer live free VRAM so another
+    // resident engine (Radiance, vLLM, Ollama) isn't over-advertised to GPU Pool peers.
+    const freeMb = this.#helping.size === 0 && typeof env?.free_vram_mb === 'number' ? env.free_vram_mb : null;
+    const avail = freeMb !== null ? Math.min(detected || freeMb, freeMb) : detected;
+    if (cap > 0) return avail > 0 ? Math.min(cap, avail) : cap;
+    return avail;
   }
 
   publicPoolInfo() {
@@ -431,6 +436,9 @@ export class PipelineCluster extends EventEmitter {
     const own = this.#settings.get('own_machines');
     const helperOn = this.#settings.get('pipeline_helper');
     const publicHelperOn = Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network')) && this.admits();
+    if ((helperOn || publicHelperOn) && this.#helping.size === 0) {
+      this.#envManager?.refreshFreeVram?.().catch(() => {});
+    }
     // Seamlessly auto-provision the isolated GPU runtime in the background the moment helper mode is enabled.
     if ((helperOn || publicHelperOn) && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
       this.#envManager.install().catch(() => {});

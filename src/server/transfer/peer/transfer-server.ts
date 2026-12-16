@@ -13,6 +13,17 @@ const MAX_CONCURRENT_UPLOADS = 8;
 export class TransferServer {
   #manifests = new ManifestBuilder();
   #uploads = 0;
+  #activeStreams = new Set<any>();
+
+  // Immediately stops any in-flight model file upload streams (e.g. when sharing pauses or
+  // `share_model_files` is turned off).
+  abortAll() {
+    for (const stream of this.#activeStreams) {
+      stream.recv?.stop?.(0n)?.catch?.(() => {});
+      stream.send?.reset?.(0n)?.catch?.(() => {});
+    }
+    this.#activeStreams.clear();
+  }
 
   // `resolveSource(modelId)` returns `{ kind: 'file', filePath, sha256 }` or `{ kind: 'dir', dirPath, revision }`
   // or `{ kind: 'parts', files, format, partsSha256 }` or null.
@@ -22,6 +33,7 @@ export class TransferServer {
       return;
     }
     this.#uploads++;
+    this.#activeStreams.add(stream);
     try {
       const lenBuf = firstHeader ?? await readExact(stream.recv, LENGTH_BYTES, null, 'request header');
       const length = lenBuf.readUInt32BE(0);
@@ -58,6 +70,7 @@ export class TransferServer {
       await writeReply(stream.send, STATUS_ERROR, 'Transfer failed').catch(() => {});
     } finally {
       this.#uploads--;
+      this.#activeStreams.delete(stream);
       stream.recv.stop(0n).catch(() => {});
     }
   }

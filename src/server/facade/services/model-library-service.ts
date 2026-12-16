@@ -1,4 +1,4 @@
-// The model files this node holds and fetches: downloads from peers, BitTorrent and Hugging Face,
+// The model files this node holds and fetches: downloads from peers over iroh QUIC and Hugging Face,
 // the local models found on disk, and deleting what lies in the models folder.
 import { readdir, realpath, rm } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -9,13 +9,11 @@ import { allowsSharing } from '../../models/licenses.ts';
 import { TransferError } from '../../transfer/model-transfers.ts';
 import { discoverLocalModels } from '../../models/local-models.ts';
 import { MODEL_ID_PATTERN } from '../model-id-pattern.ts';
-import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
 import { log } from '../../core/logger.ts';
 
 // The model files this node holds and fetches: P2P downloads from peers over iroh QUIC, Hugging
-// Face pulls (swarm first, then BitTorrent with a web seed, then HTTPS), BitTorrent downloads
-// through `torrentIndex`, starting a GGUF once it is downloaded when asked to, and deleting what
-// lies in the models folder. `state`, `refreshEngines`, `updateSettings` and
+// Face pulls (swarm first, then HTTPS), starting a GGUF once it is downloaded when asked to, and
+// deleting what lies in the models folder. `state`, `refreshEngines`, `updateSettings` and
 // `startManagedEngine` are the node's own; `changed` tells the page.
 export class ModelLibraryService {
   #settings;
@@ -24,7 +22,6 @@ export class ModelLibraryService {
   #licenses;
   #transfers;
   #library;
-  #torrentIndex;
   #managedEngine;
   #hubUrl;
   #state;
@@ -35,7 +32,7 @@ export class ModelLibraryService {
   #autoStartDownloads = new Map();
 
   constructor({
-    settings, registry, network, licenses, transfers, library, torrentIndex, managedEngine, hubUrl, state, refreshEngines, updateSettings, startManagedEngine, changed,
+    settings, registry, network, licenses, transfers, library, managedEngine, hubUrl, state, refreshEngines, updateSettings, startManagedEngine, changed,
   }) {
     this.#settings = settings;
     this.#registry = registry;
@@ -43,7 +40,6 @@ export class ModelLibraryService {
     this.#licenses = licenses;
     this.#transfers = transfers;
     this.#library = library;
-    this.#torrentIndex = torrentIndex;
     this.#managedEngine = managedEngine;
     this.#hubUrl = hubUrl;
     this.#state = state;
@@ -117,17 +113,9 @@ export class ModelLibraryService {
     return this.#state();
   }
 
-  // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection,
-  // enriched with live PirateFace BitTorrent availability when listed.
+  // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection.
   async listHfFiles(repo, revision = 'main', { signal }: { signal?: AbortSignal } = {}) {
-    const [hf, pf] = await Promise.all([
-      listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal }),
-      this.#torrentIndex ? this.#torrentIndex.lookupRepo(repo).catch(() => null) : Promise.resolve(null),
-    ]);
-    if (pf?.infohash && allowsLiveDht(this.#settings, this.#torrentIndex)) {
-      this.#torrentIndex.queueDhtScrape([pf.infohash]);
-    }
-    return { ...hf, pirateface: pf };
+    return listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal });
   }
 
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a µSwarm peer already seeds this
@@ -168,19 +156,6 @@ export class ModelLibraryService {
           });
           return { source: 'p2p', model_id: swarmMatch.model_id, state: this.#state() };
         }
-      }
-    }
-
-    // Hybrid Public Default: when not in Relay-only privacy mode and the model is in PirateFace's
-    // BitTorrent magnet index, pull via BitTorrent + direct Hugging Face HTTP web-seed (BEP-19)
-    // so downloads swarm from BOTH BitTorrent peers and Hugging Face CDN, then auto-seed back!
-    if (this.#torrentIndex && !this.#settings.get('privacy_relay_only') && cleanRev === 'main' && this.#torrentIndex.getEntry(cleanRepo)) {
-      try {
-        const dl = await this.#torrentIndex.download({ repo: cleanRepo, filename: cleanFile });
-        if (autoStart && dl?.model_id) this.#autoStartDownloads.set(dl.model_id, { share: Boolean(autoShare) });
-        return { source: 'pirateface', model_id: dl.model_id, state: this.#state() };
-      } catch {
-        // Fall through to direct Hugging Face HTTPS if magnet lookup fails.
       }
     }
 
@@ -292,8 +267,7 @@ export class ModelLibraryService {
         ?? null;
       if (found) candidatePath = this.managedPathOf(found);
       if (!candidatePath) {
-        const dl = [...(this.#transfers?.list() ?? []), ...(this.#torrentIndex?.listDownloads() ?? [])]
-          .find(d => d.model_id === id && d.path);
+        const dl = (this.#transfers?.list() ?? []).find(d => d.model_id === id && d.path);
         if (dl?.path) candidatePath = dl.path;
       }
     }
@@ -335,8 +309,6 @@ export class ModelLibraryService {
       }
     }
 
-    this.#torrentIndex?.stopSeedByPath?.(deleteTarget);
-
     for (const dl of this.#transfers?.list() ?? []) {
       const dlPath = dl.path ? resolve(dl.path) : '';
       if ((modelId && dl.model_id === modelId) || dlPath === deleteTarget || dlPath.startsWith(`${deleteTarget}${sep}`)) {
@@ -369,28 +341,8 @@ export class ModelLibraryService {
     return { deleted: basename(deleteTarget), path: deleteTarget, state: this.#state() };
   }
 
-  async syncPirateFace({ force = true } = {}) {
-    if (!this.#torrentIndex) throw new TransferError(409, 'The BitTorrent engine is not enabled');
-    const status = await this.#torrentIndex.syncIndex({ force });
-    return { pirateface: status, state: this.#state() };
-  }
-
-  async downloadPirateFace({ repo = null, magnet = null, filename = null } = {}) {
-    if (!this.#torrentIndex) throw new TransferError(409, 'The BitTorrent engine is not enabled');
-    try {
-      const download = await this.#torrentIndex.download({ repo, magnet, filename });
-      return { source: 'pirateface', download, state: this.#state() };
-    } catch (err) {
-      throw new TransferError(400, err?.message || String(err));
-    }
-  }
-
   async cancelDownload(modelId) {
     if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
-    if (modelId.startsWith('pf:') && this.#torrentIndex) {
-      this.#torrentIndex.cancel(modelId);
-      return this.#state();
-    }
     if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
     await this.#transfers.cancel(modelId);
     return this.#state();
@@ -398,10 +350,6 @@ export class ModelLibraryService {
 
   dismissDownload(modelId) {
     if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
-    if (modelId.startsWith('pf:') && this.#torrentIndex) {
-      this.#torrentIndex.dismiss(modelId);
-      return this.#state();
-    }
     if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
     this.#transfers.dismiss(modelId);
     return this.#state();

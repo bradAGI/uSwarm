@@ -9,11 +9,11 @@ const read = (args, env = {}) => readStartOptions({ args, env });
 const settingsOf = (args, env = {}) => (read(args, env) as { settings: Record<string, unknown> }).settings;
 
 test('with nothing given, nothing is saved and the defaults are used', () => {
-  assert.deepEqual(read([]), { help: false, dataDir: join(homedir(), '.sidecar'), port: DEFAULT_PORT, host: '127.0.0.1', settings: {} });
+  assert.deepEqual(read([]), { help: false, dataDir: join(homedir(), '.uswarm'), dataDirGiven: false, port: DEFAULT_PORT, host: '127.0.0.1', settings: {} });
 });
 
 test('where the node keeps its data and listens are taken as given', () => {
-  assert.deepEqual(read(['--data-dir', '/srv/node', '--host', '0.0.0.0', '--port', '9000']), { help: false, dataDir: '/srv/node', port: 9000, host: '0.0.0.0', settings: {} });
+  assert.deepEqual(read(['--data-dir', '/srv/node', '--host', '0.0.0.0', '--port', '9000']), { help: false, dataDir: '/srv/node', dataDirGiven: true, port: 9000, host: '0.0.0.0', settings: {} });
 });
 
 test('--help asks for the usage of start', () => {
@@ -37,10 +37,13 @@ test('numbers are taken only as plain decimals', () => {
 });
 
 test('engine keys come from the environment, and an empty variable names none', () => {
-  assert.deepEqual(settingsOf([], { SIDECAR_ENGINE_KEYS: 'http://a/v1=k1  http://b/v1=k=2' }).engine_keys, { 'http://a/v1': 'k1', 'http://b/v1': 'k=2' });
-  assert.equal(settingsOf([], { SIDECAR_ENGINE_KEYS: '' }).engine_keys, undefined);
-  assert.equal(settingsOf([], { SIDECAR_ENGINE_KEYS: '   ' }).engine_keys, undefined);
-  assert.throws(() => read([], { SIDECAR_ENGINE_KEYS: 'secret-without-url' }), (e: Error) => e instanceof InvalidSettingsError && !e.message.includes('secret'));
+  assert.deepEqual(settingsOf([], { USWARM_ENGINE_KEYS: 'http://a/v1=k1  http://b/v1=k=2' }).engine_keys, { 'http://a/v1': 'k1', 'http://b/v1': 'k=2' });
+  assert.equal(settingsOf([], { USWARM_ENGINE_KEYS: '' }).engine_keys, undefined);
+  assert.equal(settingsOf([], { USWARM_ENGINE_KEYS: '   ' }).engine_keys, undefined);
+  assert.throws(() => read([], { USWARM_ENGINE_KEYS: 'secret-without-url' }), (e: Error) => e instanceof InvalidSettingsError && !e.message.includes('secret'));
+  // The deprecated spelling is read for one release where the new one is not set; the new one wins.
+  assert.deepEqual(settingsOf([], { SIDECAR_ENGINE_KEYS: 'http://a/v1=old' }).engine_keys, { 'http://a/v1': 'old' });
+  assert.deepEqual(settingsOf([], { SIDECAR_ENGINE_KEYS: 'http://a/v1=old', USWARM_ENGINE_KEYS: 'http://a/v1=new' }).engine_keys, { 'http://a/v1': 'new' });
 });
 
 test('a port must be a whole number from 0 to 65535', () => {
@@ -55,4 +58,11 @@ test('the log level and format are taken only when given, and only from their li
   assert.equal(asked.logFormat, 'json');
   assert.throws(() => read(['--log-level', 'loud']), (e: any) => Object.hasOwn(e.errors, 'log_level'));
   assert.throws(() => read(['--log-format', 'xml']), (e: any) => Object.hasOwn(e.errors, 'log_format'));
+});
+
+test('--lend-gpu maps off, friends, and public to pipeline helper settings and rejects other values', () => {
+  assert.deepEqual(settingsOf(['--lend-gpu', 'off']), { pipeline_helper: false, pipeline_public_helper: false });
+  assert.deepEqual(settingsOf(['--lend-gpu', 'friends']), { pipeline_helper: true, pipeline_public_helper: false });
+  assert.deepEqual(settingsOf(['--lend-gpu', 'PUBLIC']), { pipeline_helper: true, pipeline_public_helper: true });
+  assert.throws(() => read(['--lend-gpu', 'everyone']), (e: any) => e instanceof InvalidSettingsError && Object.hasOwn(e.errors, 'lend_gpu'));
 });

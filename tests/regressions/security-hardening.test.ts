@@ -17,9 +17,9 @@ import {
   validateRemoteShardPath,
 } from '../../src/server/pipeline/pipeline-cluster.ts';
 import { computeShieldedLayerSplits } from '../../src/server/pipeline/cluster/layer-plan.ts';
-import { TorrentIndex } from '../../src/server/transfer/torrent/torrent-index.ts';
+import { isSafeBundleFileName } from '../../src/server/transfer/file-safety.ts';
 import { createSecretBox, ENC_PREFIX } from '../../src/server/config/secret-box.ts';
-import { SettingsStore } from '../../src/server/config/settings-store.ts';
+import { DEFAULT_SETTINGS, SettingsStore } from '../../src/server/config/settings-store.ts';
 
 test('helper shard origin blocks SSRF and allows only huggingface.co in production', () => {
   assert.equal(validateRemoteShardOrigin(null), undefined);
@@ -49,10 +49,12 @@ test('helper shard path blocks directory traversal in repo and revision', () => 
 });
 
 test('worker subprocess env strips ambient secrets while preserving GPU/HF runtime vars', () => {
-  const env = sanitizedWorkerEnv({ SIDECAR_TEST_FLAG: '1' }, {
+  const env = sanitizedWorkerEnv({ USWARM_TEST_FLAG: '1' }, {
     PATH: '/usr/bin:/bin',
     HOME: '/Users/alice',
     CUDA_VISIBLE_DEVICES: '0',
+    FLASH_ATTENTION_TRITON_AMD_ENABLE: 'TRUE',
+    HSA_ENABLE_IPC_MODE_LEGACY: '0',
     HF_HOME: '/Users/alice/.cache/huggingface',
     GITHUB_TOKEN: 'ghp_super_secret',
     AWS_SECRET_ACCESS_KEY: 'aws_secret',
@@ -64,8 +66,10 @@ test('worker subprocess env strips ambient secrets while preserving GPU/HF runti
   assert.equal(env.PATH, '/usr/bin:/bin');
   assert.equal(env.HOME, '/Users/alice');
   assert.equal(env.CUDA_VISIBLE_DEVICES, '0');
+  assert.equal(env.FLASH_ATTENTION_TRITON_AMD_ENABLE, 'TRUE');
+  assert.equal(env.HSA_ENABLE_IPC_MODE_LEGACY, '0');
   assert.equal(env.HF_HOME, '/Users/alice/.cache/huggingface');
-  assert.equal(env.SIDECAR_TEST_FLAG, '1');
+  assert.equal(env.USWARM_TEST_FLAG, '1');
   assert.equal(env.GITHUB_TOKEN, undefined);
   assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
   assert.equal(env.OPENAI_API_KEY, undefined);
@@ -74,58 +78,58 @@ test('worker subprocess env strips ambient secrets while preserving GPU/HF runti
   assert.equal(env.DATABASE_URL, undefined);
 });
 
-test('PirateFace blocks downloads and DHT scrapes when privacy_relay_only is active', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-privacy-'));
-  let dhtCreated = 0;
+test('P2P file seeding defaults to opt-in, legacy torrent_limits drops cleanly, and model bundle safety preserves license/use-policy docs', async () => {
+  assert.equal(DEFAULT_SETTINGS.share_model_files, false);
+  assert.equal(DEFAULT_SETTINGS.seed_models_dir, false);
+  assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'torrent_limits'), false);
+
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-compliance-settings-'));
   try {
-    const pf = new TorrentIndex({
-      dataDir: dir,
-      modelsDir: () => join(dir, 'models'),
-      isPrivacyRelayOnly: () => true,
-      createDht: () => { dhtCreated++; return { on() {}, destroy(cb) { cb?.(); } }; },
-    });
-    pf.queueDhtScrape(['0123456789abcdef0123456789abcdef01234567']);
-    assert.deepEqual(pf.dhtCountsSnapshot().pending, [], 'no DHT scrape is queued in privacy_relay_only mode');
-    assert.equal(dhtCreated, 0, 'DHT must never be initialized in privacy_relay_only mode');
-    await assert.rejects(
-      () => pf.download({ infohash: '0123456789abcdef0123456789abcdef01234567' }),
-      /relay-only|privacy/i,
-    );
-    await pf.close();
+    const settingsPath = join(dir, 'settings.json');
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(settingsPath, JSON.stringify({ nickname: 'test', torrent_limits: { foo: { upload_bps: 1000 } } }));
+    const store = await SettingsStore.open(settingsPath);
+    assert.equal(store.get('nickname'), 'test');
+    assert.equal(store.get('share_model_files'), false);
+    assert.equal(store.get('seed_models_dir'), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+
+  for (const allowed of ['README.md', 'LICENSE', 'LICENSE.txt', 'NOTICE', 'USE_POLICY.md', 'ACCEPTABLE_USE.txt', 'acceptable_use_policy.md', 'model.safetensors', 'config.json']) {
+    assert.equal(isSafeBundleFileName(allowed), true, `${allowed} should be allowed`);
+  }
+  for (const blocked of ['setup.py', 'run.sh', 'weights.bin', 'pytorch_model.pt', '../LICENSE', 'sub/README.md']) {
+    assert.equal(isSafeBundleFileName(blocked), false, `${blocked} should be blocked`);
+  }
 });
 
-test('Shielded Privacy+ tiers enforce deeper Head & Tail local layers and 32-token decoy bucketing', () => {
-  const enhanced = privacyShieldProfile('enhanced');
-  const maximum = privacyShieldProfile('maximum');
-  assert.equal(enhanced.minHeadLayers, 4);
-  assert.equal(enhanced.minTailLayers, 2);
-  assert.equal(enhanced.noiseStd, 0.015);
-  assert.equal(enhanced.forceRelayOnly, false);
-
-  assert.equal(maximum.minHeadLayers, 6);
-  assert.equal(maximum.minTailLayers, 3);
-  assert.equal(maximum.noiseStd, 0.035);
-  assert.equal(maximum.forceRelayOnly, true);
+test('Split processing profile normalizes legacy tiers to standard 1+1 with zero noise and fails closed on impossible splits', () => {
+  for (const tier of ['standard', 'enhanced', 'maximum', undefined]) {
+    const prof = privacyShieldProfile(tier);
+    assert.equal(prof.mode, 'standard');
+    assert.equal(prof.minHeadLayers, 1);
+    assert.equal(prof.minTailLayers, 1);
+    assert.equal(prof.bucketSize, 0);
+    assert.equal(prof.noiseStd, 0);
+    assert.equal(prof.forceRelayOnly, false);
+  }
 
   const profiles = [{ vram_mb: 16384 }, { vram_mb: 24576 }];
-  const planEnh = computeShieldedLayerSplits(32, profiles, {
-    minHeadLayers: enhanced.minHeadLayers,
-    minTailLayers: enhanced.minTailLayers,
+  const plan = computeShieldedLayerSplits(32, profiles, {
+    minHeadLayers: 1,
+    minTailLayers: 1,
   });
-  assert.ok(planEnh.head.end_layer - planEnh.head.start_layer >= 4);
-  assert.ok(planEnh.tail.end_layer - planEnh.tail.start_layer >= 2);
-  assert.equal(planEnh.middles[0].start_layer, planEnh.head.end_layer);
-  assert.equal(planEnh.middles[0].end_layer, planEnh.tail.start_layer);
+  assert.ok(plan.head.end_layer - plan.head.start_layer >= 1);
+  assert.ok(plan.tail.end_layer - plan.tail.start_layer >= 1);
+  assert.equal(plan.middles[0].start_layer, plan.head.end_layer);
+  assert.equal(plan.middles[0].end_layer, plan.tail.start_layer);
 
-  const planMax = computeShieldedLayerSplits(32, profiles, {
-    minHeadLayers: maximum.minHeadLayers,
-    minTailLayers: maximum.minTailLayers,
-  });
-  assert.ok(planMax.head.end_layer - planMax.head.start_layer >= 6);
-  assert.ok(planMax.tail.end_layer - planMax.tail.start_layer >= 3);
+  // Fail closed when requested local head+tail layers cannot fit alongside the helper(s).
+  assert.throws(
+    () => computeShieldedLayerSplits(4, profiles, { minHeadLayers: 3, minTailLayers: 2 }),
+    /Cannot fit 3 local head \+ 2 local tail layers/,
+  );
 
   const prompt = [10, 20, 30, 40, 50];
   const eos = new Set([2, 151645]);
@@ -218,9 +222,9 @@ test('HTTP server serves strict CSP without unsafe-inline scripts and serves /bo
   }
 });
 
-test('POST /api/external-link holds a magnet: or uswarm://model/ link, refuses any other with 400, and DELETE clears it by id', async () => {
+test('POST /api/external-link holds a uswarm://model/ link, refuses magnet: and any other with 400, and DELETE clears it by id', async () => {
   let held = null;
-  const links = new ExternalLinkService({ settings: {}, torrentIndex: null, state: () => ({ pending_link: links.pending }), changed: () => { held = links.pending; } });
+  const links = new ExternalLinkService({ state: () => ({ pending_link: links.pending }), changed: () => { held = links.pending; } });
   const fakeFacade = {
     on() {},
     off() {},
@@ -238,24 +242,21 @@ test('POST /api/external-link holds a magnet: or uswarm://model/ link, refuses a
       body: JSON.stringify({ url }),
     });
 
-    for (const refused of ['https://example.com/model.gguf', 'uswarm://model/Qwen/Qwen3-8B/extra', 'magnet:?dn=no-hash', 42]) {
+    for (const refused of ['https://example.com/model.gguf', 'uswarm://model/Qwen/Qwen3-8B/extra', 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Qwen3-8B-GGUF', 42]) {
       assert.equal((await post(refused)).status, 400, `${refused} is refused`);
     }
     assert.equal(held, null, 'a refused link is never held');
 
-    const model = await (await post('uswarm://model/Qwen/Qwen3-8B')).json();
-    assert.deepEqual([model.kind, model.repo], ['model', 'Qwen/Qwen3-8B']);
-
-    const res = await post('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Qwen3-8B-GGUF');
+    const res = await post('uswarm://model/Qwen/Qwen3-8B');
     assert.equal(res.status, 200);
-    const magnet = await res.json();
-    assert.deepEqual([magnet.kind, magnet.infohash, magnet.name], ['magnet', '0123456789abcdef0123456789abcdef01234567', 'Qwen3-8B-GGUF']);
-    assert.equal(held.id, magnet.id);
+    const model = await res.json();
+    assert.deepEqual([model.kind, model.repo], ['model', 'Qwen/Qwen3-8B']);
+    assert.equal(held.id, model.id);
 
     // Clearing another link's id leaves the held one; its own id clears it.
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/external-link?id=${model.id}-other`, { method: 'DELETE' })).status, 200);
-    assert.equal(links.pending.id, magnet.id);
-    const del = await fetch(`http://127.0.0.1:${port}/api/external-link?id=${magnet.id}`, { method: 'DELETE' });
+    assert.equal(links.pending.id, model.id);
+    const del = await fetch(`http://127.0.0.1:${port}/api/external-link?id=${model.id}`, { method: 'DELETE' });
     assert.equal(del.status, 200);
     assert.deepEqual(await del.json(), { pending_link: null });
   } finally {

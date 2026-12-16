@@ -75,17 +75,17 @@ test('an action column stays a plain header, with no button and no aria-sort', (
   assert.match(html, /<th class="fit">Action<\/th>$/);
 });
 
-test('a table keeps its sort per viewer: ascending, descending, then natural, stored under sidecar_tables_view', () => {
+test('a table keeps its sort per viewer: ascending, descending, then natural, stored under uswarm_tables_view', () => {
   stored.clear();
   const columns = [{ key: 'name', label: 'Name', sort: row => row.name }, { key: 'size', label: 'Size', head: 'num', sort: row => row.size }, { key: 'action', label: '', plain: true }];
   const rows = [{ name: 'b', size: 10 }, { name: 'a', size: 300 }, { name: 'c', size: 2 }];
-  assert.equal(TABLE_SORTS_KEY, 'sidecar_tables_view');
+  assert.equal(TABLE_SORTS_KEY, 'uswarm_tables_view');
   assert.deepEqual(tableSort('files-table', columns), { sort: null, descending: false });
   assert.deepEqual(sortedRows('files-table', columns, rows), rows);
 
   assert.deepEqual(cycleTableSort('files-table', 'size'), { sort: 'size', descending: false });
   assert.deepEqual(sortedRows('files-table', columns, rows).map(row => row.size), [2, 10, 300]);
-  assert.deepEqual(JSON.parse(stored.get('sidecar_tables_view')), { 'files-table': { sort: 'size', descending: false } });
+  assert.deepEqual(JSON.parse(stored.get('uswarm_tables_view')), { 'files-table': { sort: 'size', descending: false } });
   assert.match(sortableHead('files-table', columns), /aria-sort="ascending"><button[^>]*data-table-sort="size"/);
 
   cycleTableSort('files-table', 'size');
@@ -97,7 +97,7 @@ test('a table keeps its sort per viewer: ascending, descending, then natural, st
   cycleTableSort('files-table', 'size');
   assert.deepEqual(tableSort('files-table', columns), { sort: null, descending: false });
   assert.deepEqual(sortedRows('files-table', columns, rows), rows);
-  assert.deepEqual(Object.keys(JSON.parse(stored.get('sidecar_tables_view'))), ['other-table']);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get('uswarm_tables_view'))), ['other-table']);
 });
 
 test('a stored sort naming a column the table no longer sorts by is the natural order', () => {

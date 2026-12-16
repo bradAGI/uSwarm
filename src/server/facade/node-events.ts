@@ -17,7 +17,7 @@ export interface EngineEvent {
 export interface DownloadEvent {
   model_id: string;
   name: string | null;
-  // `p2p`, `hf` or `pirateface` (BitTorrent), as the download's `source` in the state.
+  // `p2p` or `hf`, as the download's `source` in the state.
   source: string;
   status: string;
   downloaded_bytes: number;

@@ -15,18 +15,17 @@ Yes. Every node answers `/v1/chat/completions`, `/v1/completions`, `/v1/embeddin
 On this machine no key is needed; give your SDK any placeholder. To let another program or person in, open the keyed listener (`api_listen`) and give them an [API key](06-api.md#api-keys). See [Local API](06-api.md).
 
 ### How do I get a model?
-Open **Get Models**. It searches peers, the magnet index and Hugging Face. A download comes from peers over QUIC when one shares the files, through BitTorrent, or from Hugging Face over HTTPS, and only static files are taken, never `.py` scripts or pickle weights. What is checked:
+Open **Get Models**. It searches connected peers and Hugging Face. A download comes from peers over encrypted iroh QUIC when one shares the files, or from Hugging Face over HTTPS, and only static files are taken, never `.py` scripts or pickle weights. What is checked:
 - from Hugging Face: each LFS file by its SHA-256;
-- from peers: every piece and every whole file by SHA-256;
-- through BitTorrent: each file against Hugging Face's digests at the pinned commit, LFS files by SHA-256 and others by git blob id;
-- a pasted magnet that names no repository: only BitTorrent's piece hashes, so it is reported `verified: null`.
+- from peers: every piece and every whole file by SHA-256.
 
 ## Privacy
 
 ### Who can see my prompts?
 - **Local models:** nobody; prompts never leave your machine.
 - **A peer that answers the whole request** sees that prompt and its reply.
-- **A GPU Pool with shielded privacy:** the first and last layers and sampling stay on your machine, so helpers never see the prompt or reply as text. Shielding is on whenever a helper is not one of your own machines, except in All-Cloud mode (`pipeline_all_cloud`), which runs every layer remotely and turns it off.
+- **A GPU Pool (split processing):** your machine runs the opening and closing layers so helpers receive intermediate activations rather than plaintext directly, **but a motivated helper can still reconstruct most or all of the prompt and reply from those activations**. Use only helpers you trust (or a local model, locked with the per-chat trust scope) when prompts must stay confidential. In All-Cloud mode (`pipeline_all_cloud`), every layer runs remotely and helpers receive prompts directly.
+- **Relay-only mode (`privacy_relay_only`):** hides your IP address and nickname from peers, not message content.
 - **Receipts** record who served whom, how much, on which model and when; never prompt or reply text.
 
 ## Credit

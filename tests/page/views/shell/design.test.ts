@@ -46,7 +46,7 @@ test('Classic and Studio are the designs, and anything else is Classic', () => {
   assert.equal(designOf('studio'), 'studio');
   assert.equal(designOf('classic'), 'classic');
   for (const odd of ['Studio', 'dark', '', null, undefined, 3, {}, 'toString']) assert.equal(designOf(odd), 'classic', String(odd));
-  assert.equal(DESIGN_KEY, 'sidecar_design');
+  assert.equal(DESIGN_KEY, 'uswarm_design');
 });
 
 test('a design applied is shown on the root, kept, read back, and told to listeners; Classic has no attribute', t => {
@@ -92,19 +92,19 @@ function boot(stored: Record<string, string>, refuse = false, wide = true) {
 }
 
 test('boot.ts shows the stored design before the first paint, and Classic for anything else', () => {
-  assert.equal(boot({ sidecar_design: '"studio"' }).design, 'studio');
-  assert.equal(boot({ sidecar_design: '"studio"', sidecar_theme: '"dark"' }).theme, 'dark');
-  assert.equal('design' in boot({ sidecar_design: '"classic"' }), false);
-  assert.equal('design' in boot({ sidecar_design: '"purple"' }), false);
-  assert.equal('design' in boot({ sidecar_design: 'not json' }), false);
+  assert.equal(boot({ uswarm_design: '"studio"' }).design, 'studio');
+  assert.equal(boot({ uswarm_design: '"studio"', uswarm_theme: '"dark"' }).theme, 'dark');
+  assert.equal('design' in boot({ uswarm_design: '"classic"' }), false);
+  assert.equal('design' in boot({ uswarm_design: '"purple"' }), false);
+  assert.equal('design' in boot({ uswarm_design: 'not json' }), false);
   assert.equal('design' in boot({}), false);
   assert.equal('design' in boot({}, true), false);
 });
 
 test('boot.ts shows Studio\'s stored sidebar before the first paint, else labelled from 1280 px', () => {
-  assert.equal(boot({ sidecar_sidebar: '"collapsed"' }).sidebar, 'collapsed');
-  assert.equal(boot({ sidecar_sidebar: '"expanded"' }, false, false).sidebar, 'expanded');
+  assert.equal(boot({ uswarm_sidebar: '"collapsed"' }).sidebar, 'collapsed');
+  assert.equal(boot({ uswarm_sidebar: '"expanded"' }, false, false).sidebar, 'expanded');
   assert.equal(boot({}).sidebar, 'expanded');
   assert.equal(boot({}, false, false).sidebar, 'collapsed');
-  assert.equal(boot({ sidecar_sidebar: '"sideways"' }, false, false).sidebar, 'collapsed');
+  assert.equal(boot({ uswarm_sidebar: '"sideways"' }, false, false).sidebar, 'collapsed');
 });

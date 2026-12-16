@@ -16,7 +16,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
   const {
     settings, pipeline, selectedEntry, stages, localVramGb, peersForSwarm, selRunning, selStarting,
     plannedStages, selPreset, totalLayers, allCloudOn, shieldedOn, shieldPillLabel,
-    desiredShieldTier, headSlices, engine,
+    headSlices, engine,
   } = view;
   if (!pipeline) return;
   const { tone: pTone, label: pLabel, note: statusNote, privacyDrift } = engine;
@@ -72,7 +72,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
           ? `${readyPrefix ? `${readyPrefix} · ` : ''}${dlSubject} ${genDlPct}% (${fmtSize(sp.bytes_done || 0)}${sp.bytes_total > 0 ? `/${fmtSize(sp.bytes_total)}` : ''}${sp.bps > 0 ? ` · ${fmtSize(sp.bps)}/s` : ''})${genEtaStr}`
           : selStarting
             ? `${readyPrefix ? `${readyPrefix} · ` : ''}${pipeline?.starting?.phase === 'loading' ? 'Loading weights (~30s)…' : 'Probing GPUs…'}`
-            : `${totalLayers} layers · ${allCloudOn ? 'All Cloud' : (shieldedOn ? 'Prompts local' : 'Unshielded')}`;
+            : `${totalLayers} layers · ${allCloudOn ? 'All Cloud' : (shieldedOn ? 'Split (Head + Tail)' : 'One-sided split')}`;
       part('pool-general-pieces').html = `<span class="pool-general-pieces-label">${esc(pieceLabel)}</span>${barHtml}<span class="pool-general-pieces-meta">${esc(pieceMeta)}</span>`;
 
       const onlineSwarmPeers = peersForSwarm(selectedEntry.swarm);
@@ -89,8 +89,8 @@ export function renderPoolGeneral(view: PoolSnapshot) {
       const privFact = allCloudOn
         ? `<span class="muted">All Cloud (0 local layers · full prompts &amp; replies run on ${selectedEntry.swarm === 'public' ? 'Public Swarm GPUs' : 'remote GPUs'})</span>`
         : shieldedOn
-          ? `<span class="privacy-pill">${esc(shieldPillLabel)}</span> <span class="muted">${desiredShieldTier === 'maximum' ? '6+3 local layers, decoy padding, Stage-0 noise & relay-only (helpers receive intermediate activations, not raw text)' : desiredShieldTier === 'enhanced' ? '4+2 local layers, 32-tok decoys & Stage-0 noise (helpers receive intermediate activations, not raw text)' : 'Opening & closing layers run locally (helpers receive intermediate activations, not raw text)'}</span>`
-          : '<span class="muted">Off (1 local layer · paired devices only; remote GPUs see output tokens)</span>';
+          ? `<span class="privacy-pill">${esc(shieldPillLabel)}</span> <span class="muted">Opening &amp; closing layers run locally (helpers receive activations rather than plaintext directly, but can still reconstruct text — use trusted helpers for sensitive chats)</span>`
+          : '<span class="muted">One-sided split (1 local layer · paired devices only; remote GPUs see output tokens)</span>';
       const topoFact = selRunning
         ? `${pipeline.direct_transport ? 'Direct TLS' : pipeline.ring_chained ? 'Ring QUIC' : 'Star QUIC'}${pipeline.ring_rtt_ms != null ? ` · ${Math.round(pipeline.ring_rtt_ms)} ms RTT` : ''}`
         : 'Auto: ring over QUIC, or direct TLS';

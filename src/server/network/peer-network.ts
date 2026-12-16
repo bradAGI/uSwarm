@@ -103,7 +103,9 @@ export class PeerNetwork extends EventEmitter {
     this.#requests = new PeerRequests({ changed, syncTransferTimer, replyInactivityMs });
     this.#asker = new PeerAsker({
       settings, registry, accounting, spotChecks, memory, requests: this.#requests,
-      peers: () => this.#byPeer().values(), isLive, changed, replyInactivityMs,
+      peers: () => this.#byPeer().values(), isLive,
+      sharesGroupWith: peerId => this.sharesGroupWith(peerId),
+      changed, replyInactivityMs,
     });
     this.#server = new PeerServer({
       settings, accounting, moderator, offers: this.#offers, wanted: this.#wanted,
@@ -227,6 +229,7 @@ export class PeerNetwork extends EventEmitter {
 
   // Tells every peer who we are and what we serve; call after either changes.
   republish() {
+    if (!this.#settings.get('share_model_files') || !this.admits()) this.#transfers?.abortAll?.();
     for (const session of this.#sessions.values()) this.#introduce(session);
     this.#swarm?.announceSeeds();
   }

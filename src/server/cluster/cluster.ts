@@ -36,7 +36,7 @@ const typed = code => code.toUpperCase().replace(/[\s-]/g, '');
 // Neither side ever sends the raw code on the wire, and both prove possession of it.
 export const pairProof = (code, role, initiatorId, responderId, nonce) =>
   createHmac('sha256', Buffer.from(typed(code)))
-    .update(`sidecar-pair-v2:${role}:${initiatorId}:${responderId}:${nonce}`)
+    .update(`uswarm-pair-v1:${role}:${initiatorId}:${responderId}:${nonce}`)
     .digest('hex');
 
 const sameHex = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length

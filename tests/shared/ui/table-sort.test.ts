@@ -80,17 +80,16 @@ test('Files sort by size, Wanted by how many want it, the Leaderboard by peer na
   assert.equal(compareValues('file2', 'file10') < 0, true);
 });
 
-test('Discover Seeds and Leechers columns sort as numbers with nulls last', () => {
+test('Discover Peers column sorts as numbers with non-swarm rows last', () => {
   const rows = [
-    { repo: 'org/none', seeders: null, leechers: null },
-    { repo: 'org/low', seeders: 2, leechers: 5 },
-    { repo: 'org/high', seeders: 14, leechers: 1 },
-    { repo: 'org/zero', seeders: 0, leechers: 0 },
+    { repo: 'org/none', swarm_downloadable: false, swarm_peers: 0 },
+    { repo: 'org/low', swarm_downloadable: true, swarm_peers: 2 },
+    { repo: 'org/high', swarm_downloadable: true, swarm_peers: 14 },
+    { repo: 'org/one', swarm_downloadable: true, swarm_peers: 1 },
   ];
-  const seedCol = DISCOVER_COLUMNS.find(c => c.key === 'seeders');
-  const leechCol = DISCOVER_COLUMNS.find(c => c.key === 'leechers');
-  assert.deepEqual(sortedBy(rows, seedCol, true).map(r => r.repo), ['org/high', 'org/low', 'org/zero', 'org/none']);
-  assert.deepEqual(sortedBy(rows, leechCol, true).map(r => r.repo), ['org/low', 'org/high', 'org/zero', 'org/none']);
+  const peerCol = DISCOVER_COLUMNS.find(c => c.key === 'peers');
+  assert.deepEqual(sortedBy(rows, peerCol, true).map(r => r.repo), ['org/high', 'org/low', 'org/one', 'org/none']);
+  assert.deepEqual(sortedBy(rows, peerCol, false).map(r => r.repo), ['org/one', 'org/low', 'org/high', 'org/none']);
 });
 
 test('numbers sort as numbers, never by their formatted text', () => {

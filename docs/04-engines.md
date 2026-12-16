@@ -15,7 +15,7 @@ What the node reads from each model's files is in [How it works](01-how-it-works
 | [LM Studio](https://lmstudio.ai) | GGUF, MLX | `http://127.0.0.1:1234/v1` | Port 1234; process scan |
 | [vLLM](https://docs.vllm.ai) | Safetensors, FP8, AWQ, GPTQ | `http://127.0.0.1:8001/v1` (start it with `--port 8001`) | Port 8000; process scan |
 | [MLX](https://github.com/ml-explore/mlx-lm) (`mlx_lm.server`) | MLX, Hugging Face safetensors | `http://127.0.0.1:8080/v1` | Process scan |
-| radiance | `.rad` containers | The port you start it on | Process scan |
+| [radiance](https://codeberg.org/StillDeadcode/radiance) | `.rad` containers (AMD RDNA 3/4, Strix Halo) | `http://127.0.0.1:8001/v1` | Port 8001; process scan |
 | Jan, KoboldCpp, text-generation-webui or TabbyAPI, GPT4All | Engine-defined | Ports 1337, 5001, 5000, 4891 | Those ports; KoboldCpp also by process scan |
 | Any OpenAI-compatible server | Engine-defined | Its `/v1` URL | Added by hand |
 
@@ -52,11 +52,11 @@ An engine behind a proxy or on a private server may need a bearer key.
   engine, never shown again, and deleted when the engine is removed. `settings.json` is readable by
   its owner only, and the desktop app encrypts the keys in it with the operating system's key store.
 - **On the command line:** never as an argument, which other users can read. Give
-  `SIDECAR_ENGINE_KEYS`, entries `<engine url>=<key>` separated by spaces, each URL one of the
+  `USWARM_ENGINE_KEYS`, entries `<engine url>=<key>` separated by spaces, each URL one of the
   node's engines ([Environment variables](18-reference.md#environment-variables)):
 
 ```bash
-SIDECAR_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start -- --engine https://engine.example/v1
+USWARM_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start -- --engine https://engine.example/v1
 ```
 
 ## Engines in a container

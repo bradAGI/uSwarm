@@ -33,7 +33,6 @@ With `privacy_relay_only` on, a node hides its IP address from peers:
 
 - its announcements and links carry no direct address, only its iroh relay;
 - it does not join the DHT;
-- it seeds no model files and does not crawl the magnet index;
 - it sends no nickname.
 
 It needs at least one entry in `iroh_relays`. All traffic then goes through a relay.

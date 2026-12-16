@@ -32,8 +32,11 @@ export class GroupError extends UswarmError {
   static code = 'group_refused' as const;
 }
 
-const INVITE_PREFIX = 'sidecar-invite:';
-const ROSTER_CONTEXT = 'sidecar-group-roster-v1';
+const INVITE_PREFIX = 'uswarm-invite:';
+const ROSTER_CONTEXT = 'uswarm-group-roster-v1';
+// Migration only: the earlier protocol's signing context and group-id domain, used strictly to
+// verify authentic legacy rosters before re-signing owned groups under uswarm_v1.
+const EARLIER_ROSTER_CONTEXT = 'sidecar-group-roster-v1';
 const SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' };
 const SECRET_BYTES = 32;
 const TAG_BYTES = 16;
@@ -48,16 +51,17 @@ const fromBase64 = text => Buffer.from(text, 'base64');
 const fromSecret = secret => Buffer.from(secret, 'base64url');
 
 // Names the group to its members without saying anything of the secret.
-const groupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
+const groupIdOf = secret => createHash('sha256').update('uswarm group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
+const earlierGroupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
 
 // Where a group's members announce themselves and how they seal what they announce, as a
 // discovery channel (src/server/network/discovery.ts). Sealing is AES-GCM under a key from the secret,
 // with a fresh nonce each time, so two announcements of one address do not match.
 export function groupChannel(secret) {
   const derive = (purpose, length) => Buffer.from(hkdfSync('sha256', fromSecret(secret), new Uint8Array(), purpose, length));
-  const key = crypto.subtle.importKey('raw', derive('sidecar group announcement key', KEY_BYTES), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const key = crypto.subtle.importKey('raw', derive('uswarm group announcement key', KEY_BYTES), 'AES-GCM', false, ['encrypt', 'decrypt']);
   return {
-    tag: derive('sidecar group tag', TAG_BYTES).toString('hex'),
+    tag: derive('uswarm group tag', TAG_BYTES).toString('hex'),
     async seal(text) {
       const iv = randomBytes(IV_BYTES);
       return toBase64(Buffer.concat([iv, Buffer.from(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key, Buffer.from(text)))]));
@@ -75,16 +79,17 @@ export function groupChannel(secret) {
   };
 }
 
-const rosterBytes = ({ group_id, version, members }) => Buffer.from([ROSTER_CONTEXT, group_id, version, members.join(',')].join('\n'));
+const rosterBytes = ({ group_id, version, members }, context = ROSTER_CONTEXT) => Buffer.from([context, group_id, version, members.join(',')].join('\n'));
 
 async function signedRoster(privateKey, group_id, version, members) {
   const signature = await crypto.subtle.sign(SIGN_ALGORITHM, privateKey, rosterBytes({ group_id, version, members }));
   return { group_id, version, members, signature: toBase64(signature) };
 }
 
-async function signedByOwner(roster, ownerKey) {
+async function signedByOwner(roster, ownerKey, context = ROSTER_CONTEXT) {
   const owner = await importPeerKey(ownerKey);
-  return owner !== null && crypto.subtle.verify(SIGN_ALGORITHM, owner.key, fromBase64(roster.signature), rosterBytes(roster));
+  if (!owner || typeof roster?.signature !== 'string') return false;
+  return crypto.subtle.verify(SIGN_ALGORITHM, owner.key, fromBase64(roster.signature), rosterBytes(roster, context));
 }
 
 // An invite's content as the wire would carry it, or null.
@@ -128,13 +133,56 @@ export class Groups extends EventEmitter {
   }
 
   static async open(path, identity) {
+    let rawText = null;
     let stored = [];
     try {
-      stored = JSON.parse(await readFile(path, 'utf8'));
+      rawText = await readFile(path, 'utf8');
+      stored = JSON.parse(rawText);
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    return new Groups(path, identity, new Map(stored.map(group => [group.group_id, group])));
+    // A group made under the earlier protocol has an id and a roster signed under that protocol's
+    // labels. Only a genuinely signed legacy group owned by this identity is re-signed under
+    // uswarm_v1; valid joined legacy groups are left, and invalid/corrupted records are never
+    // re-signed (the raw file is backed up beside groups.json before saving).
+    const groups = new Map();
+    let renewed = 0;
+    let dropped = 0;
+    let invalid = 0;
+    for (const group of stored) {
+      const secretValid = typeof group?.secret === 'string' && fromSecret(group.secret).length === SECRET_BYTES;
+      const roster = normalizeRoster(group?.roster);
+      if (secretValid && roster && groupIdOf(group.secret) === group.group_id && roster.group_id === group.group_id && (await signedByOwner(roster, group.owner_key))) {
+        groups.set(group.group_id, group);
+        continue;
+      }
+      const owner = typeof group?.owner_key === 'string' ? await importPeerKey(group.owner_key) : null;
+      const legacyValid = secretValid && roster !== null && owner !== null
+        && earlierGroupIdOf(group.secret) === group.group_id
+        && roster.group_id === group.group_id
+        && (await signedByOwner(roster, group.owner_key, EARLIER_ROSTER_CONTEXT));
+      if (legacyValid && group.owner_id === identity.peerId && owner.peerId === identity.peerId) {
+        const group_id = groupIdOf(group.secret);
+        const signed = await signedRoster(identity.privateKey, group_id, roster.version + 1, roster.members);
+        groups.set(group_id, { ...group, group_id, roster: signed });
+        renewed++;
+      } else if (legacyValid) {
+        dropped++;
+      } else {
+        invalid++;
+      }
+    }
+    const opened = new Groups(path, identity, groups);
+    if (invalid && rawText !== null) {
+      const backup = `${path}.invalid-backup-${Date.now()}`;
+      await writeFile(backup, rawText, { mode: OWNER_ONLY });
+      log.warn(`[groups] skipped ${invalid} invalid or corrupted group record(s) (not re-signed; original saved to ${backup})`);
+    }
+    if (renewed || dropped) {
+      log.warn(`[groups] ${renewed} group(s) this node owns were signed again for the current protocol (send their members new invites), and ${dropped} joined under an earlier protocol were left (ask their owners for new invites)`);
+    }
+    if (renewed || dropped || invalid) await opened.#save();
+    return opened;
   }
 
   // Each group as the page shows it. The secret stays here: it is in an invite and nowhere else.

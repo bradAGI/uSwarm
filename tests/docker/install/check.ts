@@ -7,7 +7,7 @@
 //   node check.ts booted                     as root under a running systemd: the service itself
 //   node check.ts migrate <system|user|booted>
 //                                            the same, over an install the previous release made
-//                                            under the name sidecar; PREVIOUS_RELEASE names that
+//                                            under the earlier name; PREVIOUS_RELEASE names that
 //                                            release's tarball (see install.test.ts)
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -116,7 +116,7 @@ async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
   const shared = ['first-model', 'second-model'];
   // A nickname with a space must reach the node as one name.
   const nickname = 'rack 7';
-  const options = `SIDECAR_PORT="${port}"\nSIDECAR_NOSTR_RELAYS=""\nSIDECAR_IROH_RELAYS=""\nSIDECAR_SHARE="${shared.join(' ')}"\nSIDECAR_NICKNAME="${nickname}"\n`;
+  const options = `USWARM_PORT="${port}"\nUSWARM_NOSTR_RELAYS=""\nUSWARM_IROH_RELAYS=""\nUSWARM_SHARE="${shared.join(' ')}"\nUSWARM_NICKNAME="${nickname}"\n`;
   appendFileSync(configFile, options);
   const { child, ready } = await startLauncher(launcher, identity);
   try {
@@ -149,19 +149,19 @@ const SOURCES = {
   },
 };
 
-// Where a machine-wide install puts things. The data directory keeps its earlier name.
+// Where a machine-wide install puts things.
 const SYSTEM_PATHS = {
   prefix: '/opt/uswarm', launcher: '/usr/local/bin/uswarm', configFile: '/etc/uswarm/uswarm.env',
-  dataDir: '/var/lib/sidecar', unit: '/etc/systemd/system/uswarm.service',
+  dataDir: '/var/lib/uswarm', unit: '/etc/systemd/system/uswarm.service',
 };
-// And where the previous release put them, under the name sidecar.
+// And where the previous release put them, under the earlier name, which the migration moves.
 const PREVIOUS_SYSTEM_PATHS = {
   prefix: '/opt/sidecar', launcher: '/usr/local/bin/sidecar', configFile: '/etc/sidecar/sidecar.env',
   dataDir: '/var/lib/sidecar', unit: '/etc/systemd/system/sidecar.service',
 };
 const userPaths = (home = homedir()) => ({
   prefix: join(home, '.local/share/uswarm'), launcher: join(home, '.local/bin/uswarm'),
-  configFile: join(home, '.config/uswarm/uswarm.env'), dataDir: join(home, '.sidecar'),
+  configFile: join(home, '.config/uswarm/uswarm.env'), dataDir: join(home, '.uswarm'),
   service: ON_MAC ? join(home, 'Library/LaunchAgents/app.uswarm.node.plist') : join(home, '.config/systemd/user/uswarm.service'),
 });
 const previousUserPaths = (home = homedir()) => ({
@@ -279,7 +279,7 @@ async function checkBootedService() {
   const ready = await readyFromJournal('uswarm', beforeInstall);
   const state = await getJson(`${ready.url}/api/state`);
   assert.equal(state.peer_id, ready.peer_id);
-  // Both spellings of an option reach the node.
+  // An option still spelled the deprecated way reaches the node beside one spelled USWARM_.
   assert.deepEqual([state.settings.nostr_relays, state.settings.iroh_relays], [[], []]);
   assert.deepEqual([show('ActiveState'), show('UnitFileState'), show('User'), show('NRestarts')], ['active', 'enabled', 'uswarm', '0']);
   const pid = show('MainPID');
@@ -287,8 +287,8 @@ async function checkBootedService() {
   // The sandbox leaves the node one writable place: seen from inside it, even root can write nowhere else.
   const inSandbox = (...command) => run('nsenter', ['-t', pid, '-m', ...command], { stdio: 'ignore' });
   assert.throws(() => inSandbox('touch', '/opt/uswarm/app/probe'));
-  inSandbox('touch', '/var/lib/sidecar/probe');
-  assert.ok(exists('/var/lib/sidecar/identity.json'));
+  inSandbox('touch', '/var/lib/uswarm/probe');
+  assert.ok(exists('/var/lib/uswarm/identity.json'));
 
   // Installing again restarts the service on the new files.
   const beforeUpgrade = journalCursor();
@@ -303,7 +303,7 @@ async function checkBootedService() {
   assert.ok(!exists('/opt/uswarm') && !exists('/usr/local/bin/uswarm'));
 }
 
-// --- Moving an install the previous release made under the name sidecar ---
+// --- Moving an install the previous release made under the earlier name ---
 
 // The previous release's own installer, taken from its tarball, installing that release.
 function installPrevious(...args) {
@@ -315,7 +315,8 @@ function installPrevious(...args) {
   run('sh', [join(dir, tree, 'scripts/install.sh'), '--source', tarball, ...args], { env: INSTALL_ENV, stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
-// Starts a launcher of either release once, so that the node makes its identity; resolves with its peer id.
+// Starts the previous release's launcher once, so that the node makes its identity; resolves with
+// its peer id. That launcher reads only the options spelled with the earlier name's prefix.
 async function firstRun(launcher, configFile, identity) {
   appendFileSync(configFile, `SIDECAR_PORT="${await freePort()}"\nSIDECAR_NOSTR_RELAYS=""\nSIDECAR_IROH_RELAYS=""\n`);
   const { child, ready } = await startLauncher(launcher, identity);
@@ -323,24 +324,14 @@ async function firstRun(launcher, configFile, identity) {
   return ready.peer_id;
 }
 
-// `sidecar status --json`, through the launcher left for that name: it reaches the running
-// node and says, on stderr only, that the command is now uswarm.
-function statusThroughOldName(launcher) {
-  const { status, stdout, stderr } = spawnSync(launcher, ['status', '--json'], { encoding: 'utf8' });
-  assert.equal(status, 0, stderr);
-  assert.match(stderr, /sidecar is now named uswarm/);
-  return JSON.parse(stdout);
-}
-
-// What the new install left of the old one: the sidecar command runs uswarm and is the new
-// install's to remove, and the old prefix, launcher and service are gone.
+// What the new install left of the old one: nothing. The old prefix, command, options file,
+// service and data directory are gone, and the data is in the new place.
 function assertMoved(paths, previous, service, previousService) {
-  assert.ok(!exists(previous.prefix), `${previous.prefix} is gone`);
-  assert.ok(!exists(previousService), `${previousService} is gone`);
-  assert.ok(!exists(previous.configFile), `${previous.configFile} moved`);
-  assert.ok(readFileSync(previous.launcher, 'utf8').includes(`exec "${paths.launcher}" "$@"`), 'sidecar runs uswarm');
+  for (const gone of [previous.prefix, previousService, previous.configFile, previous.launcher, previous.dataDir]) assert.ok(!exists(gone), `${gone} is gone`);
+  assert.ok(exists(join(paths.dataDir, 'identity.json')), 'the data moved');
   const manifest = readFileSync(join(paths.prefix, 'manifest'), 'utf8').split('\n');
-  for (const line of ['name uswarm', `file ${paths.launcher}`, `file ${previous.launcher}`]) assert.ok(manifest.includes(line), line);
+  for (const line of ['name uswarm', `file ${paths.launcher}`]) assert.ok(manifest.includes(line), line);
+  assert.ok(!manifest.includes(`file ${previous.launcher}`));
   if (exists(service)) assert.ok(manifest.includes(`file ${service}`));
 }
 
@@ -353,31 +344,34 @@ async function checkSystemMigration() {
   const before = { files: ownFiles(), accounts: accounts() };
 
   installPrevious();
-  const sidecar = { uid: idOf('-u', 'sidecar'), gid: idOf('-g', 'sidecar') };
-  const peerId = await firstRun(previous.launcher, previous.configFile, sidecar);
-  const identity = readFileSync(join(paths.dataDir, 'identity.json'), 'utf8');
+  // The previous release's account, which the move replaces.
+  const old = { uid: idOf('-u', 'sidecar'), gid: idOf('-g', 'sidecar') };
+  const peerId = await firstRun(previous.launcher, previous.configFile, old);
+  const identity = readFileSync(join(previous.dataDir, 'identity.json'), 'utf8');
   const options = readFileSync(previous.configFile, 'utf8');
 
   install('--source', ROOT);
   assertMoved(paths, previous, paths.unit, previous.unit);
-  // The options moved unchanged, still readable by the account that runs the node, and that
-  // account is still sidecar, which owns the data: no uswarm account was made.
+  // The options moved unchanged, readable by the uswarm account, which now owns the data; the
+  // account of the earlier name, which the previous release made, is gone.
+  const user = { uid: idOf('-u', 'uswarm'), gid: idOf('-g', 'uswarm') };
   assert.equal(readFileSync(paths.configFile, 'utf8'), options);
   const config = statSync(paths.configFile);
-  assert.deepEqual([config.uid, config.gid, mode(paths.configFile)], [0, sidecar.gid, 0o640]);
-  assert.throws(() => idOf('-u', 'uswarm'));
+  assert.deepEqual([config.uid, config.gid, mode(paths.configFile)], [0, user.gid, 0o640]);
+  const data = statSync(join(paths.dataDir, 'identity.json'));
+  assert.deepEqual([data.uid, data.gid], [user.uid, user.gid]);
+  assert.throws(() => idOf('-u', 'sidecar'));
   const manifest = readFileSync(join(paths.prefix, 'manifest'), 'utf8').split('\n');
-  assert.ok(manifest.includes('account sidecar') && manifest.includes('user sidecar'));
+  assert.ok(manifest.includes('account uswarm') && manifest.includes('user uswarm'));
   if (HAS_SYSTEMD) {
-    assert.match(readFileSync(paths.unit, 'utf8'), /^User=sidecar$/m);
+    assert.match(readFileSync(paths.unit, 'utf8'), /^User=uswarm$/m);
     run('systemd-analyze', ['verify', paths.unit]);
   }
 
-  // The same node, with the same identity, from the new command; the old one still reaches it.
-  const { child, ready } = await startLauncher(paths.launcher, sidecar);
+  // The same node, with the same identity, from the new command and its new data directory.
+  const { child, ready } = await startLauncher(paths.launcher, user);
   try {
     assert.equal(ready.peer_id, peerId);
-    assert.equal(statusThroughOldName(previous.launcher).peer_id, peerId);
   } finally {
     await stop(child);
   }
@@ -385,10 +379,9 @@ async function checkSystemMigration() {
 
   // Installing again keeps it as it is.
   install('--source', ROOT);
-  assert.ok(readFileSync(join(paths.prefix, 'manifest'), 'utf8').split('\n').includes(`file ${previous.launcher}`));
-  assert.equal(idOf('-u', 'sidecar'), sidecar.uid);
+  assert.equal(idOf('-u', 'uswarm'), user.uid);
 
-  // Removing it removes both commands and the account, and keeps the data until --purge.
+  // Removing it removes the command and the account, and keeps the data until --purge.
   install('--uninstall');
   assert.ok(!exists(previous.launcher) && !exists(paths.launcher));
   assert.deepEqual(accounts(), before.accounts);
@@ -408,7 +401,7 @@ async function checkUserMigration() {
 
   installPrevious('--no-start');
   const peerId = await firstRun(previous.launcher, previous.configFile, {});
-  const identity = readFileSync(join(paths.dataDir, 'identity.json'), 'utf8');
+  const identity = readFileSync(join(previous.dataDir, 'identity.json'), 'utf8');
   const options = readFileSync(previous.configFile, 'utf8');
 
   install('--source', ROOT, '--no-start');
@@ -420,7 +413,6 @@ async function checkUserMigration() {
   const { child, ready } = await startLauncher(paths.launcher, {});
   try {
     assert.equal(ready.peer_id, peerId);
-    assert.equal(statusThroughOldName(previous.launcher).peer_id, peerId);
   } finally {
     await stop(child);
   }
@@ -450,11 +442,10 @@ async function checkBootedMigration() {
   const ready = await readyFromJournal('uswarm', beforeInstall);
   assert.equal(ready.peer_id, old.peer_id);
   assert.equal(showUnit('sidecar', 'LoadState'), 'not-found');
-  assert.deepEqual(['ActiveState', 'UnitFileState', 'User'].map(property => showUnit('uswarm', property)), ['active', 'enabled', 'sidecar']);
+  assert.deepEqual(['ActiveState', 'UnitFileState', 'User'].map(property => showUnit('uswarm', property)), ['active', 'enabled', 'uswarm']);
   assert.equal(readFileSync('/etc/uswarm/uswarm.env', 'utf8'), options);
-  assert.ok(!exists('/etc/sidecar/sidecar.env') && !exists('/opt/sidecar'));
-  assert.equal(statusThroughOldName('/usr/local/bin/sidecar').peer_id, old.peer_id);
-  assert.equal(readFileSync('/var/lib/sidecar/identity.json', 'utf8'), identity);
+  assert.ok(!exists('/etc/sidecar/sidecar.env') && !exists('/opt/sidecar') && !exists('/usr/local/bin/sidecar') && !exists('/var/lib/sidecar'));
+  assert.equal(readFileSync('/var/lib/uswarm/identity.json', 'utf8'), identity);
 
   install('--uninstall');
   assert.equal(showUnit('uswarm', 'LoadState'), 'not-found');

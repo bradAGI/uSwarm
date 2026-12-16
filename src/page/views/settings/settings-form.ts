@@ -5,7 +5,7 @@ import { setFolderPill } from '../gpu-pool/pool-models.ts';
 import { selectTab, wireVerticalTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
 import { renderNav, renderViewHeader, switchView } from '../shell/sidebar.ts';
-import { renderEngineChoices } from './engines.ts';
+import { renderEngineChoices, renderSettingsPoolStatus } from './engines.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
 
@@ -26,7 +26,6 @@ const SETTING_FIELDS: Record<string, SettingField> = {
   models_dir: AS_TEXT,
   moderation_model: AS_TEXT,
   pipeline_backend: AS_TEXT,
-  pipeline_privacy_shield: AS_TEXT,
   nostr_relays: AS_LINES,
   dht_bootstrap: AS_LINES,
   iroh_relays: AS_LINES,
@@ -90,13 +89,7 @@ export function fillSettings() {
   setFolderPill('s-models_dir-display', getState().node.settings.models_dir || '', 'Default (app data/models)');
   $<HTMLInputElement>('s-peer-id').value = getState().node.peer_id;
   for (const key of INSTANT_SETTINGS) $<HTMLInputElement>(`s-${key}`).checked = getState().node.settings[key];
-  const backendHint = $('s-pipeline-backend-hint');
-  if (backendHint && getState().node.pipeline?.env) {
-    const env = getState().node.pipeline.env;
-    backendHint.textContent = env.status === 'ready'
-      ? `Active runtime: ${env.label || 'GPU runtime'} · Used for Safetensors & GPU Pool models.`
-      : 'Used for single-device and multi-GPU Safetensors models in GPU Pool.';
-  }
+  renderSettingsPoolStatus();
   $('unsigned-limit').textContent = String(getState().node.unsigned_receipt_limit);
   clearRefusal($('settings-form'));
 }

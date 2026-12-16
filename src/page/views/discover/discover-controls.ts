@@ -1,5 +1,5 @@
 // Discover's controls: search, filters, sorting, tabs, the list and the detail pane.
-import { btIndexDownload, btIndexSync, cancelModelDownload, dismissModelDownload, findModels } from '../../store/actions/models.ts';
+import { cancelModelDownload, dismissModelDownload, findModels } from '../../store/actions/models.ts';
 import { startManagedEngine } from '../../store/actions/settings.ts';
 import { nextSort } from '../../shared/ui/table-sort.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
@@ -10,12 +10,9 @@ import { getState, update } from '../../store/store.ts';
 import { saveCluster } from '../gpu-pool/pool-controls.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
-import { $, into } from '../../components/dom.ts';
+import { $ } from '../../components/dom.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
-import { openPasteMagnetDialog } from '../shell/dialogs.ts';
-import { promptTorrentLimits, setModelSeeding } from '../models/torrent-limits.ts';
-import { modelDownloadAction } from '../models/models-view.ts';
-import { MAGNET_ICO } from '../models/row-menu.ts';
+import { modelDownloadAction, setModelSeeding } from '../models/models-view.ts';
 import { findOnDht, renderWanted } from '../models/wanted.ts';
 import { managedEngineAction } from '../settings/engines.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
@@ -24,24 +21,6 @@ import {
   discoverKeyOf, inspectDiscoverRepo, loadDiscover, loadMoreDiscover, openDiscover, probeDhtQuietly,
   renderDiscover, renderDiscoverAlert, selectedDiscoverItem, sortedDiscoverItems, startDiscoverPull,
 } from './discover-list.ts';
-
-async function startPirateFaceDownload({ repo = null, magnet = null, filename = null, button = null } = {}) {
-  if (button) button.disabled = true;
-  update({ discoverError: null });
-  try {
-    const res = await btIndexDownload({ repo, magnet, filename });
-    if (res.state) receiveNodeState(res.state);
-    update({ discoverTab: 'transfers' });
-    discoverPaneControl.expand();
-    update({ discoverNotice: `BitTorrent download started for ${repo || 'magnet link'}.` });
-    renderDiscover();
-  } catch (err) {
-    update({ discoverError: err.message });
-    renderDiscoverAlert();
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountDiscoverControls() {
@@ -54,12 +33,6 @@ export function mountDiscoverControls() {
     storage.write(DISCOVER_VIEW_KEY, getState().discoverView);
     const scroller = $('discover-scroll');
     if (scroller) scroller.scrollTop = 0;
-    // Sorting by Seeds or Leechers queries the full 139K index globally on the server.
-    if (getState().discoverView.sort === key && (key === 'seeders' || key === 'leechers')) {
-      update({ discoverSort: key });
-      loadDiscover();
-      return;
-    }
     renderDiscover();
   });
   $('discover-source').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
@@ -80,9 +53,7 @@ export function mountDiscoverControls() {
   });
   $('discover-sort').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
     update({ discoverSort: e.target.value });
-    update({ discoverView: (getState().discoverSort === 'seeders' || getState().discoverSort === 'leechers')
-      ? { sort: getState().discoverSort, descending: true }
-      : { sort: null, descending: false } });
+    update({ discoverView: { sort: null, descending: false } });
     storage.write(DISCOVER_VIEW_KEY, getState().discoverView);
     loadDiscover();
   });
@@ -109,37 +80,11 @@ export function mountDiscoverControls() {
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) loadMoreDiscover();
   }, { passive: true });
 
-  $('discover-paste-magnet')?.addEventListener('click', () => openPasteMagnetDialog());
-  $('discover-pf-sync').addEventListener('click', async () => {
-    const btn = $('discover-pf-sync') as HTMLButtonElement;
-    btn.disabled = true;
-    into(btn).html = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
-    update({ discoverError: null });
-    try {
-      const res = await btIndexSync({ force: true });
-      if (res.state) receiveNodeState(res.state);
-      const n = res.pirateface?.count ?? 0;
-      update({ discoverNotice: n > 0
-        ? `Synced ${n.toLocaleString()} BitTorrent magnets (build ${res.pirateface.build || 'latest'}).`
-        : (res.pirateface?.error ? `BitTorrent index sync failed: ${res.pirateface.error}` : 'BitTorrent magnet index checked.') });
-      renderDiscoverAlert();
-      loadDiscover();
-    } catch (err) {
-      update({ discoverError: err.message });
-      renderDiscoverAlert();
-    } finally {
-      btn.disabled = false;
-    }
-  });
   $('discover-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
     // A model already on this device is opened in the Library, not downloaded again.
     if (e.target.closest('[data-discover-library]')) return switchView('models', 'local');
-    const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
-    if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
-    const pfRepo = e.target.closest<HTMLButtonElement>('[data-discover-pf-repo]');
-    if (pfRepo) return startPirateFaceDownload({ repo: pfRepo.dataset.discoverPfRepo, button: pfRepo });
     const p2p = e.target.closest<HTMLButtonElement>('[data-discover-p2p]');
     if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, repo: p2p.dataset.discoverRepo || null, button: p2p });
     const pull = e.target.closest<HTMLButtonElement>('[data-discover-pull]');
@@ -210,10 +155,6 @@ export function mountDiscoverControls() {
     renderDiscoverDetail();
   });
   $('discover-detail').addEventListener('click', async (e: MouseEvent & { target: HTMLElement }) => {
-    const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
-    if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
-    const pfRepo = e.target.closest<HTMLButtonElement>('[data-discover-pf-repo]');
-    if (pfRepo) return startPirateFaceDownload({ repo: pfRepo.dataset.discoverPfRepo, button: pfRepo });
     const poolRepo = e.target.closest<HTMLElement>('[data-discover-pool]')?.dataset.discoverPool;
     if (poolRepo) {
       addPoolModel(poolRepo, getState().node?.settings?.pipeline_swarm || 'auto');
@@ -227,15 +168,6 @@ export function mountDiscoverControls() {
     if (startManaged) return managedEngineAction(startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
-    const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
-    if (dlLimit) {
-      return promptTorrentLimits(
-        dlLimit,
-        dlLimit.dataset.dlSpeedLimit,
-        Number(dlLimit.dataset.dlCurDl) || null,
-        Number(dlLimit.dataset.dlCurUl) || null,
-      );
-    }
     const dlSeed = e.target.closest<HTMLElement>('[data-dl-toggle-seed]');
     if (dlSeed) {
       const key = dlSeed.dataset.dlToggleSeed;

@@ -18,6 +18,7 @@ export const KNOWN_ENGINES = [
   { name: 'llama-server', url: 'http://127.0.0.1:8081/v1' },
   { name: 'llama-server', url: 'http://127.0.0.1:8082/v1' },
   { name: 'vLLM', url: 'http://127.0.0.1:8000/v1' },
+  { name: 'radiance', url: 'http://127.0.0.1:8001/v1' },
   { name: 'Jan', url: 'http://127.0.0.1:1337/v1' },
   { name: 'KoboldCpp', url: 'http://127.0.0.1:5001/v1' },
   { name: 'text-generation-webui or TabbyAPI', url: 'http://127.0.0.1:5000/v1' },
@@ -74,7 +75,8 @@ async function probe(url) {
       : null;
   if (!items) return null;
   // Another µSwarm node answers the same API; using it as an engine would relay requests in a loop.
-  if (items.some(model => model?.sidecar)) return null;
+  // A node of a release before the rename marks its models `sidecar` (migration only: still refused).
+  if (items.some(model => model?.uswarm || model?.sidecar)) return null;
   return items
     .map(model => (typeof model?.id === 'string' ? model.id : typeof model?.name === 'string' ? model.name : null))
     .filter(Boolean);

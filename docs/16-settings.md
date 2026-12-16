@@ -17,7 +17,7 @@ The page puts them in these places:
 | Friends & Devices | the public network switch, groups, pairing |
 | GPU Pool | pool, lending and cluster settings (cluster under **Tuning**) |
 
-**The page's design.** Settings → General → **Design** picks how the window is laid out: **Classic**, a compact torrent-client layout with details under each list and a status bar, or **Studio**, roomier, with an icon rail and the view's panel beside it (folded away by the chevron at its top right, a choice kept in this browser under `sidecar_sidebar`), a section list, details on the right and a system card in place of the status bar. It applies at once, is kept in this browser or desktop window only (like the theme, under `sidecar_design` in `localStorage`), and is not a node setting: it is never saved in `settings.json` or sent to the API. Studio uses the Geist fonts, bundled with the page under the SIL Open Font License (`src/page/fonts/OFL.txt`); nothing is fetched from the web.
+**The page's design.** Settings → General → **Design** picks how the window is laid out: **Classic**, a compact torrent-client layout with details under each list and a status bar, or **Studio**, roomier, with an icon rail and the view's panel beside it (folded away by the chevron at its top right, a choice kept in this browser under `uswarm_sidebar`), a section list, details on the right and a system card in place of the status bar. It applies at once, is kept in this browser or desktop window only (like the theme, under `uswarm_design` in `localStorage`), and is not a node setting: it is never saved in `settings.json` or sent to the API. Studio uses the Geist fonts, bundled with the page under the SIL Open Font License (`src/page/fonts/OFL.txt`); nothing is fetched from the web.
 
 **Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). The defaults below are in stored units, with credits in parentheses.
 
@@ -30,7 +30,7 @@ The page puts them in these places:
 | Setting | Flag | Default | Description |
 |---|---|---|---|
 | `engines` | `--engine` (repeat it) | none | Base URLs of your inference servers, at most 16 |
-| `engine_keys` | `SIDECAR_ENGINE_KEYS` in the environment | none | Bearer keys by engine URL; each URL must be in `engines`, and each key goes to its own engine only. A change names only the keys it sets, and `""` removes one: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_key` |
+| `engine_keys` | `USWARM_ENGINE_KEYS` in the environment | none | Bearer keys by engine URL; each URL must be in `engines`, and each key goes to its own engine only. A change names only the keys it sets, and `""` removes one: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_key` |
 | `engine_paths` | — | none | For an engine in a container, where the folders it names model files by are on this machine: `{"http://127.0.0.1:8000/v1": {"/models": "/data/models/rad"}}`. Each engine must be in `engines`, with at most 8 folders, full paths without `.`, `..` or a trailing slash. A file is read only if it lies inside the mapped folder once links are followed ([Engines in a container](04-engines.md#engines-in-a-container)) |
 | `models_dir` | — | (empty: `models` in the data directory) | Absolute folder where downloaded model files are saved |
 | `license_lookup` | `--license-lookup` / `--no-license-lookup` | `true` | For a Hugging Face model whose card is not on this device, ask huggingface.co what license the repository declares, and for a conversion what its base declares. Only repository names and revisions are sent ([Model licenses](11-safety-and-licenses.md#model-licenses)) |
@@ -50,10 +50,9 @@ The page puts them in these places:
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
 | `moderation_model` | `--moderation-model` | (empty) | A safety model one of your engines serves, asked about every peer and API-key request. While it cannot answer, those requests are refused |
 | `peer_images` | `--peer-images` / `--no-peer-images` | `false` | Serve peer requests that carry images. The built-in check reads text only; turn this on only with a safety model that reads images |
-| `share_model_files` | — | `true` | Let peers download the verified weights of models you share, over iroh QUIC |
-| `seed_models_dir` | — | `true` | Seed verified models in `models_dir` even when no engine has them loaded |
-| `unseeded_models` | — | none | Names or repositories of local models whose file seeding you turned off one by one |
-| `torrent_limits` | — | none | Bandwidth caps per model name or repository: `{"upload_bps": n, "download_bps": n}`, whole bytes per second |
+| `share_model_files` | — | `false` | Let connected peers download the verified weights of models you share, over encrypted iroh QUIC |
+| `seed_models_dir` | — | `false` | Seed verified models in `models_dir` over iroh QUIC even when no engine has them loaded |
+| `unseeded_models` | — | none | Names or repositories of local models whose P2P file seeding you turned off one by one |
 | `share_when_idle` | — | `false` | Desktop app: serve peers only once keyboard and mouse have been idle for `idle_minutes` |
 | `idle_minutes` | — | `10` | Desktop app: minutes idle before peers are served; `0` allowed |
 | `share_on_ac_only` | — | `false` | Desktop app: serve peers only while not on battery |
@@ -112,7 +111,7 @@ In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](14-cluste
 
 ## GPU Pool
 
-In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Privacy.
+In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines.
 
 | Setting | Default | Description |
 |---|---|---|
@@ -129,9 +128,8 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_max_shard_cache_gb` | `50` | Disk cap in GB on downloaded layer shards, up to 10000, oldest dropped first; `0` for none |
 | `pipeline_ram_offload` | `true` | Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache when a huge MoE model exceeds VRAM (zero overhead when a model fits in VRAM) |
 | `pipeline_wire_dtype` | `auto` | Format of activations on the wire: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |
-| `pipeline_shielded` | `true` | Keep the embeddings, first and last layers and sampling here, so helpers never see the text. Forced on when a public or group helper runs layers, unless `pipeline_all_cloud` is on |
-| `pipeline_privacy_shield` | `standard` | `standard`, `enhanced` (more local layers, prompt lengths rounded to 32 tokens, slight noise on activations) or `maximum` (the most local layers, stronger noise, relays only) |
-| `pipeline_all_cloud` | `false` | Run every layer on helpers and none here. Turns shielding off: helpers see your tokens |
+| `pipeline_shielded` | `true` | Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling here so helpers receive intermediate activations rather than raw text directly. Helpers can still reconstruct text from activations — use trusted helpers for sensitive chats. Forced on with public or group helpers unless `pipeline_all_cloud` is on |
+| `pipeline_all_cloud` | `false` | Run every layer on helpers and none here; remote helpers receive prompts and replies directly |
 | `pipeline_symmetric_access` | `true` | Peers that lend layers to your pool may chat with the pooled model through their own node |
 
 ## Options that are not settings
@@ -142,7 +140,7 @@ Earlier versions shared every model except those in `private_models`. A file tha
 
 ## Data directory
 
-The data directory is `~/.sidecar` for a node started by hand (`%USERPROFILE%\.sidecar` on Windows), `/var/lib/sidecar` for a machine-wide service, or the app's own folder for the desktop app. Keep it across upgrades: it holds the identity and credit.
+The data directory is `~/.uswarm` for a node started by hand (`%USERPROFILE%\.uswarm` on Windows), `/var/lib/uswarm` for a machine-wide service, or the app's own folder for the desktop app. Keep it across upgrades: it holds the identity and credit. A node, the desktop app and the installer each move the directory of the earlier name to the new path once, when nothing is there yet.
 
 | File | Holds | Written by |
 |---|---|---|

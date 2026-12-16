@@ -78,7 +78,7 @@ function chatChunks(send, includeUsage) {
       return chunk(model, [{ index: 0, delta: { ...opening, tool_calls: [call] }, finish_reason: null }]);
     },
     end(result) {
-      chunk(result.model, [{ index: 0, delta: {}, finish_reason: finishOf(result) }], { sidecar: answeredBy(result) });
+      chunk(result.model, [{ index: 0, delta: {}, finish_reason: finishOf(result) }], { uswarm: answeredBy(result) });
       if (includeUsage && result.usage) chunk(result.model, [], { usage: usageOf(result.usage) });
     },
   };
@@ -102,7 +102,7 @@ function chatCompletion(result) {
       finish_reason: finishOf(result),
     }],
     ...(result.usage && { usage: usageOf(result.usage) }),
-    sidecar: answeredBy(result),
+    uswarm: answeredBy(result),
   };
 }
 
@@ -121,7 +121,7 @@ function completionChunks(send, includeUsage) {
   return {
     delta: ({ text }, model) => chunk(model, [{ text, index: 0, logprobs: null, finish_reason: null }]),
     end(result) {
-      chunk(result.model, [{ text: '', index: 0, logprobs: null, finish_reason: finishOf(result) }], { sidecar: answeredBy(result) });
+      chunk(result.model, [{ text: '', index: 0, logprobs: null, finish_reason: finishOf(result) }], { uswarm: answeredBy(result) });
       if (includeUsage && result.usage) chunk(result.model, [], { usage: usageOf(result.usage) });
     },
   };
@@ -134,7 +134,7 @@ const textCompletion = result => ({
   model: result.model,
   choices: [{ text: result.reply.text, index: 0, logprobs: null, finish_reason: finishOf(result) }],
   ...(result.usage && { usage: usageOf(result.usage) }),
-  sidecar: answeredBy(result),
+  uswarm: answeredBy(result),
 });
 
 // POST /v1/completions
@@ -169,7 +169,7 @@ export function embeddings(body) {
       data: request.input.map((_, index) => ({ object: 'embedding', index, embedding: encoded(vectors[index], encoding) })),
       model: result.model,
       usage: { prompt_tokens: result.usage.prompt_tokens, total_tokens: result.usage.prompt_tokens },
-      sidecar: answeredBy(result),
+      uswarm: answeredBy(result),
     };
   };
   return { ...route, request, whole };
@@ -186,7 +186,7 @@ export function modelList({ engines, network_models: networkModels }) {
     object: 'model',
     created: 0,
     owned_by: owner,
-    sidecar: { model_id: model.model_id, verified: model.verified, capabilities: capabilityNames(model.capabilities) },
+    uswarm: { model_id: model.model_id, verified: model.verified, capabilities: capabilityNames(model.capabilities) },
   });
   return {
     object: 'list',

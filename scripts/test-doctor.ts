@@ -44,4 +44,4 @@ if (!await requirement('llama-server')) {
   console.log(`\nWithout llama-server these run against the stand-in engine (tests/support/engines/gguf-engine.ts): ${standIn.sort().join(', ')}`);
 }
 console.log(lacking ? `\n${lacking} piece(s) missing: their tests are skipped with the reason, never failed.` : '\nEverything is here: no test is skipped for want of a piece.');
-console.log('Tests that need a real model file or a service (SIDECAR_TOOL_MODEL, SIDECAR_OLLAMA_DOCKER, ...) are skipped unless their variable is set; see "Real-Model Tests".');
+console.log('Tests that need a real model file or a service (USWARM_TOOL_MODEL, USWARM_OLLAMA_DOCKER, ...) are skipped unless their variable is set; see "Real-Model Tests".');

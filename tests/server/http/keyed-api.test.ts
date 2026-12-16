@@ -20,14 +20,14 @@ const TIMEOUT_MS = 300_000;
 // A PNG of one pixel.
 const ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 // What the node adds to an OpenAI answer.
-interface RoutingAnswer { sidecar: { mode?: string; peer?: string; cost?: number } }
+interface RoutingAnswer { uswarm: { mode?: string; peer?: string; cost?: number } }
 const NOTHING = { requests: 0, prompt_tokens: 0, completion_tokens: 0, credits: 0 };
 
 // A node whose engine serves the test model, its keyed API on a free port of this machine. Resolves to the node and that API's address.
 async function keyedNode(t, settings = {}, dataDir = undefined) {
   const engine = await llamaServerOrStandIn(t);
   const node = await startNode(t, { ...ALONE, engines: [engine.url], api_listen: `127.0.0.1:${await freePort()}`, ...settings }, dataDir);
-  const { url } = node.sidecar.state().api_keys.listener;
+  const { url } = node.facade.state().api_keys.listener;
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
   return { engine, node, keyed: url };
 }
@@ -42,7 +42,7 @@ async function newKey(node, name, limits?) {
 const openai = (keyed, key) => new OpenAI({ baseURL: `${keyed}/v1`, apiKey: key, maxRetries: 0 });
 // Anthropic's SDK adds /v1 itself, and sends the key as x-api-key.
 const anthropic = (keyed, key) => new Anthropic({ baseURL: keyed, apiKey: key, maxRetries: 0 });
-const usageOf = (node, id) => node.sidecar.state().api_keys.keys.find(key => key.id === id);
+const usageOf = (node, id) => node.facade.state().api_keys.keys.find(key => key.id === id);
 const chat = (model, content = CHAT.messages[0].content) => ({ model, messages: [{ role: 'user' as const, content }], max_tokens: CHAT.max_tokens, temperature: 0 });
 
 test('a key opens the inference routes to both SDKs and is counted; no key, a wrong one or a revoked one opens nothing, and nothing else is served there', { timeout: TIMEOUT_MS }, async t => {
@@ -52,7 +52,7 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
 
   const answer = await openai(keyed, key).chat.completions.create(chat(engine.model)) as OpenAI.ChatCompletion & RoutingAnswer;
   assert.ok(answer.choices[0].message.content.length > 0);
-  assert.equal(answer.sidecar.mode, 'local');
+  assert.equal(answer.uswarm.mode, 'local');
   let streamed = '';
   for await (const chunk of await openai(keyed, key).chat.completions.create({ ...chat(engine.model), stream: true })) streamed += chunk.choices[0]?.delta.content ?? '';
   assert.equal(streamed, answer.choices[0].message.content);
@@ -85,7 +85,7 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
   for (const [method, path] of [['PUT', '/api/settings'], ['POST', '/api/keys'], ['POST', '/api/refresh']]) {
     assert.equal((await fetched(path, bearer, { method, body: JSON.stringify({ confirm: true, api_listen: '' }) })).status, 404, path);
   }
-  assert.equal(node.sidecar.state().settings.api_listen.startsWith('127.0.0.1:'), true);
+  assert.equal(node.facade.state().settings.api_listen.startsWith('127.0.0.1:'), true);
   // The owner's own page and API need no key, and are not on the keyed listener.
   assert.equal((await request(node, 'GET', '/api/state')).status, 200);
 
@@ -152,7 +152,7 @@ test('a key holder is a stranger: what it sends is checked as a peer\'s is, a de
   const pictured: OpenAI.ChatCompletionCreateParamsNonStreaming = { ...chat(engine.model), messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${ONE_PIXEL_PNG}` } }] }] };
   await assert.rejects(openai(keyed, key).chat.completions.create(pictured), OpenAI.BadRequestError);
   assert.equal(await promptTokensRead(engine), read);
-  assert.equal(node.sidecar.state().moderation.refusals.blocked_term, 3);
+  assert.equal(node.facade.state().moderation.refusals.blocked_term, 3);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', chat(engine.model, blocked))).status, 200);
 });
 
@@ -167,7 +167,7 @@ test('the keyed listener follows its setting: it moves, stops, and an address th
   const refused = await request(node, 'PUT', '/api/settings', { api_listen: `127.0.0.1:${(taken.address() as AddressInfo).port}` });
   assert.equal(refused.status, 400);
   assert.deepEqual(Object.keys(refused.body.error.errors), ['api_listen']);
-  assert.equal(node.sidecar.state().api_keys.listener.url, keyed);
+  assert.equal(node.facade.state().api_keys.listener.url, keyed);
   await asks(keyed);
 
   const moved = `127.0.0.1:${await freePort()}`;
@@ -178,7 +178,7 @@ test('the keyed listener follows its setting: it moves, stops, and an address th
   await assert.rejects(asks(keyed), OpenAI.APIConnectionError);
 
   await request(node, 'PUT', '/api/settings', { api_listen: '' });
-  assert.deepEqual(node.sidecar.state().api_keys.listener, { url: null, error: null });
+  assert.deepEqual(node.facade.state().api_keys.listener, { url: null, error: null });
   await assert.rejects(asks(`http://${moved}`), OpenAI.APIConnectionError);
 });
 
@@ -189,7 +189,7 @@ test('a node whose keyed address is taken at start runs without it, says why, ta
   t.after(() => taken.listening && taken.close());
   const address = `127.0.0.1:${(taken.address() as AddressInfo).port}`;
   const node =await startNode(t, { ...ALONE, engines: [engine.url], api_listen: address });
-  const { listener } = node.sidecar.state().api_keys;
+  const { listener } = node.facade.state().api_keys;
   assert.equal(listener.url, null);
   assert.match(listener.error, /EADDRINUSE/);
 
@@ -207,21 +207,21 @@ test('a key\'s request goes to a peer as the owner\'s would, its credit is count
   const provider = await startNode(t, { ...pinned(relay), ...sharing(engine) });
   const consumer = await startNode(t, { ...pinned(relay), api_listen: `127.0.0.1:${await freePort()}` });
   await stateWhen(consumer, state => state.network_models.length > 0);
-  const { url: keyed } = consumer.sidecar.state().api_keys.listener;
+  const { url: keyed } = consumer.facade.state().api_keys.listener;
 
   const thrifty = await newKey(consumer, 'thrifty', { max_price_per_million: TOKEN_PRICE.output - 1 });
   await assert.rejects(openai(keyed, thrifty.key).chat.completions.create(chat(MODEL_ID)), OpenAI.NotFoundError);
-  assert.equal(consumer.sidecar.state().totals.used, 0);
+  assert.equal(consumer.facade.state().totals.used, 0);
 
   const friend = await newKey(consumer, 'friend', { max_price_per_million: TOKEN_PRICE.output });
   const answer = await openai(keyed, friend.key).chat.completions.create(chat(MODEL_ID)) as OpenAI.ChatCompletion & RoutingAnswer;
-  assert.equal(answer.sidecar.peer, provider.sidecar.peerId);
-  assert.ok(answer.sidecar.cost > 0);
+  assert.equal(answer.uswarm.peer, provider.facade.peerId);
+  assert.ok(answer.uswarm.cost > 0);
   const { today } = usageOf(consumer, friend.id);
-  assert.deepEqual(today, { requests: 1, prompt_tokens: today.prompt_tokens, completion_tokens: today.completion_tokens, credits: answer.sidecar.cost });
+  assert.deepEqual(today, { requests: 1, prompt_tokens: today.prompt_tokens, completion_tokens: today.completion_tokens, credits: answer.uswarm.cost });
   assert.ok(today.prompt_tokens > 0 && today.completion_tokens > 0);
   const { totals } = await stateWhen(consumer, state => state.totals.used > 0) as any;
-  assert.equal(totals.used, answer.sidecar.cost);
+  assert.equal(totals.used, answer.uswarm.cost);
   assert.deepEqual(usageOf(consumer, thrifty.id).today, { ...NOTHING, requests: 1 });
 });
 

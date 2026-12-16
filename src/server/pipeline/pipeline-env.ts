@@ -20,7 +20,10 @@ const execFileAsync = promisify(execFileCb);
 
 const UV_RELEASE_API = 'https://api.github.com/repos/astral-sh/uv/releases/latest';
 const MAX_UV_ARCHIVE_BYTES = 256 * 1024 * 1024;
-const READY_MARKER = '.sidecar-ready.json';
+const READY_MARKER = '.uswarm-ready.json';
+// Migration only: the marker an environment set up under the earlier name carries, so that it is
+// not set up again.
+const EARLIER_READY_MARKER = '.sidecar-ready.json';
 
 export class PipelineEnvError extends UswarmError {
   static code = 'pipeline_env_refused' as const;
@@ -103,8 +106,9 @@ function runCommand(bin, args, { env = process.env, timeoutMs = 15 * 60_000, onL
   });
 }
 
-async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: number; gpuCount: number }> {
+async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: number; freeVramMb: number; gpuCount: number }> {
   let vramBytes = 0;
+  let freeBytes = 0;
   let gpuCount = 0;
   try {
     const entries = await readdir(drmDir);
@@ -120,11 +124,43 @@ async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: nu
         if (Number.isFinite(bytes) && bytes >= 512 * 1024 * 1024) {
           vramBytes += bytes;
           gpuCount += 1;
+          try {
+            const usedRaw = (await readFile(`${drmDir}/${entry}/device/mem_info_vram_used`, 'utf8')).trim();
+            const used = Number(usedRaw);
+            freeBytes += Number.isFinite(used) && used >= 0 ? Math.max(0, bytes - used) : bytes;
+          } catch {
+            freeBytes += bytes;
+          }
         }
       } catch {}
     }
   } catch {}
-  return { vramMb: vramBytes > 0 ? Math.round(vramBytes / (1024 * 1024)) : 0, gpuCount };
+  const vramMb = vramBytes > 0 ? Math.round(vramBytes / (1024 * 1024)) : 0;
+  const freeVramMb = vramBytes > 0 ? Math.round(freeBytes / (1024 * 1024)) : 0;
+  return { vramMb, freeVramMb, gpuCount };
+}
+
+// Fast live free-VRAM probe for discrete GPUs (sysfs on ROCm, nvidia-smi on CUDA) so GPU Pool
+// advertises currently available VRAM when another engine (Radiance, vLLM, Ollama) holds memory.
+async function readLiveFreeVramMb(profile: string | null, {
+  exec = execFileAsync,
+  readAmdVram = readLinuxAmdVram,
+}: {
+  exec?: typeof execFileAsync;
+  readAmdVram?: () => Promise<{ vramMb: number; freeVramMb?: number; gpuCount: number }>;
+} = {}): Promise<number | null> {
+  if (profile === 'rocm') {
+    const res = await readAmdVram();
+    return res.gpuCount > 0 ? (res.freeVramMb ?? res.vramMb) : null;
+  }
+  if (profile === 'cuda') {
+    try {
+      const { stdout } = await exec('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { timeout: 2000 });
+      const vals = stdout.trim().split(/\r?\n/).map(l => Number.parseInt(l.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0);
+      if (vals.length > 0) return vals.reduce((a, b) => a + b, 0);
+    } catch {}
+  }
+  return null;
 }
 
 export async function detectPipelineHardware({
@@ -138,7 +174,7 @@ export async function detectPipelineHardware({
   arch?: string;
   exec?: typeof execFileAsync;
   hasKfd?: () => boolean;
-  readAmdVram?: () => Promise<{ vramMb: number; gpuCount: number }>;
+  readAmdVram?: () => Promise<{ vramMb: number; freeVramMb?: number; gpuCount: number }>;
 } = {}) {
   if (platform === 'darwin' && arch === 'arm64') {
     return {
@@ -153,16 +189,22 @@ export async function detectPipelineHardware({
   }
   // Probe NVIDIA GPU (Windows & Linux, e.g. RTX 3090 / 4090 / 5090 / L40S).
   try {
-    const { stdout } = await exec('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { timeout: 2500 });
+    const { stdout } = await exec('nvidia-smi', ['--query-gpu=name,memory.total,memory.free', '--format=csv,noheader,nounits'], { timeout: 2500 });
     const lines = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const parsed = lines.map(line => {
-      const [rawName, rawMem] = line.split(',').map(s => s.trim());
+      const [rawName, rawMem, rawFree] = line.split(',').map(s => s.trim());
       const mb = Number.parseInt(rawMem || '', 10);
-      return { name: rawName || '', mb: Number.isFinite(mb) && mb > 0 ? mb : 0 };
+      const freeMb = Number.parseInt(rawFree || '', 10);
+      return {
+        name: rawName || '',
+        mb: Number.isFinite(mb) && mb > 0 ? mb : 0,
+        freeMb: Number.isFinite(freeMb) && freeMb >= 0 ? freeMb : (Number.isFinite(mb) && mb > 0 ? mb : 0),
+      };
     }).filter(g => g.name);
     if (parsed.length > 0) {
       const gpuName = parsed.length > 1 ? `${parsed.length}× ${parsed[0].name}` : parsed[0].name;
       const vramMb = parsed.reduce((sum, g) => sum + g.mb, 0);
+      const freeVramMb = parsed.reduce((sum, g) => sum + g.freeMb, 0);
       let mlxCudaPkg = 'mlx[cuda12]';
       if (platform === 'linux') {
         try {
@@ -175,6 +217,7 @@ export async function detectPipelineHardware({
         profile: 'cuda',
         label: `NVIDIA CUDA (${gpuName})`,
         vram_mb: vramMb,
+        free_vram_mb: freeVramMb,
         torchBackend: 'auto',
         packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
         optionalPackages: platform === 'win32'
@@ -206,7 +249,7 @@ export async function detectPipelineHardware({
         }
       }
     } catch {}
-    const { vramMb, gpuCount } = rocmFound || hasKfd() ? await readAmdVram() : { vramMb: 0, gpuCount: 0 };
+    const { vramMb, freeVramMb, gpuCount } = rocmFound || hasKfd() ? await readAmdVram() : { vramMb: 0, freeVramMb: 0, gpuCount: 0 };
     if (rocmFound || (hasKfd() && vramMb > 0)) {
       const gpuDesc = gpuNames.length > 1
         ? `${gpuNames.length}× ${gpuNames[0]}`
@@ -221,6 +264,7 @@ export async function detectPipelineHardware({
         profile: 'rocm',
         label: gpuDesc ? `AMD ROCm (${gpuDesc})` : 'AMD ROCm',
         vram_mb: vramMb,
+        free_vram_mb: freeVramMb ?? vramMb,
         torchBackend: 'auto',
         packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
         optionalPackages: [],
@@ -268,15 +312,15 @@ export async function detectExistingPython({
   }
 
   const checkCode = profile === 'mlx'
-    ? 'import sys, mlx.core, mlx_lm, transformers, safetensors, numpy; print("SIDECAR_PY_OK:" + sys.executable)'
-    : 'import sys, torch, transformers, safetensors, numpy; assert torch.cuda.is_available(); print("SIDECAR_PY_OK:" + sys.executable)';
+    ? 'import sys, mlx.core, mlx_lm, transformers, safetensors, numpy; print("USWARM_PY_OK:" + sys.executable)'
+    : 'import sys, torch, transformers, safetensors, numpy; assert torch.cuda.is_available(); print("USWARM_PY_OK:" + sys.executable)';
 
   for (const bin of candidates) {
     try {
       const { stdout } = await exec(bin, ['-c', checkCode], { timeout: 3500 });
-      const line = String(stdout || '').split(/\r?\n/).find(l => l.startsWith('SIDECAR_PY_OK:'));
+      const line = String(stdout || '').split(/\r?\n/).find(l => l.startsWith('USWARM_PY_OK:'));
       if (line) {
-        const exe = line.slice('SIDECAR_PY_OK:'.length).trim();
+        const exe = line.slice('USWARM_PY_OK:'.length).trim();
         if (exe) return exe;
       }
     } catch {}
@@ -348,6 +392,7 @@ export class PipelineEnvManager extends EventEmitter {
       profile: this.#installedProfile ?? this.#hardware?.profile ?? null,
       label: this.#installedLabel ?? this.#hardware?.label ?? null,
       vram_mb: Number(this.#hardware?.vram_mb || 0),
+      free_vram_mb: typeof this.#hardware?.free_vram_mb === 'number' ? this.#hardware.free_vram_mb : null,
       has_mlx_cuda: this.#hasMlxCuda,
       python_path: this.#status === 'ready' ? this.pythonPath : null,
       error: this.#error,
@@ -373,7 +418,7 @@ export class PipelineEnvManager extends EventEmitter {
     try {
       const managedPy = venvPythonPath(this.venvDir, this.#platform);
       await access(managedPy, constants.F_OK);
-      const marker = JSON.parse(await readFile(join(this.venvDir, READY_MARKER), 'utf8'));
+      const marker = JSON.parse(await readFile(join(this.venvDir, READY_MARKER), 'utf8').catch(() => readFile(join(this.venvDir, EARLIER_READY_MARKER), 'utf8')));
       if (marker && marker.profile) {
         this.#status = 'ready';
         this.#source = 'managed';
@@ -417,6 +462,20 @@ export class PipelineEnvManager extends EventEmitter {
       this.#hasMlxCuda = false;
     }
     this.emit('changed');
+    return this.state();
+  }
+
+  // Re-reads live free VRAM on discrete GPUs and emits `changed` when available memory shifted by >= 512 MB.
+  async refreshFreeVram() {
+    const profile = this.#installedProfile ?? this.#hardware?.profile ?? null;
+    if (!this.#hardware || (profile !== 'rocm' && profile !== 'cuda')) return this.state();
+    const next = await readLiveFreeVramMb(profile, { exec: this.#exec });
+    if (next === null) return this.state();
+    const prev = typeof this.#hardware.free_vram_mb === 'number' ? this.#hardware.free_vram_mb : this.#hardware.vram_mb;
+    if (Math.abs(next - (prev ?? 0)) >= 512) {
+      this.#hardware = { ...this.#hardware, free_vram_mb: next };
+      this.emit('changed');
+    }
     return this.state();
   }
 

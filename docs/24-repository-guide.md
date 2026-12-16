@@ -55,8 +55,12 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `Dockerfile` | Builds the node's container image: production packages only, data in `/data`, running as the `node` user |
 | `GEMINI.md` | Loads AGENTS.md for Gemini CLI; holds no guidance of its own |
 | `LICENSE` | The MIT license |
+| `PRIVACY.md` | What a node contacts by default, what peers see, and what stays on your device |
 | `README.md` | The project's front page: what µSwarm does, the quickest ways to run it, links into the docs |
 | `SECURITY.md` | How to report a vulnerability privately, and which versions are fixed |
+| `TERMS.md` | Plain-language terms of use and disclaimer accompanying the MIT license |
+| `THIRD_PARTY_NOTICES.txt` | Generated open-source license notices for shipped runtime dependencies |
+| `docker-compose.gpu.yml` | Runs the node image with NVIDIA CUDA or AMD ROCm GPU passthrough, host networking for GPU Pools, and an optional Radiance AMD ROCm service |
 | `docker-compose.yml` | Runs the node image with its page and API published on loopback only |
 | `llms.txt` | A summary of the project and links to every docs page, for language models reading the repository |
 | `package-lock.json` | The exact versions of every npm package, for `npm ci` |
@@ -86,6 +90,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
+| `src/server/config/data-dir.ts` | The default data directory, `~/.uswarm`, and the one-time move of the directory of the earlier name to it |
+| `src/server/config/env.ts` | `envOf`: reads `USWARM_<NAME>` variables, and for one release their deprecated spelling with a warning |
 | `src/server/config/secret-box.ts` | Seals local secrets such as engine keys with the OS keychain when the desktop app offers one; plain text otherwise |
 | `src/server/config/settings-store.ts` | Every setting's default and check, and `settings.json`: read, carried forward from older versions, and written |
 
@@ -103,12 +109,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/facade/services/cluster-service.ts` | The owner's control of the llama.cpp RPC cluster and the pipeline cluster |
 | `src/server/facade/services/desktop-shell-service.ts` | What the desktop app offers the node: updates, the native file picker, word that the machine changed |
 | `src/server/facade/services/engine-service.ts` | Listing the engines' models again, telling peers and the page, and asking models about to be shared what they can do |
-| `src/server/facade/services/external-link-service.ts` | Holds the `magnet:` or `uswarm://` link the operating system handed over until the page acts on it |
+| `src/server/facade/services/external-link-service.ts` | Holds the `uswarm://model/` link the operating system handed over until the page acts on it |
 | `src/server/facade/services/inference-service.ts` | Answers inference requests from a local engine or a peer, for the owner and for keyed clients, and maps failures to API errors |
 | `src/server/facade/services/managed-engine-service.ts` | Installing, starting, stopping and removing the managed `llama-server` |
-| `src/server/facade/services/model-discovery-service.ts` | Search across peers, the BitTorrent magnet index with its live counts, and Hugging Face |
-| `src/server/facade/services/model-library-service.ts` | The model files this node holds and fetches: downloads from peers, BitTorrent and Hugging Face, local models, deletion |
-| `src/server/facade/services/seeding-service.ts` | The owner's BitTorrent seeding choices: models not to seed and per-model speed caps |
+| `src/server/facade/services/model-discovery-service.ts` | Search across connected peers and Hugging Face |
+| `src/server/facade/services/model-library-service.ts` | The model files this node holds and fetches: downloads from peers (iroh QUIC) and Hugging Face, local models, deletion |
 | `src/server/facade/services/settings-service.ts` | Applies one settings change at a time to the parts of the node it concerns |
 | `src/server/facade/services/starter-service.ts` | Getting a device with no model to a first one through Ollama |
 | `src/server/facade/services/state-assembler.ts` | Builds the state the page draws (`/api/state`, `/api/events`) from every part of the node, changing nothing |
@@ -133,7 +138,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/routes/activity-routes.ts` | Activity routes: CSV exports of the owner's records |
 | `src/server/http/routes/anthropic-routes.ts` | Anthropic route: `/v1/messages` |
 | `src/server/http/routes/api-keys-routes.ts` | API key routes: list, create (the only time a secret is shown) and revoke |
-| `src/server/http/routes/bittorrent-routes.ts` | BitTorrent routes: the magnet index and WebTorrent downloads, under `/api/bt-index/*` and its older `/api/pirateface/*` names |
 | `src/server/http/routes/clusters-routes.ts` | Cluster routes: the llama.cpp RPC cluster and the GPU pipeline |
 | `src/server/http/routes/desktop-routes.ts` | Desktop routes: updates, the native file picker, links the OS handed over |
 | `src/server/http/routes/downloads-routes.ts` | Download routes: peer downloads over iroh, swarm lookup, Hugging Face pulls, search and local models |
@@ -251,19 +255,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/transfer/peer/transfer-manifests.ts` | What a transfer manifest is, its limits and digests, and the checks run on one a peer sent |
 | `src/server/transfer/peer/transfer-protocol.ts` | The framing of a transfer request and answer on a QUIC stream |
 | `src/server/transfer/peer/transfer-server.ts` | The seeder answers a peer's request for a manifest or a piece of a shared model |
-| `src/server/transfer/torrent/allows-live-dht.ts` | Whether the BitTorrent index may query the DHT live (not in relay-only mode, with a bootstrap) |
-| `src/server/transfer/torrent/bep33-bloom.ts` | Merging and estimating BEP-33 scrape bloom filters |
-| `src/server/transfer/torrent/hub-verification.ts` | Checks a BitTorrent download file by file against the Hugging Face digests at the pinned commit |
-| `src/server/transfer/torrent/magnet-index.ts` | The weekly magnet index: shards synced over BitTorrent, loaded, searched |
-| `src/server/transfer/torrent/magnet-links.ts` | The index's bootstrap magnet and tracker, infohash normalization, strict magnet parsing |
-| `src/server/transfer/torrent/swarm-scrape.ts` | Live seeder and leecher counts from UDP trackers and DHT scrapes, without HTTP |
-| `src/server/transfer/torrent/torrent-client.ts` | The node's one WebTorrent client, shared by index sync, downloads and seeds |
-| `src/server/transfer/torrent/torrent-downloads.ts` | Downloads a model over BitTorrent with Hugging Face as a web seed, staged and checked before it is moved in |
-| `src/server/transfer/torrent/torrent-index.ts` | `TorrentIndex`: ties the magnet index, scrapes, downloads and seeds together for the node |
-| `src/server/transfer/torrent/torrent-seeds.ts` | Seeds verified local models back to BitTorrent by linking them, never downloading |
-| `src/server/transfer/torrent/torrent-throttles.ts` | Per-model BitTorrent speed caps from `torrent_limits`, changed live |
-| `src/server/transfer/torrent/udp-tracker-scraper.ts` | Batched BEP-15 UDP tracker scrapes, backing off when trackers are blocked |
-| `src/server/transfer/torrent/web-seed.ts` | Hugging Face as a BEP-19 web seed, and the local redirector that fixes multi-file paths |
 | `src/server/transfer/transfer-error.ts` | The error a model transfer fails with, carrying its HTTP status |
 
 ### src/server/cluster: llama.cpp RPC clusters
@@ -337,8 +328,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/protocol/identity.ts` | Peer identity: P-256 keys, the peer id derived from the public key, signing and verifying |
 | `src/shared/protocol/inference-request.ts` | The one inference request shape all routes and the wire share, its limits, and the asker's routing preferences |
 | `src/shared/protocol/node-state.ts` | `NodeState`, the type of the state the node pushes and the page draws |
-| `src/shared/protocol/protocol.ts` | The peer protocol (`sidecar_v9`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
+| `src/shared/protocol/protocol.ts` | The peer protocol (`uswarm_v1`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
 | `src/shared/protocol/sse-events.ts` | Reads an OpenAI-style server-sent-events body one JSON document at a time |
+| `src/shared/protocol/trust-scope.ts` | Trust scope hierarchy (`local`, `own`, `groups`, `public`) shared by server routing and the Chat UI |
 | `src/shared/protocol/wire-session.ts` | The authenticated session over one link: `hello`, `auth`, then signed and checked frames |
 
 ### src/shared/economy: billing, prices and standing
@@ -372,6 +364,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
+| `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
 
@@ -473,7 +466,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/models/network-filters.ts` | Models: filters of the models on the network |
 | `src/page/views/models/row-menu.ts` | Models: the row menu, and deleting a model from this device |
 | `src/page/views/models/starter.ts` | Models: the first-model panel through Ollama for a device with none, and its controls |
-| `src/page/views/models/torrent-limits.ts` | Models: per-model seeding switches and BitTorrent speed caps |
 | `src/page/views/models/wanted.ts` | Models: the wanted list, and finding a model on the DHT |
 | `src/page/views/peers/peers-view.ts` | Peers and the leaderboard |
 | `src/page/views/settings/api-keys.ts` | Settings: API keys |
@@ -546,10 +538,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `src/desktop/main.ts` | The Electron entry: runs a node in-process, shows its page, keeps it running from the tray |
 | `src/desktop/lifecycle/environment.ts` | This launch's configuration: file locations, icons, port, platform abilities |
-| `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the legacy data folder |
+| `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the one-time move of the earlier name's data folder |
 | `src/desktop/lifecycle/shutdown.ts` | `Shutdown`: the one way out, closing the node before the process ends |
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
-| `src/desktop/system/external-links.ts` | Receives `magnet:` and `uswarm:` links from the OS and holds them until the node is ready |
+| `src/desktop/system/external-links.ts` | Receives `uswarm:` links from the OS and holds them until the node is ready |
 | `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, login item |
 | `src/desktop/updates/app-updates.ts` | `AppUpdates`: auto-updates from GitHub Releases, only in a packaged app |
 | `src/desktop/updates/mac-updater.ts` | The macOS updater that works for unsigned builds: reads the release feed from allowed hosts, checks the download's SHA-512 and swaps the app bundle |
@@ -575,7 +567,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `scripts/generate-api-client.ts` | Writes `src/shared/protocol/api-client.ts` from `docs/openapi.yaml` (`npm run api:client`) |
-| `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an old `sidecar` install, and uninstalls by its manifest |
+| `scripts/generate-notices.ts` | Generates `THIRD_PARTY_NOTICES.txt` from `package-lock.json` and installed `node_modules` |
+| `scripts/install.sh` | Installs a node and its service on Linux or macOS, migrates an install of the earlier name and its data, and uninstalls by its manifest |
 | `scripts/make-tray-icons.ts` | Makes the Windows and Linux tray icons from `build/icon.png` (`npm run icons:tray`) |
 | `scripts/test-doctor.ts` | Prints which optional test pieces this machine has (llama.cpp, Python, Chromium, links) and which test files skip without each (`npm run test:doctor`) |
 | `skills/uswarm/SKILL.md` | The agent skill: how a coding agent uses a running node's APIs and pools |
@@ -681,6 +674,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
+| `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
 
@@ -712,6 +706,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/chart.test.ts` | The bar chart: bar heights, a titled bar per figure, the figures in words, an empty run |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
+| `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |
 
 ### tests/server
 
@@ -719,6 +714,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `tests/server/core.test.ts` | Wire sessions, the parser, identity files, the ledger and reservations, at the node's core |
 | `tests/server/node.test.ts` | Real nodes, real engines and a relay: the whole node end to end |
+| `tests/server/config/data-dir.test.ts` | The default data directory and the one-time move of the earlier name's |
+| `tests/server/config/env.test.ts` | The `USWARM_` variables and the deprecated spelling read for one release |
 | `tests/server/cli/banner.test.ts` | The banner's art, layout and colour |
 | `tests/server/cli/cli-commands.test.ts` | `help`, `version`, usage errors and the small commands |
 | `tests/server/cli/commands/config-command.test.ts` | `uswarm config` against a stand-in node |
@@ -742,6 +739,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/engines/radiance.test.ts` | A radiance model served from a `.rad` container, end to end |
 | `tests/server/engines/starter.test.ts` | The starter where no Ollama answers |
 | `tests/server/facade/node-events.test.ts` | Download progress and finished events from the downloads list |
+| `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
 | `tests/server/http/api.test.ts` | The API through OpenAI's and Anthropic's SDKs, locally and through a peer, with ledgers and receipts checked |
@@ -769,7 +767,6 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/system/pick-native-path.test.ts` | The native picker, its API route and the page's folder buttons |
 | `tests/server/system/release-download.test.ts` | Release downloads: allowed hosts, size limits, SHA-256 checks |
 | `tests/server/transfer/model-transfers.test.ts` | Peer model downloads: single and multi-peer, verification, access control |
-| `tests/server/transfer/torrent/torrent-index.test.ts` | The BitTorrent side: magnet parsing, the index, file safety, downloads checked against Hugging Face, seeding, speed caps and scrapes |
 
 ### tests/desktop, regressions, fuzz and packaging
 
@@ -779,6 +776,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
+| `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |

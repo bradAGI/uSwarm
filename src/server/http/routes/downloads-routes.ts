@@ -19,10 +19,8 @@ export const downloadsRoutes = (facade): Routes => ({
   },
   'POST /api/models/find': async request => facade.findModel((await readJson(request)).query),
   'GET /api/models/discover': (request, response, url) => {
-    const rawSource = url.searchParams.get('source') ?? 'all';
-    const source = rawSource === 'bt_index' ? 'pirateface' : rawSource;
-    const defaultLimit = source === 'pirateface' ? 100 : 50;
-    const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? String(defaultLimit), 10) || defaultLimit;
+    const source = url.searchParams.get('source') ?? 'all';
+    const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10) || 50;
     const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0);
     return facade.discoverModels({
       query: url.searchParams.get('q') ?? '',

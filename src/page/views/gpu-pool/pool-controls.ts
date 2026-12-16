@@ -288,11 +288,11 @@ export function mountPoolControls() {
     const val = (e.target as HTMLSelectElement).value;
     (e.target as HTMLSelectElement).dataset.mode = (val === 'off' || val === 'all_cloud') ? 'off' : 'shield';
     if (val === 'all_cloud') {
-      saveCluster({ pipeline_shielded: false, pipeline_all_cloud: true, pipeline_privacy_shield: 'standard' });
+      saveCluster({ pipeline_shielded: false, pipeline_all_cloud: true });
     } else if (val === 'off') {
-      saveCluster({ pipeline_shielded: false, pipeline_all_cloud: false, pipeline_privacy_shield: 'standard' });
+      saveCluster({ pipeline_shielded: false, pipeline_all_cloud: false });
     } else {
-      saveCluster({ pipeline_shielded: true, pipeline_all_cloud: false, pipeline_privacy_shield: val });
+      saveCluster({ pipeline_shielded: true, pipeline_all_cloud: false });
     }
   });
   $('pipeline-chat-btn')?.addEventListener('click', () => {

@@ -19,13 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-DISCLAIMER: This software is a peer-to-peer tool for sharing and running AI
-model inference. Users are solely responsible for ensuring that any models they
-share, download, or use comply with the applicable model licenses and terms of
-use. The developers of this software assume no liability for any misuse or
-license violations by users. Many AI models have restrictive licenses that
-limit redistribution, commercial use, or impose other conditions. Always verify
-a model's license before sharing it on the network.

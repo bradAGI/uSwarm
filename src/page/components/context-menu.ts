@@ -11,6 +11,8 @@ export interface MenuItemOptions {
   label: string;
   // Markup drawn before the label, such as an icon.
   html?: string;
+  // Markup drawn after the label, such as an external-link arrow.
+  trailingHtml?: string;
   // The key that does the same from the list, shown at the item's end.
   shortcut?: string;
   tone?: 'primary' | 'danger';
@@ -22,8 +24,8 @@ export interface MenuItemOptions {
   tip: string;
 }
 
-export function menuItem({ label, html = '', shortcut, tone, data, href, disabled, tip }: MenuItemOptions) {
-  const content = `<span>${html}${html ? ' ' : ''}${esc(label)}</span>${shortcut ? `<span class="ctx-kbd">${esc(shortcut)}</span>` : ''}`;
+export function menuItem({ label, html = '', trailingHtml = '', shortcut, tone, data, href, disabled, tip }: MenuItemOptions) {
+  const content = `<span>${html}${html ? ' ' : ''}${esc(label)}${trailingHtml ? ` ${trailingHtml}` : ''}</span>${shortcut ? `<span class="ctx-kbd">${esc(shortcut)}</span>` : ''}`;
   const common = `${attrs({ class: classes('ctx-item', tone), role: 'menuitem' })}${dataAttrs(data)}${tipAttr(tip)}`;
   return href !== undefined
     ? `<a${common}${attrs({ href, target: '_blank', rel: 'noopener noreferrer' })}>${content}</a>`

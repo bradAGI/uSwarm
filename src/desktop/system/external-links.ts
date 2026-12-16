@@ -1,10 +1,10 @@
-// magnet: and uswarm: links the operating system hands the app: on a cold macOS open-url, in the
+// uswarm: links the operating system hands the app: on a cold macOS open-url, in the
 // arguments on Windows and Linux, or from a second launch. A link that arrives before the node
 // is ready waits for it.
 
-const SCHEMES = ['magnet', 'uswarm'];
+const SCHEMES = ['uswarm'];
 
-const isSupportedProtocolUrl = v => typeof v === 'string' && /^(?:magnet:|uswarm:)/i.test(v.trim());
+const isSupportedProtocolUrl = v => typeof v === 'string' && /^uswarm:/i.test(v.trim());
 export const extractProtocolUrl = argv => (Array.isArray(argv) ? argv.find(isSupportedProtocolUrl) ?? null : null);
 
 export class ExternalLinks {

@@ -38,11 +38,9 @@ function shareCell(model) {
     const globalOff = !getState().node.settings.share_model_files || !getState().node.settings.seed_models_dir;
     const onTitle = globalOff
       ? 'Global file seeding is off in Settings → Sharing'
-      : model.bt_seed?.active
-        ? `Seeding via BitTorrent (${plural(model.bt_seed.peers, 'peer')}${model.bt_seed.upload_bps ? ` · ${fmtSize(model.bt_seed.upload_bps)}/s` : ''}) & P2P`
-        : 'Seed this model over BitTorrent & P2P';
-    const onLabel = seedOn && (model.bt_seed?.active || model.seeding_publicly) ? 'Seeding' : 'Seed';
-    return `<span class="share-seg" data-seed-model="${esc(model.name)}" role="group" aria-label="Torrent seeding for ${esc(model.name)}">
+      : 'Seed this model to connected peers over encrypted iroh QUIC';
+    const onLabel = seedOn && model.seeding_publicly ? 'Seeding' : 'Seed';
+    return `<span class="share-seg" data-seed-model="${esc(model.name)}" role="group" aria-label="P2P file seeding for ${esc(model.name)}">
       ${button({ label: 'Off', kind: 'bare', pressed: !seedOn, tip: 'Stop seeding this model', data: { seedMode: 'off' } })}
       ${button({ label: onLabel, kind: 'bare', pressed: seedOn, tip: onTitle, data: { seedMode: 'on', tone: seedOn && !globalOff ? 'ok' : '' } })}
     </span>`;

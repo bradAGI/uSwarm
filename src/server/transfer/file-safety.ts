@@ -1,5 +1,5 @@
 // The static-file rules every model download into `models_dir` follows, whatever brought the
-// file (a peer over iroh QUIC, BitTorrent, or Hugging Face HTTPS): which file names may be
+// file (a peer over iroh QUIC or Hugging Face HTTPS): which file names may be
 // written, the names files and folders are saved under, and the SHA-256 of a file on disk.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -10,7 +10,7 @@ import { TransferError } from './transfer-error.ts';
 // Strict allowlist for MLX / HF safetensors snapshot files: weights, configs, tokenizers, cards, licenses only.
 // Explicitly excludes executable code (.py, .sh, .so, .dylib) and pickle weights (.bin, .pt, .pth, .pkl).
 const SAFE_BUNDLE_EXT = /\.(?:safetensors|json|txt|model|tiktoken|spm|jinja)$/i;
-const SAFE_BUNDLE_DOC = /^(?:README\.md|LICENSE(?:\.[A-Za-z0-9]+)?|NOTICE(?:\.[A-Za-z0-9]+)?)$/;
+const SAFE_BUNDLE_DOC = /^(?:README(?:\.md)?|LICENSE(?:\.[A-Za-z0-9]+)?|NOTICE(?:\.[A-Za-z0-9]+)?|USE_POLICY(?:\.[A-Za-z0-9]+)?|ACCEPTABLE_USE(?:_POLICY)?(?:\.[A-Za-z0-9]+)?)$/i;
 const SAFE_FILENAME_CHARS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export function isSafeBundleFileName(name) {
@@ -23,20 +23,6 @@ export function isSafeGgufPartName(name) {
   if (typeof name !== 'string' || !SAFE_FILENAME_CHARS.test(name)) return false;
   if (name.includes('..') || name.includes('/') || name.includes('\\')) return false;
   return /\.gguf$/i.test(name);
-}
-
-// A file inside a torrent that may be written to `models_dir`: the bundle allowlist above,
-// plus `.gguf` and `.rad` weights.
-export function isSafeTorrentModelFile(relPath) {
-  if (typeof relPath !== 'string' || !relPath) return false;
-  const parts = relPath.split(/[\\/]/).filter(Boolean);
-  if (parts.length === 0 || parts.some(p => p === '.' || p === '..')) return false;
-  const name = parts[parts.length - 1];
-  if (/\.gguf$/i.test(name)) {
-    return isSafeGgufPartName(name) || /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.gguf$/i.test(name);
-  }
-  if (/\.rad$/i.test(name)) return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.rad$/i.test(name);
-  return isSafeBundleFileName(name);
 }
 
 // A safe filename inside `modelsDir`, derived from the display name, fingerprint prefix, and format.

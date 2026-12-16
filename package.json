@@ -1,7 +1,7 @@
 {
   "name": "uswarm",
-  "version": "3.2.0",
-  "description": "Open-source peer-to-peer client for open-weight AI — BitTorrent model distribution and private cross-vendor GPU pooling",
+  "version": "4.0.0",
+  "description": "Open-source peer-to-peer client for open-weight AI — direct P2P model inference, verified iroh weight transfers, and private cross-vendor GPU pooling",
   "author": "µSwarm Contributors",
   "license": "MIT",
   "homepage": "https://github.com/bradAGI/uswarm#readme",
@@ -15,7 +15,6 @@
     "inference",
     "openai-compatible",
     "anthropic-compatible",
-    "bittorrent",
     "iroh",
     "gpu-pooling",
     "electron"
@@ -36,8 +35,8 @@
   "scripts": {
     "start": "node src/server/cli.ts",
     "desktop": "electron .",
-    "test": "node --test \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\" \"tests/page/**/*.test.ts\"",
-    "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
+    "test": "node --test \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/**/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\" \"tests/page/**/*.test.ts\"",
+    "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/**/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
     "test:setup": "node tests/engines/fetch-engines.ts",
     "test:doctor": "node scripts/test-doctor.ts",
     "test:install": "node --test \"tests/docker/install/*.test.ts\"",
@@ -57,7 +56,11 @@
       "src/**",
       "workers/**",
       "build/icon.png",
-      "build/tray*"
+      "build/tray*",
+      "LICENSE",
+      "TERMS.md",
+      "PRIVACY.md",
+      "THIRD_PARTY_NOTICES.txt"
     ],
     "asarUnpack": [
       "workers/**"
@@ -66,12 +69,6 @@
       "output": "dist"
     },
     "protocols": [
-      {
-        "name": "BitTorrent Magnet Link",
-        "schemes": [
-          "magnet"
-        ]
-      },
       {
         "name": "uSwarm Link",
         "schemes": [
@@ -182,7 +179,6 @@
     "js-yaml": "^5.6.0",
     "k-rpc": "^5.1.0",
     "nostr-tools": "^2.26.1",
-    "webtorrent": "^3.0.21",
     "ws": "^8.23.2"
   },
   "allowScripts": {
@@ -191,9 +187,7 @@
     "electron@45.7.0": true,
     "electron-winstaller@5.4.0": true,
     "esbuild@0.28.2": true,
-    "node-datachannel@0.32.3": true,
     "utf-8-validate@6.1.0": true,
-    "utp-native@2.5.3": true,
     "ip-set": false
   }
 }

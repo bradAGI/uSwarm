@@ -1,8 +1,8 @@
-// The page's dialogs (components/dialog.ts draws and runs them): the links handed to the page from outside (magnets, models, pipelines).
+// The page's dialogs (components/dialog.ts draws and runs them): external links handed to the page (uswarm://model/...), sharing and points.
 import { shareChoice } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { startPipeline } from '../../store/actions/gpu-pool.ts';
-import { changeSharing, pirateFaceDownload } from '../../store/actions/models.ts';
+import { changeSharing } from '../../store/actions/models.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { clearExternalLink, saveSettings } from '../../store/actions/settings.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
@@ -16,49 +16,8 @@ import { checkboxChoice } from '../../components/switch.ts';
 import { statusLine } from '../../components/toast.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from './sidebar.ts';
-import { textInput } from '../../components/form-field.ts';
 
 let lastHandledPendingLinkId = null;
-
-export function openPasteMagnetDialog() {
-  openDialog({ title: 'Open Magnet Link', body: `
-    <p class="hint">Paste any BitTorrent <code>magnet:?xt=urn:btih:…</code> link for an open-weight model to download and verify it in µSwarm.</p>
-    <form id="paste-magnet-form" class="modal-form">
-      <label for="paste-magnet-input">Magnet link</label>
-      ${textInput({ id: 'paste-magnet-input', placeholder: 'magnet:?xt=urn:btih:…', code: true, required: true })}
-      ${statusLine({ id: 'paste-magnet-err' })}
-      <div class="modal-actions">
-        ${button({ tip: 'Close without downloading', label: 'Cancel', id: 'paste-magnet-cancel', data: { close: true } })}
-        ${button({ tip: 'Download the model this magnet link names', label: 'Download model', type: 'submit', kind: 'primary', id: 'paste-magnet-go' })}
-      </div>
-    </form>
-  `, onSubmit: submitMagnet });
-  $('paste-magnet-input').focus();
-}
-
-async function submitMagnet() {
-  const errEl = $('paste-magnet-err');
-  const raw = $<HTMLInputElement>('paste-magnet-input').value.trim();
-  if (!/^magnet:/i.test(raw)) {
-    errEl.textContent = 'Paste a valid magnet:? link.';
-    errEl.hidden = false;
-    return;
-  }
-  const btn = $<HTMLButtonElement>('paste-magnet-go');
-  btn.disabled = true;
-  btn.textContent = 'Starting…';
-  errEl.hidden = true;
-  try {
-    await pirateFaceDownload({ magnet: raw });
-    closeDialog();
-    switchView('models', 'local');
-  } catch (err) {
-    btn.disabled = false;
-    btn.textContent = 'Download Model';
-    errEl.textContent = err.message;
-    errEl.hidden = false;
-  }
-}
 
 export function handlePendingLink() {
   const link = getState().node?.pending_link;
@@ -70,42 +29,10 @@ export function handlePendingLink() {
     closeDialog();
   };
 
-  if (link.kind === 'magnet') {
-    const relayBlocked = Boolean(getState().node?.settings?.privacy_relay_only);
-    openDialog({ title: 'Download Model from Magnet Link', body: `
-      <p><strong>${esc(link.name || 'BitTorrent model')}</strong></p>
-      <p class="hint mono break-all">Infohash: ${esc(link.infohash || '')}</p>
-      ${relayBlocked
-        ? '<p class="status-msg err">Relay-only privacy mode is currently ON, which disables direct BitTorrent downloads. Turn off Relay-only mode in Settings to download magnet links.</p>'
-        : '<p class="hint">µSwarm will download verified model files into your Library and never execute remote code.</p>'}
-      ${statusLine({ id: 'ext-link-err' })}
-      <div class="modal-actions">
-        ${button({ tip: 'Close without downloading', label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
-        ${relayBlocked ? '' : button({ tip: 'Download the model this link names', label: 'Download model', kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
-      </div>
-    `, actions: { cancel: cancelLink, accept: async (btn: HTMLButtonElement) => {
-      btn.disabled = true;
-      btn.textContent = 'Starting…';
-      try {
-        await clearLink();
-        await pirateFaceDownload({ magnet: link.uri });
-        closeDialog();
-        switchView('models', 'local');
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = 'Download Model';
-        const errEl = $('ext-link-err');
-        errEl.textContent = err.message;
-        errEl.hidden = false;
-      }
-    } } });
-    return;
-  }
-
   if (link.kind === 'model' && link.repo) {
     openDialog({ title: 'Start Model in µSwarm', body: `
       <p><strong>${esc(link.repo)}</strong></p>
-      <p class="hint">Runs locally on this device or automatically pools idle GPU Swarm peers while keeping prompts local.</p>
+      <p class="hint">Runs locally on this device or pools GPU Swarm peers using split processing.</p>
       ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
         ${button({ tip: 'Close without starting it', label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}

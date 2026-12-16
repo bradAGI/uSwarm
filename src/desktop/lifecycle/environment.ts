@@ -4,6 +4,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { envOf } from '../../server/config/env.ts';
+
 export const APP_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The app's icon: the window's and the notifications' where the system asks for one, and the
 // Dock's when run from source. A packaged app also carries it in its bundle or executable.
@@ -19,13 +21,13 @@ export const TRAY_ICON = path.join(APP_ROOT, { darwin: 'build/trayTemplate.png',
 export const APP_USER_MODEL_ID = 'io.uswarm.desktop';
 
 // A fixed port keeps the page's origin, and with it the chat history, the same from one
-// launch to the next. SIDECAR_PORT overrides it; 0 picks a free port.
+// launch to the next. USWARM_PORT overrides it; 0 picks a free port.
 const DEFAULT_PORT = 47600;
-export const PORT = Number(process.env.SIDECAR_PORT ?? DEFAULT_PORT);
+export const PORT = Number(envOf('PORT') ?? DEFAULT_PORT);
 
 // Set for a scripted launch (the test suite): the window opens behind whatever the owner is
 // working in and never takes the focus, and on macOS the app keeps out of the Dock.
-export const IN_BACKGROUND = process.env.SIDECAR_IN_BACKGROUND === '1';
+export const IN_BACKGROUND = envOf('IN_BACKGROUND') === '1';
 
 // Windows starts the app at login with this argument, so that it opens in the tray.
 // macOS takes no arguments for a login item and says instead how the app was opened.

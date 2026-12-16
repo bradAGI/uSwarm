@@ -24,7 +24,7 @@ test('a model radiance serves from a container in a mapped folder reaches peers 
 
   // The node starts once the container has been hashed and its model asked what it can do.
   const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], engine_paths: { [engine.url]: { '/models': folder } }, ...publicly(engine), ...tokenPriced(engine) });
-  const [own] = provider.sidecar.state().engines[0].models;
+  const [own] = provider.facade.state().engines[0].models;
   assert.deepEqual(
     [own.model_id, own.verified, own.facts.source, own.facts.format, own.facts.converted_from, own.facts.context_length, own.facts.quantization.label, own.license.license, own.shared],
     [modelIdOf(fingerprint), true, 'rad-file', 'rad', SOURCE, MOE_RAD.metadata.n_ctx_train, 'Mixed 4+8-bit', 'Qwen Community License 1.0', true]);
@@ -37,11 +37,11 @@ test('a model radiance serves from a container in a mapped folder reaches peers 
     [offered.model_id, offered.fingerprint, offered.license, offered.license_terms.license, offered.quantization, offered.context_length, offered.format, offered.converted_from],
     [own.model_id, fingerprint, 'qwen-community-1.0', 'Qwen Community License 1.0', own.facts.quantization, MOE_RAD.metadata.n_ctx_train, 'rad', SOURCE]);
   assert.equal(listing.listing_id, `hf:${SOURCE.toLowerCase()}`);
-  const answer = await consumer.sidecar.infer({ model: offered.model_id, request: chatRequest(), mode: 'p2p' });
+  const answer = await consumer.facade.infer({ model: offered.model_id, request: chatRequest(), mode: 'p2p' });
   assert.ok(answer.reply.text.length > 0);
 
   // Without the mapping, the path inside the container is nothing on this machine: the model is known by its name alone.
-  await provider.sidecar.updateSettings({ engine_paths: {} });
-  const [unread] = provider.sidecar.state().engines[0].models;
+  await provider.facade.updateSettings({ engine_paths: {} });
+  const [unread] = provider.facade.state().engines[0].models;
   assert.deepEqual([unread.model_id, unread.verified, unread.facts.source, unread.facts.license], [modelIdOf(null, engine.model), false, null, null]);
 });

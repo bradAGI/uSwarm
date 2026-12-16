@@ -195,7 +195,7 @@ def _mlx_active_mb() -> float:
 
 
 def _read_vram_cap_mb() -> int:
-    raw = os.environ.get("SIDECAR_MAX_VRAM_MB", "").strip()
+    raw = os.environ.get("USWARM_MAX_VRAM_MB", "").strip()
     if not raw:
         return 0
     try:
@@ -777,7 +777,7 @@ def _apply_mlx_tensor_parallel(
     """
     if tp_size <= 1 or not hasattr(mx, "distributed"):
         return 1, "none", None
-    backend_pref = os.environ.get("SIDECAR_MLX_TP_BACKEND", "auto").strip().lower()
+    backend_pref = os.environ.get("USWARM_MLX_TP_BACKEND", "auto").strip().lower()
     if backend_pref == "auto":
         if os.environ.get("MLX_IBV_DEVICES"):
             backend_pref = "jaccl"
@@ -785,7 +785,7 @@ def _apply_mlx_tensor_parallel(
             backend_pref = "ring"
         else:
             backend_pref = "any"
-    if backend_pref == "jaccl" and os.environ.get("SIDECAR_MLX_FAST_SYNCH", "1").strip().lower() not in ("0", "false", "no", "off"):
+    if backend_pref == "jaccl" and os.environ.get("USWARM_MLX_FAST_SYNCH", "1").strip().lower() not in ("0", "false", "no", "off"):
         os.environ.setdefault("MLX_METAL_FAST_SYNCH", "1")
     try:
         if backend_pref in ("jaccl", "ring"):
@@ -1241,8 +1241,8 @@ class MLXStageBackend:
         self._last_spec_missed: Dict[str, bool] = {}
         self._prefix_cache_cap = (
             0
-            if os.environ.get("SIDECAR_PREFIX_CACHE", "1").strip().lower() in ("0", "false", "no", "off")
-            else max(0, int(os.environ.get("SIDECAR_PREFIX_CACHE_ENTRIES", "16")))
+            if os.environ.get("USWARM_PREFIX_CACHE", "1").strip().lower() in ("0", "false", "no", "off")
+            else max(0, int(os.environ.get("USWARM_PREFIX_CACHE_ENTRIES", "16")))
         )
         self._prefix_cache: collections.OrderedDict[str, Tuple[int, bool, List[Any]]] = collections.OrderedDict()
         # 16-slot persistent batch cache pool: supports deep pipeline overlap (D=2..16) with ZERO merge/extract thrashing!
@@ -1253,10 +1253,10 @@ class MLXStageBackend:
         self.hidden_size = 0
         self.vocab_size = 0
         self.quantize_bits = 0
-        raw_kv_bits = os.environ.get("SIDECAR_MLX_KV_BITS", "0").strip()
+        raw_kv_bits = os.environ.get("USWARM_MLX_KV_BITS", "0").strip()
         self.kv_bits = int(raw_kv_bits) if raw_kv_bits in ("4", "8") else 0
         self._mlx_compile_enabled = (
-            os.environ.get("SIDECAR_MLX_COMPILE", "1").strip().lower() not in ("0", "false", "no", "off")
+            os.environ.get("USWARM_MLX_COMPILE", "1").strip().lower() not in ("0", "false", "no", "off")
             and callable(getattr(mx, "compile", None))
         )
         self._compiled_decode: Optional[Any] = None
@@ -1544,7 +1544,7 @@ class MLXStageBackend:
                 rep_meta["next_tree_prob"] = tr["top_prob"]
             return
         total_k = eagle_k + lookahead_k
-        adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+        adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("USWARM_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
         min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
         max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
         drafts = self.mtp_head.ingest_and_draft(

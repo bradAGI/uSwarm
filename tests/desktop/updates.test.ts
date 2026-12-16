@@ -52,7 +52,7 @@ test('isAllowedReleaseUrl enforces HTTPS and trusted GitHub hosts', () => {
   const base = 'https://github.com';
   assert.equal(isAllowedReleaseUrl('https://github.com/bradAGI/uswarm/releases/latest/download/latest-mac.yml', base), true);
   assert.equal(isAllowedReleaseUrl('https://objects.githubusercontent.com/github-production-release-asset-2e65be/asset.zip', base), true);
-  assert.equal(isAllowedReleaseUrl('https://release-assets.githubusercontent.com/sidecar.zip', base), true);
+  assert.equal(isAllowedReleaseUrl('https://release-assets.githubusercontent.com/uswarm.zip', base), true);
   assert.equal(isAllowedReleaseUrl('http://github.com/bradAGI/uswarm/releases/latest/download/latest-mac.yml', base), false);
   assert.equal(isAllowedReleaseUrl('https://evil.example/uSwarm.zip', base), false);
   assert.equal(isAllowedReleaseUrl('file:///etc/passwd', base), false);
@@ -115,7 +115,7 @@ test('parseMacFeed picks matching architecture zip and rejects unsafe entries', 
 });
 
 test('checkAndDownloadMacUpdate downloads, verifies SHA-512, caches, and rejects tampered assets', async t => {
-  const payload = Buffer.from('PK\x03\x04fake-sidecar-release-zip-payload-1234567890');
+  const payload = Buffer.from('PK\x03\x04fake-uswarm-release-zip-payload-1234567890');
   const digest = sha512Base64(payload);
   let assetHits = 0;
   let tamper = false;
@@ -332,7 +332,7 @@ test('4-screen onboarding steps through Welcome, How µSwarm Works, Engine & Fir
   const howText = await page.locator('#welcome-how-pillars').textContent();
   assert.match(howText, /Free swarm ratio/);
   assert.match(howText, /Verified open-weight seeding/);
-  assert.match(howText, /Shielded GPU pooling/);
+  assert.match(howText, /Split GPU pooling/);
   await page.locator('#welcome-how-next-btn').click();
 
   // Step 3: Engine & first model

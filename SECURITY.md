@@ -6,7 +6,7 @@ Report a vulnerability privately through [GitHub's private reporting](https://gi
 
 ## What counts
 
-µSwarm talks to strangers and can hold money, so these matter most:
+µSwarm talks to strangers on a peer-to-peer network, so these matter most:
 
 - A peer that makes your node run code, read files, or reach its local API or page
 - A peer that gets served without being billed, or bills you for what it did not serve, past what [the economy page](docs/10-economy.md) says a peer can get away with

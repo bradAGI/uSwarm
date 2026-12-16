@@ -12,7 +12,7 @@ Read this before serving others. It is not legal advice, and laws differ by coun
 
 Every model is private until you share it (Library, or `--share <name>`). The public network gets only models whose license is known to allow sharing; others reach only your groups unless you override that per model, at your own risk.
 
-Sharing a model also shares its files: with `share_model_files` (on by default) peers can download the weights of models you share, and with `seed_models_dir` (on by default) files in your models folder are seeded even when no engine loads them. Redistributing weights is not serving them; check the license allows both.
+Sharing a model for inference does **not** share its weight files by default: peer-to-peer file seeding (`share_model_files` and `seed_models_dir`) is off by default. If you opt in, peers can download verified weights of models you share (or models in your models folder) over encrypted iroh QUIC. Redistributing weights is not the same as serving inference; check the license allows both before opting in.
 
 ## Credit and its limits
 
@@ -32,7 +32,7 @@ Some peers are served past their credit:
 
 When you share a model on the public network, strangers' prompts run on your hardware and your model generates the replies. You are responsible for what your node serves. AI-generated outputs may not carry Section 230 intermediary immunity, and laws on generated content differ by jurisdiction. If you do not want to serve strangers, keep models private or share only inside private groups (`Friends & Devices`).
 
-Your node checks all text in a request from a peer or an API key's holder before an engine reads it; your own requests are not checked. It uses a built-in word filter against sexual content involving minors, your `blocked-terms.txt`, and optionally a safety model named in `moderation_model`; if that model is missing or unclear, peer requests are refused. Refusals are not billed and are counted, never stored or logged.
+Your node checks incoming prompt text in a request from a peer or an API key's holder before an engine reads it; your own requests are not checked, and model outputs are not filtered by the built-in check. It uses a built-in word filter against sexual content involving minors, your `blocked-terms.txt`, and optionally a safety model named in `moderation_model`; if that model is missing or unclear, peer requests are refused. Refusals are not billed and are counted, never stored or logged.
 
 **Images are not inspected.** Peer and key requests with images are refused unless `peer_images` is on; turn it on only if your safety model reads images.
 
@@ -40,10 +40,10 @@ The built-in check is text-only, lowers risk, and guarantees nothing: the word f
 
 ## If you believe you have encountered illegal content
 
-- Do not copy, save or forward it, or keep anything beyond what the software keeps.
-- In the United States, report to NCMEC's CyberTipline: https://report.cybertip.org/ or 1-800-843-5678.
+- Do not copy, save, or forward any CSAM or illegal material.
+- In the United States, report suspected CSAM to NCMEC's CyberTipline: https://report.cybertip.org/ or 1-800-843-5678. (Note: if you operate a service covered by 18 U.S.C. § 2258A, federal law imposes reporting and preservation rules — consult counsel if you run a public service rather than a personal node.)
 - INHOPE lists other countries' hotlines: https://www.inhope.org/
-- Whether an individual operator has a legal duty to report is unsettled.
+- Whether an individual peer-to-peer operator has a statutory duty to report is fact-dependent; consult a lawyer if unsure.
 
 ## API keys
 

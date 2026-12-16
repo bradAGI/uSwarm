@@ -80,6 +80,11 @@ export class ModelTransfers extends EventEmitter {
     return this.#server.serveStream(stream, resolveSource, firstHeader);
   }
 
+  // Immediately stops any in-flight model file upload streams.
+  abortAll() {
+    this.#server.abortAll();
+  }
+
   // Starts (or resumes) a verified multi-peer P2P download for `modelId` over iroh QUIC.
   // Accepts `fingerprint: { kind: 'sha256' | 'sha256-parts' | 'hf-revision', value }` or legacy `sha256`.
   startDownload({ modelId, name, format, fingerprint = null, sha256 = null, fileBytes = null, getPeers }) {

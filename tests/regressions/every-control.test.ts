@@ -45,8 +45,8 @@ test('every control on every view and tab fits, shows, is big enough and says wh
   for (const design of DESIGNS) for (const [width, height] of SIZES) {
     const page = await browser.newPage({ viewport: { width, height } });
     await page.addInitScript(chosen => {
-      localStorage.setItem('sidecar_welcome_v3_2', '1');
-      if (chosen === 'studio') localStorage.setItem('sidecar_design', JSON.stringify(chosen));
+      localStorage.setItem('uswarm_welcome_v3_2', '1');
+      if (chosen === 'studio') localStorage.setItem('uswarm_design', JSON.stringify(chosen));
     }, design);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -98,10 +98,10 @@ test('Studio\'s view panel fits every view at its narrowest, default and widest'
   for (const [label, width, height, panel] of [['narrowest', 1100, 800, 184], ['default', 1440, 900, null], ['widest', 1920, 1080, 360]] as const) {
     const page = await browser.newPage({ viewport: { width, height } });
     await page.addInitScript(kept => {
-      localStorage.setItem('sidecar_welcome_v3_2', '1');
-      localStorage.setItem('sidecar_design', JSON.stringify('studio'));
-      localStorage.setItem('sidecar_sidebar', JSON.stringify('expanded'));
-      if (kept) localStorage.setItem('sidecar_panel_width', String(kept));
+      localStorage.setItem('uswarm_welcome_v3_2', '1');
+      localStorage.setItem('uswarm_design', JSON.stringify('studio'));
+      localStorage.setItem('uswarm_sidebar', JSON.stringify('expanded'));
+      if (kept) localStorage.setItem('uswarm_panel_width', String(kept));
     }, panel);
     await page.goto(node.url);
     await page.locator('#toolbar').waitFor({ state: 'visible' });

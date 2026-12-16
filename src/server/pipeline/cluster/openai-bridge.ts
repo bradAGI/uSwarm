@@ -45,7 +45,7 @@ export function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
           data: [{
             id: modelInfo.modelName,
             object: 'model',
-            owned_by: 'sidecar-pipeline',
+            owned_by: 'uswarm-pipeline',
             root: modelInfo.dir,
           }],
         }));

@@ -150,7 +150,7 @@ test('a peer downloads a verified GGUF model directly over iroh QUIC and respect
     scratchDir(),
   ]);
 
-  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine) });
+  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine), share_model_files: true });
   const downloader = await startNode(t, { ...pinned(relay), models_dir: downloadDir });
 
   // Downloader sees the shared model advertised as downloadable.
@@ -184,7 +184,7 @@ test('a peer downloads a verified GGUF model directly over iroh QUIC and respect
   assert.equal(dismissed.body.downloads.length, 0);
 
   // Turning off `share_model_files` stops advertising the file and refuses downloads.
-  await seeder.sidecar.updateSettings({ share_model_files: false });
+  await seeder.facade.updateSettings({ share_model_files: false });
   await stateWhen(
     downloader,
     s => s.network_models.some(m => m.model_id === MODEL_ID && m.downloadable === false),
@@ -193,13 +193,13 @@ test('a peer downloads a verified GGUF model directly over iroh QUIC and respect
   assert.equal(refused.status, 409);
 
   // Sharing the files again makes the model downloadable again.
-  await seeder.sidecar.updateSettings({ share_model_files: true });
+  await seeder.facade.updateSettings({ share_model_files: true });
   await stateWhen(
     downloader,
     s => s.network_models.some(m => m.model_id === MODEL_ID && m.downloadable === true),
   );
   // Stop sharing the model altogether -> unauthorized peer sees neither network nor swarm listing and cannot download it.
-  await seeder.sidecar.updateSettings({ shared_models: [] });
+  await seeder.facade.updateSettings({ shared_models: [] });
   await stateWhen(downloader, s => s.network_models.length === 0 && s.swarm_models.length === 0);
   const unshared = await postJson(downloader.url, '/api/models/download', { model_id: MODEL_ID });
   assert.equal(unshared.status, 404);
@@ -224,11 +224,11 @@ test('multi-piece multi-peer P2P download fetches pieces from two seeders in par
   ]);
 
   const [seeder1, seeder2] = await Promise.all([
-    startNode(t, { ...pinned(relay), engines: [engine1.url], ...publicly(engine1) }),
-    startNode(t, { ...pinned(relay), engines: [engine2.url], ...publicly(engine2) }),
+    startNode(t, { ...pinned(relay), engines: [engine1.url], ...publicly(engine1), share_model_files: true }),
+    startNode(t, { ...pinned(relay), engines: [engine2.url], ...publicly(engine2), share_model_files: true }),
   ]);
-  const modelId = seeder1.sidecar.state().engines[0].models[0].model_id;
-  assert.equal(modelId, seeder2.sidecar.state().engines[0].models[0].model_id);
+  const modelId = seeder1.facade.state().engines[0].models[0].model_id;
+  assert.equal(modelId, seeder2.facade.state().engines[0].models[0].model_id);
 
   const downloader = await startNode(t, { ...pinned(relay), models_dir: downloadDir });
   await stateWhen(
@@ -315,8 +315,8 @@ test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC
     scratchDir(),
   ]);
 
-  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [repoId] }, undefined, { hubCache });
-  const [own] = seeder.sidecar.state().engines[0].models;
+  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [repoId], share_model_files: true }, undefined, { hubCache });
+  const [own] = seeder.facade.state().engines[0].models;
   assert.equal(own.fingerprint?.kind, 'hf-revision');
   assert.equal(own.facts.format, 'safetensors');
   assert.equal(own.shared, true);
@@ -369,8 +369,8 @@ test('a peer downloads a split multi-part GGUF (sha256-parts) over iroh QUIC', {
     scratchDir(),
   ]);
 
-  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine) });
-  const [own] = seeder.sidecar.state().engines[0].models;
+  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine), share_model_files: true });
+  const [own] = seeder.facade.state().engines[0].models;
   assert.equal(own.fingerprint?.kind, 'sha256-parts');
   assert.equal(own.facts.format, 'gguf');
 
@@ -413,8 +413,8 @@ test('a peer downloads a local standalone safetensors directory (outside HF cach
     scratchDir(),
   ]);
 
-  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [localDir] });
-  const [own] = seeder.sidecar.state().engines[0].models;
+  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [localDir], share_model_files: true });
+  const [own] = seeder.facade.state().engines[0].models;
   assert.equal(own.fingerprint?.kind, 'sha256-parts');
   assert.equal(own.facts.source, 'safetensors-dir');
   assert.equal(own.facts.format, 'safetensors');
@@ -462,8 +462,9 @@ test('a peer downloads a LoRA adapter folder (adapter_config.json + adapter_mode
     ...pinned(relay),
     engines: [loraEngine.url, singleEngine.url],
     shared_models: [loraDir, 'solo-lora'],
+    share_model_files: true,
   });
-  const models = seeder.sidecar.state().engines.flatMap(e => e.models);
+  const models = seeder.facade.state().engines.flatMap(e => e.models);
   const loraModel = models.find(m => m.name === loraDir);
   const singleModel = models.find(m => m.name === 'solo-lora');
   assert.equal(loraModel.fingerprint?.kind, 'sha256-parts');
@@ -520,14 +521,14 @@ test('a node with zero engines seeds models directly from models_dir and downloa
   await writeFile(join(folder, 'README.md'), readmeBytes);
   await writeFile(join(folder, 'model.safetensors'), weightsBytes);
 
-  // Zero engines on seeder!
-  const seeder = await startNode(t, { ...pinned(relay), engines: [], models_dir: seederModelsDir });
+  // Zero engines on seeder! File seeding is opt-in, so enable share_model_files + seed_models_dir.
+  const seeder = await startNode(t, { ...pinned(relay), engines: [], models_dir: seederModelsDir, share_model_files: true, seed_models_dir: true });
   const seederState = await stateWhen(seeder, s => s.seeded_models.some(m => m.verified && m.seeding_publicly));
   const [seeded] = seederState.seeded_models;
   assert.equal(seeded.seeded_only, true);
   assert.equal(seeded.seeding_publicly, true);
 
-  const downloader = await startNode(t, { ...pinned(relay), engines: [], models_dir: downloaderModelsDir });
+  const downloader = await startNode(t, { ...pinned(relay), engines: [], models_dir: downloaderModelsDir, share_model_files: true, seed_models_dir: true });
   await stateWhen(downloader, s => s.network_models.some(m => m.model_id === seeded.model_id && m.downloadable));
 
   assert.equal((await postJson(downloader.url, '/api/models/download', { model_id: seeded.model_id })).status, 200);
@@ -561,7 +562,7 @@ test('swarm-wide Nostr seed index and on-demand Mainline DHT lookup discover and
   await writeFile(join(folder, 'README.md'), readmeBytes);
   await writeFile(join(folder, 'model.safetensors'), weightsBytes);
 
-  const seeder = await startNode(t, { ...ALONE, nostr_relays: [relay.url], dht_bootstrap: dhtBootstrap, engines: [], models_dir: seederModelsDir });
+  const seeder = await startNode(t, { ...ALONE, nostr_relays: [relay.url], dht_bootstrap: dhtBootstrap, engines: [], models_dir: seederModelsDir, share_model_files: true, seed_models_dir: true });
   const { seeded_models: [seeded] } = await stateWhen(seeder, s => s.seeded_models.some(m => m.verified && m.seeding_publicly));
 
   // Downloader starts on the same local DHT + Nostr relay and issues POST /api/models/find.
@@ -657,7 +658,7 @@ test('HF HTTPS pull verifies LFS SHA-256, blocks unsafe files, and auto-seeds P2
   });
 
   const [relay, modelsDirA, modelsDirB] = await Promise.all([startRelay(t), scratchDir(), scratchDir()]);
-  const nodeA = await startNode(t, { ...pinned(relay), engines: [], models_dir: modelsDirA }, undefined, { hubUrl: hub.url });
+  const nodeA = await startNode(t, { ...pinned(relay), engines: [], models_dir: modelsDirA, share_model_files: true, seed_models_dir: true }, undefined, { hubUrl: hub.url });
 
   // Inspect endpoint must filter out .py and .bin files.
   const listedRes = await fetch(`${nodeA.url}/api/models/hf-files?repo=mlx-community/mock-tiny-mlx`);
@@ -804,7 +805,7 @@ test('pull-hf prefers the µSwarm P2P swarm over Hugging Face HTTPS and supports
     undefined,
     { hubCache },
   );
-  const modelId = seeder.sidecar.state().engines[0].models[0].model_id;
+  const modelId = seeder.facade.state().engines[0].models[0].model_id;
 
   // Node B sees the model with downloadable: false, uses allow_hf_fallback: true -> pulls from HF HTTPS!
   const fallbackNode = await startNode(t, { ...pinned(relay), engines: [], models_dir: modelsDirFallback }, undefined, { hubUrl: hub.url });
@@ -821,7 +822,7 @@ test('pull-hf prefers the µSwarm P2P swarm over Hugging Face HTTPS and supports
   assert.ok(fetchesBeforeP2p >= 3);
 
   // Now Seeder turns share_model_files back on; Node C calls pull-hf -> gets it from the µSwarm P2P swarm with 0 HF file fetches!
-  await seeder.sidecar.updateSettings({ share_model_files: true });
+  await seeder.facade.updateSettings({ share_model_files: true });
   const swarmNode = await startNode(t, { ...pinned(relay), engines: [], models_dir: modelsDirSwarm }, undefined, { hubUrl: hub.url });
   await stateWhen(swarmNode, s => s.network_models.some(m => m.model_id === modelId && m.downloadable));
   const p2pPull = await postJson(swarmNode.url, '/api/models/pull-hf', { repo, revision: commit });
@@ -877,8 +878,8 @@ test('GET /api/models/discover merges live µSwarm P2P swarm seeders with Huggin
   await writeFile(join(snapDir, 'model.safetensors'), weightsBytes);
 
   const engine = await startKeyedEngine(t, '', repo);
-  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [repo] }, undefined, { hubCache });
-  const modelId = seeder.sidecar.state().engines[0].models[0].model_id;
+  const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [repo], share_model_files: true }, undefined, { hubCache });
+  const modelId = seeder.facade.state().engines[0].models[0].model_id;
 
   const browser = await startNode(t, { ...pinned(relay), engines: [] }, undefined, { hubUrl: hub.url });
   await stateWhen(browser, s => s.network_models.some(m => m.model_id === modelId && m.downloadable));

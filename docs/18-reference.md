@@ -26,41 +26,44 @@ only what must not appear on a command line, or what other programs set.
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `SIDECAR_ENGINE_KEYS` | `uswarm start` | Bearer keys of the engines that need one: `"<engine url>=<key> ..."`, pairs separated by spaces. Each must name one of the engines. The node removes it from its environment before it starts any other program. |
+| `USWARM_ENGINE_KEYS` | `uswarm start` | Bearer keys of the engines that need one: `"<engine url>=<key> ..."`, pairs separated by spaces. Each must name one of the engines. The node removes it from its environment before it starts any other program. |
 | `USWARM_CONTROL_TOKEN` | `uswarm status`, `models`, `config`, `keys`, `chat`, `doctor` | The control token of a node on another machine, sent as a bearer token. |
-| `SIDECAR_PORT` | the desktop app; the installer's launcher | The port of the page and the API. The desktop app's default is 47600, and 0 picks a free port. In the installer's options file it becomes `--port`. |
-| `SIDECAR_IN_BACKGROUND` | the desktop app | `1` opens the window behind other windows without taking focus, and keeps the app out of the macOS Dock. Used by scripted launches and the tests. |
+| `USWARM_PORT` | the desktop app; the installer's launcher | The port of the page and the API. The desktop app's default is 47600, and 0 picks a free port. In the installer's options file it becomes `--port`. |
+| `USWARM_IN_BACKGROUND` | the desktop app | `1` opens the window behind other windows without taking focus, and keeps the app out of the macOS Dock. Used by scripted launches and the tests. |
 | `USWARM_RELEASE_PUBLIC_KEY_PEM` | the desktop app, on macOS | An Ed25519 public key (PEM). When set, an update is installed only if `latest-mac.yml.sig` is a valid signature of the release manifest. Releases do not publish that signature yet. |
 | `HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME` | the node | Where Hugging Face's cache of model snapshots is looked for, in that order of precedence. The default is `~/.cache/huggingface/hub`. |
 | `VIRTUAL_ENV`, `CONDA_PREFIX` | the GPU Pool | Python environments it checks, with the system's `python3`, for a PyTorch or MLX install to reuse before it downloads a runtime of its own. `pipeline_python` names one outright. |
 | `CUDA_VISIBLE_DEVICES` | the GPU Pool | The GPUs workers may use; a worker pinned to one GPU gets a narrowed copy. |
-| `SIDECAR_TORCH_KV_BITS`, `SIDECAR_MLX_KV_BITS` | GPU Pool workers | `8` stores a PyTorch worker's KV cache in 8 bits; `4` or `8` does so for an MLX worker. Off by default. |
+| `USWARM_TORCH_KV_BITS`, `USWARM_MLX_KV_BITS` | GPU Pool workers | `8` stores a PyTorch worker's KV cache in 8 bits; `4` or `8` does so for an MLX worker. Off by default. |
 | `XDG_CONFIG_HOME` | the installer | Where a per-user install keeps its options file and systemd unit. The default is `~/.config`. |
 | `NO_COLOR`, `TERM` | the command line | A non-empty `NO_COLOR`, or `TERM=dumb`, turns colour off. |
 
 The installer's options file (`/etc/uswarm/uswarm.env`, or `${XDG_CONFIG_HOME:-~/.config}/uswarm/uswarm.env`
-for a per-user install) sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
-`SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each into
-the matching option ([Server](12-server.md)). It also takes each spelled `USWARM_` (`USWARM_ENGINES`,
-`USWARM_PORT`, ...), from the file or its environment; where both are set, the `USWARM_` one wins. Of
-these options-file variables, the node itself reads only the `SIDECAR_` spelling.
+for a per-user install) sets `USWARM_ENGINES`, `USWARM_SHARE`, `USWARM_NICKNAME`, `USWARM_LEND_GPU`,
+`USWARM_PORT`, `USWARM_NOSTR_RELAYS`, `USWARM_IROH_RELAYS` and `USWARM_ENGINE_KEYS`. The launcher turns
+each into the matching option ([Server](12-server.md)).
+
+Every variable of µSwarm is named `USWARM_<NAME>`. For one release, a variable still spelled with the
+earlier name's prefix is read where its `USWARM_` spelling is not set, with one warning per variable
+(`envOf` in `src/server/config/env.ts`, and the installer's launcher for its options file); the
+`USWARM_` spelling always wins. Rename such variables: the old spelling stops working in the next
+release ([CHANGELOG](../CHANGELOG.md)).
 
 GPU Pool workers get only an allowlist of the node's environment: the Hugging Face cache and download
-variables, the library paths, and the CUDA, ROCm, NCCL and `SIDECAR_` variables (`sanitizedWorkerEnv`
+variables, the library paths, and the CUDA, ROCm, NCCL and `USWARM_` variables (`sanitizedWorkerEnv`
 in `src/server/pipeline/cluster/stage-worker.ts`). The node sets some for them itself, which are not
-for anyone to set: `SIDECAR_IPC_TOKEN`, `SIDECAR_TLS_CERT_PEM`, `SIDECAR_TLS_KEY_PEM`,
-`SIDECAR_MAX_VRAM_MB` and `SIDECAR_MLX_TP_BACKEND`.
+for anyone to set: `USWARM_IPC_TOKEN`, `USWARM_TLS_CERT_PEM`, `USWARM_TLS_KEY_PEM`,
+`USWARM_MAX_VRAM_MB` and `USWARM_MLX_TP_BACKEND`.
 
 ## Ports
 
 | Port | Protocol | What listens | Reached from |
 |---|---|---|---|
 | 8000 (`--port`) | HTTP | The CLI node's page and API | This machine only, by default (`--host 127.0.0.1`) |
-| 47600 (`SIDECAR_PORT`) | HTTP | The desktop app's page and API | This machine only |
+| 47600 (`USWARM_PORT`) | HTTP | The desktop app's page and API | This machine only |
 | `api_listen`, e.g. 8090 | HTTP | The keyed listener, when set | Wherever the owner points it; put TLS in front of it |
 | Derived from the node's identity | UDP | iroh QUIC to peers: one port on both IPv4 and IPv6, IPv4 alone where there is no IPv6, a random port if the derived one is taken | Peers; the log names the port at start |
-| Derived from the node's identity, separate from iroh's | UDP | The BitTorrent DHT, for discovery | Anyone on the DHT |
-| Chosen by WebTorrent | TCP and UDP | The torrent client, while a magnet download or seeding runs (not in relay-only mode) | BitTorrent peers |
+| Derived from the node's identity, separate from iroh's | UDP | The BitTorrent DHT, for peer discovery | Anyone on the DHT |
 | Random | HTTP | The managed `llama-server` | This machine only (`127.0.0.1`) |
 | Random | TCP | A cluster helper's `rpc-server` | This machine only |
 | Random | TCP | A cluster helper's tunnel to its `rpc-server` | `cluster_interface`; a connection must answer an HMAC challenge first |
@@ -76,10 +79,10 @@ Each part of µSwarm that others depend on has its own version and its own rule 
 
 | Part | Version now | Where it is set |
 |---|---|---|
-| The app and the node | 3.2.0 | `version` in `package.json` |
-| The HTTP API and the typed client | 3.2.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
-| The peer protocol | `sidecar_v9` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
-| Receipts | 3, signed as `sidecar-receipt-v3` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
+| The app and the node | 4.0.0 | `version` in `package.json` |
+| The HTTP API and the typed client | 4.0.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
+| The peer protocol | `uswarm_v1` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
+| Receipts | 4, signed as `uswarm-receipt-v1` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
 | The credit ledger | unit `microdollar` | `LEDGER_UNIT` in `src/server/economy/ledger.ts` |
 
 ### The app
@@ -105,14 +108,13 @@ Its version is the app's, and a change that breaks a client needs a new major ve
 | Changing a message (`detail`, `error.message`) | No. Act on `code`, which never changes once given out (`src/server/core/error-codes.ts`) |
 
 On `/v1/*` the node keeps OpenAI's and Anthropic's own shapes, and ignores fields it does not read.
-The `sidecar` object in their answers keeps its name, because clients read it. On
+Clients read the `uswarm` object in their answers, so its fields keep their names. On
 `/api/*`, `PUT /api/settings` refuses a setting it does not know, so a client written for a newer
 node can be refused by an older one.
 
 Before something is removed, it is deprecated for at least one release: `deprecated: true` on it in
 `openapi.yaml`, with what to use instead in its description, and a line under **Deprecated** in the
-changelog. It keeps working until a major release removes it. `POST /api/pirateface/sync` and
-`/api/pirateface/download` (now `/api/bt-index/*`) are deprecated this way.
+changelog. It keeps working until a major release removes it.
 
 ### The typed client and the exported API
 
@@ -121,11 +123,12 @@ with it, so it follows the spec's version and changes only when the spec does
 (`tests/packaging/api-client.test.ts`). Its methods are named by `operationId`, which is why renaming
 one is breaking. What `src/server/app.ts` and `src/shared/` export (`startApp`, `StartedApp`,
 `NodeShell`, `NodeFacade`) follows the app's version under the same rules; an old name is kept and
-marked `@deprecated` before it goes, as `StartedApp.sidecar` is for `facade`.
+marked `@deprecated` for a release before it goes, as the old name of `StartedApp.facade` was before
+this release removed it.
 
 ### The peer protocol
 
-Nodes connect over iroh on the ALPN `sidecar_v9`. Nodes on different protocol names do not connect
+Nodes connect over iroh on the ALPN `uswarm_v1`. Nodes on different protocol names do not connect
 at all. Within one name, a new field or message is added beside the old ones: a receiver keeps only
 the messages and fields its normalizers know (`MESSAGES` in `protocol.ts`) and drops the rest, so an
 older peer ignores what it does not know ([The peer protocol](17-protocol.md)). A change an older
@@ -136,14 +139,21 @@ with the body or its unit. A node drops receipts of an earlier version when it o
 `receipts.jsonl`, with one logged line, because their signatures cannot be checked against the new
 body.
 
-None of these strings ever changes: the protocol name, the signing contexts, the
-`type` and fields of a peer message, the key-derivation labels (`'sidecar iroh key'`), and the
-refusal texts peers match word for word.
+None of these strings changes within a protocol name: the protocol name, the signing contexts,
+the `type` and fields of a peer message, the key-derivation labels (`'uswarm iroh key'`), and the
+refusal texts peers match word for word. They change only all together, with a new protocol name,
+as they did when `uswarm_v1` replaced the old name's protocol: nodes of the two names do not
+connect, every identity derives new network keys and ports, and receipts and group rosters signed
+under the old labels no longer count ([The peer protocol](17-protocol.md#compatibility)).
 
 ### Files in the data directory
 
-The data directory's path (`~/.sidecar`, `/var/lib/sidecar`) never changes, because it holds the identity
-and the credit ledger.
+The data directory's path is `~/.uswarm` (`/var/lib/uswarm` for a machine-wide service). It holds the
+identity and the credit ledger, so a change of its path moves the old directory once, by one rename,
+when the new path holds nothing yet: the node does it for its default path
+(`src/server/config/data-dir.ts`), the desktop app for its data folder
+(`src/desktop/lifecycle/process-setup.ts`) and the installer for its install (`move_data` in
+`scripts/install.sh`).
 
 | File | When its format changes |
 |---|---|

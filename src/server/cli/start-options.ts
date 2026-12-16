@@ -1,10 +1,10 @@
 // What `uswarm start` and the environment ask of a node: `readStartOptions` turns them into
 // `startApp`'s options, and refuses what it cannot read with an InvalidSettingsError.
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { typedCredits } from '../../shared/economy/money.ts';
+import { defaultDataDir } from '../config/data-dir.ts';
+import { envName, envOf } from '../config/env.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { LOG_FORMATS, LOG_LEVELS } from '../core/logger.ts';
 import type { LogFormat, LogLevel } from '../core/logger.ts';
@@ -32,6 +32,8 @@ Engines and sharing
 
 Serving peers
   --nickname <name>             Name shown to peers
+  --lend-gpu <mode>             Lend this machine's GPU to GPU Pools: off, friends (paired devices
+                                and private groups), or public (friends plus any public peer)
   --max-tokens <n>              Most tokens a single peer request may generate
   --max-concurrent <n>          Most peer requests served at once; further ones are refused as busy
   --spot-check-every <n>        Check a peer against another copy of the model about once in this many
@@ -65,7 +67,7 @@ This node's server
   --api-listen <host:port>      Also serve the inference API alone, to holders of this node's API keys,
                                 on this address ("" for none). It does not encrypt: put TLS in front of it
   --data-dir <dir>              Where the identity, settings, ledger and receipts are kept
-                                (default: ~/.sidecar)
+                                (default: ~/.uswarm)
 
 Logging (to stderr; stdout carries only the ready line or the banner)
   --log-level <level>           error, warn, info or debug (default: info). debug adds a line per
@@ -76,11 +78,12 @@ Units and secrets
   Swarm Points are given in points, to four decimals at most (0.0001), with k, M, B or T for thousands and
   up (2k), and kept in base units, 10,000 per point. An engine's key is given in the environment,
   because a command line is visible to every user of the machine:
-  SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
+  USWARM_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
   of the engines. Each key is sent to its own engine only.`;
 
-// The environment variable that carries engines' keys, and what separates an engine's URL from its key.
-export const ENGINE_KEYS_VARIABLE = 'SIDECAR_ENGINE_KEYS';
+// The environment variable that carries engines' keys (envOf's name), and what separates an engine's URL from its key.
+export const ENGINE_KEYS = 'ENGINE_KEYS';
+const ENGINE_KEYS_VARIABLE = envName(ENGINE_KEYS);
 const KEY_SEPARATOR = '=';
 
 // The engine keys given in the environment, as the `engine_keys` setting takes them. A bad
@@ -112,6 +115,16 @@ function numberFrom(setting, text, { whole = false } = {}) {
   return Number(text);
 }
 
+// Maps `--lend-gpu off|friends|public` to `pipeline_helper` and `pipeline_public_helper`.
+function lendGpuFrom(text: string | undefined) {
+  if (text === undefined) return {};
+  const mode = text.trim().toLowerCase();
+  if (mode === 'off') return { pipeline_helper: false, pipeline_public_helper: false };
+  if (mode === 'friends') return { pipeline_helper: true, pipeline_public_helper: false };
+  if (mode === 'public') return { pipeline_helper: true, pipeline_public_helper: true };
+  throw new InvalidSettingsError({ lend_gpu: 'Must be one of: off, friends, public' });
+}
+
 // `args` and `env` default to this process's own. `help` is true when the usage was asked for.
 export function readStartOptions({ args = process.argv.slice(2), env = process.env }: { args?: string[]; env?: Record<string, string | undefined> } = {}) {
   const { values } = parseArgs({
@@ -126,6 +139,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       host: { type: 'string', default: '127.0.0.1' },
       'api-listen': { type: 'string' },
       nickname: { type: 'string' },
+      'lend-gpu': { type: 'string' },
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
       'newcomer-credit': { type: 'string' },
@@ -143,7 +157,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       'nostr-relays': { type: 'string' },
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
-      'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
+      'data-dir': { type: 'string' },
       'log-level': { type: 'string' },
       'log-format': { type: 'string' },
       help: { type: 'boolean', default: false },
@@ -156,6 +170,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
     // Each switch, left out, leaves the stored choice standing.
     share_new_models: values['share-new-models'],
     nickname: values.nickname,
+    ...lendGpuFrom(values['lend-gpu']),
     api_listen: values['api-listen'],
     max_tokens: numberFrom('max_tokens', values['max-tokens'], { whole: true }),
     max_concurrent: numberFrom('max_concurrent', values['max-concurrent'], { whole: true }),
@@ -175,7 +190,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
     // Set but empty, the variable names no keys, and the saved ones stand.
-    engine_keys: env[ENGINE_KEYS_VARIABLE]?.trim() ? engineKeysFrom(env[ENGINE_KEYS_VARIABLE]) : undefined,
+    engine_keys: envOf(ENGINE_KEYS, env)?.trim() ? engineKeysFrom(envOf(ENGINE_KEYS, env)) : undefined,
   };
   const port = Number(values.port);
   if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port < 0 || port > 65535) {
@@ -187,7 +202,9 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
   if (logFormat !== undefined && !LOG_FORMATS.includes(logFormat)) throw new InvalidSettingsError({ log_format: `Must be one of: ${LOG_FORMATS.join(', ')}` });
   return {
     help: false as const,
-    dataDir: values['data-dir'],
+    dataDir: values['data-dir'] ?? defaultDataDir(),
+    // Only the default directory takes over the one of the earlier name (src/server/config/data-dir.ts).
+    dataDirGiven: values['data-dir'] !== undefined,
     port,
     host: values.host,
     // How the node logs, only when asked: the default is info, as text.

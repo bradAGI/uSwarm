@@ -12,9 +12,8 @@ const sameList = (a, b) => a.length === b.length && a.every((value, i) => value 
 
 // Changes the owner's settings one change at a time, and applies each to the parts of the node
 // it concerns: the keyed API's address before it is saved, then the swarm, the
-// engines and models, the desktop shell, the cluster and pipeline, what peers are told and what
-// is seeded. `refreshEngines`, `modelsChanged` and `syncBitTorrentSeeds` are the node's own;
-// `changed` tells the page.
+// engines and models, the desktop shell, the cluster and pipeline, and what peers are told.
+// `refreshEngines` and `modelsChanged` are the node's own; `changed` tells the page.
 export class SettingsService {
   #settings;
   #keyListener;
@@ -24,18 +23,15 @@ export class SettingsService {
   #managedEngine;
   #cluster;
   #pipeline;
-  #torrentIndex;
   #sharing;
   #shell;
   #refreshEngines;
   #modelsChanged;
-  #syncBitTorrentSeeds;
   #changed;
   #updating = Promise.resolve();
 
   constructor({
-    settings, keyListener, network, registry, library, managedEngine, cluster, pipeline, torrentIndex, sharing, shell, refreshEngines, modelsChanged,
-    syncBitTorrentSeeds, changed,
+    settings, keyListener, network, registry, library, managedEngine, cluster, pipeline, sharing, shell, refreshEngines, modelsChanged, changed,
   }) {
     this.#settings = settings;
     this.#keyListener = keyListener;
@@ -45,12 +41,10 @@ export class SettingsService {
     this.#managedEngine = managedEngine;
     this.#cluster = cluster;
     this.#pipeline = pipeline;
-    this.#torrentIndex = torrentIndex;
     this.#sharing = sharing;
     this.#shell = shell;
     this.#refreshEngines = refreshEngines;
     this.#modelsChanged = modelsChanged;
-    this.#syncBitTorrentSeeds = syncBitTorrentSeeds;
     this.#changed = changed;
   }
 
@@ -99,21 +93,6 @@ export class SettingsService {
       || before.seed_models_dir !== after.seed_models_dir
       || !isDeepStrictEqual(before.public_override, after.public_override)
     ) this.#network.republish();
-    if (
-      !isDeepStrictEqual(before.unseeded_models, after.unseeded_models)
-      || before.share_model_files !== after.share_model_files
-      || before.seed_models_dir !== after.seed_models_dir
-      || before.privacy_relay_only !== after.privacy_relay_only
-      || before.public_network !== after.public_network
-      || !sameList(before.dht_bootstrap, after.dht_bootstrap)
-    ) this.#syncBitTorrentSeeds();
-    if (before.privacy_relay_only !== after.privacy_relay_only || !sameList(before.dht_bootstrap, after.dht_bootstrap)) {
-      if (after.privacy_relay_only || after.dht_bootstrap.length === 0) this.#torrentIndex?.stopBackgroundCrawl();
-      else this.#torrentIndex?.startBackgroundCrawl();
-    }
-    if (!isDeepStrictEqual(before.torrent_limits, after.torrent_limits)) {
-      this.#torrentIndex?.syncTorrentLimits();
-    }
     this.#sharing.refresh();
     this.#changed();
   }

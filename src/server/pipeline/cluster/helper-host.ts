@@ -44,6 +44,7 @@ type HelperSession = {
   ownCoopBridge: any;
   backend: string | null;
   maxVramMb: number;
+  tpSize?: number;
   abort: AbortController;
   done: Promise<void>;
   resolveDone: () => void;
@@ -558,10 +559,14 @@ export class HelperHost {
       resolvedInfo = await describeModelDir(destDir);
     }
     reporter.send('loading', reporter.last);
-    if (session.worker.client.closed) {
-      log.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
+    const envTp = Math.max(0, Math.min(8, Math.floor(Number(process.env.USWARM_LOCAL_TP || 0) || 0)));
+    const reqTp = Math.max(1, Math.min(8, Math.floor(Number(frame.meta.tp_size || envTp || 1) || 1)));
+    const curTp = Number(session.worker?.info?.tp_size || session.tpSize || 1);
+    if (session.worker.client.closed || (reqTp > 1 && curTp !== reqTp)) {
+      log.warn(`[pipeline-helper] ${session.worker.client.closed ? 'Stage worker closed before OP_OPEN' : `Respawning stage worker with TP=${reqTp}`}…`);
       await session.worker.stop().catch(() => {});
-      session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload() });
+      session.tpSize = reqTp;
+      session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, tpSize: reqTp, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload() });
       const cur = this.#helping.get(session.peerId);
       if (cur) this.#helping.set(session.peerId, { ...cur, worker: session.worker });
     }
@@ -574,7 +579,7 @@ export class HelperHost {
       enable_direct: !relayOnly && frame.meta.enable_direct !== false,
       ...(frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
       ...(frame.meta.quantize_bits ? { quantize_bits: Number(frame.meta.quantize_bits) } : {}),
-      ...(frame.meta.tp_size ? { tp_size: Number(frame.meta.tp_size) } : {}),
+      ...(reqTp > 1 ? { tp_size: reqTp } : {}),
       ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),
       ...(safeEagleRepo ? { eagle3_repo: safeEagleRepo } : {}),
     });
@@ -588,7 +593,14 @@ export class HelperHost {
     const { worker, nextRemote, stream } = session;
     const tFwd0 = Date.now();
     const fwdTag = frame.meta?.helper || (frame.meta?.token_ids ? `tok=${frame.meta.token_ids.length}` : `seq=${frame.meta?.seq_len}`);
-    const slowLocal = setTimeout(() => log.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(frame.meta).slice(0, 240)}`), 15_000);
+    const safeMeta = {
+      helper: frame.meta?.helper ?? null,
+      session_id: frame.meta?.session_id ?? null,
+      seq_len: frame.meta?.seq_len ?? null,
+      batch_size: frame.meta?.batch_size ?? null,
+      wire_dtype: frame.meta?.wire_dtype ?? null,
+    };
+    const slowLocal = setTimeout(() => log.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(safeMeta)}`), 15_000);
     slowLocal.unref?.();
     let localReply;
     try {

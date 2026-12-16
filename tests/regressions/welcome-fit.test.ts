@@ -31,8 +31,8 @@ test('each welcome step fits the window, in both designs, from a phone to a desk
   for (const design of DESIGNS) for (const [width, height] of SIZES) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
     await page.addInitScript(chosen => {
-      localStorage.removeItem('sidecar_welcome_v3_2');
-      if (chosen === 'studio') localStorage.setItem('sidecar_design', JSON.stringify(chosen));
+      localStorage.removeItem('uswarm_welcome_v3_2');
+      if (chosen === 'studio') localStorage.setItem('uswarm_design', JSON.stringify(chosen));
     }, design);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));

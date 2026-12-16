@@ -13,7 +13,6 @@ import { $, part } from '../../components/dom.ts';
 import { sortableTable } from '../../components/data-table.ts';
 import { facts } from '../models/model-facts.ts';
 import { isActiveDownload, transfersPanel } from '../models/model-pane.ts';
-import { MAGNET_ICO } from '../models/row-menu.ts';
 import { discoverDownloadFor, discoverFilesCache, selectedDiscoverItem } from './discover-list.ts';
 
 export function renderDiscoverDetail() {
@@ -34,12 +33,9 @@ export function renderDiscoverDetail() {
     return;
   }
   const dl = discoverDownloadFor(item);
-  const seedBadge = typeof item.seeders === 'number' || typeof item.leechers === 'number'
-    ? stateChip(`${plural(item.seeders ?? 0, 'seed')}${typeof item.leechers === 'number' ? ` · ${plural(item.leechers, 'leecher')}` : ''}`, (item.seeders ?? 0) > 0 ? 'ok' : '')
-    : '';
   const swarmNote = item.swarm_downloadable
-    ? (seedBadge || stateChip(`Available from ${plural(item.swarm_peers || 1, 'peer')}`, 'ok'))
-    : (seedBadge || '<span class="muted">Downloads verified files and seeds to peers once saved.</span>');
+    ? stateChip(`Available from ${plural(item.swarm_peers || 1, 'peer')}`, 'ok')
+    : '<span class="muted">Downloads verified files over HTTPS from Hugging Face.</span>';
   const hfLink = item.repo
     ? button({ tip: 'Open its page on Hugging Face in your browser', label: 'Hugging Face', after: icon('external'), small: true, href: `https://huggingface.co/${encodeURI(item.repo)}`, newTab: true })
     : '';
@@ -67,7 +63,8 @@ export function renderDiscoverDetail() {
   } else if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
     const serveBtn = mlxCmd ? copyButton(mlxCmd, { label: 'Copy MLX command' }) : '';
-    dlStrip = `<div class="strip">${stateChip('Saved & seeding', 'ok')}<code>${esc(dl.path)}</code>${copyButton(dl.path, { label: 'Copy path' })}${serveBtn}${button({ tip: 'Hide this finished download', label: 'Dismiss', small: true, data: { downloadDismiss: dl.model_id } })}</div>`;
+    const savedLabel = getState().node?.settings?.share_model_files && getState().node?.settings?.seed_models_dir ? 'Saved & seeding' : 'Saved';
+    dlStrip = `<div class="strip">${stateChip(savedLabel, 'ok')}<code>${esc(dl.path)}</code>${copyButton(dl.path, { label: 'Copy path' })}${serveBtn}${button({ tip: 'Hide this finished download', label: 'Dismiss', small: true, data: { downloadDismiss: dl.model_id } })}</div>`;
   }
 
   const cacheKey = item.repo ? `${item.repo.toLowerCase()}@${getState().discoverRevision}` : null;
@@ -94,46 +91,21 @@ export function renderDiscoverDetail() {
   }
 
   if (!item.repo) {
-    if (item.pirateface?.raw_magnet) {
-      const magStrip = !isActiveDownload(dl)
-        ? `<div class="strip">
-            ${button({ tip: 'Download it over BitTorrent from this magnet link', label: 'Download via BitTorrent', html: MAGNET_ICO, small: true, kind: 'primary', data: { discoverPfMagnet: item.pirateface.magnet } })}
-            ${copyButton(item.pirateface.magnet, { label: 'Copy magnet' })}
-            <span class="muted">Static model files only (.gguf, .safetensors, .rad, configs) · scripts excluded.</span>
-          </div>`
-        : '';
-      part('discover-detail').html = header + dlStrip + magStrip + facts([
-        ['Infohash', `<span class="mono">${esc(item.pirateface.infohash)}</span>`],
-        ['Transport', 'BitTorrent DHT + trackers + verified web-seeds'],
-      ]);
-      return;
-    }
     part('discover-detail').html = header + dlStrip;
     return;
   }
   if (!entry || entry.loading) {
-    const quickPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip">${button({ tip: 'Download it over BitTorrent, each file checked against Hugging Face', label: 'Download via BitTorrent', html: MAGNET_ICO, small: true, kind: 'primary', data: { discoverPfRepo: item.repo } })}${copyButton(item.pirateface.magnet, { label: 'Copy magnet' })}</div>`
-      : '';
-    part('discover-detail').html = `${header}${dlStrip}${quickPf}${emptyState(`Loading verified files for ${item.repo}…`)}`;
+    part('discover-detail').html = `${header}${dlStrip}${emptyState(`Loading verified files for ${item.repo}…`)}`;
     return;
   }
   if (entry.error) {
-    const fallbackPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip">${button({ tip: 'Download it over BitTorrent, each file checked against Hugging Face', label: 'Download via BitTorrent', html: MAGNET_ICO, small: true, kind: 'primary', data: { discoverPfRepo: item.repo } })}<span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
-      : item.swarm_downloadable && !isActiveDownload(dl)
-        ? `<div class="strip">${button({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P (${fmtSize(item.file_bytes) || 'verified'})`, html: icon('download'), small: true, kind: 'primary', data: { discoverP2p: item.swarm_model_id } })}<span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
-        : emptyState('', { html: `${stateChip(entry.error, 'err')} ${button({ tip: 'Ask Hugging Face again', label: 'Retry', small: true, data: { discoverRetry: item.repo } })}` });
-    part('discover-detail').html = header + dlStrip + fallbackPf;
+    const fallbackP2p = item.swarm_downloadable && !isActiveDownload(dl)
+      ? `<div class="strip">${button({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P (${fmtSize(item.file_bytes) || 'verified'})`, html: icon('download'), small: true, kind: 'primary', data: { discoverP2p: item.swarm_model_id } })}<span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
+      : emptyState('', { html: `${stateChip(entry.error, 'err')} ${button({ tip: 'Ask Hugging Face again', label: 'Retry', small: true, data: { discoverRetry: item.repo } })}` });
+    part('discover-detail').html = header + dlStrip + fallbackP2p;
     return;
   }
   const { data } = entry;
-  const pfLive = data.pirateface || item.pirateface || null;
-  const pfSeedLabel = pfLive && typeof pfLive.seeders === 'number' ? ` (${plural(pfLive.seeders, 'seeder')})` : '';
-  const pfActionBtn = pfLive && !isActiveDownload(dl)
-    ? button({ label: `BitTorrent${pfSeedLabel}`, html: MAGNET_ICO, small: true, tip: 'Download over BitTorrent from P2P seeders + verified web-seed', data: { discoverPfRepo: item.repo } })
-      + (pfLive.magnet ? ` ${copyButton(pfLive.magnet, { label: 'Copy magnet' })}` : '')
-    : '';
   const totalBytes = data.files.reduce((sum, f) => sum + (f.size || 0), 0);
   const ggufs = data.files.filter(f => f.name.toLowerCase().endsWith('.gguf'));
   const rads = data.files.filter(f => f.name.toLowerCase().endsWith('.rad'));
@@ -143,12 +115,11 @@ export function renderDiscoverDetail() {
 
   const bundleAction = !multiPick && !item.gated
     ? `<div class="strip">
-        ${button({ tip: 'Download every file of this repository, then seed it to peers', label: `Download (${fmtSize(totalBytes) || '—'})`, html: icon('download'), small: true, kind: 'primary', data: { discoverPull: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}
-        ${pfActionBtn}
+        ${button({ tip: 'Download every verified file of this repository', label: `Download (${fmtSize(totalBytes) || '—'})`, html: icon('download'), small: true, kind: 'primary', data: { discoverPull: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}
         <span class="muted">${plural(data.files.length, 'safe static file')} · verified by SHA-256.</span>
       </div>`
     : multiPick
-      ? `<div class="strip"><span class="muted">Pick a quantization file below to download (${plural(rows.length, 'file')} available; verified by official LFS SHA-256).</span><span class="spacer"></span>${pfActionBtn}</div>`
+      ? `<div class="strip"><span class="muted">Pick a quantization file below to download (${plural(rows.length, 'file')} available; verified by official LFS SHA-256).</span></div>`
       : '';
 
   const filesColumns = [
@@ -174,7 +145,7 @@ export function renderDiscoverDetail() {
           : `<td class="fit">${stateChip('Saved', 'ok')}${delFileBtn}</td>`;
       } else {
         const btnLabel = f.name.toLowerCase().endsWith('.gguf') ? 'Download & Run' : 'Download';
-        fileAct = `<td class="fit">${button({ tip: 'Download this file, then seed it to peers', label: btnLabel, html: icon('download'), small: true, kind: 'primary', data: { discoverPullFile: f.name, discoverRepo: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}</td>`;
+        fileAct = `<td class="fit">${button({ tip: 'Download this verified file', label: btnLabel, html: icon('download'), small: true, kind: 'primary', data: { discoverPullFile: f.name, discoverRepo: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}</td>`;
       }
     }
     const shaCell = f.sha256

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 
@@ -247,7 +247,7 @@ test('HTTP API blocks cross-origin GET and Sec-Fetch-Site: cross-site requests a
   assert.equal(ok.headers.get('referrer-policy'), 'no-referrer');
 });
 
-test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedPeers survives corrupt JSON, readCardFile blocks non-alphanumeric YAML aliases, childEnv strips SIDECAR_ENGINE_KEYS, ReceiptGossip survives eviction, sseEvents cancels reader', async () => {
+test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedPeers survives corrupt JSON, readCardFile blocks non-alphanumeric YAML aliases, childEnv strips USWARM_ENGINE_KEYS, ReceiptGossip survives eviction, sseEvents cancels reader', async () => {
   const dir = await scratchDir();
   const id = await newIdentity();
   const groups = await Groups.open(join(dir, 'groups.json'), id);
@@ -264,7 +264,7 @@ test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedP
   await writeFile(cardPath, `---\na: &.0 [1]\nb: [${aliases}]\n---\n`);
   assert.equal(await readCardFile(cardPath), null);
 
-  assert.equal(childEnv({ PATH: '/usr/bin', SIDECAR_ENGINE_KEYS: 'http://x=secret' }).SIDECAR_ENGINE_KEYS, undefined);
+  assert.equal(childEnv({ PATH: '/usr/bin', USWARM_ENGINE_KEYS: 'http://x=secret' }).USWARM_ENGINE_KEYS, undefined);
 
   // ReceiptGossip.#name safely skips evicted receipt IDs.
   const store = await ReceiptStore.open(join(dir, 'receipts.jsonl'), id.peerId);
@@ -290,4 +290,47 @@ test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedP
   }
   assert.deepEqual(got, [{ n: 1 }]);
   assert.equal(canceled, true);
+});
+
+test('upgrading a v3.2.0 profile drops removed payment settings, keeps wallet.json and ledger intact, and ignores legacy payment frames', async t => {
+  const dir = await scratchDir();
+  const peerId = 'a'.repeat(32);
+  const legacyWallet = JSON.stringify({ privateKey: `0x${'1'.repeat(64)}`, note: 'keep-untouched' });
+  await writeFile(join(dir, 'wallet.json'), legacyWallet);
+  await writeFile(join(dir, 'ledger.json'), JSON.stringify({
+    unit: 'microdollar',
+    accounts: { [peerId]: { served: 1200, used: 400, payable: 800 } },
+  }));
+  await writeFile(join(dir, 'settings.json'), JSON.stringify({
+    nickname: 'upgraded',
+    accept_payments: true,
+    pay_automatically: true,
+    payment_facilitator: 'https://x402.org/facilitator',
+    payment_rpc_url: 'https://rpc.example/secret',
+    payment_max_per_payment: 100_000,
+    payment_max_per_day: 1_000_000,
+    sanctions_list_url: '',
+    nostr_relays: [],
+    dht_bootstrap: [],
+    iroh_relays: [],
+  }));
+
+  const node = await startNode(t, {}, dir);
+  const state = (await request(node, 'GET', '/api/state')).body;
+  assert.equal(state.settings.nickname, 'upgraded');
+  assert.equal('accept_payments' in state.settings, false);
+  assert.equal('pay_automatically' in state.settings, false);
+  assert.equal('payment_rpc_url' in state.settings, false);
+  assert.equal('payments' in state, false);
+  assert.deepEqual(state.totals, { served: 1200, used: 400 });
+  assert.equal(await readFile(join(dir, 'wallet.json'), 'utf8'), legacyWallet, 'existing wallet.json must never be deleted or modified');
+
+  for (const legacy of [
+    { type: 'payment_required', job_id: 'j1', required: {}, binding: {} },
+    { type: 'payment', payload: {} },
+    { type: 'payment_response', nonce: '0x1', settlement: {} },
+    { type: 'payment_query', payer: `0x${'1'.repeat(40)}`, nonce: '0x1' },
+  ]) {
+    assert.equal(parseMessage(JSON.stringify(legacy)), null, `legacy ${legacy.type} message is ignored cleanly`);
+  }
 });

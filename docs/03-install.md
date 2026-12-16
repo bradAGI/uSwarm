@@ -3,9 +3,10 @@
 µSwarm runs on macOS (Apple Silicon), Linux (x64, arm64) and Windows (x64, arm64). Intel Macs are
 not supported: the transport, [iroh](https://www.iroh.computer), ships no `x86_64` macOS build.
 
-Some names are spelled `sidecar` because they name data or cross the wire, and they never change: the
-`~/.sidecar` data directory, the `SIDECAR_*` environment variables, the Docker volume
-`sidecar-data`. File and app names are spelled `uSwarm` (`uSwarm.app`, `uSwarm-<version>-...`).
+Identifiers are spelled `uswarm`: the `~/.uswarm` data directory, the `USWARM_*` environment
+variables, the Docker volume `uswarm-data`. File and app names are spelled `uSwarm` (`uSwarm.app`,
+`uSwarm-<version>-...`). Data, settings and installs of releases made under the earlier name are
+moved to these names the first time the new version runs ([CHANGELOG](../CHANGELOG.md)).
 
 ## Desktop app (recommended)
 
@@ -38,8 +39,8 @@ the app to the Bin.
 **Linux.** `sudo apt install ./uSwarm-<version>-linux-<arch>.deb`, or
 `sudo dnf install ./uSwarm-<version>-linux-<arch>.rpm`, or `chmod +x` the AppImage and run it, or
 unpack the `.tar.gz` and run `uswarm-desktop`. The packages add the `uswarm-desktop` command
-(named so it never shadows a headless node's `uswarm`) and the `uswarm://` and `magnet:` link
-handlers. Uninstall with `sudo apt remove uswarm` or `sudo dnf remove uswarm`.
+(named so it never shadows a headless node's `uswarm`) and the `uswarm://` link
+handler. Uninstall with `sudo apt remove uswarm` or `sudo dnf remove uswarm`.
 
 ### Data folder
 
@@ -53,9 +54,11 @@ over. The files in it are listed in [Settings](16-settings.md).
 | macOS | `~/Library/Application Support/uswarm` |
 | Linux | `~/.config/uswarm` |
 
-An app upgraded from an earlier version keeps using its `sidecar` folder beside it, as long as the `uswarm`
-folder holds no identity. A headless node keeps its data in `~/.sidecar`, or `/var/lib/sidecar` for
-a system-wide server install.
+An app upgraded from a version made under the earlier name moves that version's data folder,
+which sat beside this one under the old name, to this one the first time it starts, unless this
+folder already holds an identity. A headless node keeps its data in `~/.uswarm`, or
+`/var/lib/uswarm` for a system-wide server install, and moves the earlier name's directory there
+the same way ([Upgrading a server](12-server.md#moving-an-install-from-the-earlier-name)).
 
 ## From source
 
@@ -80,16 +83,19 @@ docker compose up -d --build                      # the page and API on http://l
 - The port is published on loopback only; set another with `PORT=8002 docker compose up -d`.
 - Open the `/?token=…` address from `docker compose logs` once: requests through Docker's gateway
   need the control token ([Authentication](06-api.md#authentication)).
-- The identity, settings and ledger live in the `sidecar-data` volume. Keep it.
+- The identity, settings and ledger live in the `uswarm-data` volume. Keep it. A compose project
+  started before the rename kept them in a volume of the earlier name: copy it into the new one
+  before the first start, as [Docker](12-server.md#docker-volume) shows.
 - The container is read-only, with every capability dropped.
 - Reach an engine on the host at `http://host.docker.internal:<port>/v1`. Pass options such as
   `--engine` and `--share` in `command` in `docker-compose.yml`.
+- To lend NVIDIA or AMD GPUs to GPU Pools from Docker, use `docker-compose.gpu.yml` ([GPU Pool helpers in Docker](12-server.md#gpu-pool-helpers-in-docker)).
 
 ## Server
 
 `scripts/install.sh` installs a headless node on Linux or macOS as the `uswarm` command and service
 ([Run on a server](12-server.md)). Until the next release is tagged, its default is v3.2.0, which
-installs the `sidecar` command; `--ref main` installs the current code as `uswarm`.
+installs under the earlier name; `--ref main` installs the current code as `uswarm`.
 
 ## First engine and model
 
@@ -102,8 +108,8 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
    llama-server, and takes any OpenAI-compatible URL with an optional key
    ([Engines](04-engines.md)). A device with no model at all is offered a starter: the Models view
    starts Ollama if it is installed and pulls a small model under a permissive license.
-2. **A model.** **Get Models** searches peers, the magnet index and Hugging Face, filtered by source
-   and format. A download comes from peers over QUIC, over BitTorrent, or from Hugging Face over
+2. **A model.** **Get Models** searches connected peers and Hugging Face, filtered by source
+   and format. A download comes from peers over encrypted iroh QUIC or from Hugging Face over
    HTTPS, and is saved to `models_dir` (`<data folder>/models` by default). What is checked on the
    way is in [Safety and licenses](11-safety-and-licenses.md).
 3. **Sharing.** Every model starts private. Tick **Sharing** on its row to offer it to peers

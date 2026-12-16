@@ -101,10 +101,8 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
-  // Names or repositories of local models whose BitTorrent & P2P file seeding the owner turned off individually.
+  // Names or repositories of local models whose P2P file seeding the owner turned off individually.
   unseeded_models: [],
-  // Per-torrent bandwidth caps in bytes/sec, keyed by model name or repo: { upload_bps?, download_bps? }.
-  torrent_limits: {},
   // Names of shared models offered on the public network although their license does not clearly
   // allow that: the owner's own decision, taken model by model. A model whose license neither
   // allows nor forbids sharing otherwise reaches only the owner's groups. Nothing sets it for them.
@@ -162,10 +160,10 @@ export const DEFAULT_SETTINGS = {
   // more than `spot_checks_per_minute`. A probe is billed like any request.
   spot_check_every: 50,
   spot_checks_per_minute: 2,
-  // Whether peers may download verified weights of models you share over iroh QUIC.
-  share_model_files: true,
-  // Whether verified models stored in `models_dir` are seeded over iroh QUIC even when no engine has them loaded.
-  seed_models_dir: true,
+  // Whether peers may download verified weights of models you share over iroh QUIC (opt-in).
+  share_model_files: false,
+  // Whether verified models stored in `models_dir` are seeded over iroh QUIC even when no engine has them loaded (opt-in).
+  seed_models_dir: false,
   // Folder where P2P-downloaded model files are saved; empty uses `<data-dir>/models`.
   models_dir: '',
   // The rest take effect only in the desktop app, which can register itself with the system,
@@ -218,16 +216,12 @@ export const DEFAULT_SETTINGS = {
   pipeline_draft_dir: '',
   pipeline_helpers: [],
   pipeline_wire_dtype: 'auto',
-  // Head-and-Tail Shielded Privacy Mode: keeps prompt embedding + first layers AND final layers +
-  // lm_head + sampling on this device so remote helpers NEVER see plaintext prompts or output tokens.
+  // Head-and-Tail split mode: keeps opening layers + embed_tokens and closing layers + lm_head
+  // locally so helpers receive intermediate activations rather than raw prompt/reply text directly.
+  // Helpers can still reconstruct text from activations, so use trusted helpers for sensitive chats.
   pipeline_shielded: true,
-  // All-Cloud Mode (paired devices only): runs 100% of layers on paired cloud/remote GPUs with 0 local layers.
+  // All-Cloud Mode: runs 100% of layers on remote GPUs with 0 local layers (helpers receive full prompts and replies).
   pipeline_all_cloud: false,
-  // Prompt & output inversion protection tier in Shielded mode:
-  //   'standard' — local embeddings + opening/closing layers + lm_head, zero tokens/text on wire.
-  //   'enhanced' — deeper local split (4+ head / 2+ tail), 32-token causal length bucketing, + subtle activation perturbation (sigma=0.015).
-  //   'maximum'  — deepest local split (6+ head / 3+ tail), length bucketing, stronger activation perturbation (sigma=0.035), relay-only transport.
-  pipeline_privacy_shield: 'standard',
   // Symmetric Co-op Access: peers contributing layers to a cluster automatically get access to chat
   // with the pooled model through their own µSwarm Chat & local OpenAI endpoint.
   pipeline_symmetric_access: true,
@@ -267,9 +261,6 @@ const PRICE_PARTS = ['input', 'output'];
 // A price of the owner's: one or both parts, each a positive whole number of base units of credit per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
   && Object.entries(v).every(([part, credits]: [string, any]) => PRICE_PARTS.includes(part) && isWholeAmount(credits) && credits <= MAX_AMOUNT);
-const TORRENT_LIMIT_PARTS = ['upload_bps', 'download_bps'];
-const isTorrentLimit = v => isMap(v) && Object.keys(v).length > 0
-  && Object.entries(v).every(([part, bps]) => TORRENT_LIMIT_PARTS.includes(part) && isWholeAmount(bps));
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -303,7 +294,6 @@ const RULES = {
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   unseeded_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
-  torrent_limits: [isPerModel(isTorrentLimit), `Must map at most ${MAX_SHARED_MODELS} model names each to { upload_bps, download_bps } in whole bytes per second, 1 or more`],
   share_new_models: boolean,
   public_override: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
@@ -348,7 +338,6 @@ const RULES = {
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'int4', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, int4, or mxfp8'],
   pipeline_shielded: boolean,
   pipeline_all_cloud: boolean,
-  pipeline_privacy_shield: [v => ['standard', 'enhanced', 'maximum'].includes(v), 'Must be one of standard, enhanced, or maximum'],
   pipeline_symmetric_access: boolean,
 };
 
