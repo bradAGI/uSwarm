@@ -12,6 +12,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **AMD ROCm Radiance stack & GPU Pool speedups:** added `radiance` (`stilldeadcode/radiance:2.9.0`) to `docker-compose.gpu.yml` and auto-detection on `http://127.0.0.1:8001/v1`, defaulted ROCm stage workers to `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE` and `HSA_ENABLE_IPC_MODE_LEGACY=0`, and accelerated `Qwen4Exp` short-context QSA indexing and ROCm MoE/linear-attention execution.
 
 ### Changed
+- **Settings → Engines clarity:** surfaces live GPU Pool status at the top of Settings → Engines, adds `+ Radiance (:8001)` to the external engine quick-add chips, switches stopped `llama-server` from a green installed dot to a muted `Stopped · Installed` chip, and collapses it to a quiet optional row when GPU Pool or another engine is already active.
 - **Honest GPU Pool split processing:** removed the `Enhanced` and `Maximum` activation-noise / depth tiers (`pipeline_privacy_shield`) after empirical activation-inversion testing showed 94–100% prompt recovery alongside 9–14% model accuracy loss. Simplified GPU Pool to Split (Head + Tail) vs All Cloud with honest privacy disclosures across UI and docs, made Head-and-Tail split planning fail closed, and redacted `token_ids` from slow-forward helper logs.
 
 ## [4.0.0] - 2026-12-15

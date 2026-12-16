@@ -101,6 +101,7 @@
   .pair-drawer { grid-column: 2; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); }
   .pair-drawer[hidden] { display: none; }
   .engine-hero { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--bg-base); }
+  .engine-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
   .engine-hero-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .engine-hero-head strong { font-size: var(--text-14); }
   .engine-hero-sub { font-size: var(--text-12-5); color: var(--text-secondary); margin: 0; }

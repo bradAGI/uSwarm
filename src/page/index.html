@@ -664,7 +664,24 @@
           <div class="settings__section" data-section="engines" role="tabpanel" id="settings-panel-engines" aria-labelledby="settings-tab-engines" hidden>
             <h2 class="settings__title">Engines</h2>
             <div class="settings-card">
-              <h3 class="settings-card__title">Local or remote engines</h3>
+              <h3 class="settings-card__title">GPU Pool</h3>
+              <div class="setting-row">
+                <div class="setting-row__text">
+                  <span class="setting-row__label engine-label"><label for="s-pipeline_backend">GPU Pool &amp; Safetensors</label><span id="settings-pool-status"></span></span>
+                  <p class="setting-row__hint" id="s-pipeline-backend-hint">Used for single-device and multi-GPU Safetensors models in GPU Pool.</p>
+                </div>
+                <div class="setting-row__control setting-row__control--wide">
+                  <select id="s-pipeline_backend" aria-describedby="s-pipeline-backend-hint">
+                    <option value="auto">Auto (Apple MLX + PyTorch MPS on Mac, CUDA/ROCm elsewhere)</option>
+                    <option value="mlx">Apple MLX (fastest on Apple Silicon)</option>
+                    <option value="torch">PyTorch (CUDA / Apple MPS / ROCm — supports Qwen4 &amp; all HF architectures)</option>
+                  </select>
+                  <button type="button" class="btn" id="settings-open-pool-btn" data-tip="Open the GPU Pool view">Open GPU Pool<span data-icon="arrowRight"></span></button>
+                </div>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3 class="settings-card__title">External OpenAI-compatible engines</h3>
               <div class="settings-card__body">
                 <div id="engine-choices"></div>
                 <div class="engine-add">
@@ -676,28 +693,15 @@
                 <div class="inline inline--wrap inline--tight">
                   <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:11434/v1" data-tip="Add Ollama at its usual address"><span data-icon="plus"></span>Ollama (:11434)</button>
                   <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:1234/v1" data-tip="Add LM Studio at its usual address"><span data-icon="plus"></span>LM Studio (:1234)</button>
+                  <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:8001/v1" data-tip="Add Radiance at its usual address"><span data-icon="plus"></span>Radiance (:8001)</button>
                   <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:8080/v1" data-tip="Add mlx_lm at its usual address"><span data-icon="plus"></span>mlx_lm (:8080)</button>
                   <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:8000/v1" data-tip="Add vLLM at its usual address"><span data-icon="plus"></span>vLLM (:8000)</button>
                 </div>
               </div>
             </div>
             <div class="settings-card">
-              <h3 class="settings-card__title">Built-in engine</h3>
+              <h3 class="settings-card__title">Built-in GGUF engine (optional)</h3>
               <div class="engine-card-wrap" id="managed-engine-box"></div>
-            </div>
-            <div class="settings-card">
-              <h3 class="settings-card__title">GPU Pool</h3>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-pipeline_backend">GPU Pool &amp; Safetensors backend</label><p class="setting-row__hint" id="s-pipeline-backend-hint">Used for single-device and multi-GPU Safetensors models in GPU Pool.</p></div>
-                <div class="setting-row__control setting-row__control--wide">
-                  <select id="s-pipeline_backend" aria-describedby="s-pipeline-backend-hint">
-                    <option value="auto">Auto (Apple MLX + PyTorch MPS on Mac, CUDA/ROCm elsewhere)</option>
-                    <option value="mlx">Apple MLX (fastest on Apple Silicon)</option>
-                    <option value="torch">PyTorch (CUDA / Apple MPS / ROCm — supports Qwen4 &amp; all HF architectures)</option>
-                  </select>
-                  <button type="button" class="btn" id="settings-open-pool-btn" data-tip="Open the GPU Pool view">Open GPU Pool<span data-icon="arrowRight"></span></button>
-                </div>
-              </div>
             </div>
             <div class="settings-card" id="engine-folders-folded">
               <div class="setting-row">

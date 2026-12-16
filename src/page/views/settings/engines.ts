@@ -26,7 +26,41 @@ import { confirmDialog } from '../../components/confirm-dialog.ts';
 // The engines the owner chose. Cluster and managed engines are run by the node itself.
 export const chosenEngines = () => getState().node.engines.filter(engine => !engine.cluster && engine.url !== getState().node.managed_engine?.url);
 
+export function renderSettingsPoolStatus() {
+  const slot = $('settings-pool-status');
+  const node = getState().node;
+  if (!slot || !node) return;
+  const p = node.pipeline;
+  const clusterEngine = node.engines.find(engine => engine.cluster && !engine.error);
+  const liveModel = p?.model || clusterEngine?.models?.[0]?.name || '';
+  if (p?.status === 'running' || clusterEngine) {
+    part('settings-pool-status').html = stateChip(`Live${liveModel ? ` · ${liveModel}` : ''}`, 'ok');
+  } else if (p?.status === 'starting' || p?.env?.status === 'installing') {
+    part('settings-pool-status').html = stateChip('Starting…', 'unverified');
+  } else if (p?.status === 'waiting') {
+    part('settings-pool-status').html = stateChip('Waiting for GPUs', 'unverified');
+  } else if (p?.helping?.length) {
+    part('settings-pool-status').html = stateChip('Helping peer', 'ok');
+  } else {
+    part('settings-pool-status').html = stateChip('Idle');
+  }
+  const backendHint = $('s-pipeline-backend-hint');
+  if (backendHint) {
+    const runtime = p?.env?.status === 'ready' ? `Active runtime: ${p.env.label || 'GPU runtime'}` : '';
+    if (p?.status === 'running') {
+      const gpus = p.stages?.length ? new Set(p.stages.map(s => s.peer_id).filter(Boolean)).size || 1 : 1;
+      const gpuText = `${gpus} ${gpus === 1 ? 'GPU' : 'GPUs'} online`;
+      backendHint.textContent = runtime ? `${runtime} · ${gpuText}.` : `${gpuText} serving Safetensors & GPU Pool models.`;
+    } else {
+      backendHint.textContent = runtime
+        ? `${runtime} · Used for Safetensors & GPU Pool models.`
+        : 'Used for single-device and multi-GPU Safetensors models in GPU Pool.';
+    }
+  }
+}
+
 export function renderManagedEngine() {
+  renderSettingsPoolStatus();
   const box = $('managed-engine-box');
   if (!box || !getState().node?.managed_engine) return;
   const m = getState().node.managed_engine;
@@ -53,12 +87,35 @@ export function renderManagedEngine() {
       ? `${button({ tip: 'Start the built-in engine again', label: 'Retry', kind: 'primary', disabled: !models.length, data: { managedStart: models[0]?.path ?? '' } })}${uninstallBtn}`
       : button({ tip: 'Try installing llama-server again', label: 'Retry install', kind: 'primary', data: { managedInstall: true } });
   } else if (m.installed) {
-    const src = m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Installed (${m.source_label ?? 'system'})`;
-    statusBadge = stateChip(src, 'ok');
+    const src = m.source === 'managed' && m.version ? `Stopped · Installed · ${m.version}` : `Stopped · Installed (${m.source_label ?? 'system'})`;
+    statusBadge = stateChip(src);
     primaryAction = `${button({ label: 'Start', kind: 'primary', disabled: !models.length, tip: models.length ? 'Start the built-in engine with the model chosen below' : 'Download a GGUF model first', data: { managedStart: models[0]?.path ?? '' } })}${uninstallBtn}`;
   } else {
     statusBadge = stateChip('Not installed');
     primaryAction = button({ tip: 'Download and install llama-server, the built-in engine', label: 'Install llama-server', kind: 'primary', data: { managedInstall: true } });
+  }
+
+  const anotherWorks = chosenEngines().some(engine => !engine.error)
+    || getState().node.engines.some(engine => engine.cluster && !engine.error)
+    || getState().node.pipeline?.status === 'running';
+
+  // While another engine (or GPU Pool) is already serving and llama-server is idle with no GGUF
+  // models ready to start, show a single quiet row instead of a full hero card.
+  if (anotherWorks && m.status !== 'installing' && m.status !== 'starting' && m.status !== 'running' && m.status !== 'error') {
+    if (!m.installed) {
+      part('managed-engine-box').html = `<div class="setting-row">
+        <div class="setting-row__text"><span class="setting-row__label engine-label"><span>llama-server</span>${statusBadge}</span><p class="setting-row__hint">Optional local GGUF runner. µSwarm can install and run it if you want to serve single-file GGUF models locally.</p></div>
+        <div class="setting-row__control">${primaryAction}</div>
+      </div>`;
+      return;
+    }
+    if (!models.length) {
+      part('managed-engine-box').html = `<div class="setting-row">
+        <div class="setting-row__text"><span class="setting-row__label engine-label"><span>llama-server</span>${statusBadge}</span><p class="setting-row__hint">Optional local GGUF runner. Download a GGUF model if you also want to run single-file GGUFs locally.</p></div>
+        <div class="setting-row__control">${button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), id: 'managed-discover-btn' })}${uninstallBtn}</div>
+      </div>`;
+      return;
+    }
   }
 
   const selectedModelPath = (m.model_path && models.some(x => x.path === m.model_path))
@@ -79,21 +136,12 @@ export function renderManagedEngine() {
         ${m.installed && !models.length ? '<span class="muted text-12">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
       </div>`;
 
-  // While another engine answers and this one is not installed, it is one line: what it is and Install.
-  const anotherWorks = chosenEngines().some(engine => !engine.error);
-  if (anotherWorks && !m.installed && m.status !== 'installing' && m.status !== 'error') {
-    part('managed-engine-box').html = `<div class="setting-row">
-      <div class="setting-row__text"><span class="setting-row__label">llama-server</span><p class="setting-row__hint">Not installed. µSwarm can install and run it to serve local GGUF models.</p></div>
-      <div class="setting-row__control">${primaryAction}</div>
-    </div>`;
-    return;
-  }
   part('managed-engine-box').html = `<div class="engine-hero">
     <div class="engine-hero-head">
       <strong>llama-server</strong>
       ${statusBadge}
     </div>
-    <p class="engine-hero-sub">The only engine you need to run local GGUF models on this machine.</p>
+    <p class="engine-hero-sub">Install once to run local GGUF models without any other server.</p>
     ${modelRow}
   </div>`;
 }
@@ -166,7 +214,7 @@ export function renderEngineChoices() {
       <td class="mono" title="${esc(row.url)}">${esc(row.url)}</td>
       <td class="fit">${stateChip(row.status, row.tone)}</td>
     </tr>` })
-    : emptyState('No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Find local engines.', { compact: true });
+    : emptyState('No external engine added. Start Ollama, LM Studio, Radiance, mlx_lm, or vLLM and click Find local engines.', { compact: true });
 }
 
 export async function scanEngines() {
