@@ -48,9 +48,12 @@
   .welcome-details:not([data-open="true"]) .welcome-details__body { padding-block: 0; border-width: 0; }
   #welcome-screen.terms-open .welcome-art { height: clamp(0px, 18dvh, 180px); }
   .welcome-details strong { display: block; margin-bottom: 2px; color: var(--text-primary); }
-  /* A step comes in with a short slide as the one before it fades out, both in the same place. */
-  .welcome-step.is-entering { animation: w-step-in 0.22s ease-out both; }
-  .welcome-step.is-leaving { animation: w-step-out 0.18s ease-in both; pointer-events: none; }
+  /* A step comes in with a short slide as the one before it fades out, both in the same place.
+     Its pieces move, never the step or .welcome-main: either would become a layer of its own, and
+     the dark art's black, which `lighten` blends into the backdrop, would show as a black box. */
+  .welcome-step.is-entering > :not(.welcome-main), .welcome-step.is-entering .welcome-main > * { animation: w-step-in 0.22s ease-out both; }
+  .welcome-step.is-leaving > :not(.welcome-main), .welcome-step.is-leaving .welcome-main > * { animation: w-step-out 0.18s ease-in both; }
+  .welcome-step.is-leaving { pointer-events: none; }
   .welcome-step:focus-visible { outline: none; }
   @keyframes w-step-in { from { opacity: 0; transform: translateY(8px); } }
   @keyframes w-step-out { to { opacity: 0; transform: translateY(-6px); } }
@@ -132,7 +135,7 @@
   .welcome-error { max-width: 520px; margin-top: 12px; font-size: var(--text-13); }
   .welcome-skip { margin-top: clamp(var(--space-3), 1.4dvh, var(--space-7)); padding: 2px 4px; font-size: var(--text-12-5); text-decoration: underline; text-underline-offset: 2px; }
   .welcome-skip:hover { color: var(--text-primary); }
-  @media (prefers-reduced-motion: reduce) { #welcome-screen, #welcome-screen.is-closing, .welcome-step.is-entering, .welcome-step.is-leaving { animation: none; } .welcome-cta, .welcome-toggle input, .welcome-toggle input::after, .welcome-details { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #welcome-screen, #welcome-screen.is-closing, .welcome-step.is-entering *, .welcome-step.is-leaving * { animation: none; } .welcome-cta, .welcome-toggle input, .welcome-toggle input::after, .welcome-details { transition: none; } }
   /* Short windows: the art gives way altogether, and the cards keep closer rows. */
   @media (max-height: 560px) { .welcome-emblem { display: none; } }
   @media (max-height: 460px) { .welcome-art { display: none; } }
