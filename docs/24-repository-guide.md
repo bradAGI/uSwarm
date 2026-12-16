@@ -611,6 +611,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `docs/assets/uswarm.jpg` | The banner at the top of the README |
 | `docs/openapi.yaml` | The OpenAPI spec of the node's HTTP API, from which the typed client is generated |
 | `docs/screenshots/*.png` | Screenshots of the page used in the README and the docs |
+| `docs/superpowers/specs/2026-12-15-studio-design.md` | The design of Studio, the second page design beside Classic, as agreed before building it |
 
 ## tests
 
