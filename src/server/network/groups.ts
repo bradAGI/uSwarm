@@ -32,8 +32,8 @@ export class GroupError extends UswarmError {
   static code = 'group_refused' as const;
 }
 
-const INVITE_PREFIX = 'sidecar-invite:';
-const ROSTER_CONTEXT = 'sidecar-group-roster-v1';
+const INVITE_PREFIX = 'uswarm-invite:';
+const ROSTER_CONTEXT = 'uswarm-group-roster-v1';
 const SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' };
 const SECRET_BYTES = 32;
 const TAG_BYTES = 16;
@@ -48,16 +48,16 @@ const fromBase64 = text => Buffer.from(text, 'base64');
 const fromSecret = secret => Buffer.from(secret, 'base64url');
 
 // Names the group to its members without saying anything of the secret.
-const groupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
+const groupIdOf = secret => createHash('sha256').update('uswarm group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
 
 // Where a group's members announce themselves and how they seal what they announce, as a
 // discovery channel (src/server/network/discovery.ts). Sealing is AES-GCM under a key from the secret,
 // with a fresh nonce each time, so two announcements of one address do not match.
 export function groupChannel(secret) {
   const derive = (purpose, length) => Buffer.from(hkdfSync('sha256', fromSecret(secret), new Uint8Array(), purpose, length));
-  const key = crypto.subtle.importKey('raw', derive('sidecar group announcement key', KEY_BYTES), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const key = crypto.subtle.importKey('raw', derive('uswarm group announcement key', KEY_BYTES), 'AES-GCM', false, ['encrypt', 'decrypt']);
   return {
-    tag: derive('sidecar group tag', TAG_BYTES).toString('hex'),
+    tag: derive('uswarm group tag', TAG_BYTES).toString('hex'),
     async seal(text) {
       const iv = randomBytes(IV_BYTES);
       return toBase64(Buffer.concat([iv, Buffer.from(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key, Buffer.from(text)))]));
@@ -134,7 +134,30 @@ export class Groups extends EventEmitter {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    return new Groups(path, identity, new Map(stored.map(group => [group.group_id, group])));
+    // A group made under an earlier protocol has an id and a roster signed under that protocol's
+    // labels, which no current node accepts. One this node owns is given its id again and a
+    // roster signed anew, so its owner has only to send new invites; any other is dropped.
+    const groups = new Map();
+    let renewed = 0;
+    let dropped = 0;
+    for (const group of stored) {
+      if (groupIdOf(group.secret) === group.group_id && (await signedByOwner(group.roster, group.owner_key))) {
+        groups.set(group.group_id, group);
+      } else if (group.owner_id === identity.peerId) {
+        const group_id = groupIdOf(group.secret);
+        const roster = await signedRoster(identity.privateKey, group_id, group.roster.version + 1, group.roster.members);
+        groups.set(group_id, { ...group, group_id, roster });
+        renewed++;
+      } else {
+        dropped++;
+      }
+    }
+    const opened = new Groups(path, identity, groups);
+    if (renewed || dropped) {
+      log.warn(`[groups] ${renewed} group(s) this node owns were signed again for the current protocol (send their members new invites), and ${dropped} joined under an earlier protocol were left (ask their owners for new invites)`);
+      await opened.#save();
+    }
+    return opened;
   }
 
   // Each group as the page shows it. The secret stays here: it is in an invite and nowhere else.

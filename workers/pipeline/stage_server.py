@@ -118,14 +118,14 @@ class StageServer:
         # Zero-copy pinned-TLS 1.3 direct tensor transport (server for inbound, client for next stage)
         # Dedicated 1-thread GPU executor ensures Apple MLX Metal Stream(gpu, 0) always runs on ONE
         # consistent thread while 2-4 network threads overlap WAN TLS 1.3 transit in parallel!
-        self._gpu_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sidecar-gpu")
+        self._gpu_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uswarm-gpu")
         self._lock = threading.RLock()
         self.direct_server: Optional[DirectTensorServer] = None
         self.direct_next: Optional[DirectTensorClient] = None
         self._direct_needs_ple_ids = False
 
     def _run_on_gpu(self, fn):
-        if threading.current_thread().name.startswith("sidecar-gpu"):
+        if threading.current_thread().name.startswith("uswarm-gpu"):
             return fn()
         return self._gpu_exec.submit(fn).result()
 

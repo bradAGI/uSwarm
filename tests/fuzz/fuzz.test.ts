@@ -392,8 +392,8 @@ test('an invite or roster changed in any way is refused with GroupError or chang
   const invite = await owned.invite(groupId, member.peerId) as unknown as string;
   await owned.invite(groupId, later.peerId);
   const newer = owned.rosterOf(groupId);
-  const content = JSON.parse(Buffer.from(invite.slice('sidecar-invite:'.length), 'base64url').toString());
-  const encode = value => `sidecar-invite:${Buffer.from(toJson(value)).toString('base64url')}`;
+  const content = JSON.parse(Buffer.from(invite.slice('uswarm-invite:'.length), 'base64url').toString());
+  const encode = value => `uswarm-invite:${Buffer.from(toJson(value)).toString('base64url')}`;
   const signedPart = roster => ({ group_id: roster.group_id, version: roster.version, members: roster.members });
   let joiner = 0;
   await fuzz('groups', async (rng, timed) => {

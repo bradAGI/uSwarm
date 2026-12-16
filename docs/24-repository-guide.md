@@ -337,7 +337,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/protocol/identity.ts` | Peer identity: P-256 keys, the peer id derived from the public key, signing and verifying |
 | `src/shared/protocol/inference-request.ts` | The one inference request shape all routes and the wire share, its limits, and the asker's routing preferences |
 | `src/shared/protocol/node-state.ts` | `NodeState`, the type of the state the node pushes and the page draws |
-| `src/shared/protocol/protocol.ts` | The peer protocol (`sidecar_v9`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
+| `src/shared/protocol/protocol.ts` | The peer protocol (`uswarm_v1`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
 | `src/shared/protocol/sse-events.ts` | Reads an OpenAI-style server-sent-events body one JSON document at a time |
 | `src/shared/protocol/wire-session.ts` | The authenticated session over one link: `hello`, `auth`, then signed and checked frames |
 

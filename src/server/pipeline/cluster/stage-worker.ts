@@ -108,7 +108,7 @@ export async function spawnStageWorker({
   const dir = useTcpIpc ? null : await mkdtemp(join(tmpdir(), 'sidecar-stage-'));
   const socketPath = dir ? join(dir, 'stage.sock') : null;
   const ipcToken = useTcpIpc ? randomBytes(32) : null;
-  const tlsCreds = generateEphemeralTlsCert('sidecar-tensor');
+  const tlsCreds = generateEphemeralTlsCert('uswarm-tensor');
   const launched = buildLocalTpWorkerCommand({ command, backend, tpSize, tpHostfile, tpIbvDevices });
   const [bin, ...baseArgs] = launched.command;
   const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];

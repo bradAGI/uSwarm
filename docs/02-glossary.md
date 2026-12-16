@@ -5,7 +5,7 @@ The words µSwarm uses, each with the page that explains it in full.
 ## Names
 
 - **µSwarm** is the product, in prose. Some identifiers are spelled `sidecar` and stay so, because
-  they cross the wire or name data: `sidecar_v9`, `~/.sidecar`, `SIDECAR_*`, `sidecar_conversations`,
+  they cross the wire or name data: `uswarm_v1`, `~/.sidecar`, `SIDECAR_*`, `sidecar_conversations`,
   the `sidecar` fields of API replies, the Docker volume `sidecar-data`. Those strings never change.
 - **uSwarm** is the spelling for file and app names only: `uSwarm.app`, `uSwarm-<version>-...`.
 - **One name per feature:** **GPU Pool** (one model split by layers across GPUs; pipeline
@@ -58,7 +58,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Posted price** | What a node asks for a model now: its base price (the owner's, or the suggested price) times the demand multiplier, in base units per million tokens read and written. | [Economy](10-economy.md) |
 | **Private group** | An invite-only set of peers whose roster its owner signs. Members are served with no credit limit. Shown under Friends & Devices. | [Network](08-network.md) |
 | **Probe** | One spot-check request. It is billed and receipted like any other. | [Choosing a peer](09-choosing-peers.md) |
-| **Protocol name** | The name peers connect under, `sidecar_v9`. Nodes on different names do not connect; a change older peers would misread needs a new name. | [Versioning](18-reference.md#versioning) |
+| **Protocol name** | The name peers connect under, `uswarm_v1`. Nodes on different names do not connect; a change older peers would misread needs a new name. | [Versioning](18-reference.md#versioning) |
 | **Provider** | The node that answers a request. The node that sent it is the asker. | [Choosing a peer](09-choosing-peers.md) |
 | **Public network** | Every node that has not opted out (`--no-public-network`). | [Network](08-network.md) |
 | **Quantization level** | OpenRouter's name for a precision (`int4`, `int8`, `fp4`, `fp8`, `bf16`...), which a request may ask for in `provider.quantizations`. | [How it works](01-how-it-works.md#quantization-and-context) |

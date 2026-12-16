@@ -24,8 +24,10 @@
 import { importPeerKey } from '../protocol/identity.ts';
 import { cost } from './pricing.ts';
 
-export const RECEIPT_VERSION = 3;
-const SIGNING_CONTEXT = 'sidecar-receipt-v3';
+// Version 4 is the first signed as uswarm-receipt-v1, at the protocol's move to uswarm_v1; receipts of
+// version 3 and earlier were signed as the old name's and are dropped as outdated.
+export const RECEIPT_VERSION = 4;
+const SIGNING_CONTEXT = 'uswarm-receipt-v1';
 const SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' };
 
 // How far a receipt's timestamp may differ from the clock of whoever checks it.

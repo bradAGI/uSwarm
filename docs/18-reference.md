@@ -78,8 +78,8 @@ Each part of µSwarm that others depend on has its own version and its own rule 
 |---|---|---|
 | The app and the node | 3.2.0 | `version` in `package.json` |
 | The HTTP API and the typed client | 3.2.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
-| The peer protocol | `sidecar_v9` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
-| Receipts | 3, signed as `sidecar-receipt-v3` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
+| The peer protocol | `uswarm_v1` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
+| Receipts | 4, signed as `uswarm-receipt-v1` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
 | The credit ledger | unit `microdollar` | `LEDGER_UNIT` in `src/server/economy/ledger.ts` |
 
 ### The app
@@ -125,7 +125,7 @@ marked `@deprecated` before it goes, as `StartedApp.sidecar` is for `facade`.
 
 ### The peer protocol
 
-Nodes connect over iroh on the ALPN `sidecar_v9`. Nodes on different protocol names do not connect
+Nodes connect over iroh on the ALPN `uswarm_v1`. Nodes on different protocol names do not connect
 at all. Within one name, a new field or message is added beside the old ones: a receiver keeps only
 the messages and fields its normalizers know (`MESSAGES` in `protocol.ts`) and drops the rest, so an
 older peer ignores what it does not know ([The peer protocol](17-protocol.md)). A change an older
@@ -136,9 +136,12 @@ with the body or its unit. A node drops receipts of an earlier version when it o
 `receipts.jsonl`, with one logged line, because their signatures cannot be checked against the new
 body.
 
-None of these strings ever changes: the protocol name, the signing contexts, the
-`type` and fields of a peer message, the key-derivation labels (`'sidecar iroh key'`), and the
-refusal texts peers match word for word.
+None of these strings changes within a protocol name: the protocol name, the signing contexts,
+the `type` and fields of a peer message, the key-derivation labels (`'uswarm iroh key'`), and the
+refusal texts peers match word for word. They change only all together, with a new protocol name,
+as they did when `uswarm_v1` replaced the old name's protocol: nodes of the two names do not
+connect, every identity derives new network keys and ports, and receipts and group rosters signed
+under the old labels no longer count ([The peer protocol](17-protocol.md#compatibility)).
 
 ### Files in the data directory
 

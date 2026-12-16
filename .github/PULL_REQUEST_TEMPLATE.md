@@ -15,7 +15,7 @@
 ## Checklist
 
 - [ ] `AGENTS.md` invariants still hold (billing, receipts, routing, licenses, privacy), and it is updated if a rule or a path changed
-- [ ] No string that crosses the wire or derives keys changed (`sidecar_v9`, `'sidecar iroh key'`, refusal texts...)
+- [ ] No string that crosses the wire or derives keys changed (`uswarm_v1`, `'uswarm iroh key'`, refusal texts...)
 - [ ] `npm run typecheck` reports 0 errors
 - [ ] Tests added or updated for what changed
 - [ ] For an API change: `docs/openapi.yaml` updated and `npm run docs:api:lint` passes

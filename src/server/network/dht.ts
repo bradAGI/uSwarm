@@ -14,11 +14,11 @@ import { log } from '../core/logger.ts';
 export const DEFAULT_DHT_BOOTSTRAP = ['dht.transmissionbt.com:6881', 'dht.libtorrent.org:25401'];
 
 // The question one node asks another on the DHT's own socket: "what is your announcement on this channel?"
-const ANNOUNCEMENT_QUERY = 'sidecar_announcement';
+const ANNOUNCEMENT_QUERY = 'uswarm_announcement';
 const MAX_ANNOUNCEMENT_BYTES = 2048;
 // Anyone can list addresses under a key, so only this many are asked between two refreshes.
 const MAX_ANNOUNCERS_ASKED = 64;
-// Rate limits on responding to inbound `sidecar_announcement` UDP queries to prevent reflection/amplification.
+// Rate limits on responding to inbound `uswarm_announcement` UDP queries to prevent reflection/amplification.
 const QUERY_WINDOW_MS = 60_000;
 const MAX_QUERIES_PER_IP = 8;
 const MAX_QUERIES_GLOBAL = 128;
@@ -208,7 +208,7 @@ export async function joinDht({ bootstrap, port, places, onAddress, modelTopics 
     }
   }
 
-  // On-demand Mainline DHT lookup for a model topic tag (e.g. `sidecar_v9:m:<model_id>` or `sidecar_v9:m:<repo>`).
+  // On-demand Mainline DHT lookup for a model topic tag (e.g. `uswarm_v1:m:<model_id>` or `uswarm_v1:m:<repo>`).
   function lookupTopic(tag) {
     if (stopped || typeof tag !== 'string' || !tag) return false;
     const pub = current.get(publicTopicHex)?.place ?? places().find(p => p.channel.tag === PUBLIC_CHANNEL.tag);

@@ -1398,7 +1398,7 @@ paths:
           description: An invite to hand to that peer.
           content:
             application/json:
-              schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'The invite text, starting `sidecar-invite:`. The peer joins with it through `POST /api/groups/join`.' } } }
+              schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'The invite text, starting `uswarm-invite:`. The peer joins with it through `POST /api/groups/join`.' } } }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1443,7 +1443,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'The invite text, starting `sidecar-invite:`, made for this node''s peer id.' } } }
+            schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'The invite text, starting `uswarm-invite:`, made for this node''s peer id.' } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }

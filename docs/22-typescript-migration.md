@@ -65,10 +65,9 @@ Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), the payment
 
 At the start of the migration many identifiers in code, docs and data were spelled `sidecar` (245 in code, 95 in docs, in 63+ files), and `pirateface` 209 times in code. These names fall into **four kinds, and they cannot all be renamed the same way:**
 
-1. **Cryptographic domain separators and wire identifiers. Never rename in place.** `'sidecar iroh key'`, `'sidecar nostr key'`, `'sidecar iroh port'`, `'sidecar dht port'`, `'sidecar group tag'`, `'sidecar group announcement key'`, `'sidecar-receipt-v3'`, `'sidecar-wallet-binding-v1'`, `'sidecar-group-roster-v1'`, `'sidecar-wire-v3'`, `'sidecar_v9'`, `'sidecar_announcement'`, `'sidecar-pipeline'`, `'sidecar-tensor'`.
+1. **Cryptographic domain separators and wire identifiers. Renamed only with a protocol version bump (done).** The protocol name, the key-derivation labels (`'uswarm iroh key'`, `'uswarm nostr key'`, `'uswarm iroh port'`, `'uswarm dht port'`, `'uswarm group tag'`, `'uswarm group announcement key'`, `'uswarm group id'`), the signing contexts (`'uswarm-receipt-v1'`, `'uswarm-group-roster-v1'`, `'uswarm-wire-v1'`, `'uswarm-pair-v1'`, `'uswarm-cluster-tunnel-v1'`), the invite prefix, the `uswarm_announcement` KRPC query and the pipeline's `'uswarm-tensor'` name.
    - The iroh key, Nostr key and UDP ports are **derived from these strings**. Changing one gives every node a new network identity and new ports, invalidates every remembered address and every signed receipt, and splits the network.
-   - They can only change together with a protocol version bump, as `sidecar_v9` → `v10` would.
-   - They are kept. Gathering them into one `src/shared/domains.ts` was recommended and not done; AGENTS.md states the rule that they never change with a rename.
+   - So they changed all at once, with the protocol name: `uswarm_v1` replaced the old name's last version, and receipts went to version 4. Nodes of the two versions do not connect. AGENTS.md states the rule that they change only with a new protocol name.
 2. **Public API contract. Keep, or alias with deprecation.**
    - The `sidecar` object on every inference response.
    - The `sidecar` routing field (`sidecar.min_bits_per_weight`).

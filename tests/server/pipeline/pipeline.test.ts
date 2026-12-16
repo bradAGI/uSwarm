@@ -815,7 +815,7 @@ test('windows-compat: loopback TCP IPC authenticates valid worker client and dro
 });
 
 test('windows-compat: zero-dep ephemeral TLS cert runs direct_transport.py TLS 1.3 with no openssl on PATH', { skip: await absent('python') }, async () => {
-  const { certPem, keyPem, certSha256 } = generateEphemeralTlsCert('sidecar-tensor');
+  const { certPem, keyPem, certSha256 } = generateEphemeralTlsCert('uswarm-tensor');
   assert.match(certSha256, /^[0-9a-f]{64}$/);
 
   // By its full path: with PATH empty, nothing could be found by name.

@@ -2,11 +2,16 @@
 
 All notable changes to µSwarm are recorded here.
 
-The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`sidecar_v9`) and receipt versions change on their own schedule and are noted where they change.
+The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`uswarm_v1`) and receipt versions change on their own schedule and are noted where they change.
 
 ## [Unreleased]
 
 ### Upgrading
+- **Every remaining `sidecar` name is now `uswarm`, protocol included: upgrade every node you run together.** This is a coordinated protocol version bump ([The peer protocol](docs/17-protocol.md#compatibility)):
+  - **The peer protocol is `uswarm_v1`, which cannot talk to `sidecar_v9` nodes.** Nodes of the two versions neither connect nor find each other on Nostr or the DHT (the announcement tag, the DHT topic and the `uswarm_announcement` KRPC query all changed).
+  - **Identities derive new network keys and ports.** The peer id stays the same, but every key-derivation label changed (`'uswarm iroh key'`, `'uswarm nostr key'`, `'uswarm iroh port'`, `'uswarm dht port'`), so a node has a new iroh key, Nostr key and UDP ports; open the new ports in a firewall that names them. Remembered peer addresses from `sidecar_v9` are not reached.
+  - **Old receipts no longer count.** Receipts are version 4, signed as `uswarm-receipt-v1` (was 3, `sidecar-receipt-v3`); the node drops the old ones from `receipts.jsonl` with one logged line, so standing earned from them starts again. The ledger is kept.
+  - **Group invites and rosters signed under the old context are invalid.** A group you own is signed again under `uswarm-group-roster-v1` when the node starts: send its members new invites (`uswarm-invite:`). A group you joined is left, with one logged line: ask its owner for a new invite. Pairing your own machines and the cluster tunnel use new contexts too (`uswarm-pair-v1`, `uswarm-cluster-tunnel-v1`); machines already paired stay paired, but both must run this version.
 - Review **Public pending** in Library. Older versions could save a private Swarms selection as a public request for a model with unclear terms. Choose **Swarms** again or **Off** to clear it.
 - **Node.js 22.18 or newer** is required (was 22): the code is TypeScript, run by stripping types with no build step. `scripts/install.sh` checks the minor version.
 - **The headless installer installs as `uswarm`.** Run the new installer as you ran the old one: it installs the `uswarm` command, `uswarm.service` (or the launchd agent `app.uswarm.node`), `/opt/uswarm` or `~/.local/share/uswarm` and `/etc/uswarm/uswarm.env` or `~/.config/uswarm/uswarm.env`, then stops `sidecar`, moves its options file unchanged and removes the old files through their manifest. `sidecar` stays as a command that runs `uswarm`, and `--uninstall` removes both ([Moving an install from the name sidecar](docs/12-server.md#moving-an-install-from-the-name-sidecar)).

@@ -1150,7 +1150,7 @@ export type InviteToGroupBody = {
   peer_id: PeerId;
 };
 export type InviteToGroupAnswer = {
-  /** The invite text, starting `sidecar-invite:`. */
+  /** The invite text, starting `uswarm-invite:`. */
   invite: string;
 };
 
@@ -1164,7 +1164,7 @@ export type RemoveFromGroupAnswer = State;
 
 // POST /api/groups/join: Join a group
 export type JoinGroupBody = {
-  /** The invite text, starting `sidecar-invite:`, made for this node's peer id. */
+  /** The invite text, starting `uswarm-invite:`, made for this node's peer id. */
   invite: string;
 };
 export type JoinGroupAnswer = State;

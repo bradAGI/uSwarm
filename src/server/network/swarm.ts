@@ -1,4 +1,4 @@
-// The only file that knows how nodes connect: iroh QUIC links, the `sidecar_v9` handshake and
+// The only file that knows how nodes connect: iroh QUIC links, the `uswarm_v1` handshake and
 // signed frames, peer exchange, and the four ways nodes learn each other's addresses.
 import { hkdfSync } from 'node:crypto';
 
@@ -87,7 +87,7 @@ async function deriver(identity) {
 
 // The public channel keeps the announcement key it always had. Every other channel has a key
 // of its own, so nothing a node announces on one can be linked to what it announces on another.
-const announcementKeyPurpose = channel => (channel.tag === PUBLIC_CHANNEL.tag ? 'sidecar nostr key' : `sidecar nostr key ${channel.tag}`);
+const announcementKeyPurpose = channel => (channel.tag === PUBLIC_CHANNEL.tag ? 'uswarm nostr key' : `uswarm nostr key ${channel.tag}`);
 
 // The binding reports whatever iroh refuses or fails at (a bad address, the network,
 // the other end) with this code; anything else is a fault in this file.
@@ -327,7 +327,7 @@ export async function joinSwarm({
   onSeedListing?: ((listing: any) => void) | null;
 }) {
   const derived = await deriver(identity);
-  const secretKey = Array.from(derived.key('sidecar iroh key'));
+  const secretKey = Array.from(derived.key('uswarm iroh key'));
   const bind = addresses => {
     const builder = Endpoint.builder();
     presetMinimal(builder);
@@ -337,7 +337,7 @@ export async function joinSwarm({
     for (const address of addresses) builder.bindAddr(address);
     return builder.bind();
   };
-  const port = derived.port('sidecar iroh port');
+  const port = derived.port('uswarm iroh port');
   // Pin both IPv4 and IPv6 to the identity-derived port so remembered peers stay reachable across
   // restarts regardless of which address family iroh selected. Fall back to IPv4-only (on IPv4-only
   // hosts), then ephemeral ports if the derived port is already held.
@@ -651,7 +651,7 @@ export async function joinSwarm({
       dhtService = await joinDht({
         places: () => places,
         bootstrap: dhtBootstrap,
-        port: derived.port('sidecar dht port'),
+        port: derived.port('uswarm dht port'),
         onAddress: address => dial(address, 'dht'),
         modelTopics,
       });

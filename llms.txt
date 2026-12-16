@@ -8,7 +8,7 @@ Key facts for working with this repository:
 - Chat pins requests to configured engines or peers. Off-device approval for existing history covers a route and model, potentially multiple providers. Clearing the chat revokes approval. Chat protects the first local draft, recovers pending edits on reopen and offers merged JSON exports before trimming history.
 - Library's Swarms choice grants access to current private groups and clears public requests. Review Public pending after upgrades. Off also removes per-group access.
 - Layout: `src/server/` (the node, in domain folders), `src/shared/` (pure logic shared with the page: `protocol/`, `economy/`, `models/`, `ui/`), `src/page/` (the page), `src/desktop/` (Electron shell), `workers/pipeline/` (Python GPU workers), `tests/` (node:test suites laid out like `src/`).
-- Conventions: a file is named after its main export in kebab-case, error classes end in `Error`, exports are named. Strings that cross the wire or derive keys (`sidecar_v9`, `'sidecar iroh key'`) never change.
+- Conventions: a file is named after its main export in kebab-case, error classes end in `Error`, exports are named. Strings that cross the wire or derive keys (`uswarm_v1`, `'uswarm iroh key'`) never change except all together with a new protocol name.
 - One typed client for the HTTP API, `src/shared/protocol/api-client.ts` (`ApiClient`, a method per `operationId`), is generated from `docs/openapi.yaml` by `npm run api:client` and committed; the state it and the node share is `NodeState` in `src/shared/protocol/node-state.ts`.
 - To let others use a node, give them API keys on the keyed listener (`api_listen`), never the control token.
 

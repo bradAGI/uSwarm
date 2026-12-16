@@ -50,14 +50,36 @@ test('an invite admits only the peer it was made for, and carries nothing that s
   await assert.rejects(friend.invite(groupId, (await newIdentity()).peerId), GroupError);
   const decoded = Buffer.from(invite.slice(invite.indexOf(':') + 1), 'base64url').toString();
   assert.ok(!decoded.includes('"d"'), 'no private key in the invite');
-  await assert.rejects(friend.join('sidecar-invite:not an invite'), GroupError);
+  await assert.rejects(friend.join('uswarm-invite:not an invite'), GroupError);
+});
+
+test('groups kept from an earlier protocol are signed again by their owner and left by their members', async () => {
+  const [ownerId, friendId] = [await newIdentity(), await newIdentity()];
+  const [ownerDir, friendDir] = [await scratchDir(), await scratchDir()];
+  const owner = await openGroups(ownerId, ownerDir);
+  const friend = await openGroups(friendId, friendDir);
+  const groupId = await owner.create('Team');
+  await friend.join(await owner.invite(groupId, friendId.peerId));
+  await Promise.all([owner.close(), friend.close()]);
+  // As a group made under the earlier labels reads now: an id and a signature that do not hold.
+  const aged = async dir => {
+    const path = join(dir, 'groups.json');
+    const [group] = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify([{ ...group, group_id: 'f'.repeat(32), roster: { ...group.roster, group_id: 'f'.repeat(32) } }]));
+  };
+  await Promise.all([aged(ownerDir), aged(friendDir)]);
+
+  const ownerAgain = await openGroups(ownerId, ownerDir);
+  assert.deepEqual(ownerAgain.list().map(group => [group.group_id, group.version, group.members.sort()]), [[groupId, 3, [ownerId.peerId, friendId.peerId].sort()]]);
+  assert.deepEqual(JSON.parse(await readFile(join(ownerDir, 'groups.json'), 'utf8')).map(group => group.group_id), [groupId]);
+  assert.deepEqual((await openGroups(friendId, friendDir)).list(), []);
 });
 
 test('an invite whose roster nests too deep to write out is refused as not an invite', async () => {
   const { friend, invite } = await ownerAndFriend();
   const content = Buffer.from(invite.slice(invite.indexOf(':') + 1), 'base64url').toString();
   const roster = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
-  const crafted = `sidecar-invite:${Buffer.from(content.replace(/"roster":\{.*\}\}$/, `"roster":${roster}}`)).toString('base64url')}`;
+  const crafted = `uswarm-invite:${Buffer.from(content.replace(/"roster":\{.*\}\}$/, `"roster":${roster}}`)).toString('base64url')}`;
   await assert.rejects(friend.join(crafted), GroupError);
 });
 
