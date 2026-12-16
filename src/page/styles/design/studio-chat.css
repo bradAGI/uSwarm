@@ -13,8 +13,10 @@
   :root[data-design="studio"] .chat-thinking > summary { display: inline-flex; align-items: center; height: var(--studio-h-24); padding: 0 var(--studio-space-8); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-full); font: 400 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
   :root[data-design="studio"] .composer { position: relative; gap: var(--studio-space-8); margin-bottom: var(--studio-space-24); padding: var(--studio-space-12) var(--studio-space-12) var(--studio-space-12) var(--studio-space-16); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-20); background: var(--studio-raise); box-shadow: var(--studio-card-shadow); }
   :root[data-design="studio"] .composer::before { content: ''; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; background: linear-gradient(180deg, var(--studio-blue-rim), transparent 60%); mask: linear-gradient(var(--mask-opaque) 0 0) content-box exclude, linear-gradient(var(--mask-opaque) 0 0); pointer-events: none; }
-  :root[data-design="studio"] .composer:focus-within { border-color: var(--studio-line-strong); box-shadow: var(--studio-card-shadow), var(--studio-glow); }
+  :root[data-design="studio"] .composer:focus-within { border-color: var(--studio-blue); box-shadow: var(--studio-card-shadow), var(--studio-glow); }
+  /* The card is what lights up while the message box has the keyboard, never the box inside it. */
   :root[data-design="studio"] .composer textarea { font-size: var(--studio-text-14); line-height: var(--studio-leading-20); }
+  :root[data-design="studio"] .composer textarea:focus-visible { outline: none; }
   :root[data-design="studio"] .picker-button, :root[data-design="studio"] .composer__chip { height: var(--studio-h-32); gap: var(--studio-space-8); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
   :root[data-design="studio"] .composer__status { font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
   :root[data-design="studio"] #chat-send { height: var(--studio-h-32); }
