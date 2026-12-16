@@ -102,8 +102,8 @@ export function renderStatusBar() {
   const isContributing = sharedCount > 0 || btSeeds > 0 || lendingGpu;
   const newcomerGrace = used < 50_000;
   const ratioTag = used > 0
-    ? (isContributing && served < used ? `Shared ${(served / used).toFixed(2)}× used · Seeding` : `Shared ${(served / used).toFixed(2)}× used`)
-    : (served > 0 ? 'Shared, none used' : 'No points used');
+    ? (isContributing && served < used ? `Ratio ${(served / used).toFixed(2)}× · Seeding` : `Ratio ${(served / used).toFixed(2)}×`)
+    : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
   $('ratio').textContent = ratioTag;
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = spendable;
