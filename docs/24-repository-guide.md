@@ -58,7 +58,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `PRIVACY.md` | What a node contacts by default, what peers see, and what stays on your device |
 | `README.md` | The project's front page: what µSwarm does, the quickest ways to run it, links into the docs |
 | `SECURITY.md` | How to report a vulnerability privately, and which versions are fixed |
-| `docker-compose.gpu.yml` | Runs the node image with NVIDIA CUDA or AMD ROCm GPU passthrough and host networking for GPU Pools |
+| `docker-compose.gpu.yml` | Runs the node image with NVIDIA CUDA or AMD ROCm GPU passthrough, host networking for GPU Pools, and an optional Radiance AMD ROCm service |
 | `docker-compose.yml` | Runs the node image with its page and API published on loopback only |
 | `llms.txt` | A summary of the project and links to every docs page, for language models reading the repository |
 | `package-lock.json` | The exact versions of every npm package, for `npm ci` |

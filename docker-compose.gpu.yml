@@ -1,12 +1,16 @@
-# GPU Pool helper Compose file for Linux hosts with NVIDIA CUDA or AMD ROCm GPUs.
+# GPU Pool helper & AMD Radiance Compose file for Linux hosts with NVIDIA CUDA or AMD ROCm GPUs.
 # Uses host networking so iroh QUIC and direct pinned-TLS tensor lanes reach peers directly,
 # while keeping the page and API bound to 127.0.0.1.
 #
 # NVIDIA (requires NVIDIA Container Toolkit):
 #   docker compose -f docker-compose.gpu.yml up -d --build uswarm-nvidia
 #
-# AMD ROCm (requires /dev/kfd and /dev/dri on the host):
+# AMD ROCm GPU Pool helper (requires /dev/kfd and /dev/dri on the host):
 #   docker compose -f docker-compose.gpu.yml up -d --build uswarm-amd
+#
+# AMD ROCm high-speed single-node serving with Radiance (RDNA 3 / RDNA 4 / Strix Halo, .rad models):
+#   RADIANCE_MODELS=/path/to/rad RADIANCE_CONFIG=/path/to/radiance.yaml \
+#     docker compose -f docker-compose.gpu.yml up -d radiance uswarm-amd
 #
 # Set USWARM_LEND_GPU=public (default: friends) to also lend GPUs to the public swarm:
 #   USWARM_LEND_GPU=public docker compose -f docker-compose.gpu.yml up -d --build uswarm-nvidia
@@ -46,8 +50,38 @@ services:
     group_add:
       - "${AMD_VIDEO_GID:-video}"
       - "${AMD_RENDER_GID:-render}"
+    environment:
+      - FLASH_ATTENTION_TRITON_AMD_ENABLE=${FLASH_ATTENTION_TRITON_AMD_ENABLE:-TRUE}
+      - HSA_ENABLE_IPC_MODE_LEGACY=${HSA_ENABLE_IPC_MODE_LEGACY:-0}
+      - USWARM_ENGINES=${USWARM_ENGINES:-}
     security_opt:
       - seccomp:unconfined
+
+  # Radiance (https://codeberg.org/StillDeadcode/radiance, Apache 2.0): pure C++/HIP OpenAI-compatible
+  # inference server with hand-tuned RDNA 4 / RDNA 3 / Strix Halo kernels and native multi-GPU TP.
+  # µSwarm auto-detects Radiance on http://127.0.0.1:8001/v1 (or set USWARM_ENGINES explicitly).
+  radiance:
+    image: ${RADIANCE_IMAGE:-stilldeadcode/radiance:2.9.0}
+    network_mode: host
+    init: true
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${AMD_VIDEO_GID:-video}"
+      - "${AMD_RENDER_GID:-render}"
+    security_opt:
+      - seccomp:${RADIANCE_SECCOMP:-unconfined}
+    ulimits:
+      memlock: -1
+    environment:
+      - RADIANCE_API_KEY=${RADIANCE_API_KEY:-}
+    volumes:
+      - ${RADIANCE_MODELS:-./models/rad}:/models:ro
+      - ${RADIANCE_CONFIG:-./radiance.yaml}:/etc/radiance/radiance.yaml:ro
+    command: ["--config", "/etc/radiance/radiance.yaml"]
+    stop_grace_period: 60s
+    restart: unless-stopped
 
 volumes:
   uswarm-data:

@@ -109,6 +109,13 @@ docker compose -f docker-compose.gpu.yml up -d --build uswarm-nvidia   # NVIDIA 
 docker compose -f docker-compose.gpu.yml up -d --build uswarm-amd      # AMD ROCm (/dev/kfd, /dev/dri)
 ```
 
+For high-speed single-node serving on AMD RDNA 3 / RDNA 4 / Strix Halo GPUs (100–180 tok/s with `.rad` models and native multi-GPU TP), `docker-compose.gpu.yml` also includes a `radiance` service (`stilldeadcode/radiance:2.9.0`, auto-detected on `http://127.0.0.1:8001/v1`):
+
+```bash
+RADIANCE_MODELS=/path/to/rad RADIANCE_CONFIG=/path/to/radiance.yaml \
+  docker compose -f docker-compose.gpu.yml up -d radiance uswarm-amd
+```
+
 ## Reaching a node on a server
 
 The page and the API listen on `127.0.0.1` only. Anyone who can reach that port can chat through your node and change its settings, so the installer keeps it there. From your own machine, forward the port over SSH and open http://localhost:8000:

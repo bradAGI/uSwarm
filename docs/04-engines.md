@@ -15,7 +15,7 @@ What the node reads from each model's files is in [How it works](01-how-it-works
 | [LM Studio](https://lmstudio.ai) | GGUF, MLX | `http://127.0.0.1:1234/v1` | Port 1234; process scan |
 | [vLLM](https://docs.vllm.ai) | Safetensors, FP8, AWQ, GPTQ | `http://127.0.0.1:8001/v1` (start it with `--port 8001`) | Port 8000; process scan |
 | [MLX](https://github.com/ml-explore/mlx-lm) (`mlx_lm.server`) | MLX, Hugging Face safetensors | `http://127.0.0.1:8080/v1` | Process scan |
-| radiance | `.rad` containers | The port you start it on | Process scan |
+| [radiance](https://codeberg.org/StillDeadcode/radiance) | `.rad` containers (AMD RDNA 3/4, Strix Halo) | `http://127.0.0.1:8001/v1` | Port 8001; process scan |
 | Jan, KoboldCpp, text-generation-webui or TabbyAPI, GPT4All | Engine-defined | Ports 1337, 5001, 5000, 4891 | Those ports; KoboldCpp also by process scan |
 | Any OpenAI-compatible server | Engine-defined | Its `/v1` URL | Added by hand |
 

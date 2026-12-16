@@ -3297,6 +3297,12 @@ def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device)
             setattr(layer, attr, _CUDAGraphBlockWrapper(block, ldev))
             attached += 1
             break
+        for hc_attr in ("attn_hyper_connection", "mlp_hyper_connection"):
+            hc_block = getattr(layer, hc_attr, None)
+            if hc_block is None or isinstance(hc_block, _CUDAGraphBlockWrapper):
+                continue
+            setattr(layer, hc_attr, _CUDAGraphBlockWrapper(hc_block, ldev))
+            attached += 1
     return attached
 
 
@@ -4998,9 +5004,15 @@ class TorchStageBackend:
         # HuggingFace GatedDeltaNet / hybrid SSM layers only consume cached recurrent_state when seq_len == 1;
         # step multi-token suffixes 1 token at a time after prefix restore OR when speculative verify runs on a
         # LinearAttentionLayer cache that overwrites recurrent_states in place without native history recording.
+        all_gdn_patched = all(
+            getattr(getattr(l, "linear_attn", None), "_uswarm_gdn_patched", False)
+            for l in self.model.layers
+            if getattr(l, "linear_attn", None) is not None
+        )
         needs_manual_ssm_history = (
             needs_rollback
             and base_pos > 0
+            and not all_gdn_patched
             and not isinstance(sess.cache, StaticStageKVCache)
             and any(
                 isinstance(getattr(l, "recurrent_states", None), dict) and not hasattr(l, "recurrent_states_history")

@@ -53,6 +53,8 @@ test('worker subprocess env strips ambient secrets while preserving GPU/HF runti
     PATH: '/usr/bin:/bin',
     HOME: '/Users/alice',
     CUDA_VISIBLE_DEVICES: '0',
+    FLASH_ATTENTION_TRITON_AMD_ENABLE: 'TRUE',
+    HSA_ENABLE_IPC_MODE_LEGACY: '0',
     HF_HOME: '/Users/alice/.cache/huggingface',
     GITHUB_TOKEN: 'ghp_super_secret',
     AWS_SECRET_ACCESS_KEY: 'aws_secret',
@@ -64,6 +66,8 @@ test('worker subprocess env strips ambient secrets while preserving GPU/HF runti
   assert.equal(env.PATH, '/usr/bin:/bin');
   assert.equal(env.HOME, '/Users/alice');
   assert.equal(env.CUDA_VISIBLE_DEVICES, '0');
+  assert.equal(env.FLASH_ATTENTION_TRITON_AMD_ENABLE, 'TRUE');
+  assert.equal(env.HSA_ENABLE_IPC_MODE_LEGACY, '0');
   assert.equal(env.HF_HOME, '/Users/alice/.cache/huggingface');
   assert.equal(env.USWARM_TEST_FLAG, '1');
   assert.equal(env.GITHUB_TOKEN, undefined);

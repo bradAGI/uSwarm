@@ -1346,7 +1346,7 @@ def patch_rmsnorm_modules(root: nn.Module) -> dict[str, int]:
         return {"rmsnorm": 0, "rmsnorm_gated": 0}
     n_norm = 0
     n_gated = 0
-    zc_names = {"Qwen4MoeTextRMSNorm", "Qwen3_5RMSNorm", "Qwen3NextRMSNorm"}
+    zc_names = {"Qwen4ExpTextRMSNorm", "Qwen4MoeTextRMSNorm", "Qwen3_5RMSNorm", "Qwen3NextRMSNorm"}
     std_names = {
         "LlamaRMSNorm",
         "Qwen2RMSNorm",
@@ -1440,7 +1440,19 @@ def patch_gated_delta_net_modules(root: nn.Module) -> int:
         conv_fwd = getattr(mod_obj, "causal_conv1d_forward", None) if mod_obj is not None else None
         pad_mask_fn = getattr(mod_obj, "apply_mask_to_padding_states", None) if mod_obj is not None else None
         if not callable(conv_fwd):
-            continue
+            # transformers 5.24+ Qwen4ExpTextGatedDeltaNet inlines conv1d update/fn instead of causal_conv1d_forward.
+            def _qwen4exp_conv_fwd(conv_mod, x_bct, cache_obj, layer_i, activation="silu", **kw):
+                seq_l = int(x_bct.shape[-1])
+                c_state = cache_obj.get_conv_state(layer_i, state_idx=0) if cache_obj is not None else None
+                rec_past = bool(cache_obj.is_recording_past(layer_i)) if (cache_obj is not None and hasattr(cache_obj, "is_recording_past")) else False
+                if c_state is not None and seq_l == 1 and not rec_past:
+                    return triton_causal_conv1d_update(x_bct, c_state, conv_mod.weight.squeeze(1), conv_mod.bias, activation)
+                if cache_obj is not None:
+                    k_sz = int(conv_mod.weight.shape[-1])
+                    x_bct = cache_obj.update_conv_state(x_bct, layer_i, conv_kernel_size=k_sz)
+                out_c = triton_causal_conv1d_fn(x_bct, conv_mod.weight.squeeze(1), conv_mod.bias, activation=activation)
+                return out_c[:, :, -seq_l:] if cache_obj is not None else out_c
+            conv_fwd = _qwen4exp_conv_fwd
 
         fused = _fuse_plain_linears([m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a])
         if fused is not None:
@@ -1448,10 +1460,20 @@ def patch_gated_delta_net_modules(root: nn.Module) -> int:
             m._uswarm_in_proj_w = w_all  # type: ignore[attr-defined]
             m._uswarm_in_proj_b = b_all  # type: ignore[attr-defined]
             m._uswarm_in_proj_splits = splits  # type: ignore[attr-defined]
+            m._uswarm_ba_w = None  # type: ignore[attr-defined]
+            m._uswarm_ba_b = None  # type: ignore[attr-defined]
+            m._uswarm_ba_splits = None  # type: ignore[attr-defined]
         else:
             m._uswarm_in_proj_w = None  # type: ignore[attr-defined]
             m._uswarm_in_proj_b = None  # type: ignore[attr-defined]
             m._uswarm_in_proj_splits = None  # type: ignore[attr-defined]
+            fused_ba = _fuse_plain_linears([m.in_proj_b, m.in_proj_a])
+            if fused_ba is not None:
+                m._uswarm_ba_w, m._uswarm_ba_b, m._uswarm_ba_splits = fused_ba  # type: ignore[attr-defined]
+            else:
+                m._uswarm_ba_w = None  # type: ignore[attr-defined]
+                m._uswarm_ba_b = None  # type: ignore[attr-defined]
+                m._uswarm_ba_splits = None  # type: ignore[attr-defined]
 
         orig_fwd = m.forward
 
@@ -1477,8 +1499,12 @@ def patch_gated_delta_net_modules(root: nn.Module) -> int:
                 else:
                     mixed_qkv = self.in_proj_qkv(hidden_states)
                     z = self.in_proj_z(hidden_states)
-                    b = self.in_proj_b(hidden_states)
-                    a = self.in_proj_a(hidden_states)
+                    if getattr(self, "_uswarm_ba_w", None) is not None:
+                        ba = torch.nn.functional.linear(hidden_states, self._uswarm_ba_w, self._uswarm_ba_b)
+                        b, a = torch.split(ba, self._uswarm_ba_splits, dim=-1)
+                    else:
+                        b = self.in_proj_b(hidden_states)
+                        a = self.in_proj_a(hidden_states)
 
                 z = z.reshape(batch_size, seq_len, -1, self.head_v_dim)
                 mixed_qkv = conv_fn(
@@ -1498,12 +1524,38 @@ def patch_gated_delta_net_modules(root: nn.Module) -> int:
                 beta = b.sigmoid()
                 g = -self.A_log.float().exp() * torch.nn.functional.softplus(a.float() + self.dt_bias)
 
+                rec_past_layer = (
+                    bool(cache.is_recording_past(self.layer_idx))
+                    if (cache is not None and hasattr(cache, "is_recording_past"))
+                    else False
+                )
                 num_inter = (
                     min(int(cache.get_recurrent_states_to_keep(self.layer_idx)), seq_len)
-                    if (cache is not None and not (recurrent_state is not None and seq_len == 1))
+                    if (
+                        cache is not None
+                        and hasattr(cache, "get_recurrent_states_to_keep")
+                        and not (recurrent_state is not None and seq_len == 1)
+                    )
                     else 0
                 )
-                if num_inter == 0:
+                if rec_past_layer and seq_len > 1 and num_inter == 0:
+                    # Single-pass parallel speculative verification on LinearAttentionLayer caches
+                    # without native `recurrent_states_history`: capture every step's state in ONE Triton launch!
+                    prev_state_snap = recurrent_state.clone() if isinstance(recurrent_state, torch.Tensor) else None
+                    core_attn_out, last_recurrent_state, all_states = triton_gated_delta_rule(
+                        query, key, value, g=g, beta=beta,
+                        initial_state=recurrent_state,
+                        output_final_state=True,
+                        output_all_states=True,
+                        use_qk_l2norm_in_kernel=True,
+                    )
+                    if cache is not None and self.layer_idx < len(getattr(cache, "layers", ())):
+                        cl = cache.layers[self.layer_idx]
+                        hist = [{0: prev_state_snap}] if prev_state_snap is not None else [{}]
+                        for si in range(seq_len):
+                            hist.append({0: all_states[:, si].clone()})
+                        cl._uswarm_recurrent_history = hist
+                elif num_inter == 0:
                     core_attn_out, last_recurrent_state = triton_gated_delta_rule(
                         query, key, value, g=g, beta=beta,
                         initial_state=recurrent_state,

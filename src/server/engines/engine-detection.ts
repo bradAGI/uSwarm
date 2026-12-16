@@ -18,6 +18,7 @@ export const KNOWN_ENGINES = [
   { name: 'llama-server', url: 'http://127.0.0.1:8081/v1' },
   { name: 'llama-server', url: 'http://127.0.0.1:8082/v1' },
   { name: 'vLLM', url: 'http://127.0.0.1:8000/v1' },
+  { name: 'radiance', url: 'http://127.0.0.1:8001/v1' },
   { name: 'Jan', url: 'http://127.0.0.1:1337/v1' },
   { name: 'KoboldCpp', url: 'http://127.0.0.1:5001/v1' },
   { name: 'text-generation-webui or TabbyAPI', url: 'http://127.0.0.1:5000/v1' },
