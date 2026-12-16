@@ -1,5 +1,8 @@
-// The light, dark or system theme. A theme the owner picks cross-fades in, the old look fading
-// out as the new one fades in (styles/base.css), through the browser's view transitions.
+// The light, dark or system theme. A theme change cross-fades in, the old look fading out as the
+// new one fades in (styles/base.css), through the browser's view transitions: one the owner picks,
+// and the device's own while the theme is `system`. That is why `system` too is pinned on the
+// root's data-theme, to the device's theme of the moment: a style that followed the device by
+// itself would change before a transition could catch the old look.
 import { storage, THEME_KEY } from '../../store/storage.ts';
 import { $, part } from '../../components/dom.ts';
 import { icon } from '../../components/icon.ts';
@@ -10,10 +13,15 @@ const THEMES = { system: 'System', light: 'Light', dark: 'Dark' };
 // Studio's round theme button at the foot of its rail shows the theme's own icon.
 const THEME_ICONS: Record<string, IconName> = { system: 'monitor', light: 'sun', dark: 'moon' };
 
-// `system` follows the device; the other two pin the theme through the root's data-theme.
+const deviceDark = matchMedia('(prefers-color-scheme: dark)');
+let chosenTheme = 'system';
+
+// The theme the root shows: the one chosen, or for `system` the device's.
+export const shownTheme = (theme: string, deviceIsDark: boolean) => (theme === 'system' ? (deviceIsDark ? 'dark' : 'light') : theme);
+
 function applyTheme(theme) {
-  if (theme === 'system') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
+  chosenTheme = theme;
+  document.documentElement.dataset.theme = shownTheme(theme, deviceDark.matches);
   $('theme-name').textContent = `Theme: ${THEMES[theme]}`;
   $('theme-toggle').dataset.theme = theme;
   const rail = $('rail-theme');
@@ -53,6 +61,10 @@ export function mountTheme() {
     });
   };
   $('theme-toggle').addEventListener('click', advance);
+  // The device switched between light and dark: the page follows it, with the same cross-fade.
+  deviceDark.addEventListener('change', () => {
+    if (chosenTheme === 'system') themeChange(() => applyTheme('system'), { startViewTransition: document.startViewTransition?.bind(document), lessMotion: lessMotion.matches });
+  });
   $('rail-theme').addEventListener('click', advance);
   onDesignChange(showRailTheme);
   showRailTheme();
