@@ -21,7 +21,9 @@ import { downloadWatcher } from './node-events.ts';
 import type { NodeEvents } from './node-events.ts';
 import { log } from '../core/logger.ts';
 import type { NodeState } from '../../shared/protocol/node-state.ts';
-import type { InferenceRequest, Route } from '../../shared/protocol/inference-request.ts';
+import { engineHost } from '../../shared/models/model-status.ts';
+import { trustRank } from '../../shared/protocol/inference-request.ts';
+import type { InferenceRequest, Route, TrustScope } from '../../shared/protocol/inference-request.ts';
 import type { Accounting } from '../economy/accounting.ts';
 import type { ApiKeys } from '../http/api-keys.ts';
 import type { Cluster } from '../cluster/cluster.ts';
@@ -193,7 +195,21 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
       syncBitTorrentSeeds: () => this.syncBitTorrentSeeds(),
       changed,
     });
-    this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, changed, served: event => { this.emit('request.served', event); } });
+    const peerTrust = (peerId: string): TrustScope =>
+      (settings.get('own_machines').includes(peerId) ? 'own' : network.sharesGroupWith(peerId) ? 'groups' : 'public');
+    const engineTrust = (url: string): TrustScope => {
+      const info: any = cluster.engineAt(url) ?? pipeline?.engineAt(url) ?? null;
+      if (info) {
+        if (info.mode === 'pipeline-coop') return info.head_peer_id ? peerTrust(info.head_peer_id) : 'public';
+        const helpers: Array<{ peer_id: string }> = info.helpers ?? [];
+        return helpers.reduce((widest: TrustScope, helper) => {
+          const tier = peerTrust(helper.peer_id);
+          return trustRank(tier) > trustRank(widest) ? tier : widest;
+        }, 'local' as TrustScope);
+      }
+      return engineHost(url) ? 'own' : 'local';
+    };
+    this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, engineTrust, changed, served: event => { this.emit('request.served', event); } });
     this.#apiKeyService = new ApiKeyService({ apiKeys, registry, network });
     this.#modelLibrary = new ModelLibraryService({
       settings, registry, network, licenses, transfers, library, torrentIndex, managedEngine, hubUrl, state, refreshEngines, updateSettings,

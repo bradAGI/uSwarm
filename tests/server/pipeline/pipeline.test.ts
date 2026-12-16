@@ -2104,6 +2104,69 @@ assert fc.layers[0].conv_states[1] is None
 assert fc.layers[0].recurrent_states[0].data == [20], fc.layers[0].recurrent_states[0].data
 assert fc.layers[0].record_past is False
 assert fc.layers[1].cropped == -2
+
+# 6. _patch_qsa_indexer_fast_path bypasses Python/nonzero loop below budget while still updating indexer cache
+qsa_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_patch_qsa_indexer_fast_path')
+qsa_mod = ast.Module(body=[qsa_node], type_ignores=[])
+ast.fix_missing_locations(qsa_mod)
+class FakeQsaTensor:
+    def __init__(self, shape, dtype='bool'):
+        self.shape = shape
+        self.dtype = dtype
+    def __getitem__(self, sl):
+        return FakeQsaTensor((self.shape[0], self.shape[1], 128), self.dtype)
+    def reshape(self, *dims):
+        return FakeQsaTensor(dims, self.dtype)
+    def squeeze(self, dim):
+        return FakeQsaTensor(self.shape[:dim] + self.shape[dim+1:], self.dtype)
+    def __eq__(self, other):
+        return FakeQsaTensor(self.shape, 'bool')
+class FakeNn:
+    class Linear:
+        pass
+class FakeQsaTorch:
+    Tensor = FakeQsaTensor
+    bool = 'bool'
+class FakeIndexer:
+    def __init__(self):
+        self.layer_idx = 3
+        self.block_topk = 512
+        self.compress_ratio = 4
+        self.index_n_heads = 4
+        self.index_kv_heads = 1
+        self.index_head_dim = 128
+        self.orig_calls = 0
+        self.index_qk_proj = lambda h: FakeQsaTensor((h.shape[0], h.shape[1], 640), 'bf16')
+    def forward(self, h, pos, mask, cache=None, **kw):
+        self.orig_calls += 1
+        return 'ORIG'
+class FakeIndexerCache:
+    def __init__(self):
+        self.updated = []
+    def update_indexer(self, raw_keys, layer_idx):
+        self.updated.append((raw_keys.shape, layer_idx))
+qns = {'torch': FakeQsaTorch, 'nn': FakeNn, 'F': None, 'Any': object}
+exec(compile(qsa_mod, 'stage_torch.py', 'exec'), qns)
+idxr = FakeIndexer()
+layer_obj = types.SimpleNamespace(self_attn=types.SimpleNamespace(indexer=idxr))
+assert qns['_patch_qsa_indexer_fast_path'](layer_obj) is True
+icache = FakeIndexerCache()
+short_mask = FakeQsaTensor((1, 1, 1, 128), 'bool')
+res_short = idxr.forward(FakeQsaTensor((1, 1, 2048), 'bf16'), None, short_mask, icache)
+assert res_short is short_mask
+assert idxr.orig_calls == 0
+assert icache.updated == [((1, 1, 128), 3)]
+long_mask = FakeQsaTensor((1, 1, 1, 2052), 'bool')
+res_long = idxr.forward(FakeQsaTensor((1, 1, 2048), 'bf16'), None, long_mask, icache)
+assert res_long == 'ORIG'
+assert idxr.orig_calls == 1
+# Verify deepcopy (as used when cloning MTP layer) rebinds self so layer_idx=0 uses the clone, not layer 3!
+import copy
+cloned = copy.deepcopy(idxr)
+cloned.layer_idx = 0
+icache2 = FakeIndexerCache()
+assert cloned.forward(FakeQsaTensor((1, 1, 2048), 'bf16'), None, short_mask, icache2) is short_mask
+assert icache2.updated == [((1, 1, 128), 0)]
 print('ALL_OK')
 `;
     const { stdout } = await execFileAsync(py, ['-c', script], { timeout: 15_000 });

@@ -10,7 +10,7 @@ A GPU Pool runs one Hugging Face safetensors model across several machines by pi
 | Runs on | MLX, PyTorch (CUDA, ROCm, MPS, CPU) | llama.cpp |
 | Helpers | your machines, group members, or public peers | your paired machines only |
 | Between machines | iroh QUIC, or a direct TLS lane | an authenticated tunnel, not encrypted |
-| Prompt and reply | stay on your machine when shielded (default) | cross your network |
+| Prompt and reply | opening/closing layers stay local in split mode (helpers still see activations and can reconstruct text); All-Cloud sends text directly | cross your network |
 
 ## Start a pool
 
@@ -29,23 +29,17 @@ When the node picks from more than four helpers, four run layers and the rest wa
 
 ## Privacy
 
-With shielding on (`pipeline_shielded`, the default), your machine keeps the embeddings, the first layers, the last layers and sampling:
+With Head-and-Tail split processing on (`pipeline_shielded`, the default), your machine keeps the embeddings, the opening layer(s), the closing layer(s) and sampling:
 
 ```text
 You [0..a)  ──►  Helper 1 [a..b)  ──►  Helper 2 [b..c)  ──►  You [c..N) + lm_head + sampling
 ```
 
-Helpers never see the prompt, the reply or their tokens. They do see activations, which can in principle be inverted to recover text. `pipeline_privacy_shield` makes that harder:
+Helpers do not receive your prompt or reply as plaintext directly, **but intermediate activations are still highly invertible**: a motivated helper with the public model weights can reconstruct most or all of the prompt and reply from activations alone. Treat remote GPU Pool helpers as able to read the conversation, and run the full model on this device (or on devices you trust, enforced with a per-chat trust lock) when prompts must stay confidential.
 
-| Level | What changes |
-|---|---|
-| `standard` | Embeddings, opening and closing layers and `lm_head` stay local |
-| `enhanced` | At least 4 head and 2 tail layers stay local, prompt lengths are rounded up to 32 tokens, and slight noise is added to activations |
-| `maximum` | At least 6 head and 3 tail layers stay local, stronger noise, and traffic goes through relays only |
+Split processing is on by default when a public or group helper runs layers, with one exception: **all-cloud mode** (`pipeline_all_cloud`) runs every layer on helpers and none here, so remote helpers receive prompts and replies directly. Without split processing, with only your own machines, the last helper also holds `lm_head` and sees the sampled tokens. Split planning fails closed if the requested Head-and-Tail split cannot be satisfied (for example, too few model layers, an incompatible manual `split_layer`, or a per-layer token-embedding layer landing on a remote helper).
 
-Shielding is always on when a public or group helper runs layers, with one exception: **all-cloud mode** (`pipeline_all_cloud`) runs every layer on helpers and none here, and turns shielding off. Helpers then see your tokens. Without shielding, with only your own machines, the last helper also holds `lm_head` and sees the sampled tokens.
-
-Between machines, traffic goes over iroh QUIC, or over a direct TCP lane between the stage workers when both ends can reach each other. The direct lane uses TLS 1.2 or newer. The client pins the server's certificate by its SHA-256 and proves itself with a token sent over the signed peer link; it presents no certificate of its own. The lane listens on every interface, on a random port. Relay-only mode and the `maximum` shield turn it off.
+Between machines, traffic goes over iroh QUIC, or over a direct TCP lane between the stage workers when both ends can reach each other. The direct lane uses TLS 1.2 or newer. The client pins the server's certificate by its SHA-256 and proves itself with a token sent over the signed peer link; it presents no certificate of its own. The lane listens on every interface, on a random port. Relay-only mode (`privacy_relay_only`) hides your IP address from peers (not message content) and turns the direct lane off.
 
 ## The worker runtime
 

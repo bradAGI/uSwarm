@@ -218,16 +218,12 @@ export const DEFAULT_SETTINGS = {
   pipeline_draft_dir: '',
   pipeline_helpers: [],
   pipeline_wire_dtype: 'auto',
-  // Head-and-Tail Shielded Privacy Mode: keeps prompt embedding + first layers AND final layers +
-  // lm_head + sampling on this device so remote helpers NEVER see plaintext prompts or output tokens.
+  // Head-and-Tail split mode: keeps opening layers + embed_tokens and closing layers + lm_head
+  // locally so helpers receive intermediate activations rather than raw prompt/reply text directly.
+  // Helpers can still reconstruct text from activations, so use trusted helpers for sensitive chats.
   pipeline_shielded: true,
-  // All-Cloud Mode (paired devices only): runs 100% of layers on paired cloud/remote GPUs with 0 local layers.
+  // All-Cloud Mode: runs 100% of layers on remote GPUs with 0 local layers (helpers receive full prompts and replies).
   pipeline_all_cloud: false,
-  // Prompt & output inversion protection tier in Shielded mode:
-  //   'standard' — local embeddings + opening/closing layers + lm_head, zero tokens/text on wire.
-  //   'enhanced' — deeper local split (4+ head / 2+ tail), 32-token causal length bucketing, + subtle activation perturbation (sigma=0.015).
-  //   'maximum'  — deepest local split (6+ head / 3+ tail), length bucketing, stronger activation perturbation (sigma=0.035), relay-only transport.
-  pipeline_privacy_shield: 'standard',
   // Symmetric Co-op Access: peers contributing layers to a cluster automatically get access to chat
   // with the pooled model through their own µSwarm Chat & local OpenAI endpoint.
   pipeline_symmetric_access: true,
@@ -348,7 +344,6 @@ const RULES = {
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'int4', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, int4, or mxfp8'],
   pipeline_shielded: boolean,
   pipeline_all_cloud: boolean,
-  pipeline_privacy_shield: [v => ['standard', 'enhanced', 'maximum'].includes(v), 'Must be one of standard, enhanced, or maximum'],
   pipeline_symmetric_access: boolean,
 };
 

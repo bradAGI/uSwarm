@@ -65,9 +65,7 @@ export async function resolveStartOptions({ opts, settings, network, recentlyRel
   const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? 0);
   const directRing = opts.directRing ?? opts.direct_ring ?? true;
   const rawDirectTransport = opts.directTransport ?? opts.direct_transport ?? true;
-  const privacyShield = privacyShieldProfile(
-    opts.privacyShield ?? opts.privacy_shield ?? settings.get('pipeline_privacy_shield') ?? 'standard',
-  ).mode;
+  const privacyShield = privacyShieldProfile(opts.privacyShield ?? opts.privacy_shield ?? 'standard').mode;
   const shieldProf = privacyShieldProfile(privacyShield);
   const directTransport = Boolean(rawDirectTransport) && !settings.get('privacy_relay_only') && !shieldProf.forceRelayOnly;
   // When auto-selecting from a large swarm, keep the top 4 helpers active and hold surplus GPUs as hot-standby failover.

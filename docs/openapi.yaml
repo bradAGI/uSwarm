@@ -1805,7 +1805,7 @@ components:
           schema: { $ref: '#/components/schemas/OpenAIError' }
     OpenAINoProvider:
       summary: No provider
-      description: Nobody serves the model, or the route (`only`, `ignore`, `allow_fallbacks`, `max_price`, `quantizations`, `min_bits_per_weight`) leaves nobody.
+      description: Nobody serves the model, or the route (`only`, `ignore`, `allow_fallbacks`, `max_price`, `quantizations`, `min_bits_per_weight`, `trust_scope`) leaves nobody.
       headers: *requestId
       content:
         application/json:
@@ -1929,6 +1929,10 @@ components:
               exclusiveMinimum: 0
               maximum: 64
               description: The fewest bits per weight a provider's copy may have. A copy that states none is left out.
+            trust_scope:
+              type: string
+              enum: [local, own, groups, public]
+              description: 'Limits which engines and peers may answer this request, including GPU Pool helpers and failover (`local`: this device only; `own`: paired devices and configured LAN engines; `groups`: paired devices and private group members; `public`: any peer). Never widened on failover.'
         sidecar:
           type: object
           deprecated: true
@@ -1940,6 +1944,10 @@ components:
               exclusiveMinimum: 0
               maximum: 64
               description: As `uswarm.min_bits_per_weight`.
+            trust_scope:
+              type: string
+              enum: [local, own, groups, public]
+              description: As `uswarm.trust_scope`.
     ProviderPreferences:
       type: object
       additionalProperties: false
@@ -2738,9 +2746,8 @@ components:
         pipeline_draft_dir: { type: string, maxLength: 4096, description: 'A draft model for speculative decoding: an absolute folder or a Hugging Face repository id; empty to choose one automatically.' }
         pipeline_helpers: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Helpers to pin for a GPU Pool. Each must be in `own_machines`.' }
         pipeline_wire_dtype: { type: string, enum: [auto, bf16, int8, int4, mxfp8], description: 'How activations are compressed on the wire between stages. Default `auto`.' }
-        pipeline_shielded: { type: boolean, description: 'Keep the embeddings, the first and last layers and sampling on this machine, so helpers see activations but never the text or tokens. Default true.' }
-        pipeline_all_cloud: { type: boolean, description: 'Run every layer on helpers and none here; shielding is then off. Default false.' }
-        pipeline_privacy_shield: { type: string, enum: [standard, enhanced, maximum], description: 'How hard shielded mode makes activations to invert: deeper local splits, length bucketing and noise; `maximum` also connects through relays only. Default `standard`.' }
+        pipeline_shielded: { type: boolean, description: 'Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling on this machine so helpers receive intermediate activations rather than raw text directly (helpers can still reconstruct text from activations; use trusted helpers for sensitive chats). Default true.' }
+        pipeline_all_cloud: { type: boolean, description: 'Run every layer on helpers and none here; remote helpers receive prompts and replies directly. Default false.' }
         pipeline_symmetric_access: { type: boolean, description: 'Let helpers that run layers of this node''s GPU Pool chat with the pooled model too. Default true.' }
     State:
       type: object

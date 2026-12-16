@@ -250,9 +250,9 @@ function emptyChat() {
         ${button({ tip: 'Start this model and open a chat with it', label: 'Start and chat', html: icon('play'), small: true, kind: 'primary', data: { quickStart: fastRepo, quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">
-        <span class="quickstart-tag">Shared GPU Pool · Prompts local</span>
+        <span class="quickstart-tag">Shared GPU Pool · Split processing</span>
         <strong>Qwen4 35B MoE</strong>
-        <p>Flagship coding &amp; reasoning model. Keeps first &amp; last layers on your device while pooling idle swarm GPUs.</p>
+        <p>Flagship coding &amp; reasoning model. Splits layers across your device and idle swarm GPUs (use only trusted helpers for sensitive chats).</p>
         ${button({ tip: 'Run this model across GPUs on the network and chat with it', label: 'Start on the network', html: icon('play'), small: true, data: { quickStart: 'Qwen/Qwen4-35B-A3B-FP8', quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">

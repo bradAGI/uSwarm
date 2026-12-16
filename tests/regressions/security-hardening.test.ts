@@ -97,35 +97,32 @@ test('PirateFace blocks downloads and DHT scrapes when privacy_relay_only is act
   }
 });
 
-test('Shielded Privacy+ tiers enforce deeper Head & Tail local layers and 32-token decoy bucketing', () => {
-  const enhanced = privacyShieldProfile('enhanced');
-  const maximum = privacyShieldProfile('maximum');
-  assert.equal(enhanced.minHeadLayers, 4);
-  assert.equal(enhanced.minTailLayers, 2);
-  assert.equal(enhanced.noiseStd, 0.015);
-  assert.equal(enhanced.forceRelayOnly, false);
-
-  assert.equal(maximum.minHeadLayers, 6);
-  assert.equal(maximum.minTailLayers, 3);
-  assert.equal(maximum.noiseStd, 0.035);
-  assert.equal(maximum.forceRelayOnly, true);
+test('Split processing profile normalizes legacy tiers to standard 1+1 with zero noise and fails closed on impossible splits', () => {
+  for (const tier of ['standard', 'enhanced', 'maximum', undefined]) {
+    const prof = privacyShieldProfile(tier);
+    assert.equal(prof.mode, 'standard');
+    assert.equal(prof.minHeadLayers, 1);
+    assert.equal(prof.minTailLayers, 1);
+    assert.equal(prof.bucketSize, 0);
+    assert.equal(prof.noiseStd, 0);
+    assert.equal(prof.forceRelayOnly, false);
+  }
 
   const profiles = [{ vram_mb: 16384 }, { vram_mb: 24576 }];
-  const planEnh = computeShieldedLayerSplits(32, profiles, {
-    minHeadLayers: enhanced.minHeadLayers,
-    minTailLayers: enhanced.minTailLayers,
+  const plan = computeShieldedLayerSplits(32, profiles, {
+    minHeadLayers: 1,
+    minTailLayers: 1,
   });
-  assert.ok(planEnh.head.end_layer - planEnh.head.start_layer >= 4);
-  assert.ok(planEnh.tail.end_layer - planEnh.tail.start_layer >= 2);
-  assert.equal(planEnh.middles[0].start_layer, planEnh.head.end_layer);
-  assert.equal(planEnh.middles[0].end_layer, planEnh.tail.start_layer);
+  assert.ok(plan.head.end_layer - plan.head.start_layer >= 1);
+  assert.ok(plan.tail.end_layer - plan.tail.start_layer >= 1);
+  assert.equal(plan.middles[0].start_layer, plan.head.end_layer);
+  assert.equal(plan.middles[0].end_layer, plan.tail.start_layer);
 
-  const planMax = computeShieldedLayerSplits(32, profiles, {
-    minHeadLayers: maximum.minHeadLayers,
-    minTailLayers: maximum.minTailLayers,
-  });
-  assert.ok(planMax.head.end_layer - planMax.head.start_layer >= 6);
-  assert.ok(planMax.tail.end_layer - planMax.tail.start_layer >= 3);
+  // Fail closed when requested local head+tail layers cannot fit alongside the helper(s).
+  assert.throws(
+    () => computeShieldedLayerSplits(4, profiles, { minHeadLayers: 3, minTailLayers: 2 }),
+    /Cannot fit 3 local head \+ 2 local tail layers/,
+  );
 
   const prompt = [10, 20, 30, 40, 50];
   const eos = new Set([2, 151645]);

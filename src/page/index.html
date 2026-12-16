@@ -85,15 +85,13 @@
   <span class="toolbar-item" data-views="pool" hidden><button type="button" class="btn btn-primary" id="pipeline-chat-btn" aria-label="Chat" data-tip="Open a chat with the model running in the pool"><span data-icon="chat"></span><span class="btn__label">Chat</span></button></span>
   <span class="spacer"></span>
   <label class="pool-lend-wrap" data-views="pool">
-    <span data-icon="lock"></span><span class="pool-lend-wrap__label">Privacy</span>
-    <select class="pool-lend-pill" id="pool-privacy-select" aria-label="GPU Pool privacy shield" aria-describedby="pool-privacy-hint">
-      <option value="standard">Standard</option>
-      <option value="enhanced">Enhanced</option>
-      <option value="maximum">Maximum</option>
-      <option value="off">Off (1 local)</option>
+    <span data-icon="lock"></span><span class="pool-lend-wrap__label">Split</span>
+    <select class="pool-lend-pill" id="pool-privacy-select" aria-label="GPU Pool layer split mode" aria-describedby="pool-privacy-hint">
+      <option value="standard">Split (Head + Tail)</option>
+      <option value="off">One-sided (paired only)</option>
       <option value="all_cloud">All Cloud (0 local)</option>
     </select>
-    <span class="visually-hidden" id="pool-privacy-hint">Which layers run here and which on remote helper GPUs: Standard, Enhanced and Maximum send intermediate activations, not raw text; All Cloud sends full prompts</span>
+    <span class="visually-hidden" id="pool-privacy-hint">Which layers run here and which on remote helper GPUs: Split keeps opening and closing layers local so helpers receive activations instead of raw text directly (helpers can still reconstruct text from activations); All Cloud sends full prompts</span>
   </label>
   <label class="pool-lend-wrap" data-views="pool">
     <span class="pool-lend-wrap__label">Lend GPU</span>
@@ -163,6 +161,12 @@
               <p class="composer-pop__hint" id="chat-max-tokens-hint">The longest reply, in tokens.</p>
             </div>
           </div>
+          <label class="field composer__trust" data-tip="Lock where messages in this chat may be sent (enforced by the node)"><span data-icon="lock"></span><select id="chat-trust" aria-label="Where this conversation may run">
+            <option value="public">Anyone</option>
+            <option value="groups">Friends &amp; Groups</option>
+            <option value="own">My devices</option>
+            <option value="local">This device</option>
+          </select></label>
           <label class="field composer__route"><span>Route</span><select id="chat-route" aria-label="How peers are chosen to answer"></select></label>
           <span class="composer__status state" id="chat-status"></span>
           <span class="spacer"></span>
@@ -429,21 +433,13 @@
           <label class="choice"><input type="checkbox" id="c-pipeline_ram_offload" data-cluster-setting="pipeline_ram_offload" data-tip="Keep rarely used experts in system RAM so a large mixture-of-experts model fits"><span class="choice-main"><strong>Offload cold MoE experts to system RAM</strong><span>Keeps the most used experts in GPU memory and loads the rest from system RAM, so a mixture-of-experts model larger than your GPUs still runs. Costs nothing when the model fits in GPU memory.</span></span></label>
         </div>
 
-        <label>Privacy &amp; access</label>
+        <label>Split processing &amp; access</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded" data-tip="The first and last layers run here, so helpers receive activations, not your text"><span class="choice-main"><strong>Run input &amp; output layers locally (Shielded)</strong><span>Remote helpers only receive intermediate hidden-state activations for middle layers, not raw prompt or reply text. Best-effort heuristic defense, not cryptographic encryption.</span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud" data-tip="Run every layer on other machines"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Full prompts and replies are sent to and processed by remote GPUs.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded" data-tip="The first and last layers run here, so helpers receive activations rather than raw text directly"><span class="choice-main"><strong>Split processing (Head + Tail local)</strong><span>Your device runs opening and closing layers so helpers do not receive plaintext directly. Helpers can still reconstruct most or all of a chat from activations — use only helpers you trust (or a local model) for sensitive chats.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud" data-tip="Run every layer on other machines"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Full prompts and replies are sent directly to and processed by remote GPUs.</span></span></label>
           <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access" data-tip="Machines that lend GPUs may use the pooled model too"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
         </div>
         <p class="hint" id="pool-shielded-note"></p>
-
-        <label for="c-pipeline_privacy_shield">Activation shield strength</label>
-        <select id="c-pipeline_privacy_shield" data-cluster-setting="pipeline_privacy_shield" aria-label="Prompt and output activation shield">
-          <option value="standard">Standard — Local opening &amp; closing layers (fastest, bit-exact; sends intermediate activations)</option>
-          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle Stage-0 noise</option>
-          <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
-        </select>
-        <p class="hint">Best-effort heuristic defense against activation-inversion attacks (not cryptographic encryption): runs deeper opening/closing layers locally, pads prompt lengths to 32-token buckets, and adds subtle Stage-0 noise. For sensitive prompts, run the full model locally.</p>
 
         <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
         <div class="inline inline--center">
@@ -765,18 +761,8 @@
             <h2 class="settings__title">Privacy</h2>
             <div class="settings-card">
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.</p></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-pipeline_privacy_shield">Activation shield strength</label><p class="setting-row__hint" id="s-pipeline_privacy_shield-hint">Best-effort heuristic defense during GPU pooling (not cryptographic encryption): helpers receive intermediate activations rather than raw text. Run the full model locally for sensitive prompts.</p></div>
-                <div class="setting-row__control setting-row__control--wide">
-                  <select id="s-pipeline_privacy_shield" aria-describedby="s-pipeline_privacy_shield-hint">
-                    <option value="standard">Standard — Local opening &amp; closing layers (fastest; sends intermediate activations)</option>
-                    <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle Stage-0 noise</option>
-                    <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
-                  </select>
-                </div>
               </div>
             </div>
           </div>

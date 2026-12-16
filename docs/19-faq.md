@@ -26,7 +26,8 @@ Open **Get Models**. It searches peers, the magnet index and Hugging Face. A dow
 ### Who can see my prompts?
 - **Local models:** nobody; prompts never leave your machine.
 - **A peer that answers the whole request** sees that prompt and its reply.
-- **A GPU Pool with shielded privacy:** the first and last layers and sampling stay on your machine, so helpers never see the prompt or reply as text. Shielding is on whenever a helper is not one of your own machines, except in All-Cloud mode (`pipeline_all_cloud`), which runs every layer remotely and turns it off.
+- **A GPU Pool (split processing):** your machine runs the opening and closing layers so helpers receive intermediate activations rather than plaintext directly, **but a motivated helper can still reconstruct most or all of the prompt and reply from those activations**. Use only helpers you trust (or a local model, locked with the per-chat trust scope) when prompts must stay confidential. In All-Cloud mode (`pipeline_all_cloud`), every layer runs remotely and helpers receive prompts directly.
+- **Relay-only mode (`privacy_relay_only`):** hides your IP address and nickname from peers, not message content.
 - **Receipts** record who served whom, how much, on which model and when; never prompt or reply text.
 
 ## Credit

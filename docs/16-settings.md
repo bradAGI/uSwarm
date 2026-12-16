@@ -110,7 +110,7 @@ In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](14-cluste
 
 ## GPU Pool
 
-In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Privacy.
+In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines.
 
 | Setting | Default | Description |
 |---|---|---|
@@ -127,9 +127,8 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_max_shard_cache_gb` | `50` | Disk cap in GB on downloaded layer shards, up to 10000, oldest dropped first; `0` for none |
 | `pipeline_ram_offload` | `true` | Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache when a huge MoE model exceeds VRAM (zero overhead when a model fits in VRAM) |
 | `pipeline_wire_dtype` | `auto` | Format of activations on the wire: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |
-| `pipeline_shielded` | `true` | Keep the embeddings, first and last layers and sampling here, so helpers never see the text. Forced on when a public or group helper runs layers, unless `pipeline_all_cloud` is on |
-| `pipeline_privacy_shield` | `standard` | `standard`, `enhanced` (more local layers, prompt lengths rounded to 32 tokens, slight noise on activations) or `maximum` (the most local layers, stronger noise, relays only) |
-| `pipeline_all_cloud` | `false` | Run every layer on helpers and none here. Turns shielding off: helpers see your tokens |
+| `pipeline_shielded` | `true` | Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling here so helpers receive intermediate activations rather than raw text directly. Helpers can still reconstruct text from activations — use trusted helpers for sensitive chats. Forced on with public or group helpers unless `pipeline_all_cloud` is on |
+| `pipeline_all_cloud` | `false` | Run every layer on helpers and none here; remote helpers receive prompts and replies directly |
 | `pipeline_symmetric_access` | `true` | Peers that lend layers to your pool may chat with the pooled model through their own node |
 
 ## Options that are not settings

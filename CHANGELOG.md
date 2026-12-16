@@ -6,6 +6,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+- **Per-chat server-enforced trust lock (`uswarm.trust_scope`):** lock any conversation or API request to `local` (this device only), `own` (paired devices and configured LAN engines), `groups` (paired devices and private groups), or `public` (any peer). Enforced by the node across local engines, GPU Pools, whole-model peers, and failover — refused with 404 rather than widened.
+- **Local secret & PII redaction in Chat:** scans outgoing messages locally before sending off-device for API keys, tokens, private keys, database URLs, passwords, emails, phone numbers, SSNs, and Luhn-valid card numbers, with one-click reversible placeholder redaction restored locally in the reply.
+
+### Changed
+- **Honest GPU Pool split processing:** removed the `Enhanced` and `Maximum` activation-noise / depth tiers (`pipeline_privacy_shield`) after empirical activation-inversion testing showed 94–100% prompt recovery alongside 9–14% model accuracy loss. Simplified GPU Pool to Split (Head + Tail) vs All Cloud with honest privacy disclosures across UI and docs, made Head-and-Tail split planning fail closed, and redacted `token_ids` from slow-forward helper logs.
+
 ## [4.0.0] - 2026-12-15
 
 ### Upgrading

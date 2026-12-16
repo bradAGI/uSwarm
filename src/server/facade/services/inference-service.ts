@@ -3,7 +3,8 @@
 import { asCopy, isListingId, listingIdOf, listingOf, meetsPrecision } from '../../../shared/models/listings.ts';
 import { billedRequest, worstCaseTokens } from '../../../shared/economy/credits.ts';
 import { Reply } from '../../../shared/protocol/protocol.ts';
-import { DEFAULT_ROUTE, imageCount } from '../../../shared/protocol/inference-request.ts';
+import { DEFAULT_ROUTE, imageCount, trustAllows } from '../../../shared/protocol/inference-request.ts';
+import type { TrustScope } from '../../../shared/protocol/inference-request.ts';
 import { replySpeed } from '../../../shared/economy/provider-score.ts';
 import { EngineError } from '../../engines/engine.ts';
 import { modelIdOf } from '../../engines/engine-registry.ts';
@@ -52,16 +53,18 @@ export class InferenceService {
   #network;
   #moderator;
   #apiKeys;
+  #engineTrust: (url: string) => TrustScope;
   #changed;
   #served;
 
-  constructor({ settings, registry, network, moderator, apiKeys, changed, served = (_event: RequestServedEvent) => {} }) {
+  constructor({ settings, registry, network, moderator, apiKeys, engineTrust = (_url: string): TrustScope => 'local', changed, served = (_event: RequestServedEvent) => {} }) {
     this.#served = served;
     this.#settings = settings;
     this.#registry = registry;
     this.#network = network;
     this.#moderator = moderator;
     this.#apiKeys = apiKeys;
+    this.#engineTrust = engineTrust;
     this.#changed = changed;
   }
 
@@ -104,15 +107,27 @@ export class InferenceService {
     const onNetwork = this.#network.models();
     const { locals, remotes } = this.#copiesOf(model, onNetwork);
     if (model === undefined && !locals.length) throw new ChatError(400, 'Name a model: no engine on this device serves one');
-    // A copy here that is less precise than the request asks for is passed over, as a peer's would be.
-    const local = locals.find(({ model: own }) => meetsPrecision(own.facts, route));
+    // A copy here that is less precise than the request asks for, or backed by remote helpers/hosts
+    // outside `route.trust_scope`, is passed over and never silently widened.
+    const allowedLocals = locals.filter(({ engine }) => trustAllows(route.trust_scope, this.#engineTrust(engine.url)));
+    const local = allowedLocals.find(({ model: own }) => meetsPrecision(own.facts, route));
     const streamAs = name => ({ signal, onDelta: delta => onDelta?.(delta, name) });
     try {
       if (local && mode !== 'p2p') {
         const result = await this.#inferLocally(local, request, streamAs(local.model.name));
         return { ...result, model: local.model.name, model_id: local.model.model_id, source: 'local', peer: null, nickname: null, price: null, credits: 0 };
       }
-      if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
+      if (route.trust_scope === 'local') {
+        if (mode === 'p2p') throw new ChatError(EXCLUDED_STATUS, 'Trust scope "local" does not allow remote peers');
+        throw new ChatError(EXCLUDED_STATUS, locals.length
+          ? `"${model}" is served through an engine or pool outside trust scope "local"`
+          : `No on-device engine serves "${model}"`);
+      }
+      if (mode === 'local') {
+        throw new ChatError(404, locals.length && !allowedLocals.length
+          ? `"${model}" is served through an engine or pool outside trust scope "${route.trust_scope}"`
+          : `No engine on this device serves "${model}"`);
+      }
       if (!remotes.length) {
         // A listing is not a model anyone could serve as such, so nobody is told it was wanted.
         if (MODEL_ID_PATTERN.test(model)) this.#network.wantedHere(model);

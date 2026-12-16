@@ -1,4 +1,6 @@
 // Chat: choosing the model a conversation talks to, and the chat's options.
+import { TRUST_SCOPES, trustAllows, trustRank } from '../../shared/protocol/trust-scope.ts';
+import type { TrustScope } from '../../shared/protocol/trust-scope.ts';
 import { isListingId } from '../../shared/models/listings.ts';
 import { engineHost, shareState } from '../../shared/models/model-status.ts';
 import { conversationModel, revokeChatApproval } from '../../shared/ui/conversations.ts';
@@ -34,11 +36,54 @@ export function offDeviceDestination(model): string | null {
   }
   if (model.cluster?.mode === 'pipeline-coop') return 'a GPU pool hosted by a peer';
   if (model.cluster?.mode === 'pipeline') {
-    return model.cluster.shielded ? 'a shielded GPU pool (helpers process intermediate data)' : 'a GPU pool (helpers may see prompts)';
+    return model.cluster.shielded ? 'a split GPU pool (helpers process activations and can reconstruct text)' : 'a GPU pool (helpers receive prompts and replies)';
   }
   if (model.cluster) return 'a cluster of machines';
   const host = engineHost(model.source);
   return host ? `an engine on ${host}` : null;
+}
+
+const TRUST_LABELS: Record<TrustScope, string> = {
+  local: 'This device',
+  own: 'My devices',
+  groups: 'Friends & Groups',
+  public: 'Anyone',
+};
+
+function peerTrustTier(peerId: string, node): TrustScope {
+  const own: string[] = node?.settings?.own_machines ?? [];
+  if (own.includes(peerId)) return 'own';
+  const groups = node?.groups ?? [];
+  if (groups.some(g => Array.isArray(g.members) && g.members.some(m => m.peer_id === peerId))) return 'groups';
+  return 'public';
+}
+
+export function modelTrustTier(model, node = getState().node): TrustScope {
+  if (!model) return 'local';
+  if (!model.local) {
+    if (model.listing && Array.isArray(model.copies)) {
+      const tiers = model.copies.map(copy => modelTrustTier(copy, node));
+      return tiers.length ? tiers.reduce((narrowest, t) => (trustRank(t) < trustRank(narrowest) ? t : narrowest), 'public' as TrustScope) : 'public';
+    }
+    return 'public';
+  }
+  if (model.listing && Array.isArray(model.copies)) {
+    const locals = model.copies.filter(copy => copy.local);
+    return locals.length ? locals.reduce((narrowest, c) => {
+      const t = modelTrustTier(c, node);
+      return trustRank(t) < trustRank(narrowest) ? t : narrowest;
+    }, 'public' as TrustScope) : 'local';
+  }
+  if (model.cluster?.mode === 'pipeline-coop') {
+    return model.cluster.head_peer_id ? peerTrustTier(model.cluster.head_peer_id, node) : 'public';
+  }
+  if (model.cluster?.helpers?.length) {
+    return model.cluster.helpers.reduce((widest: TrustScope, h) => {
+      const t = peerTrustTier(h.peer_id, node);
+      return trustRank(t) > trustRank(widest) ? t : widest;
+    }, 'local' as TrustScope);
+  }
+  return engineHost(model.source) ? 'own' : 'local';
 }
 
 const privacyBadge = model => offDeviceDestination(model) ?? 'This device';
@@ -88,12 +133,18 @@ export function renderModelPicker() {
     + group('On the network', models.filter(model => !model.local), fileMeta)
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
+  const trustSel = $<HTMLSelectElement>('chat-trust');
+  const trustScope: TrustScope = TRUST_SCOPES.includes(conversation.trust_scope) ? conversation.trust_scope : 'public';
+  if (trustSel) trustSel.value = trustScope;
+  const trustBlocked = selected && !trustAllows(trustScope, modelTrustTier(selected));
   const where = !selected
     ? (getState().node.managed_engine?.installed ? 'llama-server installed · no model running yet' : 'No engine or peer serves a model')
-    : selected.local ? privacyBadge(selected) : `Network peer · ${selected.listing ? plural(selected.providers, 'peer') : selected.source} · receives chat history`;
+    : trustBlocked
+      ? `Blocked by chat lock (${TRUST_LABELS[trustScope]}) — switch model or widen lock`
+      : selected.local ? privacyBadge(selected) : `Network peer · ${selected.listing ? plural(selected.providers, 'peer') : selected.source} · receives chat history`;
   const servedAs = selected && shownName(selected).served_as;
   $('chat-status').textContent = [where, servedAs && !isFsPath(servedAs) && servedAs, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
-  $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
+  $('chat-status').dataset.tone = !selected ? '' : trustBlocked ? 'warn' : (selected.local ? 'ok' : 'peer');
 
   part('chat-route').html = ['<option value="">Balanced</option>', ...getState().node.route_sorts.map(sort => `<option value="${esc(sort)}">${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');
   ($('chat-route') as HTMLSelectElement).value = getState().node.route_sorts.includes(conversation.route) ? conversation.route : '';

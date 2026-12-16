@@ -343,6 +343,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/protocol/node-state.ts` | `NodeState`, the type of the state the node pushes and the page draws |
 | `src/shared/protocol/protocol.ts` | The peer protocol (`uswarm_v1`): frames, messages with their normalizers and limits, refusal texts, the `Reply` |
 | `src/shared/protocol/sse-events.ts` | Reads an OpenAI-style server-sent-events body one JSON document at a time |
+| `src/shared/protocol/trust-scope.ts` | Trust scope hierarchy (`local`, `own`, `groups`, `public`) shared by server routing and the Chat UI |
 | `src/shared/protocol/wire-session.ts` | The authenticated session over one link: `hello`, `auth`, then signed and checked frames |
 
 ### src/shared/economy: billing, prices and standing
@@ -376,6 +377,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
+| `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
 
@@ -673,6 +675,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
+| `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
 
@@ -734,6 +737,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/engines/radiance.test.ts` | A radiance model served from a `.rad` container, end to end |
 | `tests/server/engines/starter.test.ts` | The starter where no Ollama answers |
 | `tests/server/facade/node-events.test.ts` | Download progress and finished events from the downloads list |
+| `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
 | `tests/server/http/api.test.ts` | The API through OpenAI's and Anthropic's SDKs, locally and through a peer, with ledgers and receipts checked |

@@ -4,6 +4,7 @@
 
 import { orderHelpersByRingTsp, ringCycleRttMs, selectMinHopHelpers } from '../pipeline-tuner.ts';
 import { effectiveModelBytes, isMoeModel } from './model-dir.ts';
+import { ClusterError } from '../../cluster/cluster-error.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
 
 // `headInfo` is the head worker's profile (null in all-cloud mode) and `probed` the helpers'
@@ -54,11 +55,17 @@ export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSele
   }
   const profiles = useAllCloud ? orderedRemotes.map(r => r.info) : [headInfo, ...orderedRemotes.map(r => r.info)];
   const shieldProf = privacyShieldProfile(privacyShield);
-  // Head-and-Tail Shielded Privacy Mode keeps BOTH opening layers + embed_tokens AND closing
-  // layers + lm_head + sampling locally on Head (when enough layers exist & no manual split).
-  // If the model has early Per-Layer Embedding (PLE) layers (e.g. Qwen4 `ple_layer_ids: [2]`),
-  // keep those layers on Head too so raw `token_ids` NEVER leave this device!
-  const useShielded = !useAllCloud && Boolean(shielded) && orderedRemotes.length > 0 && !explicitSplit && modelInfo.numLayers >= orderedRemotes.length + 2;
+  // Head-and-Tail split mode keeps BOTH opening layers + embed_tokens AND closing
+  // layers + lm_head + sampling locally on Head. Fail closed if split mode was requested
+  // and cannot be honored (never silently downgrade to one-sided unshielded execution).
+  const wantShielded = !useAllCloud && Boolean(shielded) && orderedRemotes.length > 0;
+  if (wantShielded && explicitSplit) {
+    throw new ClusterError(400, 'Manual split_layer cannot be combined with Head-and-Tail split mode; disable split mode (paired devices only) or omit split_layer');
+  }
+  if (wantShielded && modelInfo.numLayers < orderedRemotes.length + 2) {
+    throw new ClusterError(400, `Cannot run Head-and-Tail split for a ${modelInfo.numLayers}-layer model across ${orderedRemotes.length} helpers (need at least ${orderedRemotes.length + 2} layers)`);
+  }
+  const useShielded = wantShielded;
   const rawPleIds = Array.isArray(modelInfo.config?.ple_layer_ids) ? modelInfo.config.ple_layer_ids.map(Number).filter(Number.isInteger) : [];
   const earlyPleMax = rawPleIds.filter(pid => pid > 0 && pid <= Math.floor(modelInfo.numLayers / 2)).reduce((m, pid) => Math.max(m, pid), 0);
   const effMinHeadLayers = Math.max(shieldProf.minHeadLayers, earlyPleMax);
@@ -72,6 +79,12 @@ export function planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSele
     } : {}),
   };
   const shieldedPlan = useShielded ? computeShieldedLayerSplits(modelInfo.numLayers, profiles, splitOpts) : null;
+  if (shieldedPlan && rawPleIds.length) {
+    const remotePle = rawPleIds.find(pid => shieldedPlan.middles.some(m => pid >= m.start_layer && pid < m.end_layer));
+    if (remotePle !== undefined) {
+      throw new ClusterError(400, `Model requires per-layer token embeddings at layer ${remotePle}, which would fall on a remote helper; run locally or use All-Cloud mode with trusted helpers`);
+    }
+  }
   let effectiveExplicitSplit = explicitSplit;
   if (!useAllCloud && !useShielded && !effectiveExplicitSplit && modelInfo.shardOnly && orderedRemotes.length > 0 && modelInfo.numLayers > orderedRemotes.length + 1) {
     const remoteVramBytes = orderedRemotes.reduce((s, r) => s + Math.max(0, Number(r.info?.vram_mb) || 0) * 1024 * 1024, 0);
@@ -242,12 +255,14 @@ export function computeShieldedLayerSplits(numLayers, stageProfiles, opts: Shiel
   // First compute total layer budget per machine using empirical bandwidth + VRAM-safe caps.
   const baseSplits = computeLayerSplits(numLayers, stageProfiles, 0, opts);
   const counts = baseSplits.map(s => s.end_layer - s.start_layer);
-  // Ensure Head has at least `minHead + minTail` layers (default 1+1; deeper 4+2 / 6+3 in Enhanced/Maximum shield)
-  // whenever total layers and donors permit, keeping shallow easily-inverted embeddings strictly local.
+  // Ensure Head has at least `minHead + minTail` layers (fail closed if the model cannot fit them).
   const minHeadReq = Math.max(1, Number(opts.minHeadLayers) || 1);
   const minTailReq = Math.max(1, Number(opts.minTailLayers) || 1);
-  const maxHeadPossible = Math.max(2, numLayers - (n - 1));
-  const targetLocalMin = Math.min(maxHeadPossible, minHeadReq + minTailReq);
+  const maxHeadPossible = numLayers - (n - 1);
+  const targetLocalMin = minHeadReq + minTailReq;
+  if (targetLocalMin > maxHeadPossible) {
+    throw new Error(`Cannot fit ${minHeadReq} local head + ${minTailReq} local tail layers in a ${numLayers}-layer model with ${n - 1} helper(s)`);
+  }
   while (counts[0] < targetLocalMin) {
     let donor = -1;
     let bestSpare = 1;
@@ -260,6 +275,9 @@ export function computeShieldedLayerSplits(numLayers, stageProfiles, opts: Shiel
     if (donor < 0) break;
     counts[donor] -= 1;
     counts[0] += 1;
+  }
+  if (counts[0] < targetLocalMin) {
+    throw new Error(`Insufficient local layer budget (${counts[0]} < ${targetLocalMin}) for Head-and-Tail split`);
   }
   // When Head is downloading shards remotely over a residential WAN (`maxLocalLayers`), keep Head+Tail
   // lean at the privacy shield floor whenever remote helpers have VRAM headroom to absorb the rest.

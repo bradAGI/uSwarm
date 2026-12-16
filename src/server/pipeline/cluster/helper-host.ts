@@ -588,7 +588,14 @@ export class HelperHost {
     const { worker, nextRemote, stream } = session;
     const tFwd0 = Date.now();
     const fwdTag = frame.meta?.helper || (frame.meta?.token_ids ? `tok=${frame.meta.token_ids.length}` : `seq=${frame.meta?.seq_len}`);
-    const slowLocal = setTimeout(() => log.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(frame.meta).slice(0, 240)}`), 15_000);
+    const safeMeta = {
+      helper: frame.meta?.helper ?? null,
+      session_id: frame.meta?.session_id ?? null,
+      seq_len: frame.meta?.seq_len ?? null,
+      batch_size: frame.meta?.batch_size ?? null,
+      wire_dtype: frame.meta?.wire_dtype ?? null,
+    };
+    const slowLocal = setTimeout(() => log.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(safeMeta)}`), 15_000);
     slowLocal.unref?.();
     let localReply;
     try {

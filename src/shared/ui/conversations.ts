@@ -38,11 +38,17 @@ export function revokeChatApproval(chat) {
 
 // Pin the displayed route even if the engine disappears or no local copy meets the precision
 // limit. Auto-routing could otherwise send the conversation to a peer without permission.
-export const requestRouting = ({ route, min_bits_per_weight }, sorts, { local }) => ({
-  mode: local ? 'local' : 'p2p',
-  ...(sorts.includes(route) && { provider: { sort: route } }),
-  ...(min_bits_per_weight !== undefined && { uswarm: { min_bits_per_weight } }),
-});
+export const requestRouting = ({ route, min_bits_per_weight, trust_scope }: { route?: string | null; min_bits_per_weight?: number; trust_scope?: string | null }, sorts, { local }) => {
+  const uswarm = {
+    ...(min_bits_per_weight !== undefined && { min_bits_per_weight }),
+    ...(trust_scope && trust_scope !== 'public' && { trust_scope }),
+  };
+  return {
+    mode: local ? 'local' : 'p2p',
+    ...(sorts.includes(route) && { provider: { sort: route } }),
+    ...(Object.keys(uswarm).length && { uswarm }),
+  };
+};
 
 // The model a conversation talks to, out of `models`, the { model_id, name } that can answer,
 // likeliest first: the one it used last; else the first that goes by that one's name, because

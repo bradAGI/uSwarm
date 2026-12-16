@@ -849,6 +849,11 @@ class NativeMTPDraftHead(nn.Module):
     ) -> None:
         super().__init__()
         self.mtp_layer = mtp_layer
+        try:
+            from stage_torch import _patch_qsa_indexer_fast_path
+            _patch_qsa_indexer_fast_path(mtp_layer)
+        except Exception:
+            pass
         self.enorm = enorm
         self.hnorm = hnorm
         self.eh_proj = eh_proj

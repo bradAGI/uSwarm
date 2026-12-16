@@ -341,6 +341,67 @@ def _extract_backbone(full_model: nn.Module) -> Tuple[nn.Module, nn.Module, str]
     raise ValueError(f"Unsupported HF CausalLM backbone structure: {type(full_model).__name__}")
 
 
+def _patch_qsa_indexer_fast_path(layer: Any) -> bool:
+    """Bypass Qwen4ExpTextQSAIndexer's Python/torch.nonzero loop when kv_length fits in the indexer budget.
+
+    Mathematically bit-exact: when `kv_length < (block_topk + 1) * compress_ratio`, every complete
+    block and tail token is selected, so `selected_token_mask` equals `visible_token_indices`.
+    We still project and record K into `cache.update_indexer` so longer contexts transition seamlessly.
+    Bound via `types.MethodType` so `copy.deepcopy(layer)` (e.g. MTP layer cloning) rebinds `self` cleanly.
+    """
+    import types
+
+    attn = getattr(layer, "self_attn", None)
+    indexer = getattr(attn, "indexer", None)
+    if indexer is None or getattr(indexer, "_uswarm_fast_qsa", False):
+        return False
+    block_topk = getattr(indexer, "block_topk", None)
+    compress_ratio = getattr(indexer, "compress_ratio", None)
+    index_n_heads = getattr(indexer, "index_n_heads", None)
+    index_kv_heads = getattr(indexer, "index_kv_heads", None)
+    index_head_dim = getattr(indexer, "index_head_dim", None)
+    if not all(isinstance(v, int) and v > 0 for v in (block_topk, compress_ratio, index_n_heads, index_kv_heads, index_head_dim)):
+        return False
+
+    def _fast_qsa_forward(
+        self: Any,
+        hidden_states: torch.Tensor,
+        position_embeddings: Any,
+        attention_mask: torch.Tensor,
+        cache: Any = None,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        if cache is None and "past_key_values" in kwargs:
+            cache = kwargs["past_key_values"]
+        full_budget_limit = (self.block_topk + 1) * self.compress_ratio
+        if attention_mask is not None and attention_mask.shape[-1] < full_budget_limit:
+            batch_size, seq_length, _ = hidden_states.shape
+            q_dim = self.index_n_heads * self.index_head_dim
+            k_dim = self.index_kv_heads * self.index_head_dim
+            proj = self.index_qk_proj
+            w = getattr(proj, "weight", None)
+            if (
+                isinstance(proj, nn.Linear)
+                and w is not None
+                and w.is_floating_point()
+                and proj.bias is None
+                and w.shape[0] >= q_dim + k_dim
+            ):
+                token_k = torch.nn.functional.linear(hidden_states, w[q_dim : q_dim + k_dim])
+            else:
+                qk = proj(hidden_states)
+                token_k = qk[..., q_dim : q_dim + k_dim]
+            raw_keys = token_k.reshape(batch_size, seq_length, self.index_kv_heads, self.index_head_dim).squeeze(2)
+            if cache is not None and hasattr(cache, "update_indexer"):
+                cache.update_indexer(raw_keys, self.layer_idx)
+            return attention_mask if attention_mask.dtype == torch.bool else (attention_mask == 0)
+        return type(self).forward(self, hidden_states, position_embeddings, attention_mask, cache, **kwargs)
+
+    indexer.forward = types.MethodType(_fast_qsa_forward, indexer)
+    indexer._uswarm_fast_qsa = True
+    return True
+
+
 def _reinit_rotary_on_device(rotary_mod: nn.Module, config: Any, device: torch.device) -> nn.Module:
     """Re-instantiate a tiny RoPE helper directly on `device` (meta tensors have no data)."""
     cls = type(rotary_mod)
@@ -438,6 +499,9 @@ class UniversalPartialTorchModule(nn.Module):
         self.has_qsa_indexer: bool = any(
             getattr(getattr(l, "self_attn", None), "indexer", None) is not None for l in self.layers
         )
+        if self.has_qsa_indexer:
+            for l in self.layers:
+                _patch_qsa_indexer_fast_path(l)
         if (callable(self._create_compression_mask) or self.has_qsa_indexer) and any(
             lt in ("full_attention", "indexed_attention") for lt in self.layer_types
         ):

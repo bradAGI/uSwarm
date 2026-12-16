@@ -19,7 +19,7 @@ The words µSwarm uses, each with the page that explains it in full.
 
 | Term | Meaning | More |
 |---|---|---|
-| **All-Cloud** | A GPU Pool mode (`pipeline_all_cloud`) that runs every layer on other machines' GPUs, the first and last included. Shielded privacy is off in it, even with public or group helpers. | [GPU Pool](15-pipeline-cluster.md) |
+| **All-Cloud** | A GPU Pool mode (`pipeline_all_cloud`) that runs every layer on other machines' GPUs, the first and last included. Split processing is off in it, even with public or group helpers, so remote GPUs receive prompts and replies directly. | [GPU Pool](15-pipeline-cluster.md) |
 | **Anthropic API** | The node's `/v1/messages` route, in the shape Anthropic's SDKs and Claude Code send and expect. | [API](06-api.md) |
 | **API key** | A secret the owner makes for someone else. It opens the keyed listener only, within its limits: requests per minute, tokens per day, a price cap, a list of models. | [API keys](06-api.md#api-keys) |
 | **Asker** | The node that sends a request to a peer. The peer that answers is the provider. | [Choosing a peer](09-choosing-peers.md) |
@@ -67,7 +67,7 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Relay** | An iroh relay helps two nodes connect when they cannot reach each other directly. A Nostr relay helps nodes find each other. Neither sees a request's text. | [Network](08-network.md) |
 | **Relay-only mode** | `privacy_relay_only`: the node announces and dials no direct address and hides its nickname, at the cost of speed. | [Settings](16-settings.md) |
 | **Shell** | What a program around an embedded node tells it about the machine (`NodeShell`): its version, idle time, battery, updates. The desktop app is one; a CLI node has none. | [Build on µSwarm](07-build-on-uswarm.md#a-program-that-embeds-a-node) |
-| **Shielded privacy** | In a GPU Pool, the head keeps the first and last layers and the sampling, so helpers get activations, not the prompt or reply as text. On by default and forced on with public or group helpers, except in All-Cloud, which turns it off. | [GPU Pool](15-pipeline-cluster.md) |
+| **Split processing (Head + Tail)** | In a GPU Pool (`pipeline_shielded`), the head keeps the first and last layers and sampling, so helpers receive intermediate activations rather than plaintext directly; helpers can still reconstruct text from activations, so use trusted helpers for sensitive chats. | [GPU Pool](15-pipeline-cluster.md) |
 | **Spot check** | Asking another copy of a model the same question, to check that a peer serves what it claims. A peer that fails is no longer asked. | [Choosing a peer](09-choosing-peers.md) |
 | **Standing** | What a peer has served that leads back to you, through your ledger and the receipts you hold, less what it has drawn. It sets the peer's credit line and its place on the leaderboard. | [Economy](10-economy.md) |
 | **Starter** | The node's help in getting a first model through Ollama, for a device with none. | [Install](03-install.md#first-engine-and-model) |

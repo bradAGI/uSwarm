@@ -154,6 +154,7 @@ export const STATIC_FILES = {
   '/shared/models/quantization.ts': ['src/shared/models/quantization.ts', 'text/javascript; charset=utf-8'],
   '/shared/models/standard-copy.ts': ['src/shared/models/standard-copy.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/markdown.ts': ['src/shared/ui/markdown.ts', 'text/javascript; charset=utf-8'],
+  '/shared/ui/prompt-redaction.ts': ['src/shared/ui/prompt-redaction.ts', 'text/javascript; charset=utf-8'],
   '/shared/models/model-name.ts': ['src/shared/models/model-name.ts', 'text/javascript; charset=utf-8'],
   '/shared/models/model-status.ts': ['src/shared/models/model-status.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/model-view.ts': ['src/shared/ui/model-view.ts', 'text/javascript; charset=utf-8'],
@@ -161,6 +162,7 @@ export const STATIC_FILES = {
   '/shared/protocol/api-client.ts': ['src/shared/protocol/api-client.ts', 'text/javascript; charset=utf-8'],
   '/shared/protocol/node-state.ts': ['src/shared/protocol/node-state.ts', 'text/javascript; charset=utf-8'],
   '/shared/protocol/sse-events.ts': ['src/shared/protocol/sse-events.ts', 'text/javascript; charset=utf-8'],
+  '/shared/protocol/trust-scope.ts': ['src/shared/protocol/trust-scope.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/table-sort.ts': ['src/shared/ui/table-sort.ts', 'text/javascript; charset=utf-8'],
 };
 const PAGE_POLICY = "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types uswarm";

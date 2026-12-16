@@ -2,19 +2,13 @@
 
 import { randomInt } from 'node:crypto';
 
-// Shielded Privacy+ tiers for distributed Head-and-Tail inference:
-// - standard: Head >=1 + Tail >=1 local layers, zero noise, no padding.
-// - enhanced: Deeper local Head (>=4) & Tail (>=2) layers, 32-token causal decoy bucketing
-//   (100% bit-exact output), and subtle RMS-scaled Stage-0 activation noise (sigma = 0.015).
-// - maximum: Deepest local Head (>=6) & Tail (>=3) layers, 32-token causal decoy bucketing,
-//   stronger Stage-0 activation noise (sigma = 0.035), and relay-only transport (no direct TCP port).
-export function privacyShieldProfile(mode = 'standard') {
-  if (mode === 'maximum') {
-    return { mode: 'maximum', minHeadLayers: 6, minTailLayers: 3, bucketSize: 32, noiseStd: 0.035, forceRelayOnly: true };
-  }
-  if (mode === 'enhanced') {
-    return { mode: 'enhanced', minHeadLayers: 4, minTailLayers: 2, bucketSize: 32, noiseStd: 0.015, forceRelayOnly: false };
-  }
+// Head-and-Tail split profile for distributed GPU Pool inference.
+// Empirical activation-inversion tests showed that deeper local splits (4–6 layers) and
+// Stage-0 Gaussian noise degrade accuracy while still allowing 94–100% prompt recovery by
+// a motivated helper, and trailing decoy padding leaks exact length upon decode truncation.
+// Split mode therefore uses a clean 1+1 Head-and-Tail split with zero artificial noise or
+// padding; use local models or trusted helpers when confidentiality is required.
+export function privacyShieldProfile(_mode = 'standard') {
   return { mode: 'standard', minHeadLayers: 1, minTailLayers: 1, bucketSize: 0, noiseStd: 0, forceRelayOnly: false };
 }
 

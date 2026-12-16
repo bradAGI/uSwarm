@@ -45,11 +45,15 @@ export type RoutingFields = {
   uswarm?: {
     /** The fewest bits per weight a provider's copy may have. */
     min_bits_per_weight?: number;
+    /** Limits which engines and peers may answer this request, including GPU Pool helpers and failover (`local`: this device only; `own`: paired devices and configured LAN engines; `groups`: paired devices and private group members; `public`: any peer). */
+    trust_scope?: "local" | "own" | "groups" | "public";
   };
   /** The `uswarm` object under its name from before the rename, read for one release where `uswarm` is not given. */
   sidecar?: {
     /** As `uswarm.min_bits_per_weight`. */
     min_bits_per_weight?: number;
+    /** As `uswarm.trust_scope`. */
+    trust_scope?: "local" | "own" | "groups" | "public";
   };
 };
 
@@ -891,12 +895,10 @@ export type SettingsUpdate = {
   pipeline_helpers?: PeerId[];
   /** How activations are compressed on the wire between stages. */
   pipeline_wire_dtype?: "auto" | "bf16" | "int8" | "int4" | "mxfp8";
-  /** Keep the embeddings, the first and last layers and sampling on this machine, so helpers see activations but never the text or tokens. */
+  /** Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling on this machine so helpers receive intermediate activations rather than raw text directly (helpers can still reconstruct text from activations; use trusted helpers for sensitive chats). */
   pipeline_shielded?: boolean;
-  /** Run every layer on helpers and none here; shielding is then off. */
+  /** Run every layer on helpers and none here; remote helpers receive prompts and replies directly. */
   pipeline_all_cloud?: boolean;
-  /** How hard shielded mode makes activations to invert: deeper local splits, length bucketing and noise; `maximum` also connects through relays only. */
-  pipeline_privacy_shield?: "standard" | "enhanced" | "maximum";
   /** Let helpers that run layers of this node's GPU Pool chat with the pooled model too. */
   pipeline_symmetric_access?: boolean;
 };

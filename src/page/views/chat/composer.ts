@@ -1,6 +1,8 @@
 // Chat: asking for a reply and writing it as it streams in, and the composer and message actions.
 import { needsChatApproval, requestMessages, requestRouting, revokeChatApproval } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
+import { redactMessages, restoreRedactedText } from '../../shared/ui/prompt-redaction.ts';
+import type { RedactionFinding } from '../../shared/ui/prompt-redaction.ts';
 import { streamChat } from '../../store/actions/chat.ts';
 import { startPipeline, stopPipeline } from '../../store/actions/gpu-pool.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
@@ -10,14 +12,14 @@ import { getState, update } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { button } from '../../components/button.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
-import { openDialog } from '../../components/dialog.ts';
-import { $ } from '../../components/dom.ts';
+import { closeDialog, DIALOG_DESCRIPTION_ID, openDialog } from '../../components/dialog.ts';
+import { $, attrs } from '../../components/dom.ts';
 import { openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
 import { conversationChanged, drawReply, followNewText, renderComposer, renderSystemPrompt, renderThinkingSwitch } from './messages.ts';
-import { chatModel, offDeviceDestination, sanitizeMaxTokens } from './model-picker.ts';
+import { chatModel, offDeviceDestination, renderModelPicker, sanitizeMaxTokens } from './model-picker.ts';
 
 // A reply as it is written into the conversation.
 interface ReplyMessage {
@@ -37,6 +39,43 @@ interface ReplyMessage {
 const creditNotice = (maxTokens, retry) => (retry
   ? `Not enough Swarm Points for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could take more points than your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
   : 'Not enough Swarm Points for this request. Even a short reply could take more points than your peers extend to you.');
+
+// Asks the owner what to do when secrets or personal data are found in messages bound off-device.
+function confirmRedactionDialog(findings: RedactionFinding[], destination: string): Promise<'cancel' | 'redact' | 'raw'> {
+  return new Promise(resolve => {
+    let choice: 'cancel' | 'redact' | 'raw' = 'cancel';
+    const items = findings.slice(0, 8).map(f =>
+      `<li><strong>${esc(f.label)}</strong> <span class="mono">(${esc(f.preview)})</span></li>`,
+    ).join('');
+    const extra = findings.length > 8 ? `<p class="muted">…and ${esc(String(findings.length - 8))} more.</p>` : '';
+    const hasSecret = findings.some(f => f.severity === 'secret');
+    const body = `<div${attrs({ class: 'prose', id: DIALOG_DESCRIPTION_ID })}>
+        <p>This conversation will be sent to ${esc(destination)} and contains ${hasSecret ? 'likely secrets or personal data' : 'personal data'}:</p>
+        <ul>${items}</ul>${extra}
+        <p><strong>Redact &amp; send</strong> replaces each item with a placeholder before sending and restores it locally in the reply.</p>
+      </div>
+      <div class="modal-actions">
+        ${button({ tip: 'Return to the composer without sending', label: 'Cancel', data: { action: 'redact-choice', choice: 'cancel' } })}
+        ${button({ tip: 'Send the original text without redaction', label: 'Send anyway', data: { action: 'redact-choice', choice: 'raw' } })}
+        ${button({ tip: 'Replace sensitive items with placeholders before sending', label: 'Redact & send', kind: 'primary', data: { action: 'redact-choice', choice: 'redact' } })}
+      </div>`;
+    const modal = openDialog({
+      title: 'Sensitive data detected before sending',
+      titleTag: 'h3',
+      body,
+      role: 'alertdialog',
+      described: true,
+      onClose: () => resolve(choice),
+      actions: {
+        'redact-choice'(control) {
+          choice = (control.dataset.choice as 'cancel' | 'redact' | 'raw') || 'cancel';
+          closeDialog();
+        },
+      },
+    });
+    modal.querySelector<HTMLElement>('[data-choice="redact"]')?.focus();
+  });
+}
 
 // TODO(framework): asking for a reply streams it (src/page/store/actions/chat.ts), writes each piece into the
 // conversation in place and redraws the messages as it goes, all in this one function. A framework
@@ -61,6 +100,29 @@ async function requestReply(conversation, prompt = '') {
     }
   }
 
+  // Scan outgoing messages locally for secrets / PII whenever sending off-device.
+  let redactionMap: Map<string, string> | null = null;
+  let redactedOutgoing: { role: string; content: string }[] | null = null;
+  if (model && destination) {
+    const previewMsgs = prompt
+      ? [...(getState().editingLastMessage ? conversation.messages.slice(0, lastUserIndex(conversation)) : conversation.messages), { role: 'user', content: prompt }]
+      : conversation.messages.slice(0, lastUserIndex(conversation) + 1);
+    const scanned = redactMessages(requestMessages({ system: conversation.system, messages: previewMsgs }));
+    if (scanned.findings.length > 0) {
+      const decision = await confirmRedactionDialog(scanned.findings, destination);
+      if (decision === 'cancel') return;
+      const latestModel = chatModel(conversation);
+      const latestDestination = latestModel && offDeviceDestination(latestModel);
+      if (!latestModel || latestModel.model_id !== model.model_id || latestDestination !== destination || Boolean(latestModel.local) !== Boolean(model.local)) {
+        return;
+      }
+      if (decision === 'redact') {
+        redactedOutgoing = scanned.messages;
+        redactionMap = scanned.map;
+      }
+    }
+  }
+
   // Canceling must leave the draft and any reply being edited or regenerated intact.
   if (prompt) {
     if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
@@ -81,7 +143,7 @@ async function requestReply(conversation, prompt = '') {
   Object.assign(conversation, { model_id: model.model_id, model_name: model.name });
   const maxTokens = sanitizeMaxTokens();
   const body = {
-    model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
+    model: model.model_id, messages: redactedOutgoing ?? requestMessages(conversation), max_tokens: maxTokens,
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
     ...requestRouting(conversation, getState().node.route_sorts, model),
   };
@@ -90,11 +152,15 @@ async function requestReply(conversation, prompt = '') {
   const stop = new AbortController();
   inFlight.set(conversation.id, stop);
   conversationChanged(conversation);
+  let rawContent = '';
+  let rawReasoning = '';
   try {
     const { finish_reason, model_name, ...answer } = await streamChat(body, stop.signal, ({ content, reasoning_content: reasoning, live_tokens, live_tps }) => {
       if (stop.signal.aborted) return;
-      reply.content += content ?? '';
-      reply.reasoning += reasoning ?? '';
+      rawContent += content ?? '';
+      rawReasoning += reasoning ?? '';
+      reply.content = redactionMap ? restoreRedactedText(rawContent, redactionMap) : rawContent;
+      reply.reasoning = redactionMap ? restoreRedactedText(rawReasoning, redactionMap) : rawReasoning;
       if (live_tokens) reply.live_tokens = live_tokens;
       if (live_tps != null) reply.live_tps = live_tps;
       if (conversation !== currentChat() || conversation.messages.at(-1) !== reply) return;
@@ -260,6 +326,15 @@ export function mountComposer() {
     $('chat-system-row').hidden = !open;
     e.currentTarget.setAttribute('aria-expanded', String(open));
     if (open) $('chat-system').focus();
+  });
+  $('chat-trust')?.addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
+    const conversation = currentChat();
+    const val = e.target.value;
+    if (val && val !== 'public') conversation.trust_scope = val;
+    else delete conversation.trust_scope;
+    revokeChatApproval(conversation);
+    saveChats();
+    renderModelPicker();
   });
   $('chat-route').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
     currentChat().route = e.target.value || null;

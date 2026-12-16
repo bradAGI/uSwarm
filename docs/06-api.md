@@ -141,6 +141,7 @@ of this is sent to a peer. How peers are ranked is in
 | `provider.max_price` | `{ "prompt", "completion" }`, either part optional: the most this request pays per million tokens read and written, on top of `max_price` and `price_cap_per_million` ([Settings](16-settings.md)). Each 1 is read as 1,000,000 base units (100 credits), so `{ "prompt": 0.1, "completion": 0.4 }` is 10 and 40 credits per million |
 | `provider.quantizations` | OpenRouter's levels a copy may be in: `int4`, `int8`, `fp4` (also takes `mxfp4` and `nvfp4`), `mxfp4`, `nvfp4`, `fp6`, `fp8` (also takes `mxfp8`), `mxfp8`, `fp16`, `bf16`, `fp32`, and `unknown` for a copy that states none. A copy's level is the scheme and width of its claimed `quantization` (`Q4_K_M` is `int4`, `Q8_0` is `int8`); one in no level, such as `Q5_K_M`, matches no list |
 | `uswarm.min_bits_per_weight` | The fewest bits per weight a copy may have, by its catalog's claim; a copy that states none is left out |
+| `uswarm.trust_scope` | Maximum trust tier allowed to answer the request (`"local"`: on-device loopback engines only; `"own"`: paired devices and configured LAN engines; `"groups"`: paired devices and private group members; `"public"`: any peer). Enforced across local pools, whole-model peers and failover; refused with 404 rather than widened |
 
 Refused with 400, because no node can honor them: `provider.max_price.image` and `.request`, a
 `max_price` part not above 0 or finer than a base unit (more than 6 decimals), an unknown

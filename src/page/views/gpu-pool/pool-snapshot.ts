@@ -138,13 +138,9 @@ export function poolSnapshot() {
   const publicSwarmEnforced = selectedSwarm === 'public' || (selectedSwarm === 'auto' && !hasConnectedOwn);
   const desiredAllCloud = Boolean(settings.pipeline_all_cloud);
   const desiredShielded = desiredAllCloud ? false : (publicSwarmEnforced ? true : Boolean(settings.pipeline_shielded ?? true));
-  const desiredShieldTier = String(settings.pipeline_privacy_shield || 'standard');
   const allCloudOn = selRunning ? Boolean(pipeline?.all_cloud) : (selStarting && plannedStages.length ? plannedStages.every(s => s.role === 'remote' || s.role === 'remote-head') : desiredAllCloud);
   const shieldedOn = selRunning ? Boolean(pipeline?.shielded) : desiredShielded;
-  const shieldPillLabel = !shieldedOn ? ''
-    : desiredShieldTier === 'maximum' ? 'Shield: Maximum'
-      : desiredShieldTier === 'enhanced' ? 'Shield: Enhanced'
-        : 'Prompts local';
+  const shieldPillLabel = !shieldedOn ? '' : 'Split (Head + Tail)';
   const previewHeadEnd = Math.max(2, Math.round(totalLayers * 0.16));
   const previewTailStart = Math.max(previewHeadEnd + 1, totalLayers - previewHeadEnd);
   const headSlices = allCloudOn
@@ -201,7 +197,7 @@ export function poolSnapshot() {
     })();
     const statusNote = selRunning
       ? privacyDrift
-        ? `Running ${pipeline.model} (${pipeline.all_cloud ? 'All Cloud' : (pipeline.shielded ? 'Prompts local' : 'Unshielded')}). Privacy setting changed — click Restart to apply.`
+        ? `Running ${pipeline.model} (${pipeline.all_cloud ? 'All Cloud' : (pipeline.shielded ? 'Split Head + Tail' : 'One-sided split')}). Split setting changed — click Restart to apply.`
         : `Running ${pipeline.model}${metrics}${specTag} across ${plural(stages.length || 1, 'stage')}. Ready in Chat and Library.`
       : selStarting
         ? startingNote
@@ -221,7 +217,7 @@ export function poolSnapshot() {
     localVramGb, memTag, peersForSwarm, isPipelineLive, isSelActive, isSelFailed, selRunning,
     selWaiting, selStarting, selStartingHelpers, plannedStages, selPreset, totalLayers,
     localStages, plannedLocalStages, plannedLocalReady, publicSwarmEnforced, desiredAllCloud,
-    desiredShielded, desiredShieldTier, allCloudOn, shieldedOn, shieldPillLabel, headSlices,
+    desiredShielded, allCloudOn, shieldedOn, shieldPillLabel, headSlices,
     selHelperStates, headDlPct, engine,
   };
 }

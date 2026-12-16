@@ -26,7 +26,6 @@ const SETTING_FIELDS: Record<string, SettingField> = {
   models_dir: AS_TEXT,
   moderation_model: AS_TEXT,
   pipeline_backend: AS_TEXT,
-  pipeline_privacy_shield: AS_TEXT,
   nostr_relays: AS_LINES,
   dht_bootstrap: AS_LINES,
   iroh_relays: AS_LINES,

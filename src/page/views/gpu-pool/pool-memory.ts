@@ -9,7 +9,7 @@ import type { PoolSnapshot } from './pool-snapshot.ts';
 export function renderPoolMemory(view: PoolSnapshot) {
   const {
     settings, pipeline, validSwarms, swarmOptsHtml, lendMode, selectedSwarm, capGb, sysGb,
-    publicSwarmEnforced, desiredAllCloud, desiredShielded, desiredShieldTier,
+    publicSwarmEnforced, desiredAllCloud, desiredShielded,
   } = view;
   const swarmSel = $<HTMLSelectElement>('c-pipeline_swarm');
   if (swarmSel) {
@@ -35,8 +35,8 @@ export function renderPoolMemory(view: PoolSnapshot) {
   if ($('c-pipeline_shielded')) $<HTMLInputElement>('c-pipeline_shielded').disabled = publicSwarmEnforced && !desiredAllCloud;
   if ($('c-pipeline_all_cloud')) $<HTMLInputElement>('c-pipeline_all_cloud').disabled = false;
   const privSelect = $<HTMLSelectElement>('pool-privacy-select');
-  if (privSelect && !savingCluster.has('pipeline_shielded') && !savingCluster.has('pipeline_all_cloud') && !savingCluster.has('pipeline_privacy_shield')) {
-    const privVal = desiredAllCloud ? 'all_cloud' : desiredShielded ? desiredShieldTier : 'off';
+  if (privSelect && !savingCluster.has('pipeline_shielded') && !savingCluster.has('pipeline_all_cloud')) {
+    const privVal = desiredAllCloud ? 'all_cloud' : desiredShielded ? 'standard' : 'off';
     privSelect.value = privVal;
     privSelect.dataset.mode = (privVal === 'off' || privVal === 'all_cloud') ? 'off' : 'shield';
     const offOpt = privSelect.querySelector<HTMLOptionElement>('option[value="off"]');
@@ -48,16 +48,13 @@ export function renderPoolMemory(view: PoolSnapshot) {
   if (shieldedNote) {
     shieldedNote.textContent = desiredAllCloud
       ? (publicSwarmEnforced
-        ? 'All Cloud is ON — 100% of layers run on remote Public Swarm GPUs (0 local RAM/VRAM, 0 local downloads; full prompts and replies are processed on remote GPUs).'
-        : 'All Cloud is ON — 100% of layers run on your paired remote GPUs (0 local layers, 0 local RAM/VRAM, 0 local downloads; full prompts and replies are processed remotely).')
+        ? 'All Cloud is ON — 100% of layers run on remote Public Swarm GPUs (0 local RAM/VRAM, 0 local downloads; full prompts and replies are sent directly to remote GPUs).'
+        : 'All Cloud is ON — 100% of layers run on your paired remote GPUs (0 local layers, 0 local RAM/VRAM, 0 local downloads; full prompts and replies are sent directly to remote GPUs).')
       : publicSwarmEnforced
-        ? 'Opening and closing layers run locally by default on Public Swarm so helpers receive intermediate hidden-state activations rather than raw text (best-effort defense, not cryptographic encryption). Switch to All Cloud (0 local) to run 100% on remote GPUs.'
+        ? 'Split processing (Head + Tail) runs opening and closing layers locally so helpers do not receive plaintext directly, but a motivated helper can still reconstruct most or all of the chat from activations. Use trusted helpers or a local model for sensitive chats.'
         : desiredShielded
-          ? 'Opening and closing layers run locally so remote helpers only receive intermediate hidden-state activations rather than raw prompt or reply text (best-effort defense, not cryptographic encryption).'
-          : 'Shield is OFF — only allowed for your own paired GPUs; remote helpers receive later activations and output tokens. Choose Standard, Enhanced, or Maximum to keep opening and closing layers local.';
-  }
-  for (const key of ['pipeline_privacy_shield']) {
-    if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $<HTMLSelectElement | HTMLInputElement>(`c-${key}`).value = settings[key] ?? 'standard';
+          ? 'Split processing (Head + Tail) keeps opening and closing layers local so helpers receive activations rather than plaintext directly; helpers can still reconstruct text from activations, so use trusted devices for sensitive chats.'
+          : 'One-sided split (paired devices only) — remote helpers run the closing layers and receive output tokens directly.';
   }
   const shardCapInput = $<HTMLInputElement>('c-pipeline_max_shard_cache_gb');
   if (shardCapInput && !savingCluster.has('pipeline_max_shard_cache_gb') && document.activeElement !== shardCapInput) {
@@ -88,7 +85,7 @@ export function renderPoolMemory(view: PoolSnapshot) {
   into($('pool-lending-summary')).html = pipeline.helping.length
     ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
     : lendMode === 'public'
-      ? 'Advertising this GPU to the Public Swarm (max 1 public session; prompts never leave the requester).'
+      ? 'Advertising this GPU to the Public Swarm (max 1 public session at a time).'
       : lendMode === 'private'
         ? 'Ready to serve middle layers for your paired devices and Friends swarms.'
         : 'Off — use the Lend GPU menu in the toolbar to contribute this GPU.';

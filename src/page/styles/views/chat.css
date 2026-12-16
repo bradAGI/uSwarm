@@ -96,7 +96,7 @@
   .composer__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); min-width: 0; }
   .composer:focus-within { border-color: var(--accent); }
   .composer textarea { width: 100%; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: var(--text-15); resize: none; field-sizing: content; outline: none; }
-  .composer__route select { height: 26px; }
+  .composer__route select, .composer__trust select { height: 26px; }
   .quickstart-wrap { max-width: 680px; margin: 24px auto; display: flex; flex-direction: column; gap: 16px; }
   .quickstart-head { text-align: center; display: flex; flex-direction: column; gap: 6px; }
   .quickstart-head h2 { font-size: var(--text-20); font-weight: 600; margin: 0; }

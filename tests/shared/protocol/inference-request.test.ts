@@ -77,7 +77,7 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     },
     uswarm: { min_bits_per_weight: 4.5 },
   }), {
-    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500_000 }, quantizations: ['fp8', 'int4', 'unknown'], min_bits_per_weight: 4.5,
+    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500_000 }, quantizations: ['fp8', 'int4', 'unknown'], min_bits_per_weight: 4.5, trust_scope: null,
   });
   // The object's deprecated name is read for one release, and `uswarm` wins where both are given.
   assert.equal(routePreferences({ sidecar: { min_bits_per_weight: 6 } }).min_bits_per_weight, 6);
