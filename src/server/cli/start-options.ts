@@ -32,6 +32,8 @@ Engines and sharing
 
 Serving peers
   --nickname <name>             Name shown to peers
+  --lend-gpu <mode>             Lend this machine's GPU to GPU Pools: off, friends (paired devices
+                                and private groups), or public (friends plus any public peer)
   --max-tokens <n>              Most tokens a single peer request may generate
   --max-concurrent <n>          Most peer requests served at once; further ones are refused as busy
   --spot-check-every <n>        Check a peer against another copy of the model about once in this many
@@ -113,6 +115,16 @@ function numberFrom(setting, text, { whole = false } = {}) {
   return Number(text);
 }
 
+// Maps `--lend-gpu off|friends|public` to `pipeline_helper` and `pipeline_public_helper`.
+function lendGpuFrom(text: string | undefined) {
+  if (text === undefined) return {};
+  const mode = text.trim().toLowerCase();
+  if (mode === 'off') return { pipeline_helper: false, pipeline_public_helper: false };
+  if (mode === 'friends') return { pipeline_helper: true, pipeline_public_helper: false };
+  if (mode === 'public') return { pipeline_helper: true, pipeline_public_helper: true };
+  throw new InvalidSettingsError({ lend_gpu: 'Must be one of: off, friends, public' });
+}
+
 // `args` and `env` default to this process's own. `help` is true when the usage was asked for.
 export function readStartOptions({ args = process.argv.slice(2), env = process.env }: { args?: string[]; env?: Record<string, string | undefined> } = {}) {
   const { values } = parseArgs({
@@ -127,6 +139,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       host: { type: 'string', default: '127.0.0.1' },
       'api-listen': { type: 'string' },
       nickname: { type: 'string' },
+      'lend-gpu': { type: 'string' },
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
       'newcomer-credit': { type: 'string' },
@@ -157,6 +170,7 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
     // Each switch, left out, leaves the stored choice standing.
     share_new_models: values['share-new-models'],
     nickname: values.nickname,
+    ...lendGpuFrom(values['lend-gpu']),
     api_listen: values['api-listen'],
     max_tokens: numberFrom('max_tokens', values['max-tokens'], { whole: true }),
     max_concurrent: numberFrom('max_concurrent', values['max-concurrent'], { whole: true }),

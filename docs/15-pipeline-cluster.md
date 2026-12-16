@@ -21,7 +21,7 @@ With no helper online, a model that fits this machine starts here alone; one tha
 
 ## Helpers
 
-A machine lends its GPU with **Lend GPU** in the GPU Pool view: **Friends** (`pipeline_helper`) serves your paired machines and members of your groups; **Public** (`pipeline_public_helper`) also serves any public peer, one session at a time.
+A machine lends its GPU with **Lend GPU** in the GPU Pool view, or on the command line with `uswarm start --lend-gpu friends` / `--lend-gpu public` (or `USWARM_LEND_GPU` in `uswarm.env`): **Friends** (`pipeline_helper`) serves your paired machines and members of your groups; **Public** (`pipeline_public_helper`) also serves any public peer, one session at a time.
 
 The pool's owner picks helpers from the network chosen when the model was added (`pipeline_swarm`: `auto`, `public`, `private` or a group). To pin them instead, list your paired machines in `pipeline_helpers` ([Pair your machines](14-cluster.md#pair-your-machines)); `pipeline_use_public_swarm` then adds public helpers beside them.
 

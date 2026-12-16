@@ -303,6 +303,7 @@ esac
 if [ "\${USWARM_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$USWARM_IROH_RELAYS" "\$@"; fi
 if [ "\${USWARM_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$USWARM_NOSTR_RELAYS" "\$@"; fi
 if [ -n "\${USWARM_PORT-}" ]; then set -- --port "\$USWARM_PORT" "\$@"; fi
+if [ -n "\${USWARM_LEND_GPU-}" ]; then set -- --lend-gpu "\$USWARM_LEND_GPU" "\$@"; fi
 if [ -n "\${USWARM_NICKNAME-}" ]; then set -- --nickname "\$USWARM_NICKNAME" "\$@"; fi
 set -f
 for engine in \${USWARM_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
@@ -330,6 +331,9 @@ write_config() {
 
 # Name peers see for this node.
 #USWARM_NICKNAME="my-server"
+
+# Lend this machine's GPU to GPU Pools: off, friends (paired devices & groups), or public.
+#USWARM_LEND_GPU="friends"
 
 # Inference servers (OpenAI-compatible base URLs), separated by spaces.
 #USWARM_ENGINES="http://localhost:11434/v1"

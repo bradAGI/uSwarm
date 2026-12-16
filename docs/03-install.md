@@ -89,6 +89,7 @@ docker compose up -d --build                      # the page and API on http://l
 - The container is read-only, with every capability dropped.
 - Reach an engine on the host at `http://host.docker.internal:<port>/v1`. Pass options such as
   `--engine` and `--share` in `command` in `docker-compose.yml`.
+- To lend NVIDIA or AMD GPUs to GPU Pools from Docker, use `docker-compose.gpu.yml` ([GPU Pool helpers in Docker](12-server.md#gpu-pool-helpers-in-docker)).
 
 ## Server
 

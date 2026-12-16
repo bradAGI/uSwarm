@@ -100,6 +100,15 @@ Options in the options file still spelled with the earlier name's prefix work fo
 
 `docker-compose.yml` keeps the node's data in the volume `uswarm-data` (Compose names it `<project>_uswarm-data`). A project started before the rename kept it in a volume of the earlier name: copy that volume into the new one once, before the first `docker compose up`, or the node starts with a new identity and an empty ledger. The CHANGELOG's Upgrading notes give the two commands.
 
+### GPU Pool helpers in Docker
+
+`docker-compose.yml` is locked down as a read-only CPU/API node. To lend an NVIDIA or AMD GPU from Docker with host networking for direct tensor lanes, use `docker-compose.gpu.yml` (defaults to `--lend-gpu friends`; set `USWARM_LEND_GPU=public` to also serve the public swarm):
+
+```bash
+docker compose -f docker-compose.gpu.yml up -d --build uswarm-nvidia   # NVIDIA CUDA
+docker compose -f docker-compose.gpu.yml up -d --build uswarm-amd      # AMD ROCm (/dev/kfd, /dev/dri)
+```
+
 ## Reaching a node on a server
 
 The page and the API listen on `127.0.0.1` only. Anyone who can reach that port can chat through your node and change its settings, so the installer keeps it there. From your own machine, forward the port over SSH and open http://localhost:8000:

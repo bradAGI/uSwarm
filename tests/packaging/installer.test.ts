@@ -93,15 +93,15 @@ function fakeNode(dir) {
 test('the launcher takes each USWARM_ option, and the old SIDECAR_ spelling for one release with a warning', async () => {
   const dir = scratch();
   const node = fakeNode(dir);
-  writeFileSync(`${dir}/uswarm.env`, 'SIDECAR_NICKNAME="old name"\nUSWARM_NICKNAME="new name"\nSIDECAR_PORT="9001"\n');
+  writeFileSync(`${dir}/uswarm.env`, 'SIDECAR_NICKNAME="old name"\nUSWARM_NICKNAME="new name"\nSIDECAR_PORT="9001"\nUSWARM_LEND_GPU="public"\n');
   await inInstaller(`launcher="${dir}/uswarm"; bin_dir="${dir}"; prefix="${dir}/prefix"; config_file="${dir}/uswarm.env"; data_dir="${dir}/data"; node_path="${node}"; write_launcher`);
   const { stdout, stderr } = await exec('sh', [`${dir}/uswarm`, 'start'], { env: { ...process.env, USWARM_ENGINES: 'http://a/v1 http://b/v1' } });
   const lines = stdout.trim().split('\n');
-  for (const line of ['USWARM_NICKNAME=new name', 'USWARM_PORT=9001', 'USWARM_ENGINES=http://a/v1 http://b/v1']) assert.ok(lines.includes(line), line);
+  for (const line of ['USWARM_NICKNAME=new name', 'USWARM_PORT=9001', 'USWARM_LEND_GPU=public', 'USWARM_ENGINES=http://a/v1 http://b/v1']) assert.ok(lines.includes(line), line);
   assert.match(stderr, /rename these options USWARM_<NAME> .*: SIDECAR_NICKNAME SIDECAR_PORT|rename these options USWARM_<NAME> .*: SIDECAR_PORT SIDECAR_NICKNAME/);
   const args = lines.filter(line => line.startsWith('arg ')).map(line => line.slice(4));
   assert.deepEqual(args, [`${dir}/prefix/app/server/node.js`, '--data-dir', `${dir}/data`,
-    '--engine', 'http://b/v1', '--engine', 'http://a/v1', '--nickname', 'new name', '--port', '9001', 'start']);
+    '--engine', 'http://b/v1', '--engine', 'http://a/v1', '--nickname', 'new name', '--lend-gpu', 'public', '--port', '9001', 'start']);
   // A command that talks to the running node is sent to the port, whichever spelling set it.
   writeFileSync(`${dir}/uswarm.env`, '');
   const status = await exec('sh', [`${dir}/uswarm`, 'status'], { env: { ...process.env, USWARM_PORT: '9002' } });

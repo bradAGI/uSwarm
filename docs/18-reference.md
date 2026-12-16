@@ -39,9 +39,9 @@ only what must not appear on a command line, or what other programs set.
 | `NO_COLOR`, `TERM` | the command line | A non-empty `NO_COLOR`, or `TERM=dumb`, turns colour off. |
 
 The installer's options file (`/etc/uswarm/uswarm.env`, or `${XDG_CONFIG_HOME:-~/.config}/uswarm/uswarm.env`
-for a per-user install) sets `USWARM_ENGINES`, `USWARM_SHARE`, `USWARM_NICKNAME`, `USWARM_PORT`,
-`USWARM_NOSTR_RELAYS`, `USWARM_IROH_RELAYS` and `USWARM_ENGINE_KEYS`. The launcher turns each into
-the matching option ([Server](12-server.md)).
+for a per-user install) sets `USWARM_ENGINES`, `USWARM_SHARE`, `USWARM_NICKNAME`, `USWARM_LEND_GPU`,
+`USWARM_PORT`, `USWARM_NOSTR_RELAYS`, `USWARM_IROH_RELAYS` and `USWARM_ENGINE_KEYS`. The launcher turns
+each into the matching option ([Server](12-server.md)).
 
 Every variable of µSwarm is named `USWARM_<NAME>`. For one release, a variable still spelled with the
 earlier name's prefix is read where its `USWARM_` spelling is not set, with one warning per variable

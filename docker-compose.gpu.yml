@@ -1,0 +1,53 @@
+# GPU Pool helper Compose file for Linux hosts with NVIDIA CUDA or AMD ROCm GPUs.
+# Uses host networking so iroh QUIC and direct pinned-TLS tensor lanes reach peers directly,
+# while keeping the page and API bound to 127.0.0.1.
+#
+# NVIDIA (requires NVIDIA Container Toolkit):
+#   docker compose -f docker-compose.gpu.yml up -d --build uswarm-nvidia
+#
+# AMD ROCm (requires /dev/kfd and /dev/dri on the host):
+#   docker compose -f docker-compose.gpu.yml up -d --build uswarm-amd
+#
+# Set USWARM_LEND_GPU=public (default: friends) to also lend GPUs to the public swarm:
+#   USWARM_LEND_GPU=public docker compose -f docker-compose.gpu.yml up -d --build uswarm-nvidia
+
+x-uswarm-gpu: &uswarm-gpu
+  build: .
+  network_mode: host
+  ipc: host
+  volumes:
+    # Writable volume holds identity, settings, ledger, the auto-installed uv Python runtime, and shard cache.
+    - uswarm-data:/data
+  command:
+    - "--host"
+    - "127.0.0.1"
+    - "--port"
+    - "${PORT:-8000}"
+    - "--lend-gpu"
+    - "${USWARM_LEND_GPU:-friends}"
+  restart: unless-stopped
+
+services:
+  uswarm-nvidia:
+    <<: *uswarm-gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  uswarm-amd:
+    <<: *uswarm-gpu
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${AMD_VIDEO_GID:-video}"
+      - "${AMD_RENDER_GID:-render}"
+    security_opt:
+      - seccomp:unconfined
+
+volumes:
+  uswarm-data:

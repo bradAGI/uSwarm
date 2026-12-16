@@ -59,3 +59,10 @@ test('the log level and format are taken only when given, and only from their li
   assert.throws(() => read(['--log-level', 'loud']), (e: any) => Object.hasOwn(e.errors, 'log_level'));
   assert.throws(() => read(['--log-format', 'xml']), (e: any) => Object.hasOwn(e.errors, 'log_format'));
 });
+
+test('--lend-gpu maps off, friends, and public to pipeline helper settings and rejects other values', () => {
+  assert.deepEqual(settingsOf(['--lend-gpu', 'off']), { pipeline_helper: false, pipeline_public_helper: false });
+  assert.deepEqual(settingsOf(['--lend-gpu', 'friends']), { pipeline_helper: true, pipeline_public_helper: false });
+  assert.deepEqual(settingsOf(['--lend-gpu', 'PUBLIC']), { pipeline_helper: true, pipeline_public_helper: true });
+  assert.throws(() => read(['--lend-gpu', 'everyone']), (e: any) => e instanceof InvalidSettingsError && Object.hasOwn(e.errors, 'lend_gpu'));
+});

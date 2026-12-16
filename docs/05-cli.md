@@ -62,6 +62,7 @@ details are in [Settings](16-settings.md).
 | `--peer-images` | `peer_images` |
 | `--no-license-lookup` | `license_lookup` |
 | `--nickname <name>` | `nickname` |
+| `--lend-gpu <mode>` | `pipeline_helper`, `pipeline_public_helper` (`off`, `friends` or `public`) |
 | `--max-tokens <n>`, `--max-concurrent <n>` | `max_tokens`, `max_concurrent` |
 | `--spot-check-every <n>` | `spot_check_every` |
 | `--newcomer-credit <n>`, `--receipt-credit-cap <n>`, `--newcomer-credit-budget <n>` | `newcomer_credit`, `receipt_credit_cap`, `newcomer_credit_budget` |
