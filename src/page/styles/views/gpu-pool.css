@@ -61,6 +61,7 @@
   #pool-status { margin-right: var(--space-4); }
   #pipeline-engine-note { flex: 1; min-width: 0; }
   #c-pipeline_max_vram_gb { width: 76px; }
+  #pool-mem-presets { flex-wrap: wrap; max-width: 100%; }
   #c-pipeline_max_shard_cache_gb { width: 90px; }
   #pool-lending-summary { align-self: center; font-size: var(--text-12-5); }
   #pool-gpu-list > .empty { padding: var(--space-8); }

@@ -125,5 +125,8 @@
     :root[data-design="studio"] .pane[data-collapsed="true"]::before { content: ''; }
     :root[data-design="studio"] .pane[data-collapsed="true"] > .tabs { border: 0; }
     :root[data-design="studio"] .pane[data-collapsed="true"] > .tabs > :not(.pane-toggle), :root[data-design="studio"] .pane[data-collapsed="true"] > :not(.tabs) { display: none; }
+    /* Forms inside the narrow right-hand inspector stack label over field (as forms.css does under 700 px). */
+    :root[data-design="studio"] .pane .form { grid-template-columns: minmax(0, 1fr); }
+    :root[data-design="studio"] .pane .form :is(.hint, .form__value) { grid-column: 1; }
   }
 }

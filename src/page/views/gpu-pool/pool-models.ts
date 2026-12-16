@@ -36,9 +36,9 @@ function showPoolTab(tab) {
 }
 
 export const SHARD_ONLY_POOL_PRESETS = [
-  { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (~62 GB)', gb: 62, layers: 64 },
-  { repo: 'Qwen/Qwen4-35B-A3B-FP8', label: 'Qwen/Qwen4-35B-A3B-FP8 · 40L (~56 GB)', gb: 56, layers: 40 },
   { repo: 'Qwen/Qwen3.8-Flash-Next-FP8', label: 'Qwen/Qwen3.8-Flash-Next-FP8 · 48L (~173 GB)', gb: 173, layers: 48 },
+  { repo: 'Qwen/Qwen4-35B-A3B-FP8', label: 'Qwen/Qwen4-35B-A3B-FP8 · 40L (~56 GB)', gb: 56, layers: 40 },
+  { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (~62 GB)', gb: 62, layers: 64 },
   { repo: 'Qwen/Qwen3-235B-A22B', label: 'Qwen/Qwen3-235B-A22B · MoE (~120 GB)', gb: 120, layers: 94 },
   { repo: 'moonshotai/Kimi-K2.5', label: 'moonshotai/Kimi-K2.5 · 1T INT4 (~620 GB)', gb: 620, layers: 61 },
   { repo: 'moonshotai/Kimi-K2-Instruct', label: 'moonshotai/Kimi-K2-Instruct · 1T FP8 (~980 GB)', gb: 980, layers: 61 },

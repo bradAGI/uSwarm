@@ -5,7 +5,6 @@ import { badge } from '../../components/badge.ts';
 import { button } from '../../components/button.ts';
 import { percent } from '../../components/download-strip.ts';
 import { $, part } from '../../components/dom.ts';
-import { emptyState } from '../../components/empty-state.ts';
 import { getState } from '../../store/store.ts';
 import { machineName } from './pool-models.ts';
 import { sortableTable } from '../../components/data-table.ts';
@@ -135,18 +134,15 @@ export function renderPoolGpus(view: PoolSnapshot) {
   if (shownGpuPeerIds.size === 0 && (selectedSwarm === 'auto' || selectedSwarm === 'public')) {
     gpuRows.push({ role: 'Public', name: 'Public Swarm GPUs', detail: 'auto-joins idle GPUs for this model', slices: [], peer: true, layers: 'Waiting for peers', share: '<span class="muted">None online</span>', action: '' });
   }
-  if (!selectedEntry) {
-    part('pool-gpu-list').html = emptyState('Add a model above to see its GPUs and layer split.', { block: true });
-  } else {
-    // In a narrow window each GPU is a card, its name first (table--stack).
-    part('pool-gpu-list').html = sortableTable({ id: 'pool-gpus-table', className: 'table--stack', columns: GPU_COLUMNS, rows: gpuRows, row: row => `<tr>
-      <td class="pool-gpu-name" title="${esc(`${row.name} · ${row.detail}`)}"><strong>${esc(row.name)}</strong> <span class="muted">· ${esc(row.detail)}</span></td>
-      <td class="fit pool-gpu-role">${esc(row.role)}</td>
-      <td class="pool-col-layers"><span class="pool-gpu-layers-cell">${pieceBarHtml(row.slices, row.peer)}<span class="pool-gpu-layers">${esc(row.layers)}</span></span></td>
-      <td class="fit pool-gpu-meta">${row.share}</td>
-      <td class="fit">${row.action}</td>
-    </tr>` });
-  }
+  const note = selectedEntry ? '' : '<div class="strip"><span class="muted">Available GPUs — add a model above to see its layer split.</span></div>';
+  // In a narrow window each GPU is a card, its name first (table--stack).
+  part('pool-gpu-list').html = note + sortableTable({ id: 'pool-gpus-table', className: 'table--stack', columns: GPU_COLUMNS, rows: gpuRows, row: row => `<tr>
+    <td class="pool-gpu-name" title="${esc(`${row.name} · ${row.detail}`)}"><strong>${esc(row.name)}</strong> <span class="muted">· ${esc(row.detail)}</span></td>
+    <td class="fit pool-gpu-role">${esc(row.role)}</td>
+    <td class="pool-col-layers"><span class="pool-gpu-layers-cell">${pieceBarHtml(row.slices, row.peer)}<span class="pool-gpu-layers">${esc(row.layers)}</span></span></td>
+    <td class="fit pool-gpu-meta">${row.share}</td>
+    <td class="fit">${row.action}</td>
+  </tr>` });
   const poolFoot = $('pipeline-engine-state')?.parentElement;
   if (poolFoot) poolFoot.hidden = !selectedEntry;
 

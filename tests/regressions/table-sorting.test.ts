@@ -218,8 +218,9 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
       assert.equal(await cellOf(last).getAttribute('aria-sort'), 'descending', `#${table}: the header shows the sort chosen in the control`);
       await cellOf(last).locator('button.sort').click();
       await page.setViewportSize({ width: 390, height: 844 });
-      // Back on a phone a details sheet closes (components/splitter.ts), hiding a control inside
-      // it, so the control is read whether shown or not.
+      // Back on a phone a details sheet closes (components/splitter.ts) on the next frame, hiding
+      // a control inside it, so wait for panes to close and read the control whether shown or not.
+      await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('.pane')].every(pane => pane.dataset.collapsed === 'true'));
       await control.waitFor({ state: 'attached' });
       assert.equal(await select.inputValue(), '', `#${table}: a press on the header shows in the control`);
       assert.deepEqual(await rowsOf(page, table), natural);
