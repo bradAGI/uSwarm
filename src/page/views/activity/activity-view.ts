@@ -10,6 +10,7 @@ import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { button } from '../../components/button.ts';
+import { barChart } from '../../components/chart.ts';
 import { $, part } from '../../components/dom.ts';
 import { sortableHead, sortedRows, wireTableSorts } from '../../components/data-table.ts';
 import { nameText } from '../models/model-table.ts';
@@ -79,7 +80,15 @@ export function renderActivity() {
   const hasAnyActivity = summary.by_day.some(day => day.served || day.used);
   $('activity-chart').hidden = !hasAnyActivity;
   $('activity-tabs').hidden = !hasAnyActivity;
-  if (hasAnyActivity) part('activity-chart').html = activityChart(summary.by_day);
+  // Classic draws the lines; Studio the bars of the same figures (components/chart.ts).
+  if (hasAnyActivity) {
+    part('activity-chart').html = activityChart(summary.by_day) + barChart({
+      label: `Swarm Points shared and used per day, ${summary.by_day[0].day} to ${summary.by_day.at(-1).day} (UTC)`,
+      series: [{ key: 'served', label: 'Shared' }, { key: 'used', label: 'Used' }],
+      points: summary.by_day.map(day => ({ label: day.day, values: { served: day.served, used: day.used } })),
+      format: creditsText,
+    });
+  }
   for (const tab of $('activity-tabs').children as HTMLCollectionOf<HTMLElement>) {
     const selected = tab.dataset.group === activityGroup;
     tab.setAttribute('aria-selected', String(selected));

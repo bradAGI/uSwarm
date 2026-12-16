@@ -34,13 +34,20 @@ function controlProblems() {
   return out;
 }
 
-test('every control on every view and tab fits, shows, is big enough and says what it does, from a phone to a desktop', { skip: await absent('chromium'), timeout: 600_000 }, async t => {
+// The sizes judged, from a phone to a wide desktop, in each of the page's designs (views/shell/design.ts).
+const SIZES = [[390, 844], [768, 1024], [1024, 768], [1440, 900]];
+const DESIGNS = ['classic', 'studio'];
+
+test('every control on every view and tab fits, shows, is big enough and says what it does, from a phone to a desktop, in each design', { skip: await absent('chromium'), timeout: 1_200_000 }, async t => {
   const node = await startNode(t, { ...ALONE, nickname: 'Tester' });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const [width, height] of [[390, 844], [768, 1024], [1440, 900]]) {
+  for (const design of DESIGNS) for (const [width, height] of SIZES) {
     const page = await browser.newPage({ viewport: { width, height } });
-    await page.addInitScript(() => localStorage.setItem('sidecar_welcome_v3_2', '1'));
+    await page.addInitScript(chosen => {
+      localStorage.setItem('sidecar_welcome_v3_2', '1');
+      if (chosen === 'studio') localStorage.setItem('sidecar_design', JSON.stringify(chosen));
+    }, design);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(node.url);
@@ -61,8 +68,8 @@ test('every control on every view and tab fits, shows, is big enough and says wh
         for (const problem of await page.evaluate(controlProblems)) problems.add(`view ${view} tab ${index}: ${problem}`);
       }
     }
-    assert.deepEqual([...problems], [], `at ${width}x${height}`);
-    assert.deepEqual(errors, [], `no page error at ${width}x${height}`);
+    assert.deepEqual([...problems], [], `${design} at ${width}x${height}`);
+    assert.deepEqual(errors, [], `no page error in ${design} at ${width}x${height}`);
     await page.close();
   }
 });

@@ -98,6 +98,17 @@ export function renderNav() {
       attributes: { 'aria-current': current ? 'page' : 'false' },
     });
   }).join('');
+  renderViewHeader();
+}
+
+// The count beside the view's name, from its sidebar entry (Studio draws it), and the view's name
+// on the page's body, which Studio's section list heads with.
+function renderViewHeader() {
+  const shown = NAV.find(item => item.view && item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter);
+  const count = shown?.count && getState().node ? shown.count() : null;
+  $('view-count').textContent = count === null ? '' : String(count);
+  $('view-count').hidden = count === null;
+  document.body.dataset.viewName = VIEW_TITLES[getState().currentView] ?? '';
 }
 
 function showPeersTopTab(tab) {

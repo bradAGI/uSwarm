@@ -1,0 +1,75 @@
+/* Studio's chat, settings and activity (views/shell/design.ts). From 1024 px the conversation list
+   and Settings' sections sit in the section list (styles/design/studio-shell.css places them). The
+   thread is a centred column at most 760 px wide; your messages are raised cards; replies read at
+   14 px; the composer is a 20 px card with a blue gradient rim, its Send the inverted primary.
+   Settings' cards and Activity's tiles and chart are panels with a gradient hairline on top; the
+   chart's bars are the greys with blue for what you shared (components/chart.ts). */
+@layer design {
+  :root[data-design="studio"] .chat-main { --chat-column: 760px; background: var(--studio-bg); }
+  :root[data-design="studio"] .chat-messages { gap: var(--studio-space-24); padding-top: var(--studio-space-24); }
+  :root[data-design="studio"] .chat-bubble { font-size: var(--studio-text-14); line-height: var(--studio-leading-24); letter-spacing: -0.01em; }
+  :root[data-design="studio"] .chat-bubble.user { padding: var(--studio-space-12) var(--studio-space-16); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12) var(--studio-radius-12) var(--studio-radius-4) var(--studio-radius-12); background: var(--studio-raise); box-shadow: var(--studio-card-shadow); color: var(--studio-text); font-size: var(--studio-text-13); line-height: var(--studio-leading-20); }
+  :root[data-design="studio"] .chat-meta { gap: var(--studio-space-16); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .chat-thinking > summary { display: inline-flex; align-items: center; height: var(--studio-h-24); padding: 0 var(--studio-space-8); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-full); font: 400 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .composer { position: relative; gap: var(--studio-space-8); margin-bottom: var(--studio-space-24); padding: var(--studio-space-12) var(--studio-space-12) var(--studio-space-12) var(--studio-space-16); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-20); background: var(--studio-raise); box-shadow: var(--studio-card-shadow); }
+  :root[data-design="studio"] .composer::before { content: ''; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; background: linear-gradient(180deg, var(--studio-blue-rim), transparent 60%); mask: linear-gradient(var(--mask-opaque) 0 0) content-box exclude, linear-gradient(var(--mask-opaque) 0 0); pointer-events: none; }
+  :root[data-design="studio"] .composer:focus-within { border-color: var(--studio-line-strong); box-shadow: var(--studio-card-shadow), var(--studio-glow); }
+  :root[data-design="studio"] .composer textarea { font-size: var(--studio-text-14); line-height: var(--studio-leading-20); }
+  :root[data-design="studio"] .picker-button, :root[data-design="studio"] .composer__chip { height: var(--studio-h-32); gap: var(--studio-space-8); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
+  :root[data-design="studio"] .composer__status { font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] #chat-send { height: var(--studio-h-32); }
+  :root[data-design="studio"] .chat-welcome h2 { font: 600 var(--studio-text-20)/var(--studio-leading-28) var(--studio-font); letter-spacing: var(--studio-track-tight); }
+  :root[data-design="studio"] :is(.sample-prompt, .quickstart-card, .quickstart-live) { border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: var(--studio-panel); color: var(--studio-text-2); }
+  :root[data-design="studio"] .sample-prompt:hover { border-color: var(--studio-line-strong); background: var(--studio-raise); color: var(--studio-text); }
+  /* Panels: Settings' cards, Activity's tiles and chart, with a gradient hairline on top. */
+  :root[data-design="studio"] :is(.settings-card, .tile, .kpi-strip .kpi, #activity-chart) { position: relative; overflow: hidden; border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: var(--studio-panel); }
+  :root[data-design="studio"] :is(.settings-card, .tile, .kpi-strip .kpi, #activity-chart)::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--studio-line-strong), transparent); pointer-events: none; }
+  :root[data-design="studio"] .settings__title { font: 600 var(--studio-text-20)/var(--studio-leading-28) var(--studio-font); letter-spacing: var(--studio-track-tight); }
+  :root[data-design="studio"] .settings-card__title { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
+  :root[data-design="studio"] .setting-row { gap: var(--studio-space-24); padding: var(--studio-space-16); border-color: var(--studio-line); }
+  :root[data-design="studio"] .setting-row__label { font-weight: 500; }
+  :root[data-design="studio"] .setting-row__hint { margin-top: var(--studio-space-4); font-size: var(--studio-text-12); line-height: var(--studio-leading-16); color: var(--studio-text-3); }
+  /* Activity. */
+  :root[data-design="studio"] :is(.kpi-strip, .tiles) { gap: var(--studio-space-16); padding: var(--studio-space-24) var(--studio-space-32) 0; background: none; border: 0; }
+  :root[data-design="studio"] :is(.kpi-strip .kpi, .tile) { flex: 1 1 160px; padding: var(--studio-space-16); }
+  :root[data-design="studio"] :is(.kpi small, .tile span) { font-size: var(--studio-text-12); line-height: var(--studio-leading-16); letter-spacing: 0; text-transform: none; color: var(--studio-text-3); }
+  :root[data-design="studio"] :is(.tile strong, .kpi strong) { margin-top: var(--studio-space-8); font: 500 var(--studio-text-28)/var(--studio-leading-32) var(--studio-font-mono); letter-spacing: -0.04em; color: var(--studio-text); }
+  :root[data-design="studio"] #activity-chart { margin: var(--studio-space-16) var(--studio-space-32); padding: var(--studio-space-16); }
+  :root[data-design="studio"] #activity-chart > :is(.chart-legend, .chart__plot) { display: none; }
+  :root[data-design="studio"] .chart-bars { display: flex; flex-direction: column; gap: var(--studio-space-8); margin: 0; }
+  :root[data-design="studio"] .chart-bars__legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-4) var(--studio-space-16); font: 400 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .chart-bars__key { display: inline-flex; align-items: center; gap: var(--studio-space-8); }
+  :root[data-design="studio"] .chart-bars__key::before { content: ''; width: 8px; height: 8px; border-radius: 2px; }
+  :root[data-design="studio"] .chart-bars__key--served::before { background: var(--chart-highlight); }
+  :root[data-design="studio"] .chart-bars__key--used::before { background: var(--chart-base); }
+  :root[data-design="studio"] .chart-bars__bar--served { fill: var(--chart-highlight); }
+  :root[data-design="studio"] .chart-bars__bar--used { fill: var(--chart-base); }
+  :root[data-design="studio"] .chart-bars__span { margin-left: auto; }
+  :root[data-design="studio"] .chart-bars__plot { display: block; width: 100%; height: 150px; overflow: visible; }
+  :root[data-design="studio"] .chart-bars__base { stroke: var(--studio-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  :root[data-design="studio"] #activity-tabs { gap: var(--studio-space-16); margin: 0 var(--studio-space-32); padding: 0; background: none; border-bottom: 1px solid var(--studio-line); }
+  :root[data-design="studio"] #activity-tabs [role="tab"] { height: auto; padding: 0 0 var(--studio-space-12); border: 0; border-radius: 0; background: none; color: var(--studio-text-3); font-size: var(--studio-text-13); }
+  :root[data-design="studio"] #activity-tabs [role="tab"][aria-selected="true"] { background: none; box-shadow: inset 0 -2px 0 var(--studio-blue); color: var(--studio-text); }
+  :root[data-design="studio"] #credits-activity-panel > .strip { padding: var(--studio-space-16) var(--studio-space-32) 0; background: none; border: 0; }
+  :root[data-design="studio"] #credits-activity-panel > .scroll > table { padding: 0 var(--studio-space-24); }
+
+  @media (min-width: 1024px) {
+    :root[data-design="studio"] .view > .chat-list { position: static; display: flex; width: auto; background: none; border: 0; box-shadow: none; }
+    :root[data-design="studio"] .view > .chat-main { grid-row: 2 / -1; }
+    :root[data-design="studio"] .chat-list-head { height: auto; padding: 0 0 var(--studio-space-8); border: 0; }
+    :root[data-design="studio"] .chat-list-head h3 { display: none; }
+    :root[data-design="studio"] .chat-list ul { flex: none; gap: var(--studio-space-2); padding: 0; }
+    :root[data-design="studio"] .chat-list li > :first-child { min-height: var(--studio-h-32); border-radius: var(--studio-radius-8); }
+    :root[data-design="studio"] #chat-export { margin: var(--studio-space-8) 0 0; }
+    :root[data-design="studio"] .chat-list-toggle { display: none; }
+    /* Settings: its sections in the section list, the form beside it. */
+    :root[data-design="studio"] .view > .settings { display: contents; }
+    :root[data-design="studio"] .settings__sections { gap: var(--studio-space-2); background: none; border: 0; }
+    :root[data-design="studio"] .settings__sections [role="tab"] { gap: var(--studio-space-8); height: var(--studio-h-32); padding: 0 var(--studio-space-8); border-radius: var(--studio-radius-8); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-2); }
+    :root[data-design="studio"] .settings__sections [role="tab"]:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] .settings__sections [role="tab"][aria-selected="true"] { background: var(--studio-hi); color: var(--studio-text); font-weight: 500; box-shadow: inset 0 0 0 1px var(--studio-line); }
+    :root[data-design="studio"] .settings__sections [role="tab"][aria-selected="true"] .icon { color: var(--studio-blue-hi); }
+    :root[data-design="studio"] .settings__main { grid-column: 3 / -1; grid-row: 2 / -1; min-height: 0; }
+    :root[data-design="studio"] .settings__form { padding: var(--studio-space-24) var(--studio-space-32); }
+  }
+}

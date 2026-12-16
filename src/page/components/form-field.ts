@@ -33,13 +33,14 @@ export const textInput = ({ id, type = 'text', value, placeholder, inputMode, re
 export interface SelectOptions {
   id?: string;
   ariaLabel?: string;
+  describedBy?: string;
   options: { value: string | number; label: string; selected?: boolean; disabled?: boolean }[];
   data?: Record<string, unknown>;
 }
 
 // A native <select> of the given options, every value and label escaped.
-export const selectInput = ({ id, ariaLabel, options, data }: SelectOptions) =>
-  `<select${attrs({ id, 'aria-label': ariaLabel })}${dataAttrs(data)}>${options.map(option => `<option${attrs({ value: option.value, selected: option.selected, disabled: option.disabled })}>${esc(option.label)}</option>`).join('')}</select>`;
+export const selectInput = ({ id, ariaLabel, describedBy, options, data }: SelectOptions) =>
+  `<select${attrs({ id, 'aria-label': ariaLabel, 'aria-describedby': describedBy })}${dataAttrs(data)}>${options.map(option => `<option${attrs({ value: option.value, selected: option.selected, disabled: option.disabled })}>${esc(option.label)}</option>`).join('')}</select>`;
 
 export interface FormFieldOptions {
   id: string;

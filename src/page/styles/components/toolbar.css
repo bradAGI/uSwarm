@@ -19,6 +19,8 @@
      hidden takes no room. */
   /* The view's name: for assistive technology, and shown on a phone's top bar (below). */
   .toolbar-title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The view's count beside its name: drawn only by a design that shows the name (Studio). */
+  .toolbar-count { display: none; }
   .toolbar-item { display: inline-flex; align-items: center; }
   #toolbar .toolbar-item:not(:has(> button:not([hidden]))) { display: none; }
   @media (max-width: 1023px) {

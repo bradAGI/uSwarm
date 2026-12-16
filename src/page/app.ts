@@ -39,6 +39,7 @@ import { mountSidebar, switchView } from './views/shell/sidebar.ts';
 import { mountStatusBar } from './views/shell/status-bar.ts';
 import { mountGroups, renderGroups } from './views/groups/groups-view.ts';
 import { mountTheme } from './views/shell/theme.ts';
+import { mountDesign } from './views/shell/design.ts';
 
 // Sizes computed from data are set through the CSSOM (components/computed-styles.ts) from the first draw on.
 watchComputedStyles();
@@ -84,6 +85,7 @@ mountApiKeys();
 mountDesktop();
 mountDialogs();
 mountTheme();
+mountDesign();
 mountWelcomeScreen();
 
 // The node pushes its state from now on, and the page starts on the chat.

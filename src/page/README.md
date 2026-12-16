@@ -138,7 +138,7 @@ Places where drawing, fetching and state are still coupled are marked `TODO(fram
 
 The page's looks are in `styles/`, one stylesheet per concern, each linked from `index.html` and
 listed in `STATIC_FILES` (served as `text/css`, untouched). Each file holds its rules in one CSS
-cascade layer, and `tokens.css` declares their order once: `@layer tokens, base, components, views`.
+cascade layer, and `tokens.css` declares their order once: `@layer tokens, base, components, views, design`.
 A rule in a later layer wins over one in an earlier layer whatever their specificity, so a view's
 rule overrides a component's without a longer selector.
 
@@ -147,7 +147,10 @@ rule overrides a component's without a longer selector.
 | `tokens.css` | `tokens` | Every color, light and dark with `light-dark()`, the welcome screen's palette, fonts, radii, shadows, the spacing scale (`--space-1` to `--space-12`) and the type scale (`--text-10` to `--text-46`, one per size in use) |
 | `base.css` | `base` | Element defaults and the page shell: the window grid, the sidebar column, the main pane, the brand, the loading overlay |
 | `components/*.css` | `components` | One stylesheet per kind of element several views use: buttons, the toolbar, the sidebar, tables, strips, menus, chips and badges, segmented controls, bars, tabs, the splitter and detail pane, facts, forms, empty states, code, Markdown, dialogs, the update banner, the status bar, and small utilities (`.mono`, `.muted`, `.text-12`...) |
+| `design/*.css` | `design` | A design other than Classic (`views/shell/design.ts`): Studio's window, lists, panes and chat, every rule under `:root[data-design="studio"]` and its fonts' `@font-face`, so Classic is untouched. A design changes styles, never views: it places the views' own parts (with CSS grid and `display: contents`) and restyles them, and its colours, sizes and fonts are tokens in `tokens.css` |
 | `views/*.css` | `views` | What one view still needs: chat, models, discover, gpu-pool, groups, peers, activity, settings, the welcome screens, and `layout.css` (per-view overrides of the shell and the narrow-window layout, last so that it wins) |
+
+The design is the root's `data-design` attribute (none for Classic), applied before the first paint by `boot.ts` from `sidecar_design` and changed in Settings › General. Studio's bundled fonts are in `fonts/` (Geist, SIL Open Font License, `fonts/OFL.txt`).
 
 The rules for new code are in `AGENTS.md`: no inline `style` attribute (only a value computed from
 data, such as a bar's width, is still written as one), no color outside `tokens.css`, sizes from

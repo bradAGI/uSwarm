@@ -1,6 +1,11 @@
 /* The Library view (Models): its filters, the first-model panels, the engines table and the
    torrent speed caps. */
 @layer views {
+  /* A model's facts under its name, the inspector's header and its actions at its foot: drawn only
+     by a design that shows them (Studio, styles/design/); Classic has them as columns and in the toolbar. */
+  .model-sub, .inspector-head, .inspector-actions { display: none; }
+  /* The filters' strip shows only while something needs attention (views/models/model-table.ts). */
+  .model-filters[data-quiet="true"] { display: none; }
   /* Full-width 2-panel onboarding when no local model is running yet. */
   #models-empty { max-width: none; padding: 24px 16px; }
   #models-empty[data-starter="true"] { display: flex; flex-direction: column; padding: 0; }

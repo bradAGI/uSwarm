@@ -35,6 +35,7 @@
 <link rel="stylesheet" href="/styles/components/status-bar.css">
 <link rel="stylesheet" href="/styles/components/toast.css">
 <link rel="stylesheet" href="/styles/components/tooltip.css">
+<link rel="stylesheet" href="/styles/components/chart.css">
 <link rel="stylesheet" href="/styles/views/chat.css">
 <link rel="stylesheet" href="/styles/views/models.css">
 <link rel="stylesheet" href="/styles/views/discover.css">
@@ -45,6 +46,10 @@
 <link rel="stylesheet" href="/styles/views/settings.css">
 <link rel="stylesheet" href="/styles/views/welcome.css">
 <link rel="stylesheet" href="/styles/views/layout.css">
+<link rel="stylesheet" href="/styles/design/studio-shell.css">
+<link rel="stylesheet" href="/styles/design/studio-tables.css">
+<link rel="stylesheet" href="/styles/design/studio-panes.css">
+<link rel="stylesheet" href="/styles/design/studio-chat.css">
 </head>
 <body>
 
@@ -70,6 +75,7 @@
 <header id="toolbar">
   <span class="toolbar-item nav-toggle"><button type="button" class="btn" id="nav-toggle" aria-label="Sections" aria-expanded="false" aria-controls="sidebar" data-tip="Show or hide the sections"><span data-icon="menu"></span></button></span>
   <h1 class="toolbar-title" id="view-title">Chat</h1>
+  <span class="toolbar-count" id="view-count" hidden></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="models-get-btn" aria-label="Get Models" data-tip="Find and download models"><span data-icon="download"></span><span class="btn__label">Get Models</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn btn-primary" id="swarms-tb-create" aria-label="New private group" data-tip="Make a new private group"><span data-icon="plus"></span><span class="btn__label">New private group</span></button></span>
@@ -231,6 +237,7 @@
     </div>
     <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" ></div>
     <div class="pane" id="models-pane">
+      <div class="inspector-head" id="model-inspector-head"></div>
       <div class="tabs" id="model-tabs" role="tablist" aria-label="Model details">
         <button type="button" role="tab" data-tab="general" data-tip="What this model is, and how you share it"><span data-icon="info"></span>General</button>
         <button type="button" role="tab" data-tab="pricing" data-tip="What it costs to use, and what you charge"><span data-icon="activity"></span>Price</button>
@@ -239,6 +246,7 @@
         <button type="button" class="pane-toggle" id="models-pane-toggle" aria-expanded="true" data-tip="Hide the details pane">Hide</button>
       </div>
       <div class="scroll" id="model-pane"></div>
+      <div class="inspector-actions" id="model-inspector-actions"></div>
     </div>
   </section>
 
@@ -638,6 +646,10 @@
                   <button type="button" class="btn" data-clear-target="s-models_dir" aria-label="Use the default folder" data-tip="Use the default models folder">Default</button>
                   <input type="hidden" id="s-models_dir">
                 </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="design-select">Design</label><p class="setting-row__hint" id="design-select-hint">How the window is laid out: Classic, a compact torrent-client layout, or Studio, roomier with details on the right.</p></div>
+                <div class="setting-row__control" id="design-control"></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-license_lookup">Look up licenses on Hugging Face</label><p class="setting-row__hint" id="s-license_lookup-hint">Sends only a cached model's repository name and revision, never anything about you.</p></div>

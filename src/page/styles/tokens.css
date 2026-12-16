@@ -1,7 +1,8 @@
 /* Design tokens: every color the page uses (light and dark, with light-dark()), the spacing
    and type scales, fonts, radii and shadows. No other stylesheet writes a color; they use these.
-   The order of the cascade layers is declared here, once. */
-@layer tokens, base, components, views;
+   The order of the cascade layers is declared here, once: `design` comes last, so that a design
+   other than Classic (styles/design/, under :root[data-design]) wins over the views. */
+@layer tokens, base, components, views, design;
 
 @layer tokens {
   :root {
@@ -102,4 +103,114 @@
   }
   :root[data-theme="light"] { color-scheme: light; }
   :root[data-theme="dark"] { color-scheme: dark; }
+
+  /* Studio (views/shell/design.ts): "Mono+", the HLLM Studio system with µSwarm's blue, in Geist
+     (styles/design/studio-fonts.css). Light and dark come from light-dark(), as above. Every
+     colour, size, space, corner, shadow, typeface and timing Studio's stylesheets use is one of
+     these; the chrome (rail, section list) recedes behind the canvas and the panels. */
+  :root[data-design="studio"] {
+    --studio-chrome: light-dark(#f5f5f6, #08080a);
+    --studio-bg: light-dark(#fdfdfd, #0c0c0e);
+    --studio-panel: light-dark(#ffffff, #101013);
+    --studio-raise: light-dark(#ffffff, #16161a);
+    --studio-well: light-dark(#f4f4f5, #131316);
+    --studio-hi: light-dark(rgba(0,0,0,0.035), rgba(255,255,255,0.06));
+    --studio-hover: light-dark(rgba(0,0,0,0.03), rgba(255,255,255,0.035));
+    --studio-sel: light-dark(rgba(59,130,246,0.07), rgba(59,130,246,0.09));
+    --studio-line: light-dark(rgba(0,0,0,0.07), rgba(255,255,255,0.07));
+    --studio-line-strong: light-dark(rgba(0,0,0,0.12), rgba(255,255,255,0.12));
+    --studio-text: light-dark(#18181b, #ededef);
+    --studio-text-2: light-dark(#52525b, #a1a1aa);
+    --studio-text-3: light-dark(#6b6b74, #7c7c85);
+    --studio-text-4: light-dark(#a1a1aa, #52525a);
+    --studio-inv: light-dark(#18181b, #fafafa);
+    --studio-inv-text: light-dark(#fafafa, #0a0a0b);
+    --studio-blue: #3b82f6;
+    --studio-blue-hi: light-dark(#2563eb, #60a5fa);
+    --studio-blue-text: light-dark(#2563eb, #93c5fd);
+    --studio-blue-soft: light-dark(rgba(59,130,246,0.1), rgba(59,130,246,0.14));
+    --studio-blue-wash: rgba(59,130,246,0.12);
+    --studio-blue-rim: rgba(59,130,246,0.35);
+    --studio-ok: #22c55e;
+    --studio-ok-halo: rgba(34,197,94,0.15);
+    --studio-warn: light-dark(#c2780a, #f5b13d);
+    --studio-warn-halo: rgba(245,177,61,0.16);
+    --studio-warn-bg: light-dark(rgba(217,119,6,0.06), rgba(245,177,61,0.07));
+    --studio-warn-edge: light-dark(rgba(217,119,6,0.22), rgba(245,177,61,0.22));
+    --studio-err: light-dark(#dc2626, #f87171);
+    --studio-glow: 0 0 0 1px rgba(59,130,246,0.35), 0 0 20px rgba(59,130,246,0.15);
+    --studio-card-shadow: light-dark(0 1px 2px rgba(0,0,0,0.04), 0 1px 0 rgba(255,255,255,0.04) inset), light-dark(0 12px 32px -14px rgba(0,0,0,0.12), 0 12px 32px -12px rgba(0,0,0,0.6));
+    --studio-pop-shadow: light-dark(0 12px 28px -8px rgba(0,0,0,0.18), 0 12px 28px -8px rgba(0,0,0,0.55));
+    --studio-lift-shadow: light-dark(0 8px 20px -8px rgba(0,0,0,0.3), 0 8px 20px -8px rgba(0,0,0,0.5));
+    --studio-logo-shadow: drop-shadow(0 6px 14px rgba(37,99,235,0.35));
+    --studio-knob: #ffffff;
+    /* Type: the only sizes, line heights and weights Studio uses. */
+    --studio-font: 'Geist', 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --studio-font-mono: 'Geist Mono', 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+    --studio-text-11: 11px;
+    --studio-text-12: 12px;
+    --studio-text-13: 13px;
+    --studio-text-14: 14px;
+    --studio-text-16: 16px;
+    --studio-text-20: 20px;
+    --studio-text-28: 28px;
+    --studio-leading-16: 16px;
+    --studio-leading-20: 20px;
+    --studio-leading-24: 24px;
+    --studio-leading-28: 28px;
+    --studio-leading-32: 32px;
+    --studio-track-tight: -0.02em;
+    --studio-track-caps: 0.08em;
+    /* Space, corners and the heights of controls. */
+    --studio-space-2: 2px;
+    --studio-space-4: 4px;
+    --studio-space-8: 8px;
+    --studio-space-12: 12px;
+    --studio-space-16: 16px;
+    --studio-space-20: 20px;
+    --studio-space-24: 24px;
+    --studio-space-32: 32px;
+    --studio-radius-4: 4px;
+    --studio-radius-6: 6px;
+    --studio-radius-8: 8px;
+    --studio-radius-12: 12px;
+    --studio-radius-20: 20px;
+    --studio-radius-full: 999px;
+    --studio-h-24: 24px;
+    --studio-h-32: 32px;
+    --studio-h-40: 40px;
+    --studio-header: 58px;
+    --studio-rail: 60px;
+    --studio-sections: 216px;
+    --studio-ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --studio-fast: 150ms;
+    --studio-normal: 200ms;
+    --studio-slow: 300ms;
+    /* A detail pane beside its list (styles/design/studio-panes.css, components/splitter.ts). */
+    --pane-width: 336px;
+    --row: 48px;
+    /* The page's own roles, in Studio's colours. */
+    --bg-base: var(--studio-chrome);
+    --bg-surface: var(--studio-bg);
+    --bg-raised: var(--studio-well);
+    --bg-hover: var(--studio-hover);
+    --border: var(--studio-line);
+    --border-active: var(--studio-line-strong);
+    --text-primary: var(--studio-text);
+    --text-secondary: var(--studio-text-2);
+    --text-muted: var(--studio-text-3);
+    --accent: var(--studio-blue-hi);
+    --accent-hover: var(--studio-blue);
+    --accent-glow: var(--studio-blue-soft);
+    --select: var(--studio-sel);
+    --green: var(--studio-ok);
+    --amber: var(--studio-warn);
+    --amber-text: var(--studio-warn);
+    --radius: var(--studio-radius-8);
+    --sans: var(--studio-font);
+    --display: var(--studio-font);
+    --mono: var(--studio-font-mono);
+    --chart-base: var(--studio-text-4);
+    --chart-highlight: var(--studio-blue);
+  }
 }

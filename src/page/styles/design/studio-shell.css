@@ -1,0 +1,146 @@
+/* Studio's window (views/shell/design.ts): "Mono+". At every width: Geist (bundled, src/page/fonts/),
+   Studio's colours, the type, space and radius scales, 32 px controls, outlined buttons and the
+   inverted primary, the focus ring and quick eased motion. From 1024 px the window is one grid: an
+   icon rail (the sidebar, its labels visually hidden), a section list holding the view's own
+   filters, sections or conversations, one 58 px header line across the window, the view, and the
+   inspector on the right (styles/design/studio-panes.css). The status bar is the system card at the
+   foot of the section list: the same element, drawn by the same function
+   (views/shell/status-bar.ts). The wrappers between the window and a view's parts are
+   `display: contents`, so each part takes its place in the window's grid; no markup moves.
+   Below 600 px only tokens change. Every value is a token from tokens.css. */
+@layer design {
+  /* Geist and Geist Mono (SIL Open Font License, src/page/fonts/OFL.txt). Declared here only, so a
+     window in Classic never loads them. */
+  @font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+
+  :root[data-design="studio"] body { font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); letter-spacing: -0.006em; font-feature-settings: 'ss01', 'cv11'; }
+  :root[data-design="studio"] :is(b, strong) { font-weight: 600; }
+  /* Controls: 32 px, 8 px corners, outlined; the primary inverted. */
+  :root[data-design="studio"] .btn { height: var(--studio-h-32); gap: var(--studio-space-8); padding: 0 var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: transparent; color: var(--studio-text); font: 500 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
+  :root[data-design="studio"] .btn:hover:not(:disabled) { border-color: var(--studio-line-strong); background: var(--studio-hover); }
+  :root[data-design="studio"] .btn-sm, :root[data-design="studio"] td .btn { height: var(--studio-h-24); padding: 0 var(--studio-space-8); font-size: var(--studio-text-12); border-radius: var(--studio-radius-6); }
+  :root[data-design="studio"] :is(.btn-primary, #toolbar .btn-primary) { border-color: var(--studio-inv); background: var(--studio-inv); color: var(--studio-inv-text); font-weight: 600; }
+  :root[data-design="studio"] .btn-primary:hover:not(:disabled) { border-color: var(--studio-inv); background: var(--studio-inv); transform: translateY(-1px); }
+  :root[data-design="studio"] :is(.search, .select-sm, #list-search, .strip-input, .field select, .form select, .form input, .form textarea, .setting-row__control :is(input:not([type="checkbox"]), select), .folder-pill, .modal-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)) { border: 1px solid var(--studio-line); border-radius: var(--studio-radius-8); background: var(--studio-well); color: var(--studio-text); }
+  :root[data-design="studio"] :is(.segmented, .share-seg) { gap: var(--studio-space-2); padding: var(--studio-space-2); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-8); background: var(--studio-well); }
+  :root[data-design="studio"] :is(.segmented, .share-seg) button { min-height: var(--studio-h-24); border: 0; border-radius: var(--studio-radius-6); background: none; color: var(--studio-text-2); font-weight: 500; }
+  :root[data-design="studio"] :is(.segmented button[aria-pressed="true"], .segmented button[aria-selected="true"], .share-seg button[aria-pressed="true"]) { background: var(--studio-raise); color: var(--studio-text); box-shadow: inset 0 0 0 1px var(--studio-line-strong); }
+  :root[data-design="studio"] .switch:checked { background: var(--studio-blue); }
+  /* Popovers: menus and dialogs on a raised card; tooltips 8 px. */
+  :root[data-design="studio"] :is(.context-menu, .filter-pop-menu, .picker-menu, .composer-pop) { padding: var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-12); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); }
+  :root[data-design="studio"] :is(.context-menu label, .context-menu .ctx-item, .picker-option) { min-height: var(--studio-h-32); border-radius: var(--studio-radius-8); }
+  :root[data-design="studio"] .modal { border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-12); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); }
+  :root[data-design="studio"] .tooltip-bubble { padding: var(--studio-space-8) var(--studio-space-12); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-raise); box-shadow: var(--studio-pop-shadow); color: var(--studio-text); font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
+  :root[data-design="studio"] .modal-backdrop { transition: opacity var(--studio-slow) var(--studio-ease); }
+  /* Squircles where the engine draws them. */
+  @supports (corner-shape: squircle) {
+    :root[data-design="studio"] :is(.btn, .search, #list-search, .segmented, .share-seg, .context-menu, .filter-pop-menu, .picker-menu, .modal, .settings-card, .composer, #statusbar, #nav button, .tile, #activity-chart, .inspector-head__stats) { corner-shape: squircle; }
+  }
+  :root[data-design="studio"] :focus-visible { outline: 2px solid var(--studio-blue); outline-offset: 2px; }
+  :root[data-design="studio"] :is(.btn, #nav button, .tabs [role="tab"], .settings__sections [role="tab"], .segmented button, td, #statusbar > button, .pane-toggle, .search, #list-search) { transition: background-color var(--studio-fast) var(--studio-ease), color var(--studio-fast) var(--studio-ease), border-color var(--studio-fast) var(--studio-ease), transform var(--studio-fast) var(--studio-ease); }
+  /* Mono where figures are read: ids, sizes, counts. */
+  :root[data-design="studio"] :is(.mono, code, td.num, .count) { font-family: var(--studio-font-mono); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  :root[data-design="studio"] :is(.tag, .chip, .badge, .badge-ok, .privacy-pill) { display: inline-flex; align-items: center; height: var(--studio-h-24); padding: 0 var(--studio-space-8); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; color: var(--studio-text-2); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); }
+  :root[data-design="studio"] :is(.tag[data-tone="ok"], .chip[data-tone="ok"], .badge-ok, .tag[data-tone="peer"]) { border-color: transparent; background: var(--studio-blue-soft); color: var(--studio-blue-text); }
+  :root[data-design="studio"] :is(.tag[data-tone="err"]) { border-color: var(--studio-err); color: var(--studio-err); }
+  :root[data-design="studio"] .chip[data-tone="warn"] { border-color: var(--studio-warn-edge); background: var(--studio-warn-bg); color: var(--studio-warn); }
+  /* A state: a round dot with a halo of its own colour, then its word. */
+  :root[data-design="studio"] .state { gap: var(--studio-space-8); color: var(--studio-text-2); }
+  :root[data-design="studio"] .state::before { width: 6px; height: 6px; border-radius: 50%; }
+  :root[data-design="studio"] .state[data-tone="ok"]::before { background: var(--studio-ok); box-shadow: 0 0 0 3px var(--studio-ok-halo); }
+  :root[data-design="studio"] :is(.state[data-tone="unverified"], .state[data-tone="warm"])::before { background: var(--studio-warn); box-shadow: 0 0 0 3px var(--studio-warn-halo); }
+  :root[data-design="studio"] .state[data-tone="peer"]::before { background: var(--studio-blue); box-shadow: 0 0 0 3px var(--studio-blue-soft); }
+  :root[data-design="studio"] .state[data-tone="err"] { color: var(--studio-err); }
+  :root[data-design="studio"] .state[data-tone="err"]::before { background: var(--studio-err); }
+  :root[data-design="studio"] h3 { font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); }
+
+  /* From 600 px: the header line over the view. */
+  @media (min-width: 600px) {
+    :root[data-design="studio"] #toolbar { min-height: var(--studio-header); gap: var(--studio-space-8); padding: 0 var(--studio-space-24); background: var(--studio-bg); border-bottom: 1px solid var(--studio-line); }
+    :root[data-design="studio"] #toolbar :is(.btn, input, select) { height: var(--studio-h-32); }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary):not(.btn-warn) { border-color: var(--studio-line-strong); background: transparent; }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary):not(.btn-warn):hover:not(:disabled) { border-color: var(--studio-line-strong); background: var(--studio-hover); }
+    :root[data-design="studio"] #toolbar > .toolbar-title { position: static; order: -2; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; font: 600 var(--studio-text-14)/var(--studio-leading-20) var(--studio-font); letter-spacing: var(--studio-track-tight); color: var(--studio-text); }
+    :root[data-design="studio"] #toolbar > .toolbar-count:not([hidden]) { order: -1; display: inline-flex; align-items: center; height: var(--studio-leading-20); margin-right: var(--studio-space-8); padding: 0 var(--studio-space-8); border-radius: var(--studio-radius-6); background: var(--studio-hi); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    :root[data-design="studio"] #toolbar > .nav-toggle { order: -3; }
+    :root[data-design="studio"] :is(#list-search, #discover-search) { height: var(--studio-h-32); padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] #list-search { flex: 0 1 280px; max-width: 280px; }
+    :root[data-design="studio"] :is(#list-search, #discover-search):hover { border-color: var(--studio-line-strong); }
+  }
+
+  /* Under 1440 px only the primary action keeps its words in the header line; the rest are their
+     icons, named by their aria-labels and tooltips. */
+  @media (min-width: 1024px) and (max-width: 1439px) {
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary) .btn__label { display: none; }
+    :root[data-design="studio"] #toolbar .btn:not(.btn-primary) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+  }
+
+  /* From 1024 px: the window's grid. */
+  @media (min-width: 1024px) {
+    :root[data-design="studio"] body { grid-template-columns: var(--studio-rail) var(--studio-sections) minmax(0, 1fr) auto auto; grid-template-rows: minmax(var(--studio-header), auto) auto auto auto auto minmax(0, 1fr) auto; background: var(--studio-bg); }
+    :root[data-design="studio"] :is(#sidebar, #sidebar .brand, #main) { display: contents; }
+    /* The chrome: the rail and the section list on the deepest ground, headed by the view's name. */
+    :root[data-design="studio"] body::before { content: ''; z-index: -1; grid-column: 1; grid-row: 1 / -1; background: var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; }
+    :root[data-design="studio"] body::after { content: attr(data-view-name); z-index: -1; grid-column: 2; grid-row: 1 / -1; padding: calc(var(--studio-header) + var(--studio-space-20)) var(--studio-space-20) 0; background: var(--studio-chrome); border-right: 1px solid var(--studio-line); pointer-events: none; font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
+    /* The logo heads the rail and the word mark the section list, on the header line. */
+    :root[data-design="studio"] #sidebar .brand > svg { grid-column: 1; grid-row: 1; width: 100%; height: var(--studio-header); padding: 13px 14px; border-bottom: 1px solid var(--studio-line); filter: var(--studio-logo-shadow); }
+    :root[data-design="studio"] #sidebar .brand > span { grid-column: 2; grid-row: 1; display: flex; align-items: center; padding: 0 var(--studio-space-20); border-bottom: 1px solid var(--studio-line); font: 600 var(--studio-text-16)/var(--studio-leading-24) var(--studio-font); letter-spacing: var(--studio-track-tight); }
+    /* The rail: the sections as 40 px icons, named by their tooltips and hidden labels; a blue
+       marker with a soft glow beside the one shown. */
+    :root[data-design="studio"] #nav { grid-column: 1; grid-row: 2 / -1; align-items: center; gap: var(--studio-space-4); padding: var(--studio-space-12) 0; overflow: visible; }
+    :root[data-design="studio"] #nav :is(h3, .nav-divider, button.sub, .count) { display: none; }
+    :root[data-design="studio"] #nav button { justify-content: center; width: var(--studio-h-40); height: var(--studio-h-40); padding: 0; border-radius: var(--studio-radius-8); background: none; color: var(--studio-text-2); box-shadow: none; }
+    :root[data-design="studio"] #nav button:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] #nav button[aria-current="page"] { background: var(--studio-hi); color: var(--studio-text); box-shadow: inset 0 0 0 1px var(--studio-line); }
+    :root[data-design="studio"] #nav button[aria-current="page"]::before { content: ''; position: absolute; left: -10px; top: 12px; bottom: 12px; width: 3px; border-radius: 0 2px 2px 0; background: var(--studio-blue); box-shadow: 0 0 12px var(--studio-blue); }
+    :root[data-design="studio"] #nav button[aria-current="page"] .nav-ico { color: var(--studio-text); }
+    :root[data-design="studio"] #nav .nav-ico { width: 18px; height: 18px; color: inherit; }
+    :root[data-design="studio"] #nav .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    :root[data-design="studio"] #nav .nav-alert { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; margin: 0; padding: 0; overflow: hidden; border-radius: 50%; background: var(--studio-warn); box-shadow: 0 0 0 2px var(--studio-chrome); color: transparent; font-size: 0; }
+    :root[data-design="studio"] #nav button[data-view="settings"] { margin-top: auto; }
+    /* The header line over the view; the view's parts in the columns beside it. */
+    :root[data-design="studio"] #toolbar { grid-column: 3; grid-row: 1; padding-block: var(--studio-space-12); }
+    /* A narrow header line wraps rather than run under the inspector; the pool's choosers keep only their names. */
+    :root[data-design="studio"] .pool-lend-wrap__label { display: none; }
+    :root[data-design="studio"] .pool-lend-pill { width: auto; }
+    :root[data-design="studio"] :is(#pipeline-start, #pipeline-stop) .btn__label { display: none; }
+    :root[data-design="studio"] :is(#pipeline-start, #pipeline-stop) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"] #theme-toggle .btn__label { display: none; }
+    :root[data-design="studio"] #theme-toggle { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"] #main > :not(.view) { grid-column: 3 / -1; }
+    :root[data-design="studio"] .view:not([hidden]) { display: contents; }
+    :root[data-design="studio"] .view > * { grid-column: 3 / -1; min-width: 0; min-height: 0; }
+    :root[data-design="studio"] .view > .scroll, :root[data-design="studio"] .view > .panel-box:not(:has(> .pane)) { grid-row: 6 / -1; }
+    /* What a view lists by sits in the section list, under its caption. */
+    :root[data-design="studio"] :is(.view > .model-filters, .view > .chat-list, .settings__sections) { grid-column: 2; grid-row: 2 / 7; align-self: start; margin-top: calc(var(--studio-space-20) + var(--studio-leading-16) + var(--studio-space-8)); padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] .view > .model-filters { display: flex; padding-block: 0; background: none; border: 0; }
+    :root[data-design="studio"] .model-filters > :not(.segmented) { display: none; }
+    /* Peers' two views head the section list too; the header line is out of the grid's reach, so
+       they are placed where the column's list starts. */
+    :root[data-design="studio"] #toolbar > #peers-top-tabs { position: fixed; top: calc(var(--studio-header) + var(--studio-space-20) + var(--studio-leading-16) + var(--studio-space-8)); left: calc(var(--studio-rail) + var(--studio-space-12)); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); height: auto; }
+    /* The section list's items: 32 px, a small square that lights blue on the one shown, counts in mono. */
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) { display: flex; flex-direction: column; width: 100%; gap: var(--studio-space-2); padding: 0; border: 0; background: none; }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button { display: flex; align-items: center; gap: var(--studio-space-8); width: 100%; height: var(--studio-h-32); padding: 0 var(--studio-space-8); border: 0; border-radius: var(--studio-radius-8); background: none; box-shadow: none; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-2); text-align: left; }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--studio-text-4); }
+    :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] :is(#model-filters button[aria-pressed="true"], #peers-top-tabs button[aria-selected="true"]) { background: var(--studio-hi); color: var(--studio-text); font-weight: 500; box-shadow: inset 0 0 0 1px var(--studio-line); }
+    :root[data-design="studio"] :is(#model-filters button[aria-pressed="true"], #peers-top-tabs button[aria-selected="true"])::before { background: var(--studio-blue); box-shadow: 0 0 8px var(--studio-blue); }
+    :root[data-design="studio"] #model-filters button[data-alert="true"]::before { background: var(--studio-warn); }
+    :root[data-design="studio"] #model-filters button .muted { margin-left: auto; font: 500 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+    :root[data-design="studio"] #model-filters button[aria-pressed="true"] .muted { color: var(--studio-blue-hi); }
+    :root[data-design="studio"] #model-filters button[data-alert="true"] .muted { color: var(--studio-warn); }
+    /* The system card: the status bar at the section list's foot, one fact a line, in mono. */
+    :root[data-design="studio"] #statusbar { position: relative; grid-column: 2; grid-row: 7; flex-direction: column; align-items: stretch; gap: var(--studio-space-4); height: auto; margin: var(--studio-space-12); padding: var(--studio-space-12); overflow: hidden; background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); font: 400 var(--studio-text-12)/var(--studio-leading-20) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
+    :root[data-design="studio"] #statusbar::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--studio-line-strong), transparent); }
+    :root[data-design="studio"] #statusbar > :is(span, button) { flex: none; justify-content: flex-start; flex-wrap: wrap; column-gap: var(--studio-space-8); row-gap: 0; height: auto; min-height: var(--studio-h-24); padding: 0 var(--studio-space-4); border: 0; border-radius: var(--studio-radius-4); background: none; color: var(--studio-text-2); }
+    :root[data-design="studio"] #statusbar > button:hover { background: var(--studio-hover); color: var(--studio-text); }
+    :root[data-design="studio"] #statusbar > .spacer { display: none; }
+    :root[data-design="studio"] #statusbar > #self-id { order: -1; justify-content: space-between; border-left: 0; color: var(--studio-text); font-weight: 500; }
+    :root[data-design="studio"] #peer-count::before { width: 6px; height: 6px; background: var(--studio-text-4); }
+    :root[data-design="studio"] #peer-count[data-state="ok"]::before { background: var(--studio-ok); box-shadow: 0 0 0 3px var(--studio-ok-halo); }
+    :root[data-design="studio"] #statusbar > #ratio { column-gap: 0; }
+    :root[data-design="studio"] #ratio[data-spend]:not([data-spend=""])::after { content: 'can spend ' attr(data-spend) ' pts'; flex: 1 0 100%; color: var(--studio-text-3); }
+    :root[data-design="studio"] #statusbar > :is(#privacy-state, #update-status) { border: 0; background: none; }
+  }
+}

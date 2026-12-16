@@ -57,6 +57,10 @@ export function mountModelPane() {
     renderModelSelection();
   });
 
+  // The inspector's own chat action does what the toolbar's does.
+  $('model-inspector-actions').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    if (e.target.closest('[data-inspector-chat]')) $('chat-selected').click();
+  });
   $('model-pane').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);

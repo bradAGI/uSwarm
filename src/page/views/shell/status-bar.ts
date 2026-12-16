@@ -112,6 +112,8 @@ export function renderStatusBar() {
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = String(spendable);
   else delete $('ratio').dataset.spendable;
+  // What you may spend, as read: Studio's system card shows it after the ratio.
+  $('ratio').dataset.spend = told.length ? formatCredits(spendable) : '';
   $('ratio').dataset.tip = `Swarm ratio — Swarm Points shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
