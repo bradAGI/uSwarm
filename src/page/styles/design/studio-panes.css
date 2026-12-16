@@ -56,7 +56,7 @@
     /* Notes in a pane carry their tone: information in a neutral well, a warning amber, an error red,
        each with its icon. */
     :root[data-design="studio"] .pane .scroll > :is(.strip, .strip-alert) { gap: var(--studio-space-8); margin: var(--studio-space-16) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: var(--studio-well); color: var(--studio-text-2); font-size: var(--studio-text-12); line-height: var(--studio-leading-20); }
-    :root[data-design="studio"] .pane .scroll > .strip--warn { align-items: flex-start; border-color: var(--studio-warn-edge); background: var(--studio-warn-bg); color: var(--studio-text); }
+    :root[data-design="studio"] .pane .scroll > .strip--warn { flex-wrap: nowrap; align-items: flex-start; border-color: var(--studio-warn-edge); background: var(--studio-warn-bg); color: var(--studio-text); }
     :root[data-design="studio"] .pane .scroll > .strip-alert { border-color: var(--studio-err); background: var(--red-soft); color: var(--studio-text); }
     :root[data-design="studio"] .strip__icon { display: inline-flex; flex: none; margin-top: 2px; color: var(--studio-warn); }
     :root[data-design="studio"] .pane .scroll > .strip-alert .strip__icon { color: var(--studio-err); }
