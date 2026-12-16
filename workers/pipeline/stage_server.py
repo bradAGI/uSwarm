@@ -130,9 +130,14 @@ class StageServer:
         return self._gpu_exec.submit(fn).result()
 
     def _load_tokenizer(self, model_dir: str) -> None:
-        from transformers import AutoTokenizer
+        from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
-        tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+        try:
+            tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+        except ValueError:
+            # Brand-new model types (e.g. `qwen4_moe` on stock transformers) can fail AutoTokenizer's
+            # architecture lookup or ask for `trust_remote_code`; load the fast tokenizer directly instead.
+            tok = PreTrainedTokenizerFast.from_pretrained(model_dir, local_files_only=True)
         if not getattr(tok, "chat_template", None):
             for rel in ("chat_template.jinja", "tokenizer-compat/chat_template.jinja"):
                 tpl_path = Path(model_dir) / rel

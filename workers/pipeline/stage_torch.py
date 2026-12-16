@@ -1069,18 +1069,22 @@ def _load_hf_config_safe(model_path: Path) -> Any:
         raw_cfg = AutoConfig.from_pretrained(str(model_path), local_files_only=True)
         config = getattr(raw_cfg, "text_config", None) or raw_cfg
     except ValueError:
-        # Handle VLM / custom-named configs (e.g. moonshotai/Kimi-K2.5 `kimi_k25` wrapping `deepseek_v3`)
-        # safely using built-in `transformers` config classes with zero `trust_remote_code`.
+        # Handle VLM / custom-named or brand-new model configs (e.g. moonshotai/Kimi-K2.5 `kimi_k25`
+        # or `qwen4_moe` on stock transformers) safely with zero `trust_remote_code`.
+        from transformers import PretrainedConfig
         from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
         text_dict = dict(raw_dict.get("text_config") or raw_dict)
+        if not text_dict:
+            raise
         mtype = str(text_dict.get("model_type", "")).lower()
         if mtype in ("kimi_k2", "kimi_k25", "kimi_vl", "deepseek_v3") or "kv_lora_rank" in text_dict:
             mtype = "deepseek_v3"
             text_dict["model_type"] = "deepseek_v3"
-        if mtype not in CONFIG_MAPPING:
-            raise
-        config = CONFIG_MAPPING[mtype](**text_dict)
+        if mtype in CONFIG_MAPPING:
+            config = CONFIG_MAPPING[mtype](**text_dict)
+        else:
+            config = PretrainedConfig.from_dict(text_dict)
     if top_qcfg and not getattr(config, "quantization_config", None):
         config.quantization_config = top_qcfg
     return config
