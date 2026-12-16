@@ -42,6 +42,9 @@
     /* Notes in a pane: a soft amber box for what needs doing, outlined boxes for choices. */
     :root[data-design="studio"] .pane > .scroll > :is(.strip, .strip-alert) { margin: var(--studio-space-16) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-warn-edge); border-radius: var(--studio-radius-12); background: var(--studio-warn-bg); color: var(--studio-text); font-size: var(--studio-text-12); line-height: var(--studio-leading-20); }
     :root[data-design="studio"] .pane > .scroll > :is(.choice, .banner) { margin: var(--studio-space-8) var(--studio-space-24); padding: var(--studio-space-12); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-12); background: none; }
+    /* A table inside the inspector keeps its cells close, so that it fits the column's width. */
+    :root[data-design="studio"] .pane .scroll table { padding: 0 var(--studio-space-4); }
+    :root[data-design="studio"] .pane :is(th, td) { padding-inline: var(--studio-space-8) var(--studio-space-4); }
     :root[data-design="studio"] .pane .empty { padding: var(--studio-space-24); color: var(--studio-text-3); }
     /* The actions at the inspector's foot: the inverted primary, 40 px, lifting on hover. */
     :root[data-design="studio"] .inspector-actions:not(:empty) { display: grid; padding: var(--studio-space-16) var(--studio-space-24); border-top: 1px solid var(--studio-line); }
@@ -51,7 +54,7 @@
   @media (min-width: 1024px) {
     :root[data-design="studio"] { --pane-axis: inline; }
     @media (max-width: 1279px) {
-      :root[data-design="studio"] { --pane-width: 300px; }
+      :root[data-design="studio"] { --pane-width: 288px; --studio-sections: 184px; }
     }
     /* The bar and the inspector run the window's whole height, right of the header line and the list. */
     :root[data-design="studio"] :is(.view, .panel-box):has(> .pane) > :not(.splitter, .pane, .model-filters) { grid-column: 3; }

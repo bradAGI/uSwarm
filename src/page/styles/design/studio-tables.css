@@ -29,7 +29,7 @@
     :root[data-design="studio"] tbody td.col-gear::after { content: ''; display: block; width: 6px; height: 6px; border-top: 1.5px solid var(--studio-text-4); border-right: 1.5px solid var(--studio-text-4); transform: rotate(45deg); }
     :root[data-design="studio"] tbody tr:is(:hover, [aria-selected="true"]) td.col-gear::after { border-color: var(--studio-blue-hi); }
     /* The model cell: its name, then its facts in mono, each one line. */
-    :root[data-design="studio"] td.name { max-width: 240px; font-weight: 500; letter-spacing: -0.012em; }
+    :root[data-design="studio"] td.name { font-weight: 500; letter-spacing: -0.012em; }
     :root[data-design="studio"] td.name .model-sub { display: block; overflow: hidden; text-overflow: ellipsis; font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
     :root[data-design="studio"] td.name:has(.model-sub) { line-height: var(--studio-leading-20); }
     :root[data-design="studio"] .share-seg { height: auto; padding: var(--studio-space-2); }
@@ -43,9 +43,16 @@
     :root[data-design="studio"] .view > :is(.strip, .filter-bar):not(.model-filters) { padding: var(--studio-space-8) var(--studio-space-24); background: var(--studio-bg); border-bottom: 1px solid var(--studio-line); }
     :root[data-design="studio"] .filter-pill { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; }
   }
-  /* Beside an inspector under 1600 px a list is about as wide as a tablet's: the columns marked
+  /* Beside an inspector under 1440 px a list is about as wide as a tablet's: the columns marked
      wide give way, as they do in Classic under 1024 px (views/layout.css). */
-  @media (min-width: 1024px) and (max-width: 1599px) {
+  @media (min-width: 1024px) and (max-width: 1439px) {
     :root[data-design="studio"] .wide { display: none; }
+  }
+  /* Where a list is narrow (a tablet's window, or beside the inspector under 1600 px), its cells
+     keep less room either side, so that every column fits without scrolling sideways. */
+  @media (min-width: 600px) and (max-width: 1599px) {
+    :root[data-design="studio"] .scroll > table { padding: var(--studio-space-4) var(--studio-space-4) 0; }
+    :root[data-design="studio"] :is(th, td) { padding-inline: var(--studio-space-8) var(--studio-space-4); }
+    :root[data-design="studio"] .share-seg button { padding: 0 var(--studio-space-4); }
   }
 }
