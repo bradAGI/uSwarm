@@ -1167,15 +1167,35 @@ class NativeMTPDraftHead(nn.Module):
             emb = self.e_proj(self.enorm(emb_raw))
             hn = self.hnorm(h_in).unflatten(-1, (self.hc_count, self.hidden_size))
             x = (self.h_proj(hn) + emb.unsqueeze(-2)).flatten(-2)
-            pos3d = pos_ids.view(1, 1, -1).expand(3, 1, -1)
+            has_qsa_indexer = getattr(getattr(self.mtp_layer, "self_attn", None), "indexer", None) is not None
+            if has_qsa_indexer and not callable(self.create_compression_mask):
+                full_pos = (
+                    self._pos_table[:end_pos]
+                    if end_pos <= self._pos_table.shape[0]
+                    else torch.arange(0, end_pos, device=emb_raw.device, dtype=torch.long)
+                )
+                pos3d = full_pos.view(1, 1, -1).expand(3, 1, -1)
+            else:
+                pos3d = pos_ids.view(1, 1, -1).expand(3, 1, -1)
             pos_emb = self.rotary_emb(emb_raw, pos3d) if self.rotary_emb is not None else None
-            comp_mask = (
-                self.create_compression_mask(
+            if callable(self.create_compression_mask):
+                comp_mask = self.create_compression_mask(
                     config=self.mtp_cache_cfg, inputs_embeds=emb_raw, attention_mask=None, cache=cache, layer_idx=0
                 )
-                if callable(self.create_compression_mask)
-                else None
-            )
+            elif has_qsa_indexer:
+                L = emb_raw.shape[1]
+                if L == 1:
+                    comp_mask = torch.ones((1, 1, 1, end_pos), dtype=torch.bool, device=emb_raw.device)
+                else:
+                    q_p = pos_ids[:, None]
+                    k_p = (
+                        self._pos_table[:end_pos]
+                        if end_pos <= self._pos_table.shape[0]
+                        else torch.arange(0, end_pos, device=emb_raw.device, dtype=torch.long)
+                    )[None, :]
+                    comp_mask = (k_p <= q_p).unsqueeze(0).unsqueeze(0)
+            else:
+                comp_mask = None
             if comp_mask is not None:
                 comp_mask._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
             out = self.mtp_layer(

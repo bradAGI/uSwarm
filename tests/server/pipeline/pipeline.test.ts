@@ -2060,6 +2060,50 @@ dummy = types.SimpleNamespace()
 tns['_load_tokenizer'](dummy, ${JSON.stringify(qwen4Dir)})
 assert isinstance(dummy.tokenizer, FakeFastTok)
 assert dummy.eos_token_ids == {2}
+
+# 5. _crop_dynamic_cache safely crops LinearAttentionLayer with None PLE slots and restores _uswarm_recurrent_history
+crop_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_crop_dynamic_cache')
+crop_mod = ast.Module(body=[crop_node], type_ignores=[])
+ast.fix_missing_locations(crop_mod)
+class FakeTensor:
+    def __init__(self, data):
+        self.data = list(data)
+        self.shape = (len(self.data),)
+    def __getitem__(self, idx):
+        sl = idx[-1] if isinstance(idx, tuple) else idx
+        return FakeTensor(self.data[sl])
+    def contiguous(self):
+        return self
+    def clone(self):
+        return FakeTensor(self.data)
+    def copy_(self, other):
+        self.data = list(other.data)
+class FakeTorch:
+    Tensor = FakeTensor
+class FakeLinearLayer:
+    def __init__(self):
+        self.record_past = True
+        self.conv_states = {0: FakeTensor([1, 2, 3, 4, 5, 6, 7]), 1: None, 2: None}
+        self.conv_kernel_size = {0: 4, 1: None, 2: None}
+        self.recurrent_states = {0: FakeTensor([99]), 1: None, 2: None}
+        self._uswarm_recurrent_history = [{0: FakeTensor([10])}, {0: FakeTensor([20])}, {0: FakeTensor([30])}, {0: FakeTensor([99])}]
+class FakeIndexedLayer:
+    def __init__(self):
+        self.cropped = None
+    def crop(self, n):
+        self.cropped = n
+class FakeCache:
+    def __init__(self):
+        self.layers = [FakeLinearLayer(), FakeIndexedLayer()]
+cns = {'DynamicCache': FakeCache, 'torch': FakeTorch}
+exec(compile(crop_mod, 'stage_torch.py', 'exec'), cns)
+fc = FakeCache()
+cns['_crop_dynamic_cache'](fc, cur_len=10, new_len=8)
+assert fc.layers[0].conv_states[0].data == [2, 3, 4, 5], fc.layers[0].conv_states[0].data
+assert fc.layers[0].conv_states[1] is None
+assert fc.layers[0].recurrent_states[0].data == [20], fc.layers[0].recurrent_states[0].data
+assert fc.layers[0].record_past is False
+assert fc.layers[1].cropped == -2
 print('ALL_OK')
 `;
     const { stdout } = await execFileAsync(py, ['-c', script], { timeout: 15_000 });

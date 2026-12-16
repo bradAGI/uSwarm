@@ -432,10 +432,15 @@ class UniversalPartialTorchModule(nn.Module):
         )
         self.norm: Optional[nn.Module] = getattr(inner, "norm", None) if self.is_last else None
         self.lm_head: Optional[nn.Module] = getattr(lm, "lm_head", None) if self.is_last else None
-        # Optional compression mask factory for Qwen4 indexed/full QSA attention layers.
+        # Optional compression mask factory or built-in QSA indexer for Qwen4 indexed/full attention layers.
         inner_mod = importlib.import_module(type(inner).__module__)
         self._create_compression_mask = getattr(inner_mod, "create_compression_mask", None)
-        if callable(self._create_compression_mask) and any(lt in ("full_attention", "indexed_attention") for lt in self.layer_types):
+        self.has_qsa_indexer: bool = any(
+            getattr(getattr(l, "self_attn", None), "indexer", None) is not None for l in self.layers
+        )
+        if (callable(self._create_compression_mask) or self.has_qsa_indexer) and any(
+            lt in ("full_attention", "indexed_attention") for lt in self.layer_types
+        ):
             self.has_indexed_attention = True
 
         # Re-materialize tiny non-persistent RoPE modules on `device`.
@@ -1026,21 +1031,61 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
     if new_len <= 0:
         return DynamicCache()
     delta = cur_len - new_len
-    has_recorded = any(getattr(l, "record_past", False) for l in getattr(cache, "layers", []))
+    layers = getattr(cache, "layers", [])
+    has_recorded = any(getattr(l, "record_past", False) or getattr(l, "_uswarm_recurrent_history", None) for l in layers)
     if delta < 0:
         return cache
     if delta == 0 and not has_recorded:
         return cache
     # transformers 5.x requires a negative delta (and crop(0) to flush recorded past states on linear/compressed layers);
-    # transformers 4.x takes positive new_len.
-    try:
-        cache.crop(-delta)
-    except ValueError:
-        if delta > 0:
-            cache.crop(new_len)
-    for l in getattr(cache, "layers", []):
+    # transformers 4.x takes positive new_len. Guard LinearAttentionLayer slots whose conv_states[i] / conv_kernel_size[i]
+    # are None (e.g. Qwen4Exp layers with 3 state slots where PLE slots 1/2 are unused on non-PLE layers).
+    has_sparse_linear_slots = any(
+        isinstance(getattr(l, "conv_states", None), dict) and isinstance(getattr(l, "conv_kernel_size", None), dict)
+        for l in layers
+    )
+    if has_sparse_linear_slots:
+        for l in layers:
+            if isinstance(getattr(l, "conv_states", None), dict) and isinstance(getattr(l, "conv_kernel_size", None), dict):
+                if getattr(l, "record_past", False):
+                    for idx_c, st in list(l.conv_states.items()):
+                        ks = l.conv_kernel_size.get(idx_c)
+                        if not isinstance(st, torch.Tensor) or ks is None:
+                            continue
+                        if delta == 0:
+                            l.conv_states[idx_c] = st[..., -ks:].contiguous()
+                        else:
+                            l.conv_states[idx_c] = st[..., -delta - ks : -delta].contiguous()
+                hist = getattr(l, "_uswarm_recurrent_history", None)
+                if isinstance(hist, list) and hist:
+                    # hist[0] is the pre-verify state; hist[1..seq_len] are states after each step.
+                    keep_idx = max(0, len(hist) - 1 - delta)
+                    snap = hist[keep_idx]
+                    rstates = getattr(l, "recurrent_states", None)
+                    if isinstance(rstates, dict):
+                        for idx_r, st in snap.items():
+                            if isinstance(rstates.get(idx_r), torch.Tensor) and rstates[idx_r].shape == st.shape:
+                                rstates[idx_r].copy_(st)
+                            else:
+                                rstates[idx_r] = st.clone()
+                    l._uswarm_recurrent_history = None
+            elif hasattr(l, "crop"):
+                try:
+                    l.crop(-delta)
+                except ValueError:
+                    if delta > 0:
+                        l.crop(new_len)
+    else:
+        try:
+            cache.crop(-delta)
+        except ValueError:
+            if delta > 0:
+                cache.crop(new_len)
+    for l in layers:
         if hasattr(l, "record_past"):
             l.record_past = False
+        if hasattr(l, "_uswarm_recurrent_history"):
+            l._uswarm_recurrent_history = None
         # Release oversized multi-step state buffer views after speculative rollback on linear layers.
         rstates = getattr(l, "recurrent_states", None)
         if isinstance(rstates, list):
@@ -4844,6 +4889,10 @@ class TorchStageBackend:
             )
             if indexed_mask is not None:
                 indexed_mask._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
+        elif self.model.has_qsa_indexer and indexed_mask is None:
+            # Qwen4Exp's QSA indexer always requires a 4D bool/float mask (never None, even for seq_len == 1).
+            indexed_mask = torch.ones((1, 1, seq_len, end_pos), dtype=torch.bool, device=self.device)
+            causal_mask = indexed_mask
         causal_mask_mapping = {
             "full_attention": causal_mask,
             "sliding_attention": sliding_mask,
@@ -4852,15 +4901,25 @@ class TorchStageBackend:
         }
 
         # Precompute RoPE embeddings using cached signature flag (zero inspect.signature per token!).
+        # Qwen4Exp's QSA indexer expects full [0..end_pos) RoPE tables and slices [:, -seq_len:, :] for queries.
+        rotary_pos_ids = position_ids
+        if self.model.has_qsa_indexer and tree_parents is None and end_pos > seq_len:
+            full_pos_1d = (
+                self._pos_table[:end_pos]
+                if end_pos <= self._pos_table.shape[0]
+                else torch.arange(0, end_pos, device=self.device, dtype=torch.long)
+            )
+            full_pos_2d = full_pos_1d.unsqueeze(0)
+            rotary_pos_ids = full_pos_2d[None, ...].expand(3, 1, end_pos) if self.model.uses_mrope else full_pos_2d
         pos_emb_by_type: dict[str, Any] = {}
         if self.model.rotary_emb is not None:
             if self.model.rotary_takes_layer_type:
                 for lt in self.model.distinct_layer_types:
-                    pos_emb_by_type[lt] = self.model.rotary_emb(base_embeds, position_ids, layer_type=lt)
+                    pos_emb_by_type[lt] = self.model.rotary_emb(base_embeds, rotary_pos_ids, layer_type=lt)
             else:
-                global_emb = self.model.rotary_emb(base_embeds, position_ids)
+                global_emb = self.model.rotary_emb(base_embeds, rotary_pos_ids)
                 local_emb = (
-                    self.model.rotary_emb_local(base_embeds, position_ids)
+                    self.model.rotary_emb_local(base_embeds, rotary_pos_ids)
                     if self.model.rotary_emb_local is not None
                     else global_emb
                 )
@@ -4873,15 +4932,31 @@ class TorchStageBackend:
         tap_lookup = dict(self._local_tap_indices)
         captured_taps: Dict[int, torch.Tensor] = {}
         # HuggingFace GatedDeltaNet / hybrid SSM layers only consume cached recurrent_state when seq_len == 1;
-        # after restoring a hybrid prefix, step multi-token suffixes 1 token at a time for bit-exact SSM parity.
+        # step multi-token suffixes 1 token at a time after prefix restore OR when speculative verify runs on a
+        # LinearAttentionLayer cache that overwrites recurrent_states in place without native history recording.
+        needs_manual_ssm_history = (
+            needs_rollback
+            and base_pos > 0
+            and not isinstance(sess.cache, StaticStageKVCache)
+            and any(
+                isinstance(getattr(l, "recurrent_states", None), dict) and not hasattr(l, "recurrent_states_history")
+                for l in getattr(sess.cache, "layers", [])
+            )
+        )
         step_hybrid_suffix = (
-            isinstance(prefix_restore, dict)
+            (isinstance(prefix_restore, dict) or needs_manual_ssm_history)
             and not isinstance(sess.cache, StaticStageKVCache)
             and self.model.has_linear_attention
             and seq_len > 1
             and tree_parents is None
         )
         if step_hybrid_suffix:
+            if needs_manual_ssm_history:
+                for cl in getattr(sess.cache, "layers", []):
+                    if isinstance(getattr(cl, "recurrent_states", None), dict):
+                        cl._uswarm_recurrent_history = [
+                            {k: v.clone() for k, v in cl.recurrent_states.items() if isinstance(v, torch.Tensor)}
+                        ]
             out_steps: List[torch.Tensor] = []
             tap_steps: Dict[int, List[torch.Tensor]] = {g: [] for g in tap_lookup.values()}
             for t_idx in range(seq_len):
@@ -4905,8 +4980,10 @@ class TorchStageBackend:
                     )
                     if idx_t is not None:
                         idx_t._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
+                elif self.model.has_qsa_indexer:
+                    idx_t = torch.ones((1, 1, 1, end_t), dtype=torch.bool, device=self.device)
                 mask_map_t = {
-                    "full_attention": None,
+                    "full_attention": idx_t if self.model.has_qsa_indexer else None,
                     "sliding_attention": slide_t,
                     "linear_attention": None,
                     "indexed_attention": idx_t,
@@ -4915,7 +4992,10 @@ class TorchStageBackend:
                 if self.model.rotary_emb is not None:
                     for lt, pe_full in pos_emb_by_type.items():
                         if isinstance(pe_full, tuple) and len(pe_full) == 2:
-                            pe_t[lt] = (pe_full[0][:, t_idx : t_idx + 1, ...], pe_full[1][:, t_idx : t_idx + 1, ...])
+                            if self.model.has_qsa_indexer and pe_full[0].shape[1] >= end_t:
+                                pe_t[lt] = (pe_full[0][:, :end_t, ...], pe_full[1][:, :end_t, ...])
+                            else:
+                                pe_t[lt] = (pe_full[0][:, t_idx : t_idx + 1, ...], pe_full[1][:, t_idx : t_idx + 1, ...])
                         else:
                             pe_t[lt] = pe_full
                 for local_idx, layer in enumerate(self.model.layers):
@@ -4949,6 +5029,12 @@ class TorchStageBackend:
                     h_t = lo[0] if isinstance(lo, tuple) else lo
                     if local_idx in tap_lookup:
                         tap_steps[tap_lookup[local_idx]].append(h_t)
+                if needs_manual_ssm_history:
+                    for cl in getattr(sess.cache, "layers", []):
+                        if isinstance(getattr(cl, "_uswarm_recurrent_history", None), list):
+                            cl._uswarm_recurrent_history.append(
+                                {k: v.clone() for k, v in cl.recurrent_states.items() if isinstance(v, torch.Tensor)}
+                            )
                 out_steps.append(h_t)
             hidden_states = torch.cat(out_steps, dim=1)
             for g_idx, chunks in tap_steps.items():
@@ -5450,14 +5536,27 @@ class TorchStageBackend:
             )
             if indexed_mask is not None:
                 indexed_mask._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
+        elif self.model.has_qsa_indexer:
+            max_end = int(max(base_positions)) + 1
+            indexed_mask = torch.ones((B, 1, 1, max_end), dtype=torch.bool, device=self.device)
 
+        rotary_pos_ids_b = position_ids
+        if self.model.has_qsa_indexer:
+            max_end = int(max(base_positions)) + 1
+            full_p = (
+                self._pos_table[:max_end]
+                if max_end <= self._pos_table.shape[0]
+                else torch.arange(0, max_end, device=self.device, dtype=torch.long)
+            )
+            full_p_2d = full_p.unsqueeze(0).expand(B, max_end)
+            rotary_pos_ids_b = full_p_2d[None, ...].expand(3, B, max_end) if self.model.uses_mrope else full_p_2d
         pos_emb_by_type: dict[str, Any] = {}
         if self.model.rotary_emb is not None:
             if self.model.rotary_takes_layer_type:
                 for lt in self.model.distinct_layer_types:
-                    pos_emb_by_type[lt] = self.model.rotary_emb(base_embeds, position_ids, layer_type=lt)
+                    pos_emb_by_type[lt] = self.model.rotary_emb(base_embeds, rotary_pos_ids_b, layer_type=lt)
             else:
-                global_emb = self.model.rotary_emb(base_embeds, position_ids)
+                global_emb = self.model.rotary_emb(base_embeds, rotary_pos_ids_b)
                 pos_emb_by_type["full_attention"] = global_emb
                 pos_emb_by_type["linear_attention"] = global_emb
                 pos_emb_by_type["indexed_attention"] = global_emb
