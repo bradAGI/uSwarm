@@ -86,6 +86,20 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings and Anthrop
 
 ## Performance
 
+### Why it's fast (even across the internet)
+
+Splitting an LLM across remote GPUs normally hits two hard walls: **tensor parallelism** syncs after every layer (80+ network round-trips per token — ~0.1 tok/s on WAN), and **naive pipeline parallelism** still waits one round-trip per token (a hard `1000 / RTT` ceiling, capping an `80 ms` link around `12 tok/s` even with infinitely fast GPUs).
+
+µSwarm breaks past both ceilings by stacking five techniques together:
+
+1. **Multiple tokens per network round-trip (MTP / EAGLE-3 + WAN lookahead):** Instead of paying one ping per token, µSwarm drafts `k=2..10` candidate tokens using native Multi-Token Prediction / EAGLE-3 heads (plus tree drafting on Torch and MLX) and verifies them in a single forward pass with bit-exact greedy parity (`parity=True`). One `80–95 ms` round-trip yields several accepted tokens instead of one.
+2. **Stage-boundary pipeline + compressed wire activations:** Models split into contiguous layer ranges (just 1 hop per stage boundary, not per layer). Hidden states are quantized on the wire (`int4` / `int8` / `mxfp8`, cutting activation bytes 4–8×) and streamed over a direct pinned-TLS TCP lane (~14.2 Gbps on LAN), falling back to iroh QUIC only when NAT requires it.
+3. **No idle pipeline bubbles (overlapped micro-batching, chunked prefill & KV prefix caching):** Concurrent requests and long prompts pipeline stage-by-stage so every GPU computes while activations are in flight. Multi-stage KV prefix caching reuses shared prompts and chat history across turns (`10–34×` faster TTFT).
+4. **Minimize hops first (auto-INT4 + local tensor parallel):** On WAN, fewer network hops beat more GPUs. Auto-INT4 packs models like 35B MoEs onto 2 GPUs (`~11–13 GB` VRAM each) instead of 4+, while multiple GPUs on the same machine (or Thunderbolt link) use local NCCL / Thunderbolt tensor parallel and per-GPU processes before crossing the network.
+5. **Fast single-GPU kernels + shard-only startup:** Stages run CUDA graphs (FFN/MoE and MTP), fused Triton kernels (INT4 MoE, GatedDeltaNet, `causal_conv1d`, RMSNorm, W4A16/FP8), FP8/INT8 KV cache, native Apple MLX and `mlx-cuda`, and LRU host-RAM expert offloading when huge MoEs overflow VRAM. Each machine downloads **only the `.safetensors` shards for its own layers**.
+
+### Measured runs
+
 These figures are the maintainer's own measured runs on rented and personal hardware ([measured benchmarks](docs/15-pipeline-cluster.md#measured-benchmarks)); no script in this repository reproduces them, so treat them as examples of what the GPU Pool can do, not guarantees.
 
 - **Single-peer / local hosting (0 hops):** network latency is paid **once** before the first token; tokens then stream at the GPU's own speed.
