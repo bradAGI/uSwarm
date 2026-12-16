@@ -4,7 +4,8 @@ import { fmtSize, peerName } from '../../lib/format.ts';
 import { fetchLocalModels } from '../../store/actions/models.ts';
 import { getState } from '../../store/store.ts';
 import { POOL_PANE_KEY, GROUPS_PANE_KEY } from '../../store/storage.ts';
-import { wirePaneSplitter, wireTablistKeys } from '../../components/controls.ts';
+import { wirePaneSplitter } from '../../components/splitter.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
 
 export const ENGINE_STATES = { stopped: ['', 'Stopped'], waiting: ['kept', 'Waiting for GPUs'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };
@@ -92,7 +93,7 @@ export function setFolderPill(pillId, value, emptyLabel) {
   const pill = $(pillId);
   if (!pill) return;
   pill.textContent = shortFolderLabel(value, emptyLabel);
-  pill.title = value || emptyLabel;
+  pill.dataset.tip = value || emptyLabel;
   pill.dataset.empty = value ? 'false' : 'true';
 }
 
@@ -158,7 +159,7 @@ export function renderLocalModelSelects() {
     part('c-pipeline_draft_select').html = opts.join('');
     draftSel.value = cur;
   }
-  fillSelect('c-cluster_model_select', ggufs, settings.cluster_model || '', 'No .gguf files detected — click Choose .gguf…', 'Choose a local .gguf model…');
+  fillSelect('c-cluster_model_select', ggufs, settings.cluster_model || '', 'No .gguf files detected — click Choose file…', 'Choose a local .gguf model…');
 }
 
 export async function refreshLocalModels() {

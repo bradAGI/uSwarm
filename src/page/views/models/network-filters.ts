@@ -4,10 +4,14 @@ import { UNKNOWN_LEVEL } from '../../shared/models/quantization.ts';
 import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../../components/dom.ts';
+import { button } from '../../components/button.ts';
+import { placeMenu } from '../../components/context-menu.ts';
+import { icon } from '../../components/icon.ts';
+import { $, part, setHtml } from '../../components/dom.ts';
 import { BYTES_PER_GB } from './model-facts.ts';
 import { changeModelView, closeAllMenus } from './model-table.ts';
 import { renderModels } from './models-view.ts';
+import { checkbox } from '../../components/switch.ts';
 
 const EXPLORE_SORT_NAMES = {
   popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
@@ -19,7 +23,6 @@ const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings:
 const levelName = level => ({ [OTHER_LEVEL]: 'Other', [UNKNOWN_LEVEL]: 'Not stated' })[level] ?? level.toUpperCase();
 const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;
 const sizeBucketName = ({ min, max }: { min?: number; max?: number }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
-const checkbox = (attributes, checked, label) => `<label><input type="checkbox" ${attributes}${checked ? ' checked' : ''}>${label}</label>`;
 export const connectionsKnown = () => getState().node.peers.some(peer => Object.hasOwn(peer, 'connection'));
 
 export function closeFilterPopovers(exceptId = '') {
@@ -36,10 +39,10 @@ type NumberSlider = Omit<HTMLInputElement, 'max' | 'value'> & { max: string | nu
 
 export function renderNetworkFilters() {
   part('explore-capabilities').html = catalogCapabilities(getState().catalog).map((capability: string) =>
-    checkbox(`data-capability="${esc(capability)}"`, getState().exploreFilters.capabilities.includes(capability), CAPABILITY_NAMES[capability] ?? esc(capability))).join('') || '<span class="muted">None listed</span>';
-  part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox(`data-size="${bucket.key}"`, getState().exploreFilters.sizes.includes(bucket.key), sizeBucketName(bucket))).join('');
+    checkbox({ data: { capability }, checked: getState().exploreFilters.capabilities.includes(capability), label: CAPABILITY_NAMES[capability] ?? capability, tip: `Only models that can do ${(CAPABILITY_NAMES[capability] ?? capability).toLowerCase()}` })).join('') || '<span class="muted">None listed</span>';
+  part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox({ data: { size: bucket.key }, checked: getState().exploreFilters.sizes.includes(bucket.key), label: sizeBucketName(bucket), tip: `Only models ${sizeBucketName(bucket).toLowerCase()}` })).join('');
   part('explore-quantizations').html = catalogQuantizations(getState().catalog).map(level =>
-    checkbox(`data-quantization="${esc(level)}"`, getState().exploreFilters.quantizations.includes(level), levelName(level))).join('') || '<span class="muted">None listed</span>';
+    checkbox({ data: { quantization: level }, checked: getState().exploreFilters.quantizations.includes(level), label: levelName(level), tip: `Only copies quantized as ${levelName(level)}` })).join('') || '<span class="muted">None listed</span>';
   const highest = highestOutputPrice(getState().catalog);
   const slider = $('explore-price') as unknown as NumberSlider;
   slider.max = highest;
@@ -54,7 +57,7 @@ export function renderNetworkFilters() {
     const btn = $('network-filters').querySelector<HTMLElement>(`[data-pop="${id}"]`);
     if (!btn) return;
     btn.dataset.active = String(Boolean(active));
-    btn.textContent = active ? `${base}: ${active} ▾` : `${base} ▾`;
+    setHtml(btn, `${esc(active ? `${base}: ${active}` : base)}${icon('chevronDown')}`);
   };
   setPopLabel('pop-capabilities', 'Capabilities', getState().exploreFilters.capabilities.length ? getState().exploreFilters.capabilities.length : '');
   setPopLabel('pop-quant', 'Quant', getState().exploreFilters.quantizations.length ? getState().exploreFilters.quantizations.map(levelName).join(', ') : '');
@@ -62,8 +65,11 @@ export function renderNetworkFilters() {
   setPopLabel('pop-size', 'Size', getState().exploreFilters.sizes.length ? getState().exploreFilters.sizes.length : '');
   const licActive = getState().exploreFilters.sharing || getState().exploreFilters.paidServing || !getState().exploreFilters.unknownLicense;
   setPopLabel('pop-license', 'License', licActive ? 'Filtered' : '');
+  // A phone-sized window folds the filters behind one button that counts those in use.
+  const inUse = $('network-filter-pills').querySelectorAll('[data-active="true"]').length;
+  $('network-filters-count').textContent = inUse ? `Filters (${inUse})` : 'Filters';
   part('explore-sorts').html = EXPLORE_SORTS.map(sort =>
-    `<button type="button" data-sort="${sort}" aria-pressed="${!getState().modelView.sort && sort === getState().exploreSort}" title="${EXPLORE_SORT_NAMES[sort][1]}">${EXPLORE_SORT_NAMES[sort][0]}</button>`).join('');
+    button({ label: EXPLORE_SORT_NAMES[sort][0], kind: 'bare', pressed: !getState().modelView.sort && sort === getState().exploreSort, tip: EXPLORE_SORT_NAMES[sort][1], data: { sort } })).join('');
 }
 
 export function changeExploreFilters(change) {
@@ -73,6 +79,10 @@ export function changeExploreFilters(change) {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountNetworkFilters() {
+  $('network-filters-toggle').addEventListener('click', e => {
+    const open = $('network-filters').classList.toggle('filter-bar--open');
+    (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(open));
+  });
   $('network-filters').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const pop = e.target.closest<HTMLElement>('[data-pop]');
     if (pop) {
@@ -81,10 +91,8 @@ export function mountNetworkFilters() {
       closeAllMenus();
       if (opening) {
         closeFilterPopovers(id);
-        const menu = $(id);
         const rect = pop.getBoundingClientRect();
-        menu.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - menu.offsetWidth - 4))}px`;
-        menu.style.top = `${Math.max(4, Math.min(rect.bottom + 4, innerHeight - menu.offsetHeight - 4))}px`;
+        placeMenu($(id), rect.left, rect.bottom + 4);
       }
       return;
     }

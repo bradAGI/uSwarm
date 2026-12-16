@@ -8,14 +8,17 @@ import { allModels, chatModels } from '../../store/selectors.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
 import { getState } from '../../store/store.ts';
 import { poolModelDisplayName } from '../gpu-pool/pool-models.ts';
-import { $, drawnParts, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { $, drawnParts, into, part } from '../../components/dom.ts';
 import { placeOf } from '../models/model-facts.ts';
 import { fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import { inFlight, renderConversations, SAMPLE_PROMPTS } from './conversation-list.ts';
 import { offDeviceDestination, renderModelPicker } from './model-picker.ts';
+import { button } from '../../components/button.ts';
+import { stateChip } from '../../components/state-chip.ts';
 
 // --- Messages ---
-const chatNote = (tone, text, title = '') => `<span class="state chat-note" data-tone="${tone}"${title && ` title="${esc(title)}"`}>${esc(text)}</span>`;
+const chatNote = (tone, text, title = '') => stateChip(text, tone, { className: 'chat-note', title: title || undefined });
 
 // Who answered a reply and how it went, from the reply's own figures: its speed and its wait
 // for a first token where they were measured (replies kept from before they were are without
@@ -60,6 +63,17 @@ function replyNotes({ answered_by: answer, model_name: model, truncated, stopped
 
 const MESSAGE_LABELS = { user: 'You', assistant: 'Reply', error: 'Notice' };
 
+// What each action under a message does, for its tooltip.
+const MESSAGE_ACTION_TIPS: Record<string, string> = {
+  copy: 'Copy this reply to the clipboard',
+  'retry-longer': 'Ask again, with room for a longer reply',
+  'retry-without-thinking': 'Ask again, and have the model answer without thinking first',
+  'retry-shorter': 'Ask again for a reply short enough for the Swarm Points you have',
+  'earn-credit': 'See how sharing a model earns Swarm Points',
+  regenerate: 'Ask the model for another reply',
+  edit: 'Change your message and send it again',
+};
+
 function messageHtml(conversation, message, index) {
   const idle = !inFlight.has(conversation.id);
   const lastUser = lastUserIndex(conversation);
@@ -72,9 +86,9 @@ function messageHtml(conversation, message, index) {
     closes && idle && message.short_of_credit && ['earn-credit', 'How to earn Swarm Points'],
     closes && idle && !message.retry_max_tokens && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
     index === lastUser && idle && ['edit', 'Edit'],
-  ].filter(Boolean).map(([act, label]) => `<button class="chat-action" data-act="${act}">${label}</button>`).join('');
+  ].filter(Boolean).map(([act, label]) => button({ tip: MESSAGE_ACTION_TIPS[act] ?? label, label, kind: 'inline', data: { act } })).join('');
   const bubble = message.role === 'assistant'
-    ? '<details class="chat-thinking" hidden><summary>Thinking</summary><div class="chat-thinking-text"></div></details><div class="chat-bubble assistant md"></div>'
+    ? '<details class="chat-thinking" hidden><summary data-tip="Show or hide how the model reasoned">Thinking</summary><div class="chat-thinking-text"></div></details><div class="chat-bubble assistant md"></div>'
     : `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>`;
   const liveNote = message.role === 'assistant' && message.pending && message.live_tokens > 0
     ? chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`)
@@ -109,7 +123,7 @@ export function drawReply(article, message) {
   blocks.forEach((html, index) => {
     if (drawn[index] === html) return;
     const holder = document.createElement('template');
-    holder.innerHTML = html;
+    into(holder).html = html;
     if (bubble.children[index]) bubble.children[index].replaceWith(holder.content);
     else bubble.append(holder.content);
   });
@@ -119,13 +133,15 @@ export function drawReply(article, message) {
     const metaEl = article.querySelector('.chat-meta');
     if (metaEl) {
       metaEl.hidden = false;
-      metaEl.innerHTML = chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`);
+      into(metaEl).html = chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`);
     }
   }
 }
 
+// The end of the conversation stays in view as text arrives; the quick start of an empty one is
+// read from its top.
 export function followNewText() {
-  if (getState().pinnedToEnd) $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+  if (getState().pinnedToEnd && currentChat().messages.length) $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 }
 
 // The models of this device, one per name: sharing is chosen by name.
@@ -171,9 +187,9 @@ function setupPanel(steps) {
   return `<div class="setup" id="setup">
       <div class="setup-head"><h2>Set up your node</h2><p class="hint">${intro}</p></div>
       ${steps.map((step, index) => `<div class="setup-step" data-step="${step.key}" data-state="${step.state}">
-        <span class="step-mark" aria-hidden="true">${step.state === 'done' ? '✓' : index + 1}</span>
+        <span class="step-mark" aria-hidden="true">${step.state === 'done' ? icon('check') : index + 1}</span>
         <div><strong>${step.title}</strong><span class="hint">${esc(step.text)}</span></div>
-        ${step.action && !step.done ? `<button class="btn${step.state === 'now' ? ' btn-primary' : ''}" data-setup="${step.action[0]}">${step.action[1]}</button>` : ''}
+        ${step.action && !step.done ? button({ tip: 'Do this setup step now', label: step.action[1], kind: step.state === 'now' ? 'primary' : 'default', data: { setup: step.action[0] } }) : ''}
       </div>`).join('')}
     </div>`;
 }
@@ -183,7 +199,7 @@ function setupPanel(steps) {
 function emptyChat() {
   const models = chatModels();
   if (models.length) {
-    const prompts = `<div class="sample-prompts">${SAMPLE_PROMPTS.map(p => `<button class="sample-prompt">${esc(p)}</button>`).join('')}</div>`;
+    const prompts = `<div class="sample-prompts">${SAMPLE_PROMPTS.map(p => button({ tip: 'Send this prompt to the model', label: p, kind: 'bare', className: 'sample-prompt' })).join('')}</div>`;
     return `<div class="chat-welcome">
       <h2>What would you like to ask?</h2>
       <p>Type a message below — or pick a prompt to get started.</p>
@@ -209,7 +225,7 @@ function emptyChat() {
         <strong>Starting ${esc(poolModelDisplayName(st?.model || pipe.model || 'model'))}…</strong>
         <span>${esc(detail)}</span>
       </div>
-      <button type="button" class="btn btn-sm" data-setup="setup-pool">View GPU Pool</button>
+      ${button({ tip: 'Open GPU Pool to see the models pooled across GPUs', label: 'View GPU Pool', small: true, data: { setup: 'setup-pool' } })}
     </div>`;
   } else if (pipe?.status === 'waiting' && pipe.waiting) {
     liveBanner = `<div class="quickstart-live">
@@ -217,7 +233,7 @@ function emptyChat() {
         <strong>Waiting for swarm GPUs for ${esc(poolModelDisplayName(pipe.waiting.model))}</strong>
         <span>Holding ${pipe.waiting.local_gb}/${pipe.waiting.needed_gb} GB locally. Starts automatically when a peer joins — or start a local model below right now.</span>
       </div>
-      <button type="button" class="btn btn-sm" data-setup="setup-pool">View GPU Pool</button>
+      ${button({ tip: 'Open GPU Pool to see the models pooled across GPUs', label: 'View GPU Pool', small: true, data: { setup: 'setup-pool' } })}
     </div>`;
   }
   return `<div class="quickstart-wrap">
@@ -231,21 +247,21 @@ function emptyChat() {
         <span class="quickstart-tag">Runs on this device</span>
         <strong>${esc(fastLabel)}</strong>
         <p>${esc(fastHint)}</p>
-        <button type="button" class="btn btn-primary btn-sm" data-quick-start="${esc(fastRepo)}" data-quick-swarm="auto">▶ Start &amp; Chat</button>
+        ${button({ tip: 'Start this model and open a chat with it', label: 'Start and chat', html: icon('play'), small: true, kind: 'primary', data: { quickStart: fastRepo, quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">Shared GPU Pool · Prompts local</span>
         <strong>Qwen4 35B MoE</strong>
         <p>Flagship coding &amp; reasoning model. Keeps first &amp; last layers on your device while pooling idle swarm GPUs.</p>
-        <button type="button" class="btn btn-sm" data-quick-start="Qwen/Qwen4-35B-A3B-FP8" data-quick-swarm="auto">▶ Start on Swarm</button>
+        ${button({ tip: 'Run this model across GPUs on the network and chat with it', label: 'Start on the network', html: icon('play'), small: true, data: { quickStart: 'Qwen/Qwen4-35B-A3B-FP8', quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">BitTorrent &amp; Hugging Face</span>
-        <strong>Browse or Open Magnet</strong>
+        <strong>Browse or paste a magnet</strong>
         <p>Search 139,000+ open-weight models or paste any <code>magnet:?</code> link to download verified weights P2P.</p>
         <div class="inline">
-          <button type="button" class="btn btn-sm" data-setup="setup-discover">Browse Models</button>
-          <button type="button" class="btn btn-sm" data-quick-magnet="1">Paste Magnet…</button>
+          ${button({ tip: 'Open Get Models to find a model', label: 'Browse', html: icon('search'), small: true, data: { setup: 'setup-discover' } })}
+          ${button({ tip: 'Download a model from a magnet link', label: 'Paste magnet…', html: icon('magnet'), small: true, data: { quickMagnet: '1' } })}
         </div>
       </div>
     </div>
@@ -265,7 +281,7 @@ function renderChatMessages() {
     return;
   }
   drawnParts.delete('chat-messages');
-  container.innerHTML = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
+  into(container).html = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
   for (const article of container.querySelectorAll<HTMLElement>('.chat-message.assistant')) drawReply(article, conversation.messages[article.dataset.index]);
   followNewText();
 }

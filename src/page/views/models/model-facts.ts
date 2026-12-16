@@ -1,4 +1,8 @@
 // What the Models view says about a model: where it runs, its size, format, license, source and the rest.
+import { button } from '../../components/button.ts';
+import { copyButton } from '../../components/copy-button.ts';
+import { checkboxChoice } from '../../components/switch.ts';
+import { icon } from '../../components/icon.ts';
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { engineHost, servesNothing, shareState } from '../../shared/models/model-status.ts';
@@ -6,6 +10,8 @@ import { STATED_QUANTIZATIONS } from '../../shared/models/quantization.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { creditsText, fmtSize, plural, priceText } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
+import { tipAttr } from '../../components/tooltip.ts';
+import { selectInput, textInput } from '../../components/form-field.ts';
 
 // Where a model runs, as { tone, text }: here, or at peers.
 // The machine one of your models runs on: this one, or the host of an engine on another machine
@@ -24,6 +30,11 @@ export function runsOn(model) {
 // Values are HTML: anything an engine, a peer or a file named goes through esc first.
 export const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('')}</dl>`;
 
+// Facts in titled bands side by side (uTorrent's Info tab): each band a heading and its pairs.
+// Bands with no pairs are left out.
+export const factBands = (bands: [string, [string, string][]][]) =>
+  `<div class="fact-bands">${bands.filter(([, pairs]) => pairs.length).map(([title, pairs]) => `<section class="fact-band"><h3>${esc(title)}</h3>${facts(pairs)}</section>`).join('')}</div>`;
+
 // What spot checks found of one peer's offer of a model.
 export function offerChecks({ checks }) {
   if (!checks) return '';
@@ -31,6 +42,10 @@ export function offerChecks({ checks }) {
     ? ` <span class="steep" title="${esc(checkedText(checks))}">failed spot checks: not asked</span>`
     : ` <span class="muted" title="${esc(checkedText(checks))}">${checks.agreed}/${checks.probes} checks</span>`;
 }
+
+// What a column of spot checks sorts by: failed checks first, then the share of probes that agreed;
+// none recorded is empty.
+export const checksSort = checks => (!checks ? null : checks.failed ? -1 : checks.agreed / Math.max(1, checks.probes));
 
 // Sizes are stated in gigabytes of 10^9 bytes, a thousand of the megabytes the suggested price counts in.
 export const BYTES_PER_GB = 1e9;
@@ -47,11 +62,11 @@ export function sizeText(model) {
 export function sizeFact(model) {
   if (model.file_bytes && !model.size_stated) return ['Size', sizeText(model)];
   const stated = model.size_stated ? model.file_bytes / BYTES_PER_GB : '';
-  const field = `<input type="number" id="model-size" min="0" step="any" value="${stated}" placeholder="GB" aria-label="Size of its weights, in GB">`;
+  const field = textInput({ type: 'number', id: 'model-size', min: 0, step: 'any', value: stated, placeholder: 'GB', ariaLabel: 'Size of its weights, in GB' });
   const note = model.size_stated
     ? 'As you stated it. Peers are told this size, which nothing checks, and the suggested price follows from it.'
     : 'Not known to this node, so the price suggested for it is a gigabyte\'s. State the size of its weights to price it, and to show peers, by that size.';
-  return ['Size', `<span class="inline">${field}<button class="btn" data-set-size="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
+  return ['Size', `<span class="inline">${field}${button({ tip: 'Save the size you typed', label: 'Set', data: { setSize: model.name } })}</span> <span class="muted">${note}</span>`];
 }
 
 // The repository a model's weights are a copy of: for a local model the model's own declaration,
@@ -59,11 +74,11 @@ export function sizeFact(model) {
 export function sourceFact(model) {
   if (!model.local) return model.converted_from ? [['Converted from', `${hubLink(model.converted_from)}, ${model.source_stated ? 'as its provider\'s owner states it: nothing read from the weights confirms it' : 'as its providers claim'}`]] : [];
   if (model.converted_from && !model.source_stated) return [['Converted from', `${hubLink(model.converted_from)}, as the model declares it`]];
-  const field = `<input type="text" id="model-source" value="${esc(model.source_stated ? model.converted_from : '')}" placeholder="org/repository" spellcheck="false" aria-label="Hugging Face repository its weights were converted from">`;
+  const field = textInput({ id: 'model-source', value: model.source_stated ? model.converted_from : '', placeholder: 'org/repository', code: true, ariaLabel: 'Hugging Face repository its weights were converted from' });
   const note = model.source_stated
     ? 'As you stated it. Peers are told this and nothing verifies it: it puts this model in that repository\'s listing, where it is still billed and spot-checked as itself.'
     : 'Not declared by the model. If you know the Hugging Face repository its weights were converted from, state it to list this model with the other copies of it. Peers are told this and nothing verifies it.';
-  return [['Converted from', `<span class="inline">${field}<button class="btn" data-set-source="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`]];
+  return [['Converted from', `<span class="inline">${field}${button({ tip: 'Save the repository you typed', label: 'Set', data: { setSource: model.name } })}</span> <span class="muted">${note}</span>`]];
 }
 
 // Whether the owner can state how a model's weights are quantized: a model of theirs of which none was read.
@@ -73,11 +88,11 @@ export const quantizationStatable = model => model.local && (!model.quantization
 // model of which none was read, which the owner can make, change or take back here.
 export function quantizationFact(model) {
   const label = model.quantization?.label;
-  const options = ['<option value="">Not stated</option>', ...STATED_QUANTIZATIONS.map(stated => `<option${stated === label ? ' selected' : ''}>${esc(stated)}</option>`)].join('');
+  const select = selectInput({ id: 'model-quantization', ariaLabel: 'How its weights are quantized', options: [{ value: '', label: 'Not stated' }, ...STATED_QUANTIZATIONS.map(stated => ({ value: stated, label: stated, selected: stated === label }))] });
   const note = model.quantization_stated
     ? 'As you stated it. Peers are told this and nothing verifies it: requests that name quantization levels choose by it.'
     : 'Not read from the model. If you know how its weights are quantized, state it so that requests that name quantization levels can choose it. Peers are told this and nothing verifies it.';
-  return ['Quantization', `<span class="inline"><select id="model-quantization" aria-label="How its weights are quantized">${options}</select><button class="btn" data-set-quantization="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
+  return ['Quantization', `<span class="inline">${select}${button({ tip: 'Save the quantization you chose', label: 'Set', data: { setQuantization: model.name } })}</span> <span class="muted">${note}</span>`];
 }
 
 // The two parts of a price, with what each is called where the owner sets it.
@@ -88,8 +103,8 @@ export const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Outpu
 export function ownPriceFact(model) {
   const set = getState().node.settings.model_base_prices[model.name] ?? {};
   const fields = PRICE_PARTS.map(([part, label, verb]) =>
-    `<span class="muted">${label}</span> <input type="text" inputmode="decimal" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base rate ${verb} a million tokens, in Swarm Points">`).join(' ');
-  return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
+    `<span class="muted">${label}</span> ${textInput({ id: `model-price-${part}`, inputMode: 'decimal', value: set[part] === undefined ? '' : formatCredits(set[part]), placeholder: formatCredits(model.suggested_price[part]), ariaLabel: `Your base rate ${verb} a million tokens, in Swarm Points` })}`).join(' ');
+  return ['Your prices', `<span class="inline">${fields}${button({ tip: 'Save the prices you typed', label: 'Set', data: { setPrice: model.name } })}</span>
     <span class="muted">Swarm Points per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
 }
 
@@ -188,11 +203,11 @@ export function nameFact(model) {
 // The id its engine serves a model as, where the name shown is another: what the API is asked for, beside the model ID.
 export function servedAsFact(model) {
   const id = modelName(model).served_as;
-  return id ? [['Served as', `<span class="mono">${esc(id)}</span> <button class="chat-action" data-copy="${esc(id)}">Copy</button> <span class="muted">${model.local ? 'the id its engine lists it under' : 'the id its providers list it under'}: the API takes it, or the model ID</span>`]] : [];
+  return id ? [['Served as', `<span class="mono">${esc(id)}</span> ${copyButton(id, { kind: 'inline' })} <span class="muted">${model.local ? 'the id its engine lists it under' : 'the id its providers list it under'}: the API takes it, or the model ID</span>`]] : [];
 }
 
 export function verifiedCell(model) {
-  if (model.verified) return '<span class="verified" title="Known by its exact weights" aria-label="Verified">✓</span>';
+  if (model.verified) return `<span class="verified" title="Known by its exact weights">${icon('check')}<span class="visually-hidden">Verified</span></span>`;
   return model.hashing
     ? '<span class="muted" title="Reading the file to work out its fingerprint">…</span>'
     : '<span class="muted" title="Nothing states which weights this is, so it goes by its name" aria-label="Not verified">—</span>';
@@ -201,7 +216,7 @@ export function verifiedCell(model) {
 // How a model is known for what it is, as rows for the details pane.
 export function identityFacts(model) {
   const fingerprint = model.verified
-    ? `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}…</span> <button class="chat-action" data-copy="${esc(fullFingerprint(model.fingerprint))}">Copy</button>`
+    ? `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}…</span> ${copyButton(fullFingerprint(model.fingerprint), { kind: 'inline' })}`
     : model.hashing
       ? 'Being read from the file. Until then the model goes by its name.'
       : 'None: nothing states which weights this is, so it goes by its name.';
@@ -245,7 +260,7 @@ const BASE_VERDICTS = {
 
 export const capitalized = text => text[0].toUpperCase() + text.slice(1);
 const checkedOn = ({ checked_at: at }) => (at ? ` (checked ${esc(new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))})` : '');
-export const hubLink = id => `<a href="${HUGGING_FACE}/${esc(id)}" target="_blank" rel="noopener noreferrer">${esc(id)}</a>`;
+export const hubLink = id => `<a href="${HUGGING_FACE}/${esc(id)}" target="_blank" rel="noopener noreferrer"${tipAttr('Open this repository on Hugging Face in your browser')}>${esc(id)}</a>`;
 const declaredName = license => (license.declared ? esc(license.declared.name ?? license.declared.id) : null);
 const licenseText = license => (license.license === 'unknown'
   ? `Not known. ${declaredName(license) ? `It declares ${declaredName(license)}, and nobody has read those terms` : 'No license is declared'}`
@@ -274,7 +289,7 @@ export function licenseFacts({ license, base_models: bases }) {
     `${hubLink(license.stated_source.model)}: ${license.stated_source.declared ? `${licenseText(license.stated_source)}. ` : ''}${CHECK_WORDS[license.stated_source.provenance.status](license.stated_source.provenance)}. Not taken as this model's license, since only your word ties these weights to that repository: if they are under its terms, state them in <code>licenses.json</code> in the data directory`,
   ]] : [];
   const source = /^https?:\/\//.test(license.source_url ?? '')
-    ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener noreferrer">${esc(license.source_url)}</a>`
+    ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener noreferrer"${tipAttr('Read where this license was found, in your browser')}>${esc(license.source_url)}</a>`
     : esc(license.source_url ?? 'None on record');
   const madeFrom = license.base_check
     ? [['Base model check', BASE_VERDICTS[license.base_check.verdict]], ...license.base_check.bases.map(baseFact)]
@@ -313,7 +328,7 @@ export function sharingNote(model) {
 // (`public_override`): offered only where the license neither allows nor forbids it, and never ticked for them.
 export function publicOverrideControl(model) {
   if (!model.local || !model.share_requested || !shareState(model).overridable) return '';
-  return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.</span></span></label>`;
+  return checkboxChoice({ tip: 'Offer it to strangers although its license is unclear', label: 'Offer it on the public network anyway', description: 'Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.', checked: Boolean(model.public_override), data: { publicOverride: model.name } });
 }
 
 // Tells the owner of a copy few peers hold that many hold another one of the same name. Nothing is fetched for them.

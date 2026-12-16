@@ -2,22 +2,24 @@
    the quick start. */
 @layer views {
   .composer-opt-wrap { position: relative; flex: none; }
-  .composer-pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; min-width: 220px; padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
+  .composer-pop { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: var(--space-2); width: max-content; min-width: 220px; max-width: calc(100vw - 2 * var(--space-8)); padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
   .composer-pop[hidden] { display: none; }
-  .composer-pop label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--text-12-5); color: var(--text-primary); cursor: pointer; }
+  .composer-pop label { display: flex; align-items: center; min-height: 24px; justify-content: space-between; gap: 10px; font-size: var(--text-12-5); color: var(--text-primary); cursor: pointer; }
   .composer-pop input[type="number"] { width: 82px; height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-base); color: var(--text-primary); font: var(--text-12) var(--mono); text-align: right; }
-  .composer-pop input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
-  .chat-main > .strip { flex-wrap: nowrap; }
-  #chat-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
-  .picker { position: relative; flex: 0 1 240px; min-width: 140px; }
-  .picker-button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
-  .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--border-active); }
-  .picker-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .picker-button::after { content: ''; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border: solid var(--text-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-  .picker-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; display: flex; flex-direction: column; width: min(380px, calc(100vw - 20px)); max-height: 60vh; padding: 4px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
+  .composer-pop__hint { margin-bottom: var(--space-3); font-size: var(--text-11); color: var(--text-muted); }
+  .chat-main > .strip { flex-wrap: nowrap; border-bottom: 0; }
+  /* The model chip at the bottom-left of the composer card (LM Studio), and the route as quiet text beside it. */
+  .composer__status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; font-size: var(--text-12); color: var(--text-muted); }
+  .picker { position: relative; flex: 0 1 auto; min-width: 0; }
+  .picker-button { display: flex; align-items: center; gap: var(--space-3); max-width: 320px; height: 26px; padding: 0 var(--space-4); border: 1px solid var(--border); border-radius: 999px; background: var(--bg-raised); font-size: var(--text-12); font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+  .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--border-active); background: var(--bg-hover); }
+  .picker-button #chat-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .picker-button .icon { color: var(--text-muted); }
+  .composer__chip { border-radius: 999px; }
+  .picker-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 20; display: flex; flex-direction: column; width: min(380px, calc(100vw - 20px)); max-height: 60vh; padding: 4px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
   .picker-menu h3 { padding: 8px 8px 4px; }
   .picker-option { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
-  .picker-option:hover { background: var(--bg-raised); }
+  .picker-option:hover, .picker-option:focus-visible { background: var(--bg-raised); }
   .picker-option[aria-selected="true"] { background: var(--accent-glow); }
   .picker-name { font-weight: 600; overflow-wrap: anywhere; }
   .picker-meta { font-size: var(--text-12); color: var(--text-secondary); }
@@ -29,10 +31,13 @@
   .chat-list-head { display: flex; align-items: center; justify-content: space-between; height: 41px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border); }
   .chat-list ul { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding: 6px; overflow-y: auto; list-style: none; }
   .chat-list-toggle { display: none; }
+  .chat-list-head .btn { height: 26px; }
   .conversation { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding-right: 3px; border-radius: var(--radius); }
   .conversation:hover { background: var(--bg-raised); }
   .conversation[data-current] { background: var(--accent-glow); }
   .conversation-open { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 10px; border: 0; border-radius: var(--radius); background: none; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .conversation-open:hover { background: var(--bg-raised); color: var(--text-primary); }
+  .conversation-open:active { background: var(--bg-hover); }
   .conversation-open[aria-current="true"] { color: var(--accent); font-weight: 600; }
   /* A reply is being written in this conversation. */
   .conversation[data-busy] .conversation-open::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--accent); }
@@ -41,7 +46,7 @@
   .conversation .btn { height: 24px; padding: 0 8px; }
   .chat-danger { border-color: var(--red); color: var(--red); }
   .chat-danger:hover { border-color: var(--red); background: var(--red-soft); }
-  .chat-icon { flex: none; width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); cursor: pointer; }
+  .chat-icon { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); cursor: pointer; }
   .chat-icon:hover { background: var(--bg-hover); color: var(--text-primary); }
   /* Rename and delete stay out of the way until their row is pointed at, focused or open. */
   .conversation .chat-icon { opacity: 0; }
@@ -51,10 +56,13 @@
   .chat-system { padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
   .chat-system textarea { display: block; width: 100%; min-height: 28px; max-height: 120px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); resize: none; field-sizing: content; }
   .chat-system textarea:focus { border-color: var(--accent); outline: none; }
-  .chat-messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px max(16px, calc(50% - 380px)); overflow-y: auto; }
+  /* The conversation's column: 760 pixels, 960 on a wide screen; prose stays near 75 characters a line. */
+  .chat-main { --chat-column: 760px; }
+  .chat-messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px max(16px, calc(50% - var(--chat-column) / 2)); overflow-y: auto; }
+  .chat-bubble.assistant { max-width: 75ch; }
   .chat-message { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .chat-bubble { max-width: 100%; font-size: var(--text-15); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .chat-bubble.user { align-self: flex-end; max-width: 80%; padding: 8px 14px; border-radius: 14px 14px 3px 14px; background: var(--accent); color: var(--on-accent); }
+  .chat-bubble.user { align-self: flex-end; max-width: 80%; padding: 8px 14px; border-radius: 8px 8px 3px 8px; background: var(--select); color: var(--on-accent); }
   .chat-bubble.assistant { white-space: normal; }
   .chat-bubble.error { align-self: flex-start; padding: 6px 12px; border-radius: var(--radius); background: var(--red-soft); color: var(--red); font-size: var(--text-13); }
   /* Under a message: who answered it, how it ended, and what can be done with it. */
@@ -82,13 +90,13 @@
   .sample-prompts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .sample-prompt { padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); text-align: left; cursor: pointer; }
   .sample-prompt:hover { border-color: var(--accent); color: var(--text-primary); }
-  .chat-editing { display: flex; align-items: baseline; gap: 12px; margin: 0 max(16px, calc(50% - 380px)) 4px; padding-top: 6px; font-size: var(--text-12); color: var(--text-secondary); }
-  .composer { display: flex; align-items: flex-end; gap: 8px; margin: 0 max(10px, calc(50% - 386px)) 10px; padding: 6px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; }
+  .chat-editing { display: flex; align-items: baseline; gap: 12px; margin: 0 max(16px, calc(50% - var(--chat-column) / 2)) 4px; padding-top: 6px; font-size: var(--text-12); color: var(--text-secondary); }
+  /* The composer card: the message on top, then a bar with the model chip, options, route and Send. */
+  .composer { display: flex; flex-direction: column; gap: var(--space-3); margin: 0 max(10px, calc(50% - var(--chat-column) / 2 - 6px)) 10px; padding: var(--space-4); background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 8px; }
+  .composer__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); min-width: 0; }
   .composer:focus-within { border-color: var(--accent); }
-  .composer textarea { flex: 1; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: var(--text-15); resize: none; field-sizing: content; outline: none; }
-  .composer label { display: flex; align-items: center; gap: 6px; min-height: 28px; font-size: var(--text-11); color: var(--text-muted); white-space: nowrap; }
-  .composer input { width: 64px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--bg-raised); font: 500 var(--text-12) var(--mono); }
-  .composer input[type="checkbox"] { width: auto; height: auto; }
+  .composer textarea { width: 100%; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: var(--text-15); resize: none; field-sizing: content; outline: none; }
+  .composer__route select { height: 26px; }
   .quickstart-wrap { max-width: 680px; margin: 24px auto; display: flex; flex-direction: column; gap: 16px; }
   .quickstart-head { text-align: center; display: flex; flex-direction: column; gap: 6px; }
   .quickstart-head h2 { font-size: var(--text-20); font-weight: 600; margin: 0; }
@@ -99,18 +107,55 @@
   .quickstart-card strong { font-size: var(--text-14); }
   .quickstart-card p { margin: 0; font-size: var(--text-12-5); color: var(--text-secondary); line-height: 1.45; flex: 1; }
   .quickstart-card .quickstart-tag { font-size: var(--text-11); color: var(--text-muted); }
+  /* Each card ends with its actions, full width; two actions share the row equally and never leave the card. */
+  .quickstart-card > .btn { justify-content: center; width: 100%; }
+  .quickstart-card > .inline { display: flex; flex-wrap: wrap; gap: var(--space-3); min-width: 0; }
+  .quickstart-card > .inline > .btn { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
   .quickstart-live { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg-surface); }
   .quickstart-live-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .quickstart-live-main strong { font-size: var(--text-14); }
   .quickstart-live-main span { font-size: var(--text-12-5); color: var(--text-secondary); }
-  /* Narrow windows: the conversations wait behind a button and open over the chat. */
-  @media (max-width: 700px) {
+  @media (min-width: 1920px) { .chat-main { --chat-column: 960px; } }
+  /* Narrower windows: the conversations wait behind a button and open over the chat. */
+  @media (max-width: 1023px) {
     .chat-list-toggle { display: inline-flex; }
     .chat-list { display: none; position: absolute; inset: 0 auto 0 0; z-index: 15; width: min(280px, 86%); border-right-color: var(--border-active); box-shadow: var(--shadow-lift); }
     .chat-list.open { display: flex; }
     .chat-bubble.user { max-width: 92%; }
   }
-  @media (max-width: 700px) {
-    .composer label span { display: none; }
+  /* A phone: the conversations open over a dimmed chat, with rows to tap and their actions in view;
+     the composer's controls and the quick prompts get finger-sized. */
+  @media (max-width: 599px) {
+    #view-chat:has(> .chat-list.open)::after { content: ''; position: absolute; inset: 0; z-index: 14; background: var(--scrim); }
+    .chat-list { width: min(320px, 88%); }
+    .chat-list-head { height: 52px; padding: 0 var(--space-5) 0 var(--space-8); }
+    .chat-list-head .btn { height: 36px; }
+    .chat-list ul { padding: var(--space-4); }
+    .conversation { height: 44px; }
+    .conversation-open { font-size: var(--text-14); }
+    .conversation .chat-icon { width: 36px; height: 36px; opacity: 1; }
+    .chat-main > .strip { padding: var(--space-4) var(--space-5); }
+    .chat-main > .strip .btn { height: 36px; padding: 0 var(--space-6); }
+    .chat-messages { padding: var(--space-8); }
+    .chat-welcome { gap: var(--space-6); }
+    .chat-welcome h2 { font-size: var(--text-24); }
+    .sample-prompts { gap: var(--space-4); }
+    .sample-prompt { min-height: 64px; padding: var(--space-5) var(--space-6); border-radius: 6px; font-size: var(--text-13); line-height: 1.4; }
+    .composer { margin: 0 var(--space-4) var(--space-4); padding: var(--space-4) var(--space-5); border-radius: 12px; }
+    .composer textarea { font-size: var(--text-16); }
+    .composer__bar { gap: var(--space-4) var(--space-3); }
+    .picker-button, .composer__chip { height: 32px; font-size: var(--text-13); }
+    #chat-send, #chat-stop { height: 36px; padding: 0 var(--space-8); margin-left: auto; }
+    .composer-pop { padding: var(--space-6) var(--space-7); }
+    .composer-pop label { min-height: 36px; font-size: var(--text-14); }
+    .composer-pop input[type="number"] { height: 32px; font-size: var(--text-16); }
+    .composer-pop__hint { font-size: var(--text-12); }
+    .picker-option { padding: var(--space-5) var(--space-6); }
+    .chat-system textarea { font-size: var(--text-16); }
+    /* The model list and the options open across the composer, not from beside their buttons. */
+    .composer { position: relative; }
+    .picker, .composer-opt-wrap { position: static; }
+    .picker-menu, .composer-pop { left: 0; right: 0; width: auto; min-width: 0; max-width: none; }
+    .chat-meta .chat-action { min-height: 32px; font-size: var(--text-13); }
   }
 }

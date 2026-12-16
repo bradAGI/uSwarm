@@ -1,0 +1,6 @@
+/* Status messages (components/toast.ts): a short line that says how an action went. Its words
+   say it; the color repeats them. */
+@layer components {
+  .status-msg.ok { color: var(--green); }
+  .status-msg.err { color: var(--red); }
+}

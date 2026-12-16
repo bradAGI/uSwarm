@@ -36,7 +36,7 @@
   "scripts": {
     "start": "node src/server/cli.ts",
     "desktop": "electron .",
-    "test": "node --test \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
+    "test": "node --test \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\" \"tests/page/**/*.test.ts\"",
     "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
     "test:setup": "node tests/engines/fetch-engines.ts",
     "test:doctor": "node scripts/test-doctor.ts",

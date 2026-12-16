@@ -11,8 +11,12 @@ import { renderSetup } from '../chat/messages.ts';
 import { renderModelPicker } from '../chat/model-picker.ts';
 import { refreshLocalModels } from '../gpu-pool/pool-models.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
-import { wirePaneSplitter, wireTablistKeys } from '../../components/controls.ts';
+import { button } from '../../components/button.ts';
+import { wirePaneSplitter } from '../../components/splitter.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import type { IconName } from '../../components/icon.ts';
 import { loadDiscover, openDiscover, renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { renderModels } from '../models/models-view.ts';
@@ -30,20 +34,9 @@ export const MODEL_FILTERS = { all: () => true, local: row => row.local, network
 // Not a view of the models served: models asked for that nobody serves, listed on their own.
 const WANTED = 'wanted';
 export const attentionTotal = () => getState().attention.count + (getState().node?.moderation.error ? 1 : 0);
-// `short` is the label where the sidebar is a row of tabs, and `brief` a model filter's in the Models view's own strip there.
-const NAV_ICONS = {
-  chat: '<path d="M2.5 3.5h11v7.5h-6l-3 2.5v-2.5h-2z"/>',
-  all: '<rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M5 6h6M5 9.5h6"/>',
-  local: '<path d="M3 10.5v2h10v-2M8 2.5v7M5.5 6.5L8 9l2.5-2.5"/>',
-  network: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5a8 8 0 0 1 0 11M8 2.5a8 8 0 0 0 0 11"/>',
-  discover: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
-  swarms: '<circle cx="8" cy="3.8" r="1.8"/><circle cx="3.8" cy="11.8" r="1.8"/><circle cx="12.2" cy="11.8" r="1.8"/><path d="M7.1 5.4L4.7 10.2M8.9 5.4l2.4 4.8M5.6 11.8h4.8"/>',
-  pool: '<rect x="2" y="3.5" width="4.5" height="9" rx="1"/><rect x="9.5" y="3.5" width="4.5" height="9" rx="1"/><path d="M6.5 8h3"/>',
-  peers: '<circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.5" r="1.8"/><path d="M2 13a3.5 3.5 0 0 1 7 0M9 13a2.7 2.7 0 0 1 5 0"/>',
-  credits: '<path d="M2 9.5h2.5l2-5 3 7 2-3.5H14"/>',
-  settings: '<circle cx="8" cy="8" r="2.2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4"/>',
-};
-const navIconSvg = key => `<svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[key] ?? ''}</svg>`;
+// `brief` is a model filter's label in the Models view's own strip.
+const NAV_ICONS: Record<string, IconName> = { chat: 'chat', all: 'library', local: 'device', network: 'network', discover: 'search', swarms: 'swarms', pool: 'pool', peers: 'peers', credits: 'activity', settings: 'settings' };
+const navIconSvg = (key: string) => icon(NAV_ICONS[key] ?? 'library', { className: 'nav-ico' });
 
 function poolNavStatus() {
   const p = getState().node?.pipeline;
@@ -65,36 +58,45 @@ function poolNavStatus() {
 }
 
 const NAV = [
-  { view: 'chat', icon: 'chat', label: 'Chat' },
+  { view: 'chat', icon: 'chat', label: 'Chat', tip: 'Talk to a model, here or on a peer' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', icon: 'all', label: 'Library', short: 'Library', brief: 'All', count: () => modelRows().length, badgeAlert: attentionTotal },
-  { view: 'models', filter: 'local', icon: 'local', label: 'On this device', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
-  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
-  { view: 'discover', icon: 'discover', label: 'Get Models', short: 'Get Models', status: () => { const n = (getState().node?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} ↓` : ''; } },
-  { heading: 'Swarms' },
-  { view: 'pool', icon: 'pool', label: 'GPU Pool', short: 'Pool', status: poolNavStatus },
-  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', short: 'Swarms', count: () => (getState().node.settings.public_network ? 1 : 0) + (getState().node.groups?.length ?? 0) },
-  { view: 'peers', icon: 'peers', label: 'Peers', short: 'Peers', count: () => getState().node.peers.length },
-  { view: 'credits', icon: 'credits', label: 'Activity', short: 'Activity' },
+  { view: 'models', filter: 'all', icon: 'all', label: 'Library', tip: 'Every model you can use, here and on the network', brief: 'All', count: () => modelRows().length, badgeAlert: attentionTotal },
+  { view: 'models', filter: 'local', icon: 'local', label: 'On this device', tip: 'The models this device serves', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', tip: 'The models peers serve', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
+  { view: 'discover', icon: 'discover', label: 'Get Models', tip: 'Find and download models', status: () => { const n = (getState().node?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} active` : ''; } },
+  { heading: 'Network' },
+  { view: 'pool', icon: 'pool', label: 'GPU Pool', tip: 'Run one model across several GPUs', status: poolNavStatus },
+  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', tip: 'Your private groups and paired devices', count: () => (getState().node.settings.public_network ? 1 : 0) + (getState().node.groups?.length ?? 0) },
+  { view: 'peers', icon: 'peers', label: 'Peers', tip: 'The nodes you are connected to, and how they rank', count: () => getState().node.peers.length },
+  { view: 'credits', icon: 'credits', label: 'Activity', tip: 'What you shared and used, by model, peer and day' },
   { divider: true },
-  { view: 'settings', icon: 'settings', label: 'Settings', short: 'Settings' },
+  { view: 'settings', icon: 'settings', label: 'Settings', tip: 'How this node runs, shares and connects' },
 ];
 let peersTopTab = 'list';
 
+// The name of each view, for the page's one h1 (read by assistive technology) and the window title.
+const VIEW_TITLES = { chat: 'Chat', models: 'Library', discover: 'Get Models', pool: 'GPU Pool', swarms: 'Friends & Devices', peers: 'Peers', credits: 'Activity', settings: 'Settings' };
+
 export function renderNav() {
   part('nav').html = NAV.map((item, index) => {
-    if (item.heading) return `<h3>${item.heading}</h3>`;
+    if (item.heading) return `<h3>${esc(item.heading)}</h3>`;
     if (item.divider) return '<div class="nav-divider" aria-hidden="true"></div>';
     const current = item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter;
     const n = getState().node && item.count ? item.count() : null;
     const statusText = getState().node && item.status ? item.status() : '';
-    const count = n !== null ? `<span class="count">${n}</span>`
+    const count = n !== null ? `<span class="count">${esc(n)}</span>`
       : statusText ? `<span class="count status">${esc(statusText)}</span>` : '';
     const alertN = getState().node && item.badgeAlert ? item.badgeAlert() : 0;
-    const alertBadge = alertN > 0 ? `<span class="nav-alert" title="${plural(alertN, 'item')} need attention">${alertN}</span>` : '';
-    const label = item.short ? `<span class="nav-label"><span class="long">${item.label}</span><span class="short">${item.short}</span></span>` : `<span class="nav-label">${item.label}</span>`;
-    const attrs = `data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''}`;
-    return `<button data-nav="${index}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}${alertBadge}</button>`;
+    const alertBadge = alertN > 0 ? `<span class="nav-alert" title="${esc(plural(alertN, 'item'))} need attention">${esc(alertN)}</span>` : '';
+    const label = `<span class="nav-label">${esc(item.label)}</span>`;
+    return button({
+      kind: 'bare',
+      tip: item.tip,
+      className: item.sub ? 'sub' : '',
+      html: `${navIconSvg(item.icon)}${label}${count}${alertBadge}`,
+      data: { nav: index, view: item.view, filter: item.filter || null },
+      attributes: { 'aria-current': current ? 'page' : 'false' },
+    });
   }).join('');
 }
 
@@ -118,27 +120,25 @@ export function renderCreditsKpi() {
   const { served, used } = getState().node.totals;
   $('credits-kpi-ratio').textContent = used > 0 ? `${(served / used).toFixed(2)}×` : (served > 0 ? '∞' : '1.00×');
   $('credits-kpi-spend').textContent = told.length ? formatCredits(spendable) : '—';
-  $('credits-kpi-earned').textContent = formatCredits(served);
-  $('credits-kpi-spent').textContent = formatCredits(used);
 }
 
 function syncSearchInput() {
   const input = $('list-search') as HTMLInputElement;
   if (getState().currentView === 'models') {
     input.value = getState().modelFilter === 'network' ? getState().exploreFilters.query : getState().modelsQuery;
-    input.placeholder = getState().modelFilter === 'network' ? 'Search network models… (/)' : 'Filter library… (/)';
+    input.placeholder = getState().modelFilter === 'network' ? 'Search network (/)' : 'Filter library… (/)';
   } else if (getState().currentView === 'peers') {
     input.value = getState().peersQuery;
-    input.placeholder = peersTopTab === 'leaderboard' ? 'Filter leaderboard… (/)' : 'Filter peers or models… (/)';
+    input.placeholder = peersTopTab === 'leaderboard' ? 'Filter leaderboard (/)' : 'Filter peers (/)';
   } else if (getState().currentView === 'swarms') {
     input.value = getState().swarmsQuery;
-    input.placeholder = 'Filter swarms… (/)';
+    input.placeholder = 'Filter groups… (/)';
   }
 }
 
 export function switchView(view, filter = getState().modelFilter) {
   // Backwards-compatible aliases for merged views
-  if (view === 'activity') { view = 'credits'; }
+  if (view === 'activity') view = 'credits';
   else if (view === 'leaderboard') { view = 'peers'; showPeersTopTab('leaderboard'); }
   if (view === 'models' && filter === WANTED) {
     update({ discoverWantedMode: true });
@@ -154,6 +154,9 @@ export function switchView(view, filter = getState().modelFilter) {
   for (const el of document.querySelectorAll<HTMLElement>('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
   syncSearchInput();
   renderNav();
+  $('view-title').textContent = VIEW_TITLES[view] ?? 'µSwarm';
+  document.title = `${VIEW_TITLES[view] ?? ''}${VIEW_TITLES[view] ? ' · ' : ''}µSwarm`;
+  closeNavDrawer();
   if (!getState().node) return;
   if (view === 'chat') {
     renderModelPicker();
@@ -199,8 +202,29 @@ export const modelsPaneControl = wirePaneSplitter('models-splitter', 'models-pan
 export const discoverPaneControl = wirePaneSplitter('discover-splitter', 'discover-pane', 'discover-pane-toggle', DISCOVER_PANE_KEY);
 export const peersPaneControl = wirePaneSplitter('peers-splitter', 'peers-pane', 'peers-pane-toggle', PEERS_PANE_KEY);
 
+// Under 768 pixels the sidebar is a drawer over the page, opened from the toolbar's menu button.
+const NARROW = matchMedia('(max-width: 767px)');
+function setNavDrawer(open: boolean) {
+  document.body.classList.toggle('nav-open', open);
+  $('nav-toggle').setAttribute('aria-expanded', String(open));
+  if (open) $('nav').querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+}
+export function closeNavDrawer() {
+  if (!document.body.classList.contains('nav-open')) return;
+  setNavDrawer(false);
+  if (NARROW.matches) $('nav-toggle').focus();
+}
+
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountSidebar() {
+  $('nav-toggle').addEventListener('click', () => {
+    if (NARROW.matches) setNavDrawer(!document.body.classList.contains('nav-open'));
+  });
+  $('nav-scrim').addEventListener('click', closeNavDrawer);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.body.classList.contains('nav-open')) closeNavDrawer();
+  });
+  NARROW.addEventListener('change', () => setNavDrawer(false));
   $('nav').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const item = NAV[e.target.closest<HTMLElement>('[data-nav]')?.dataset.nav];
     if (!item) return;

@@ -58,7 +58,7 @@ export function renderDesktopSettings() {
     return;
   }
   for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $<HTMLInputElement>(`d-${key}`).checked = getState().node.settings[key];
-  $('d-start_at_login').closest<HTMLElement>('.choice').hidden = !getState().node.shell.can_start_at_login;
+  $('d-start_at_login').closest<HTMLElement>('.setting-row').hidden = !getState().node.shell.can_start_at_login;
   // A pushed state must not overwrite a number that is being typed.
   if (document.activeElement !== $('d-idle_minutes')) $<HTMLInputElement>('d-idle_minutes').value = getState().node.settings.idle_minutes;
   if (getState().node.shell?.version) $('welcome-version').textContent = `Version ${getState().node.shell.version}`;
@@ -80,28 +80,28 @@ export function renderDesktopSettings() {
     pill.hidden = false;
     pill.disabled = false;
     pill.dataset.state = 'downloading';
-    pill.textContent = `↓ Update v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
-    pill.title = 'Downloading verified update from GitHub Releases. Click to view in Settings.';
+    pill.textContent = `Downloading update v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
+    pill.dataset.tip = 'Downloading verified update from GitHub Releases. Click to view in Settings.';
     toolbarBtn.hidden = false;
     toolbarBtn.disabled = false;
     toolbarBtn.className = 'btn';
     toolbarBtn.dataset.state = 'downloading';
-    toolbarBtn.textContent = `↓ Updating v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
-    toolbarBtn.title = 'Downloading verified update in the background. Click to view details.';
+    toolbarBtn.textContent = `Updating v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
+    toolbarBtn.dataset.tip = 'Downloading verified update in the background. Click to view details.';
     banner.hidden = true;
   } else if (status === 'ready') {
     const verTag = version ? `v${String(version).replace(/^v/i, '')}` : '';
     pill.hidden = false;
     pill.disabled = false;
     pill.dataset.state = 'ready';
-    pill.textContent = `↻ Update ready: ${verTag}`;
-    pill.title = `µSwarm ${verTag} is verified and ready. Click to restart and install.`;
+    pill.textContent = `Update ready: ${verTag}`;
+    pill.dataset.tip = `µSwarm ${verTag} is verified and ready. Click to restart and install.`;
     toolbarBtn.hidden = false;
     toolbarBtn.disabled = false;
     toolbarBtn.className = 'btn btn-primary';
     toolbarBtn.dataset.state = 'ready';
-    toolbarBtn.textContent = `↻ Update to ${verTag}`;
-    toolbarBtn.title = `Restart µSwarm now to install verified release ${verTag}.`;
+    toolbarBtn.textContent = `Update to ${verTag}`;
+    toolbarBtn.dataset.tip = `Restart µSwarm now to install verified release ${verTag}.`;
     $('update-banner-title').textContent = `µSwarm ${verTag} is ready to install`;
     $<HTMLButtonElement>('update-banner-install').disabled = false;
     $<HTMLAnchorElement>('update-banner-notes').href = verTag

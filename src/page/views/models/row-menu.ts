@@ -1,13 +1,14 @@
 // The Models list's row menu, and deleting a model from this device.
+import { deleteModel, downloadModel } from '../../store/actions/models.ts';
 import { modelName } from '../../shared/models/model-name.ts';
-import * as client from '../../node-api/client.ts';
-import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize } from '../../lib/format.ts';
-import { deleteModel } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { chatTargetOf, copiesOf } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { writeClipboard } from '../../components/clipboard.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
+import { menuItem, menuSeparator, openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
+import { writeClipboard } from '../../components/copy-button.ts';
+import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
@@ -35,7 +36,7 @@ export function toggleRowSharing(row, fromMenu = false) {
   return true;
 }
 
-export const MAGNET_ICO = '<svg class="bt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/></svg>';
+export const MAGNET_ICO = icon('magnet');
 // Right-click context menu on model rows.
 export function hideRowMenu(restoreFocus = false) {
   if ($('row-menu').hidden) return;
@@ -55,34 +56,36 @@ export function showRowMenu(x, y, row) {
   const isSeedEnabled = canSeedToggle && !row.seeding_disabled;
   const hubRepo = row.listing?.base ?? (row.converted_from || row.repository || (row.fingerprint?.kind === REVISION_KIND ? row.fingerprint.value.split('@')[0] : null));
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
+  const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
   const items = [
-    chatable ? `<button type="button" class="ctx-item primary" role="menuitem" data-row-act="chat"><span>▶ Chat with model</span><span class="ctx-kbd">↵</span></button>` : '',
-    canDownload ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="download"><span>↓ Download P2P${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',
-    canShare ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="toggle-share"><span>${additions.length ? 'Share eligible models publicly' : 'Make private'}</span><span class="ctx-kbd">Space</span></button>` : '',
-    canSeedToggle ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="toggle-seed"><span>${isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding'}</span></button>` : '',
-    canSeedToggle ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="torrent-limits"><span>Set torrent speed limits…</span></button>` : '',
-    (chatable || canShare || canSeedToggle || canDownload) ? '<div class="ctx-sep"></div>' : '',
-    `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-id" data-val="${esc(target)}"><span>Copy API model ID</span></button>`,
-    !row.listing && row.verified ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-fp" data-val="${esc(fullFingerprint(row.fingerprint))}"><span>Copy fingerprint</span></button>` : '',
-    `<button type="button" class="ctx-item" role="menuitem" data-row-act="api"><span>Show API snippet</span></button>`,
-    row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit price…</span></button>` : '',
-    !row.local ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="providers"><span>Inspect providers</span></button>` : '',
-    hubRepo ? `<div class="ctx-sep"></div><a class="ctx-item" role="menuitem" href="${HUGGING_FACE}/${esc(hubRepo)}" target="_blank" rel="noopener noreferrer"><span>Open on Hugging Face ↗</span></a>` : '',
-    row.local && !row.listing && row.deletable ? `<div class="ctx-sep"></div><button type="button" class="ctx-item danger" role="menuitem" data-row-act="delete"><span>Delete model files…${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',
+    chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: 'Enter', tone: 'primary', data: { rowAct: 'chat' } }) : '',
+    canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
+    canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
+    canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over BitTorrent' : 'Seed its files over BitTorrent', label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
+    canSeedToggle ? menuItem({ tip: 'Cap how fast its files download and upload', label: 'Set torrent speed limits…', data: { rowAct: 'torrent-limits' } }) : '',
+    (chatable || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
+    menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy API model ID', data: { rowAct: 'copy-id', val: target } }),
+    !row.listing && row.verified ? menuItem({ tip: 'Copy the hash that identifies its exact weights', label: 'Copy fingerprint', data: { rowAct: 'copy-fp', val: fullFingerprint(row.fingerprint) } }) : '',
+    menuItem({ tip: 'Show code that calls this model through the API', label: 'Show API snippet', data: { rowAct: 'api' } }),
+    row.local && !row.listing ? menuItem({ tip: 'Set what peers pay to use it', label: 'Edit price…', data: { rowAct: 'price' } }) : '',
+    !row.local ? menuItem({ tip: 'See which peers serve it, and at what price', label: 'Inspect providers', data: { rowAct: 'providers' } }) : '',
+    hubRepo ? `${menuSeparator()}${menuItem({ tip: 'Open its page on Hugging Face in your browser', label: 'Open on Hugging Face', html: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
+    row.local && !row.listing && row.deletable ? `${menuSeparator()}${menuItem({ tip: 'Delete its files from this device (asks first)', label: `Delete model files…${size}`, tone: 'danger', data: { rowAct: 'delete' } })}` : '',
   ].filter(Boolean);
-  menu.innerHTML = items.join('');
-  menu.hidden = false;
-  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  openContextMenu(menu, items.join(''), x, y);
 }
 
 export async function deleteLocalModelAction({ modelId = null, path = null, label = 'this model', sizeBytes = 0, button = null } = {}) {
   const sizeNote = sizeBytes ? ` (${fmtSize(sizeBytes)})` : '';
   const runningPath = getState().node?.managed_engine?.status === 'running' ? getState().node.managed_engine.model_path : null;
   const stopping = runningPath && path && (runningPath === path || runningPath.startsWith(`${path}/`) || runningPath.startsWith(`${path}\\`));
-  const msg = `${stopping ? 'This model is currently running in the built-in engine. Stopping it and deleting' : 'Permanently delete'} ${label}${sizeNote} from disk?\n\nYou can always download it again later from Get Models.`;
-  if (!confirm(msg)) return;
+  const confirmed = await confirmDialog({
+    title: 'Delete model files?',
+    message: `${stopping ? 'This model is currently running in the built-in engine. Stopping it and deleting' : 'Permanently delete'} ${label}${sizeNote} from disk?\n\nYou can always download it again later from Get Models.`,
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+  if (!confirmed) return;
   update({ modelsError: '' });
   update({ modelsNotice: '' });
   update({ discoverError: '' });
@@ -110,20 +113,7 @@ export async function deleteLocalModelAction({ modelId = null, path = null, labe
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountRowMenu() {
-  $('row-menu').addEventListener('keydown', e => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const items = [...$('row-menu').querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    if (!items.length) return;
-    e.preventDefault();
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = {
-      ArrowDown: items[(at + 1) % items.length],
-      ArrowUp: items.at(at <= 0 ? -1 : at - 1),
-      Home: items[0],
-      End: items.at(-1),
-    }[e.key];
-    next?.focus();
-  });
+  wireMenuKeys($('row-menu'));
 
   $('row-menu').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const item = e.target.closest<HTMLElement>('[data-row-act]');
@@ -135,7 +125,7 @@ export function mountRowMenu() {
     if (act === 'chat' && canChatRow(row)) chatWith(chatTargetOf(row));
     else if (act === 'download' && !row.local && !row.listing) {
       modelsPaneControl.expand();
-      modelDownloadAction(client.downloadModel, row.model_id, null);
+      modelDownloadAction(downloadModel, row.model_id, null);
     } else if (act === 'copy-id' || act === 'copy-fp') writeClipboard(item.dataset.val).catch(() => {});
     else if (act === 'api') {
       update({ modelTab: 'api' });

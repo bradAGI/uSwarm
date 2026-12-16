@@ -1,26 +1,33 @@
-// Activity: what the node earned and spent, added up in the page from the rows the node keeps (src/shared/economy/activity.ts).
+// Activity: the Swarm Points the node earned and spent, added up in the page from the rows the node keeps (src/shared/economy/activity.ts).
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from '../../shared/economy/activity.ts';
-import * as client from '../../node-api/client.ts';
+import { activityExportUrl } from '../../node-api/client.ts';
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from '../../shared/ui/table-sort.ts';
+import { ACTIVITY_COLUMNS, sortedBy } from '../../shared/ui/table-sort.ts';
 import { creditsText, peerName } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
+import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/tables.ts';
+import { sortableHead, sortedRows, wireTableSorts } from '../../components/data-table.ts';
 import { nameText } from '../models/model-table.ts';
 
 let activityDays = DEFAULT_PERIOD;
 let activityGroup = 'model';
 
 const CHART_HEIGHT = 100;
-const BAR_GAP = 0.2;
 
 // A model as the page names it, with its exact id on hover; one no longer listed by the name it
 // was asked for, else by the start of its id. HTML: names go through esc.
+// The name modelLabel shows, as text: what a column of models sorts by.
+export function modelLabelText(modelId) {
+  const known = allModels().find(model => model.model_id === modelId);
+  if (known) return modelName(known).full;
+  return getState().node.wanted.find(model => model.model_id === modelId)?.name ?? modelId ?? '';
+}
+
 export function modelLabel(modelId) {
   const known = allModels().find(model => model.model_id === modelId);
   const shortId = modelId ? modelId.slice(0, 8) : '';
@@ -29,24 +36,26 @@ export function modelLabel(modelId) {
   if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted text-11">${esc(shortId)}</span>`;
   return `<span class="mono muted" title="Historical model ID: ${esc(modelId)}">${esc(modelId.slice(0, 12))}…</span>`;
 }
-const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
+const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.peer_id === peerId) ?? { nickname: '', peer_id: peerId });
 
-// Served above the line and used below it, one bar each per day. The bars stretch to the
-// width; the scale is the busiest day, so a quiet period still shows its shape.
+// Swarm Points shared and used per day as two thin lines over a dashed grid (uTorrent's rate graph),
+// with the scale on the left and the legend above. The scale is the busiest day, so a quiet
+// period still shows its shape; each day can be pointed at for its figures.
 function activityChart(days) {
   const busiest = Math.max(...days.map(day => Math.max(day.served, day.used)));
   if (!busiest) {
-    return `<p class="hint">No peer activity between ${days[0].day} and ${days.at(-1).day} (UTC). Swarm Points shared and used will appear here.</p>`;
+    return `<p class="hint">No peer activity between ${esc(days[0].day)} and ${esc(days.at(-1).day)} (UTC). Swarm Points shared and used will appear here.</p>`;
   }
-  const half = CHART_HEIGHT / 2;
-  const bar = (i, value, up, kind, day) => {
-    const height = (value / busiest) * half;
-    return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${creditsText(value)} ${kind}</title></rect>` : '';
-  };
-  const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
-  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Swarm Points shared and used per day">
-      <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
-    <div class="chart-legend"><span class="key served">Shared</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${formatCredits(busiest)}</span></div>`;
+  const y = value => CHART_HEIGHT - 2 - (value / busiest) * (CHART_HEIGHT - 4);
+  // A period of one day still draws a line, across that day.
+  const points = key => (days.length === 1 ? [0, 1] : days.map((_, i) => i + 0.5)).map((x, i) => `${x},${y(days[Math.min(i, days.length - 1)][key])}`).join(' ');
+  const grid = [0, 0.5, 1].map(share => `<line class="grid" x1="0" x2="${days.length}" y1="${y(busiest * share)}" y2="${y(busiest * share)}"/>`).join('');
+  const hits = days.map((day, i) => `<rect class="hit" x="${i}" y="0" width="1" height="${CHART_HEIGHT}"><title>${esc(day.day)}: ${esc(creditsText(day.served))} shared · ${esc(creditsText(day.used))} used</title></rect>`).join('');
+  return `<div class="chart-legend"><span class="key served">Shared</span><span class="key used">Used</span><span class="muted">points per day</span><span class="spacer"></span><span>${esc(days[0].day)} to ${esc(days.at(-1).day)} (UTC)</span></div>
+    <div class="chart__plot">
+      <div class="chart__axis" aria-hidden="true"><span>${esc(formatCredits(busiest))}</span><span>${esc(formatCredits(busiest / 2))}</span><span>0</span></div>
+      <svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="${esc(`Swarm Points shared and used per day; the busiest day was ${formatCredits(busiest)}`)}">${grid}<polyline class="served" points="${points('served')}"/><polyline class="used" points="${points('used')}"/>${hits}</svg>
+    </div>`;
 }
 
 const ACTIVITY_GROUPS = {
@@ -55,15 +64,13 @@ const ACTIVITY_GROUPS = {
   day: { title: 'Day (UTC)', rows: summary => summary.by_day.filter(day => day.served || day.used).reverse(), label: row => row.day },
 };
 
-let activityView = { sort: 'served', descending: true };
-
 export function renderActivity() {
   if (getState().currentView !== 'credits') return;
   const { activity } = getState().node;
   const summary = summarize(activity.rows, activityDays, Date.now());
   const { totals } = summary;
-  part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
-  $<HTMLAnchorElement>('activity-export').href = client.activityExportUrl(activityDays);
+  part('activity-periods').html = ACTIVITY_PERIODS.map(days => button({ tip: `Show the last ${days} days`, label: `${days} days`, kind: 'bare', pressed: days === activityDays, data: { days } })).join('');
+  $<HTMLAnchorElement>('activity-export').href = activityExportUrl(activityDays);
   const tiles = [
     ['served', formatCredits(totals.served), 'Shared with peers'],
     ['used', formatCredits(totals.used), 'Used from peers'],
@@ -84,9 +91,10 @@ export function renderActivity() {
     label: activityGroup === 'model' ? (allModels().find(m => m.model_id === row.model_id)?.name ?? row.model_id) : activityGroup === 'peer' ? peerLabel(row.peer_id) : row.day,
   }));
   const cols = ACTIVITY_COLUMNS.map(c => (c.key === 'label' ? { ...c, label: group.title } : c));
-  const rows = sortedBy(rawRows, cols.find(c => c.key === activityView.sort), activityView.descending);
+  // The natural order: most shared first, then the order the viewer chose.
+  const rows = sortedRows('activity-table', cols, sortedBy(rawRows, cols.find(c => c.key === 'served'), true));
   part('activity-table').html = rows.length
-    ? `<thead><tr>${headerCells(cols, activityView, 'data-act-sort')}</tr></thead>
+    ? `<thead><tr>${sortableHead('activity-table', cols)}</tr></thead>
       <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${formatCredits(row.served)}</td><td class="fit num">${formatCredits(row.used)}</td></tr>`).join('')}</tbody>`
     : '';
   const { ledger, receipted } = activity;
@@ -102,12 +110,7 @@ export function renderActivity() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountActivity() {
-  $('activity-table').addEventListener('click', e => {
-    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-act-sort]')?.dataset.actSort;
-    if (!key) return;
-    activityView = nextSort(activityView, key, ACTIVITY_DESCENDING_FIRST);
-    renderActivity();
-  });
+  wireTableSorts($('view-credits'), () => renderActivity());
 
   $('activity-periods').addEventListener('click', e => {
     const days = Number((e.target as HTMLElement).closest<HTMLElement>('[data-days]')?.dataset.days);

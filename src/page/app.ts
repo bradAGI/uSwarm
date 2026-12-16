@@ -16,14 +16,17 @@ import { mountModelPicker } from './views/chat/model-picker.ts';
 import { mountPairing } from './views/cluster/pairing.ts';
 import { mountPoolControls } from './views/gpu-pool/pool-controls.ts';
 import { mountPoolModels } from './views/gpu-pool/pool-models.ts';
-import { initResizableTables } from './components/resizable-tables.ts';
+import { watchComputedStyles } from './components/computed-styles.ts';
+import { hydrateIcons } from './components/icon.ts';
+import { mountTooltips } from './components/tooltip.ts';
+import { linkPageTabs } from './views/shell/page-tabs.ts';
+import { initResizableTables, mountSortControls } from './components/data-table.ts';
 import { mountDialogs } from './views/shell/dialogs.ts';
 import { mountDiscoverControls } from './views/discover/discover-controls.ts';
 import { mountWelcomeScreen, showDisclaimer } from './views/welcome/welcome-screen.ts';
 import { mountModelTable } from './views/models/model-table.ts';
 import { mountModelsView, renderModels } from './views/models/models-view.ts';
 import { mountRowMenu } from './views/models/row-menu.ts';
-import { mountWanted } from './views/models/wanted.ts';
 import { mountNetworkFilters } from './views/models/network-filters.ts';
 import { renderNodeState, showNodeOffline } from './views/shell/node-state.ts';
 import { mountPeers } from './views/peers/peers-view.ts';
@@ -36,6 +39,12 @@ import { mountSidebar, switchView } from './views/shell/sidebar.ts';
 import { mountStatusBar } from './views/shell/status-bar.ts';
 import { mountGroups, renderGroups } from './views/groups/groups-view.ts';
 import { mountTheme } from './views/shell/theme.ts';
+
+// Sizes computed from data are set through the CSSOM (components/computed-styles.ts) from the first draw on.
+watchComputedStyles();
+// The static page's icons, and every tab list tied to its panels, before anything is wired.
+hydrateIcons();
+linkPageTabs();
 
 // Every state the node pushes is drawn, the first one in full.
 let firstNodeState = true;
@@ -51,11 +60,11 @@ subscribe((state, patch) => {
 });
 
 // The views wire their controls, in page order.
+mountTooltips();
 mountStatusBar();
 mountSidebar();
 mountModelTable();
 mountRowMenu();
-mountWanted();
 mountDiscoverControls();
 mountModelsView();
 mountNetworkFilters();
@@ -81,6 +90,7 @@ mountWelcomeScreen();
 connectNodeEvents({ onState: receiveNodeState, onError: showNodeOffline });
 
 initResizableTables();
+mountSortControls();
 switchView('chat');
 renderChat();
 showDisclaimer();

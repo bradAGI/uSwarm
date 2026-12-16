@@ -10,13 +10,15 @@
   .state[data-tone="unverified"]::before { background: var(--amber); }
   .state[data-tone="err"]::before { background: var(--red); }
   .state[data-tone="err"] { color: var(--red); }
+  /* On a selected row's accent fill, a dot keeps its colour inside a ring of the row's text colour. */
+  tbody tr[aria-selected="true"] .state:not([data-tone="kept"]):not([data-tone="cold"])::before { box-shadow: 0 0 0 1.5px var(--on-accent); }
   .privacy-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: var(--text-11); font-weight: 600; background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); border: 1px solid color-mix(in srgb, var(--green) 32%, transparent); white-space: nowrap; }
   .nav-alert { margin-left: 4px; padding: 0 5px; border-radius: 3px; background: var(--red); color: var(--on-accent); font: 700 var(--text-10)/15px var(--mono); }
   .verified { color: var(--green); font-weight: 600; }
   /* A model held in its engine's memory answers at once; one that is not reads its weights first. */
   .state[data-tone="warm"]::before { background: var(--amber); }
   .state[data-tone="cold"]::before { background: none; box-shadow: inset 0 0 0 2px var(--text-muted); }
-  .chip { padding: 1px 6px; border-radius: 2px; background: var(--bg-raised); color: var(--text-secondary); font: 500 var(--text-11) var(--sans); white-space: nowrap; }
+  .chip { padding: 1px 6px; border-radius: 3px; background: var(--bg-raised); color: var(--text-primary); font: 500 var(--text-11) var(--sans); white-space: nowrap; }
   .chip[data-tone="ok"] { background: var(--green-soft); color: var(--green); }
   .chip[data-tone="warn"] { background: var(--orange-soft); color: var(--orange); }
   /* A short label beside a peer's name: its group, or a warning about it. */
@@ -25,6 +27,6 @@
   .tag[data-tone="ok"] { border-color: var(--green); color: var(--green); }
   .tag[data-tone="live"] { border-color: var(--green); background: var(--green-soft); color: var(--green); font-family: var(--mono); font-size: var(--text-11); }
   /* A short badge beside a name, such as a peer that already holds a model's shards. */
-  .badge { padding: 1px 6px; border-radius: 2px; background: var(--bg-raised); color: var(--text-secondary); font: 500 var(--text-11) var(--sans); white-space: nowrap; }
+  .badge { padding: 1px 6px; border-radius: 3px; background: var(--bg-raised); color: var(--text-primary); font: 500 var(--text-11) var(--sans); white-space: nowrap; }
   .badge-ok { background: var(--green-soft); color: var(--green); }
 }

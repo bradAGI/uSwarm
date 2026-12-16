@@ -49,7 +49,7 @@ Between machines, traffic goes over iroh QUIC, or over a direct TCP lane between
 
 ## The worker runtime
 
-The desktop app bundles no PyTorch or MLX. The first time it needs them, or when you click **Pre-install runtime** in **GPU Pool → Tuning**, the node fetches `uv` from its GitHub release (checked against the published SHA-256) and makes a Python 3.12 environment in `pipeline-venv` in the data directory. It first reuses an existing Python with PyTorch or MLX (`VIRTUAL_ENV`, `CONDA_PREFIX`, or the system's), or the one `pipeline_python` names.
+The desktop app bundles no PyTorch or MLX. The first time it needs them, or when you click **Install runtime now** in **GPU Pool → Tuning**, the node fetches `uv` from its GitHub release (checked against the published SHA-256) and makes a Python 3.12 environment in `pipeline-venv` in the data directory. It first reuses an existing Python with PyTorch or MLX (`VIRTUAL_ENV`, `CONDA_PREFIX`, or the system's), or the one `pipeline_python` names.
 
 | Machine | Installed |
 |---|---|

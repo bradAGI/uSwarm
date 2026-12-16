@@ -7,9 +7,12 @@ import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
 import { getState, update } from '../../store/store.ts';
-import { copyText } from '../../components/clipboard.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { button } from '../../components/button.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
+import { openDialog } from '../../components/dialog.ts';
 import { $ } from '../../components/dom.ts';
-import { openModal, openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
+import { openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
@@ -44,7 +47,12 @@ async function requestReply(conversation, prompt = '') {
   const destination = model && offDeviceDestination(model);
   if (model && needsChatApproval(conversation, model.model_id, destination)) {
     const recipient = model.local ? destination : 'any peer serving this model';
-    if (!confirm(`Use ${recipient} for this conversation with ${model.name}? This includes your prompt, earlier messages and system prompt. Approval covers future turns with this model on this route.`)) return;
+    const approved = await confirmDialog({
+      title: 'Send this conversation off this device?',
+      message: `Use ${recipient} for this conversation with ${model.name}? This includes your prompt, earlier messages and system prompt.\n\nApproval covers future turns with this model on this route.`,
+      confirmLabel: 'Send',
+    });
+    if (!approved) return;
   }
 
   // Canceling must leave the draft and any reply being edited or regenerated intact.
@@ -169,8 +177,17 @@ export function mountComposer() {
     inFlight.get(chats.current)?.abort();
     $('chat-prompt').focus();
   });
-  $('chat-clear').addEventListener('click', () => {
+  // Clearing deletes every message for good, so it asks first, in the page's own dialog.
+  $('chat-clear').addEventListener('click', async () => {
     const conversation = currentChat();
+    if (!conversation.messages.length) return;
+    const sure = await confirmDialog({
+      title: 'Clear this conversation?',
+      message: 'Its messages are deleted from this browser. This cannot be undone.',
+      confirmLabel: 'Clear chat',
+      danger: true,
+    });
+    if (!sure) return;
     inFlight.get(conversation.id)?.abort();
     conversation.messages = [];
     revokeChatApproval(conversation);
@@ -201,8 +218,8 @@ export function mountComposer() {
           await startPipeline({ model_dir: repo, swarm });
         } catch (err) {
           quickStartBtn.disabled = false;
-          quickStartBtn.textContent = '▶ Start & Chat';
-          openModal(`<h2>Could not start model</h2><p class="hint">${esc(err.message)}</p><div class="modal-actions"><button type="button" class="btn btn-primary" data-close>OK</button></div>`, undefined);
+          quickStartBtn.textContent = 'Start and chat';
+          openDialog({ title: 'Could not start model', body: `<p class="hint">${esc(err.message)}</p><div class="modal-actions">${button({ tip: 'Close this message', label: 'OK', kind: 'primary', data: { close: true } })}</div>`, dismissable: false });
         }
       })();
       return;

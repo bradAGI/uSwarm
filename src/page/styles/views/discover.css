@@ -1,11 +1,29 @@
 /* The Get Models view (Discover). */
 @layer views {
-  #discover-search { flex: 1 1 140px; min-width: 110px; max-width: 210px; }
-  #discover-table th.col-action, #discover-table td.col-action { width: 120px; }
-  #discover-table td.col-action .btn { width: 100%; justify-content: center; }
-  #discover-table tbody tr:not([aria-selected="true"]) td.col-action .btn:not(.btn-primary) { border-color: var(--border-active); color: var(--text-primary); }
-  #discover-table tbody tr:not([aria-selected="true"]) .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
-  #discover-table tbody tr:not([aria-selected="true"]) .btn-primary:hover { background: var(--accent-glow); border-color: var(--accent); }
+  .toolbar-search { display: inline-flex; align-items: center; gap: var(--space-2); flex: 1 1 200px; max-width: 360px; min-width: 0; }
+  #discover-search { flex: 1 1 auto; min-width: 0; height: 28px; }
+  #discover-table th.col-action, #discover-table td.col-action { width: 1%; }
+  /* The sort select stands in for the column headers only where they are hidden (a phone-sized window). */
+  .discover-sort { display: none; }
+  @media (max-width: 600px) {
+    /* On a phone the bar is two tidy rows: source and format with the two magnet actions as icon
+       buttons, then the sort and the result count. */
+    #view-discover > .filter-bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px 32px; gap: var(--space-3); align-items: center; }
+    #view-discover > .filter-bar select { width: 100%; min-width: 0; }
+    #view-discover > .filter-bar .spacer { display: none; }
+    #discover-pf-sync, #discover-paste-magnet { justify-content: center; width: 32px; min-width: 32px; height: 28px; padding: 0; }
+    #discover-pf-sync .filter-pill__label, #discover-paste-magnet .filter-pill__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    #discover-wanted-toggle:not([hidden]) { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
+    .discover-sort { display: flex; align-items: center; gap: var(--space-3); grid-row: 2; grid-column: 1 / 2; min-width: 0; }
+    .discover-sort span { flex: none; color: var(--text-secondary); font-size: var(--text-12); }
+    #discover-count { grid-row: 2; grid-column: 2 / -1; justify-self: end; font-size: var(--text-12); white-space: nowrap; }
+  }
+  @media (max-width: 599px) {
+    /* The sort choice names itself (its first option, and its label for assistive technology), so
+       the words beside it give their room to it. */
+    .discover-sort span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    #discover-pf-sync, #discover-paste-magnet { height: 32px; }
+  }
   #discover-detail td .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
   #discover-detail td .btn-primary:hover { background: var(--select); border-color: var(--select); color: var(--on-accent); }
 }

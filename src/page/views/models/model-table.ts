@@ -4,13 +4,20 @@ import { modelName, titleOf } from '../../shared/models/model-name.ts';
 import { shareChoice, shareState } from '../../shared/models/model-status.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { restoredColumns } from '../../shared/ui/model-view.ts';
-import { compareValues } from '../../shared/ui/table-sort.ts';
+import { nextSort, numberSort, sortedBy } from '../../shared/ui/table-sort.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { showModelMenu } from '../chat/model-picker.ts';
 import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
+import { openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
+import { columnMenuHtml, columnsGearCell, headerCells } from '../../components/data-table.ts';
+import { tag } from '../../components/badge.ts';
+import { stateChip } from '../../components/state-chip.ts';
+import { titleAttr } from '../../components/tooltip.ts';
+import { button } from '../../components/button.ts';
+import { disclosureButton } from '../../components/disclosure.ts';
 import { $, part } from '../../components/dom.ts';
 import { closeFilterPopovers } from './network-filters.ts';
 import { fmtSpeed, hidePeerColumnMenu } from '../peers/peers-view.ts';
@@ -19,13 +26,14 @@ import { formatOf, licenseName, LOADED_NOTES, loadedOf, quantText, runsOn, state
 import { rangeText, rowTransferTag } from './model-pane.ts';
 import { renderModels } from './models-view.ts';
 import { hideRowMenu } from './row-menu.ts';
+import { checkbox } from '../../components/switch.ts';
 
 const sharingRequested = model => model.share_requested || getState().node.groups.some(group => group.shared_models.includes(model.name));
 
 function shareCell(model) {
   if (!model.local) return '<span class="muted">—</span>';
   if (model.seeded_only) {
-    if (!model.shareable) return '<span class="state" data-tone="kept">Can’t seed</span>';
+    if (!model.shareable) return stateChip('Can’t seed', 'kept');
     const seedOn = !model.seeding_disabled;
     const globalOff = !getState().node.settings.share_model_files || !getState().node.settings.seed_models_dir;
     const onTitle = globalOff
@@ -35,13 +43,13 @@ function shareCell(model) {
         : 'Seed this model over BitTorrent & P2P';
     const onLabel = seedOn && (model.bt_seed?.active || model.seeding_publicly) ? 'Seeding' : 'Seed';
     return `<span class="share-seg" data-seed-model="${esc(model.name)}" role="group" aria-label="Torrent seeding for ${esc(model.name)}">
-      <button type="button" data-seed-mode="off" aria-pressed="${!seedOn}" title="Stop seeding this model">Off</button>
-      <button type="button" data-seed-mode="on" aria-pressed="${seedOn}" data-tone="${seedOn && !globalOff ? 'ok' : ''}" title="${esc(onTitle)}">${onLabel}</button>
+      ${button({ label: 'Off', kind: 'bare', pressed: !seedOn, tip: 'Stop seeding this model', data: { seedMode: 'off' } })}
+      ${button({ label: onLabel, kind: 'bare', pressed: seedOn, tip: onTitle, data: { seedMode: 'on', tone: seedOn && !globalOff ? 'ok' : '' } })}
     </span>`;
   }
   const sharing = shareState(model);
   if (sharing.box === null) {
-    return `<span class="state" data-tone="${sharing.tone}"${sharing.reason ? ` title="${esc(sharing.reason)}"` : ''}>${sharing.text}</span>`;
+    return stateChip(sharing.text, sharing.tone, { title: sharing.reason || undefined });
   }
   const mode = model.share_requested ? 'public' : sharingRequested(model) ? 'swarms' : 'off';
   const canSwarms = getState().node.groups.length > 0;
@@ -54,9 +62,9 @@ function shareCell(model) {
     ? 'License unclear. Click to explicitly allow sharing on the public swarm.'
     : pending ? sharing.reason : 'Offer this model to public peers';
   return `<span class="share-seg" data-share-model="${esc(model.name)}" role="group" aria-label="Sharing for ${esc(model.name)}">
-    <button type="button" data-share-mode="off"${busy ? ' disabled' : ''} aria-pressed="${mode === 'off'}">Off</button>
-    <button type="button" data-share-mode="swarms" aria-pressed="${mode === 'swarms'}" data-tone="peer" title="${esc(swarmsTitle)}"${canSwarms && !busy ? '' : ' disabled'}>Swarms</button>
-    <button type="button" data-share-mode="public"${busy ? ' disabled' : ''} aria-pressed="${mode === 'public'}" data-tone="${pending ? 'unverified' : 'ok'}" title="${esc(pubTitle)}">${pending ? 'Public pending' : 'Public'}</button>
+    ${button({ tip: 'Keep this model to yourself', label: 'Off', kind: 'bare', pressed: mode === 'off', disabled: busy, data: { shareMode: 'off' } })}
+    ${button({ label: 'Swarms', kind: 'bare', pressed: mode === 'swarms', tip: swarmsTitle, disabled: !canSwarms || busy, data: { shareMode: 'swarms', tone: 'peer' } })}
+    ${button({ label: pending ? 'Public pending' : 'Public', kind: 'bare', pressed: mode === 'public', tip: pubTitle, disabled: busy, data: { shareMode: 'public', tone: pending ? 'warn' : 'ok' } })}
   </span>`;
 }
 
@@ -71,12 +79,12 @@ export function rowSharing(row) {
 function shareAllCell(row) {
   if (!row.local) return '';
   const { requested, additions, total, all } = rowSharing(row);
-  if (!total) return '<span class="state" data-tone="kept">Can’t share</span>';
+  if (!total) return stateChip('Can’t share', 'kept');
   const text = all ? 'All shared' : requested.length ? `${requested.length} of ${total} shared` : 'Private';
   const tone = row.copies.some(copy => copy.shared) ? 'ok' : '';
   const action = all ? 'Remove all public and private grants' : additions.length ? 'Share eligible copies publicly, keeping private groups unchanged' : 'Expand the listing to change each copy individually';
   const disabled = getState().sharingBusy || (!all && !additions.length);
-  return `<label class="share" title="${esc(action)}"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="${esc(action)}"${disabled ? ' disabled' : ''}${all ? ' checked' : ''}${requested.length && !all ? ' data-mixed' : ''}><span class="state wide" data-tone="${esc(tone)}">${esc(text)}</span></label>`;
+  return checkbox({ className: 'share', tip: action, ariaLabel: action, checked: all, mixed: Boolean(requested.length && !all), disabled, data: { shareGroup: row.key }, after: stateChip(text, tone, { wide: true }) });
 }
 
 // A listing of several copies is named by the repository they declare, as a model is by src/shared/models/model-name.ts.
@@ -125,8 +133,8 @@ function priceCell(row, part) {
   if (row.seeded_only || row.swarm_only) return `<td class="fit num${part === 'input' ? ' wide' : ''}"><span class="muted">—</span></td>`;
   const range = priceRangeOf(row);
   const text = rangeText(range, part, row.local);
-  const title = row.typical_price ? ` title="Peers typically ask ${formatCredits(row.typical_price[part])} Swarm Points per million tokens"` : '';
-  return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${text}</span>` : text}</td>`;
+  const title = row.typical_price ? titleAttr(`Peers typically ask ${formatCredits(row.typical_price[part])} Swarm Points per million tokens`) : '';
+  return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${esc(text)}</span>` : esc(text)}</td>`;
 }
 
 // What the copies of a listing declare, when they all declare the same; else what each does.
@@ -141,26 +149,26 @@ const MODEL_COLUMNS = [
     cell: (row, child) => {
       const open = openListings.has(row.key);
       const toggle = row.listing && row.local
-        ? `<button type="button" class="disclosure" data-expand="${esc(row.key)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the copies of ${esc(row.listing.name)}"></button>` : '';
-      const copiesBadge = row.listing && !row.local ? ` <span class="tag">${copiesOf(row).length} copies</span>` : '';
+        ? disclosureButton({ expanded: open, what: `the copies of ${row.listing.name}`, data: { expand: row.key } }) : '';
+      const copiesBadge = row.listing && !row.local ? ` ${tag(`${copiesOf(row).length} copies`)}` : '';
       return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${copiesBadge}${rowTransferTag(row)}</td>`;
     },
   },
   {
     key: 'runs', label: 'Runs on', head: 'fit', sort: row => rowRunsOn(row).text,
-    cell: row => `<td class="fit"><span class="state" data-tone="${rowRunsOn(row).tone}">${esc(rowRunsOn(row).text)}</span></td>`,
+    cell: row => `<td class="fit">${stateChip(rowRunsOn(row).text, rowRunsOn(row).tone)}</td>`,
   },
   {
     key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: row => commonText(row, formatOf),
-    cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${row.bits_per_weight} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
+    cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${esc(row.bits_per_weight)} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
   },
   {
     key: 'quant', label: 'Quant', head: 'fit wide', title: 'How its weights are quantized: read from the model, or as its owner or its providers state it', sort: row => commonText(row, quantText),
     cell: row => `<td class="fit wide"${row.quantization_stated ? ' title="As you stated it"' : ''}>${esc(commonText(row, quantText)) || '—'}</td>`,
   },
   {
-    key: 'size', label: 'Size', head: 'fit num wide', sort: row => row.file_bytes ?? 0,
-    cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : row.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(row.file_bytes) || '—'}</td>`,
+    key: 'size', label: 'Size', head: 'fit num wide', sort: row => numberSort(row.file_bytes),
+    cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte&#39;s"' : row.size_stated ? ' title="As you stated it"' : ''}>${esc(fmtSize(row.file_bytes) || '—')}</td>`,
   },
   {
     key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: row => Number(copiesOf(row).every(copy => copy.verified)),
@@ -168,11 +176,11 @@ const MODEL_COLUMNS = [
   },
   {
     key: 'peers', label: 'Providers', head: 'fit num wide', title: 'Peers that serve it: any of a listing\'s copies, or this exact model besides you', sort: row => row.listing?.providers ?? row.peers ?? 0,
-    cell: row => `<td class="fit num wide">${(row.listing?.providers ?? row.peers)?.toLocaleString() ?? ''}</td>`,
+    cell: row => `<td class="fit num wide">${esc((row.listing?.providers ?? row.peers)?.toLocaleString() ?? '')}</td>`,
   },
   {
     key: 'copies', label: 'Copies', head: 'fit num wide', title: 'Files of the same weights, at the precisions they are served in', sort: row => copiesOf(row).length,
-    cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
+    cell: (row, child) => `<td class="fit num wide">${child ? '' : esc(copiesOf(row).length)}</td>`,
   },
   {
     key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Swarm Points per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
@@ -183,18 +191,18 @@ const MODEL_COLUMNS = [
     cell: row => priceCell(row, 'output'),
   },
   {
-    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => row.best_tokens_per_second ?? -1,
-    cell: row => `<td class="fit num wide">${row.local ? '' : fmtSpeed(row.best_tokens_per_second ?? null)}</td>`,
+    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => numberSort(row.best_tokens_per_second),
+    cell: row => `<td class="fit num wide">${row.local ? '' : esc(fmtSpeed(row.best_tokens_per_second ?? null))}</td>`,
   },
   {
     key: 'loaded', label: 'Status', head: 'fit wide', title: 'Whether the model is ready in memory or waiting to load', sort: row => (row.listing ? '' : loadedOf(row).text),
     cell: row => {
       if (row.listing) return '<td class="fit wide"></td>';
-      if (row.local && getState().attention.models.has(row.model_id)) return `<td class="fit wide"><span class="state" data-tone="unverified" title="${esc(getState().attention.models.get(row.model_id))}">Needs check</span></td>`;
+      if (row.local && getState().attention.models.has(row.model_id)) return `<td class="fit wide">${stateChip('Needs check', 'unverified', { title: getState().attention.models.get(row.model_id) })}</td>`;
       const loaded = loadedOf(row);
       const label = loaded.tone === 'warm' ? (row.local ? 'Ready' : 'Online') : loaded.text;
       return loaded.tone
-        ? `<td class="fit wide"><span class="state" data-tone="${loaded.tone === 'warm' ? 'ok' : loaded.tone}" title="${LOADED_NOTES[loaded.tone]}">${esc(label)}</span></td>`
+        ? `<td class="fit wide">${stateChip(label, loaded.tone === 'warm' ? 'ok' : loaded.tone, { title: LOADED_NOTES[loaded.tone] })}</td>`
         : `<td class="fit wide muted" title="${LOADED_NOTES['']}">—</td>`;
     },
   },
@@ -209,7 +217,6 @@ const MODEL_COLUMNS = [
 ];
 
 const DEFAULT_MODEL_COLUMNS = ['name', 'size', 'runs', 'loaded', 'sharing', 'output'];
-const DESCENDING_FIRST_COLUMNS = new Set(['speed', 'peers']);
 
 // TODO(framework): the Models, Peers and Discover lists keep their columns and sort in localStorage
 // from here, because restoring a saved view needs the column definitions, which draw the cells.
@@ -233,22 +240,19 @@ export const shownColumns = () => MODEL_COLUMNS.filter(column => column.always |
 
 export function sortedModels(models) {
   const column = MODEL_COLUMNS.find(candidate => candidate.key === getState().modelView.sort);
-  if (!column) return models;
-  const direction = getState().modelView.descending ? -1 : 1;
-  return [...models].sort((a, b) => direction * compareValues(column.sort(a), column.sort(b)));
+  return sortedBy(models, column, getState().modelView.descending);
 }
 
 export function renderModelColumns() {
-  part('models-columns').html = shownColumns().map(column => {
-    const order = getState().modelView.sort !== column.key ? 'none' : getState().modelView.descending ? 'descending' : 'ascending';
-    return `<th class="${column.head ?? ''}" aria-sort="${order}"${column.title ? ` title="${column.title}"` : ''}><button type="button" class="sort" data-sort="${column.key}">${column.label}</button></th>`;
-  }).join('') + '<th class="col-gear"><button type="button" id="models-col-gear" title="Choose columns" aria-label="Choose columns">⚙</button></th>';
+  part('models-columns').html = headerCells(shownColumns(), getState().modelView) + columnsGearCell('models-col-gear', 'Choose columns', 'column-menu');
 }
 
-// The header's menu of columns, opened by a right-click, ⚙ button, or from the keyboard at `x`, `y` in the
+// The header's menu of columns, opened by a right-click, the gear button, or from the keyboard at `x`, `y` in the
 // window. The keyboard goes back to the header it came from when the menu closes; that header is
 // found again by its column, since choosing columns draws the header afresh.
 let columnMenuOpener = '';
+// The opener when the gear opened the menu: the keyboard goes back to the gear.
+const GEAR = '\u0000gear';
 
 export function closeAllMenus() {
   showModelMenu(false);
@@ -262,20 +266,16 @@ export function closeAllMenus() {
 function showColumnMenu(x, y, column) {
   closeAllMenus();
   columnMenuOpener = column;
-  const menu = $('column-menu');
-  menu.innerHTML = MODEL_COLUMNS.map(col => `<label><input type="checkbox" data-column="${col.key}"${shownColumns().includes(col) ? ' checked' : ''}${col.always ? ' disabled' : ''}><span>${col.label}</span></label>`).join('')
-    + '<div class="ctx-sep"></div><button type="button" class="ctx-item" data-reset-columns>Reset to default columns</button>';
-  menu.hidden = false;
-  // Kept inside the window, however near its edge the pointer was.
-  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector<HTMLInputElement>('input:not([disabled])').focus();
+  openContextMenu($('column-menu'), columnMenuHtml(MODEL_COLUMNS, shownColumns(), 'column', 'data-reset-columns'), x, y);
+  $('models-col-gear')?.setAttribute('aria-expanded', 'true');
 }
 
 export function hideColumnMenu(restoreFocus = false) {
   if ($('column-menu').hidden) return;
   $('column-menu').hidden = true;
-  if (restoreFocus) ($('models-head').querySelector<HTMLElement>(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector<HTMLElement>('[data-sort]'))?.focus();
+  $('models-col-gear')?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && columnMenuOpener === GEAR) $('models-col-gear')?.focus();
+  else if (restoreFocus) ($('models-head').querySelector<HTMLElement>(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector<HTMLElement>('[data-sort]'))?.focus();
 }
 
 // Library filter bar above the model table (All, On this device, On the network, and Needs attention when > 0).
@@ -283,16 +283,16 @@ export function renderModelFilters() {
   const attn = attentionTotal();
   const strip = $('model-filters')?.closest<HTMLElement>('.model-filters');
   if (strip) strip.hidden = attn === 0 && getState().modelFilter !== 'attention';
-  const filters: { filter: string; label: string; count: number; alert?: boolean }[] = [
-    { filter: 'all', label: 'All', count: modelRows().length },
-    { filter: 'local', label: 'On this device', count: modelRows().filter(MODEL_FILTERS.local).length },
-    { filter: 'network', label: 'On the network', count: modelRows().filter(MODEL_FILTERS.network).length },
+  const filters: { filter: string; label: string; tip: string; count: number; alert?: boolean }[] = [
+    { filter: 'all', label: 'All', tip: 'Show every model, here and on the network', count: modelRows().length },
+    { filter: 'local', label: 'On this device', tip: 'Show only the models this device serves', count: modelRows().filter(MODEL_FILTERS.local).length },
+    { filter: 'network', label: 'On the network', tip: 'Show only the models peers serve', count: modelRows().filter(MODEL_FILTERS.network).length },
   ];
   if (attn > 0 || getState().modelFilter === 'attention') {
-    filters.push({ filter: 'attention', label: '⚠ Needs attention', count: attn, alert: true });
+    filters.push({ filter: 'attention', label: 'Needs attention', tip: 'Show the models that need you to do something', count: attn, alert: true });
   }
   part('model-filters').html = filters.map(item =>
-    `<button type="button" data-filter="${item.filter}" aria-pressed="${item.filter === getState().modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${item.label} <span class="muted">${item.count}</span></button>`).join('');
+    button({ tip: item.tip, label: item.label, after: ` <span class="muted">${esc(item.count)}</span>`, kind: 'bare', pressed: item.filter === getState().modelFilter, data: { filter: item.filter, alert: item.alert ? 'true' : null } })).join('');
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
@@ -302,12 +302,11 @@ export function mountModelTable() {
   $('models-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (e.target.closest('#models-col-gear')) {
       const { right, bottom } = e.target.closest('#models-col-gear').getBoundingClientRect();
-      return showColumnMenu(right - 180, bottom + 2, 'name');
+      return showColumnMenu(right - 180, bottom + 2, GEAR);
     }
     const key = e.target.closest<HTMLElement>('[data-sort]')?.dataset.sort;
     if (!key) return;
-    const descending = getState().modelView.sort === key ? !getState().modelView.descending : DESCENDING_FIRST_COLUMNS.has(key);
-    changeModelView({ sort: key, descending });
+    changeModelView(nextSort(getState().modelView, key));
   });
   $('models-head').addEventListener('contextmenu', (e: MouseEvent & { target: HTMLElement }) => {
     e.preventDefault();
@@ -320,6 +319,7 @@ export function mountModelTable() {
     const { left, bottom } = e.target.getBoundingClientRect();
     showColumnMenu(left, bottom, e.target.dataset.sort);
   });
+  wireMenuKeys($('column-menu'));
   $('column-menu').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
     const key = e.target.dataset.column;
     if (!key) return;

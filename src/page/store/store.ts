@@ -7,12 +7,9 @@ import { DEFAULT_FILTERS, EXPLORE_SORTS } from '../shared/ui/explore.ts';
 import { DISCOVER_COLUMNS } from '../shared/ui/table-sort.ts';
 import { DISCOVER_VIEW_KEY, storage } from './storage.ts';
 
-// The state the node pushes on /api/events, whose shape is `NodeState` in
-// src/shared/protocol/node-state.ts. The views read it field by field, some more loosely than that
-// type says, so the store holds it loosely until they are typed against it.
-export interface NodeState {
-  [key: string]: any;
-}
+// The state the node pushes on /api/events, typed in src/shared/protocol/node-state.ts.
+import type { NodeState } from '../shared/protocol/node-state.ts';
+export type { NodeState };
 
 // A table's sort: the column's key (null for the default order) and its direction.
 export interface TableView {
@@ -61,7 +58,6 @@ export interface PageState {
   discoverTab: string;
   discoverWantedMode: boolean;
   discoverView: TableView;
-  filesView: TableView;
   modelsError: string;
   sharingBusy: boolean;
   exploreFilters: any;
@@ -131,7 +127,6 @@ const state: PageState = {
     const valid = DISCOVER_COLUMNS.some(c => c.key === saved?.sort);
     return { sort: valid ? saved.sort : null, descending: saved?.descending === true };
   })(),
-  filesView: { sort: 'name', descending: false },
   // Transient sharing error banner on Models, alongside moderation halt alerts.
   modelsError: '',
   sharingBusy: false,

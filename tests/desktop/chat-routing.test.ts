@@ -7,6 +7,13 @@ import { CONVERSATIONS_KEY } from '../../src/page/store/storage.ts';
 import { acceptNotice, pinned, pushedStateWhen, request, sharing, startKeyedEngine, startNode, startRelay, TOKEN_MAX_PRICE } from '../support/helpers.ts';
 import { absent } from '../support/requirements.ts';
 
+// The page asks in its own dialog (components/confirm-dialog.ts) before a conversation leaves the
+// device, and before Clear chat deletes its messages.
+async function answerDialog(page, answer: 'yes' | 'no') {
+  await page.locator(`#modal [data-confirm="${answer}"]`).click();
+  await page.locator('#modal [data-confirm="yes"]').waitFor({ state: 'detached' });
+}
+
 test('sending a saved local conversation to a replacement peer requires approval and cancel keeps the draft', { skip: await absent('chromium') }, async t => {
   const relay = await startRelay(t);
   const engine = await startKeyedEngine(t, '', 'replacement');
@@ -28,14 +35,14 @@ test('sending a saved local conversation to a replacement peer requires approval
     if (req.url().endsWith('/v1/chat/completions')) sent.push(req.postDataJSON());
   });
   await prompt.fill('follow-up');
-  page.once('dialog', dialog => dialog.dismiss());
   await prompt.press('Enter');
+  await answerDialog(page, 'no');
   assert.equal(await prompt.inputValue(), 'follow-up');
   assert.deepEqual(sent, []);
 
-  page.once('dialog', dialog => dialog.accept());
   const sentRequest = page.waitForRequest(req => req.url().endsWith('/v1/chat/completions'));
   await prompt.press('Enter');
+  await answerDialog(page, 'yes');
   const accepted = await sentRequest;
   const body = accepted.postDataJSON();
   assert.equal(body.mode, 'p2p');
@@ -48,9 +55,10 @@ test('sending a saved local conversation to a replacement peer requires approval
   assert.deepEqual(body.messages.map(message => message.content), ['private history', 'local reply', 'follow-up']);
 
   await page.locator('#chat-clear').click();
+  await answerDialog(page, 'yes');
   await prompt.fill('start over');
-  page.once('dialog', dialog => dialog.dismiss());
   await prompt.press('Enter');
+  await answerDialog(page, 'no');
   assert.equal(await prompt.inputValue(), 'start over');
   assert.equal(sent.length, 1);
 });
@@ -75,8 +83,8 @@ test('the first draft stays local if a peer replaces the automatically selected 
   page.on('request', req => {
     if (req.url().endsWith('/v1/chat/completions')) sent.push(req.postDataJSON());
   });
-  page.once('dialog', dialog => dialog.dismiss());
   await prompt.press('Enter');
+  await answerDialog(page, 'no');
   assert.equal(await prompt.inputValue(), 'private first draft');
   assert.deepEqual(sent, []);
 });

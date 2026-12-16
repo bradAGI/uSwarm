@@ -2,9 +2,11 @@
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState, update } from '../../store/store.ts';
 import { setFolderPill } from '../gpu-pool/pool-models.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
+import { selectTab, wireVerticalTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
 import { renderNav, switchView } from '../shell/sidebar.ts';
+import { renderEngineChoices } from './engines.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
 
 // A field of the settings form that holds a setting's text.
@@ -66,16 +68,18 @@ export const clearRefusal = form => {
   for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
 };
 
+// The sections of Settings, in the order of its section list.
+export const SETTINGS_SECTIONS = ['general', 'engines', 'sharing', 'privacy', 'limits', 'discovery', 'keys'];
+// Older names of a section, kept for links into Settings from elsewhere on the page.
+const SECTION_ALIASES = { asking: 'limits', advanced: 'limits' };
+
 export function showSettingsSection(section) {
-  if (section === 'asking' || section === 'advanced') section = 'sharing';
-  if (!['general', 'engines', 'sharing', 'keys'].includes(section)) section = 'general';
+  section = SECTION_ALIASES[section] ?? section;
+  if (!SETTINGS_SECTIONS.includes(section)) section = 'general';
   update({ settingsSection: section });
-  for (const tab of $('settings-tabs').children as HTMLCollectionOf<HTMLElement>) {
-    const selected = tab.dataset.section === section;
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-  }
-  for (const group of $('settings-form').querySelectorAll<HTMLElement>(':scope > [data-section]')) group.hidden = group.dataset.section !== section;
+  selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${section}"]`));
+  ($('settings-section-select') as HTMLSelectElement).value = section;
+  for (const panel of $('view-settings').querySelectorAll<HTMLElement>('.settings__section')) panel.hidden = panel.dataset.section !== section;
   $('settings-form').scrollTop = 0;
   if (getState().node) renderNav();
 }
@@ -92,7 +96,7 @@ export function fillSettings() {
       ? `Active runtime: ${env.label || 'GPU runtime'} · Used for Safetensors & GPU Pool models.`
       : 'Used for single-device and multi-GPU Safetensors models in GPU Pool.';
   }
-  $('unsigned-limit').textContent = getState().node.unsigned_receipt_limit;
+  $('unsigned-limit').textContent = String(getState().node.unsigned_receipt_limit);
   clearRefusal($('settings-form'));
 }
 
@@ -114,7 +118,7 @@ async function saveAllSettings() {
     showSettingsStatus(explainRefusal(err, invalid), 'err');
     const first = $('settings-form').querySelector<HTMLElement>('[aria-invalid]');
     if (first) {
-      showSettingsSection(first.closest<HTMLElement>('[data-section]').dataset.section);
+      showSettingsSection(first.closest<HTMLElement>('.settings__section').dataset.section);
       first.closest('details')?.setAttribute('open', '');
       first.focus();
     }
@@ -127,16 +131,20 @@ const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountSettingsForm() {
+  // The engines found.
+  wireTableSorts($('view-settings'), () => renderEngineChoices());
   $('settings-tabs').addEventListener('click', e => {
     const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-section]');
     if (tab) showSettingsSection(tab.dataset.section);
   });
-  wireTablistKeys($('settings-tabs'), tab => showSettingsSection(tab.dataset.section));
+  wireVerticalTablistKeys($('settings-tabs'), tab => showSettingsSection(tab.dataset.section));
+  // A phone picks the section from a list instead of the tabs (styles/views/settings.css).
+  $('settings-section-select').addEventListener('change', e => showSettingsSection((e.target as HTMLSelectElement).value));
   showSettingsSection('general');
 
   $('settings-form').addEventListener('click', async e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('#settings-open-pool-btn')) {
-      switchView('cluster');
+      switchView('pool');
       return;
     }
     const quickEng = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-quick-engine]');

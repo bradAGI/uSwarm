@@ -3,8 +3,11 @@ import { conversationTitle, newConversation } from '../../shared/ui/conversation
 import { esc } from '../../shared/ui/escape-html.ts';
 import { chats, currentChat, exportHistory, preservePendingChats, resumeChats, saveChats, trimChats } from '../../store/conversations.ts';
 import { getState, subscribe, update } from '../../store/store.ts';
-import { $ } from '../../components/dom.ts';
+import { button } from '../../components/button.ts';
+import { $, into } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
 import { renderChat } from './messages.ts';
+import { textInput } from '../../components/form-field.ts';
 
 export const NO_MODEL_NOTICE = 'No model can answer yet. Add an engine, or wait for a peer that serves one.';
 export const SAMPLE_PROMPTS = [
@@ -18,18 +21,18 @@ export const inFlight = new Map();
 
 // --- The list of conversations ---
 export function renderConversations() {
-  $('conversations').innerHTML = chats.conversations.map(conversation => {
-    const title = esc(conversationTitle(conversation));
+  into($('conversations')).html = chats.conversations.map(conversation => {
+    const name = conversationTitle(conversation);
     const current = conversation.id === chats.current;
     const edit = getState().rowEdit?.id === conversation.id ? getState().rowEdit.mode : 'none';
     const row = {
-      none: `<button class="conversation-open" data-act="open" aria-current="${current}">${title}</button>
-        <button class="chat-icon" data-act="rename" title="Rename" aria-label="Rename ${title}">✎</button>
-        <button class="chat-icon" data-act="confirm" title="Delete" aria-label="Delete ${title}">✕</button>`,
-      rename: `<input value="${title}" maxlength="80" aria-label="Name of this conversation">`,
+      none: `${button({ label: name, kind: 'bare', className: 'conversation-open', tip: 'Open this conversation', data: { act: 'open' }, attributes: { 'aria-current': String(current) } })}
+        ${button({ tip: 'Rename this conversation', html: icon('edit'), kind: 'bare', className: 'chat-icon', ariaLabel: `Rename ${name}`, data: { act: 'rename' } })}
+        ${button({ tip: 'Delete this conversation (asks first)', html: icon('trash'), kind: 'bare', className: 'chat-icon', ariaLabel: `Delete ${name}`, data: { act: 'confirm' } })}`,
+      rename: textInput({ value: name, maxLength: 80, ariaLabel: 'Name of this conversation' }),
       delete: `<span>Delete?</span>
-        <button class="btn chat-danger" data-act="delete" aria-label="Delete ${title} for good">Delete</button>
-        <button class="btn" data-act="keep" aria-label="Keep ${title}">Keep</button>`,
+        ${button({ tip: 'Delete this conversation for good', label: 'Delete', className: 'chat-danger', ariaLabel: `Delete ${name} for good`, data: { act: 'delete' } })}
+        ${button({ tip: 'Keep this conversation', label: 'Keep', ariaLabel: `Keep ${name}`, data: { act: 'keep' } })}`,
     }[edit];
     return `<li class="conversation" data-id="${esc(conversation.id)}"${current ? ' data-current' : ''}${inFlight.has(conversation.id) ? ' data-busy' : ''}>${row}</li>`;
   }).join('');
@@ -143,8 +146,12 @@ export function mountConversationList() {
     showConversationList(false);
     $('chat-prompt').focus();
   });
+  // The list open over a narrow chat closes at a tap beside it, as the sections' drawer does.
+  $('view-chat').addEventListener('click', e => {
+    if ($('chat-list').classList.contains('open') && !(e.target as HTMLElement).closest('#chat-list, #chat-list-toggle')) showConversationList(false);
+  });
   $('chat-list-toggle').addEventListener('click', () => {
-    if (matchMedia('(max-width: 700px)').matches) showConversationList(!$('chat-list').classList.contains('open'));
+    if (matchMedia('(max-width: 1023px)').matches) showConversationList(!$('chat-list').classList.contains('open'));
     else {
       const collapsed = $('chat-list').classList.toggle('collapsed');
       $('chat-list-toggle').setAttribute('aria-expanded', String(!collapsed));

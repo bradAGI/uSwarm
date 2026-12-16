@@ -9,6 +9,7 @@ import { allModels, chatListings, chatModels, chatTargets } from '../../store/se
 import { getState } from '../../store/store.ts';
 import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
 import { poolPaneControl, groupsPaneControl } from '../gpu-pool/pool-models.ts';
+import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
 import { formatOf, placeOf } from '../models/model-facts.ts';
 import { leastBits } from '../models/model-pane.ts';
@@ -67,12 +68,19 @@ export function renderModelPicker() {
     saveChats();
   }
   $('chat-model-name').textContent = selected ? shownName(selected).title : 'No model yet';
-  $('chat-model').title = selected ? nameText(selected) : '';
+  $('chat-model').dataset.tip = selected ? `Choose the model to chat with (now ${nameText(selected)})` : 'Choose the model to chat with';
 
-  const option = (m, meta) => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === selected?.model_id}" title="${esc(nameText(m))}">
+  const option = (m, meta) => button({
+    kind: 'bare',
+    className: 'picker-option',
+    tip: `Chat with ${nameText(m)}`,
+    data: { modelId: m.model_id },
+    attributes: { role: 'option', 'aria-selected': String(m.model_id === selected?.model_id) },
+    html: `
       <span class="picker-name">${nameHtml(m)}</span>
       <span class="picker-meta">${esc(meta)}</span>
-    </button>`;
+    `,
+  });
   const fileMeta = m => [privacyBadge(m), formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M`])].filter(Boolean).join(' · ');
   const group = (title, list, meta) => (list.length ? `<h3>${esc(title)}</h3>${list.map(m => option(m, meta(m))).join('')}` : '');
   part('model-menu').html = group('Any copy', chatListings(), listing => listingMeta(listing, leastBits.get(listing.model_id)))
@@ -93,7 +101,7 @@ export function renderModelPicker() {
   const here = !selected || selected.local;
   ($('chat-route') as HTMLSelectElement).disabled = here;
   $('chat-route').parentElement.hidden = here;
-  $('chat-route').title = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
+  $('chat-route').dataset.tip = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
 }
 
 // Has the open conversation talk to a model or a listing (`target`, its id). A listing is asked
@@ -112,9 +120,27 @@ export function selectChatModel(target) {
   renderModelPicker();
 }
 
-export function showModelMenu(open) {
+// The model menu is a listbox (https://www.w3.org/WAI/ARIA/apg/patterns/listbox/): opening it puts
+// the keyboard on the chosen model, the arrow keys, Home and End move between models, Enter or a
+// click picks one, and Escape closes it and gives the keyboard back to the chip.
+const menuOptions = () => [...$('model-menu').querySelectorAll<HTMLElement>('[role="option"]')];
+export function showModelMenu(open, { focus = false } = {}) {
+  const wasOpen = !$('model-menu').hidden;
   $('model-menu').hidden = !open;
   $('chat-model').setAttribute('aria-expanded', String(open));
+  if (open && focus) (menuOptions().find(option => option.getAttribute('aria-selected') === 'true') ?? menuOptions()[0])?.focus();
+  if (!open && wasOpen && focus) $('chat-model').focus();
+}
+
+// The Options popover, a non-modal dialog: Escape or a click outside closes it.
+function showOptions(open, { focus = false } = {}) {
+  const pop = $('chat-options-pop');
+  if (pop.hidden === !open) return;
+  if (!open) sanitizeMaxTokens();
+  pop.hidden = !open;
+  $('chat-options-btn').setAttribute('aria-expanded', String(open));
+  if (open && focus) $('chat-thinking').focus();
+  if (!open && focus) $('chat-options-btn').focus();
 }
 
 export function sanitizeMaxTokens() {
@@ -128,16 +154,34 @@ export function sanitizeMaxTokens() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountModelPicker() {
-  $('chat-model').addEventListener('click', () => showModelMenu($('model-menu').hidden));
+  $('chat-model').addEventListener('click', e => showModelMenu($('model-menu').hidden, { focus: e.detail === 0 }));
+  $('chat-model').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    showModelMenu(true, { focus: true });
+  });
+  $('model-menu').addEventListener('keydown', e => {
+    const options = menuOptions();
+    const at = options.indexOf(document.activeElement as HTMLElement);
+    const next = ({ ArrowDown: Math.min(options.length - 1, at + 1), ArrowUp: Math.max(0, at - 1), Home: 0, End: options.length - 1 })[e.key];
+    if (next !== undefined) {
+      e.preventDefault();
+      options[next]?.focus();
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      showModelMenu(false, { focus: true });
+    } else if (e.key === 'Tab') showModelMenu(false);
+  });
   $('chat-max-tokens').addEventListener('change', sanitizeMaxTokens);
   $('chat-max-tokens').addEventListener('blur', sanitizeMaxTokens);
   $('chat-options-btn').addEventListener('click', e => {
     e.stopPropagation();
-    const pop = $('chat-options-pop');
-    const nextHidden = !pop.hidden;
-    if (nextHidden) sanitizeMaxTokens();
-    pop.hidden = nextHidden;
-    $('chat-options-btn').setAttribute('aria-expanded', String(!pop.hidden));
+    showOptions($('chat-options-pop').hidden, { focus: e.detail === 0 });
+  });
+  $('chat-options-pop').addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    showOptions(false, { focus: true });
   });
   $('model-menu').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const option = e.target.closest<HTMLElement>('[data-model-id]');
@@ -148,11 +192,7 @@ export function mountModelPicker() {
   // The path is read as the click was made: a row that redrew itself has left the page by now.
   document.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (!e.target.closest('.picker')) showModelMenu(false);
-    if (!e.target.closest('.composer-opt-wrap')) {
-      if (!$('chat-options-pop').hidden) sanitizeMaxTokens();
-      $('chat-options-pop').hidden = true;
-      $('chat-options-btn').setAttribute('aria-expanded', 'false');
-    }
+    if (!e.target.closest('.composer-opt-wrap')) showOptions(false);
     if (!e.target.closest('#column-menu, #models-col-gear')) hideColumnMenu(false);
     if (!e.target.closest('#peer-column-menu, #peers-col-gear')) hidePeerColumnMenu(false);
     if (!e.target.closest('#row-menu')) hideRowMenu(false);
@@ -183,7 +223,8 @@ export function mountModelPicker() {
       $('chat-new').click();
     }
     if (e.key !== 'Escape') return;
-    showModelMenu(false);
+    showModelMenu(false, { focus: !$('model-menu').hidden });
+    showOptions(false, { focus: !$('chat-options-pop').hidden });
     showConversationList(false);
     hideColumnMenu(true);
     hidePeerColumnMenu(true);

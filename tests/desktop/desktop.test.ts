@@ -56,7 +56,12 @@ async function openApp(t, profile, executablePath?) {
   return { app, page, node: { url: new URL(page.url()).origin } };
 }
 
+// A value as a CSS attribute selector reads it: a Windows path's backslashes would otherwise escape.
+const cssValue = (value: string) => value.replace(/[\\"]/g, '\\$&');
+
 // Opens one section of the Settings view.
+// Answers yes to the confirmation a consequential button now asks for.
+const confirmYes = page => page.locator('#modal [data-confirm="yes"]').click();
 const settingsSection = (page, section) => page.locator(`#settings-tabs [data-section="${section}"]`).click();
 async function setChatMaxTokens(page, value) {
   await page.locator('#chat-options-btn').click();
@@ -106,8 +111,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Fields across General and Network & sharing save immediately on change.
   await settingsSection(page, 'general');
   await answered(page, page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
-  await settingsSection(page, 'sharing');
-  await page.locator('#settings-network-advanced > summary').click();
+  await settingsSection(page, 'limits');
   await answered(page, page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
   await answered(page, page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
   await answered(page, page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
@@ -120,6 +124,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await answered(page, page.locator('#s-receipt_credit_cap').fill('1,000').then(() => page.locator('#s-receipt_credit_cap').blur()));
   await answered(page, page.locator('#s-newcomer_credit_budget').fill('1.5k').then(() => page.locator('#s-newcomer_credit_budget').blur()));
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
+  await settingsSection(page, 'discovery');
   await answered(page, page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10').then(() => page.locator('#s-dht_bootstrap').blur()));
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
@@ -130,7 +135,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // What was stored is what the fields show once drawn again from the node.
   await page.locator('#nav [data-view="chat"]').click();
   await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'sharing');
+  await settingsSection(page, 'limits');
   assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), 1000);
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
@@ -192,14 +197,11 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const engineBox = page.locator(`#engine-choices input[data-engine-url="${engine.url}"]`);
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'engines');
-  // The engine is at no default address, so once the node has dropped it nothing lists it:
-  // the box is clicked, not "unchecked", because it is gone before its new state could be read.
-  await engineBox.click();
-  await engineBox.waitFor({ state: 'detached' });
+  // Unticked, the engine is dropped from the settings at once; its row stays, unticked, so it can be ticked again.
+  await answered(page, engineBox.uncheck());
+  assert.equal(await engineBox.isChecked(), false);
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, []);
-  // The engine was never at a default address, so only its own row can bring it back.
-  await page.locator('#engine-address').fill(engine.url);
-  await page.locator('#engine-add').click();
+  await answered(page, engineBox.check());
   await engineBox.and(page.locator(':checked')).waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, [engine.url]);
 
@@ -216,9 +218,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Bad settings are refused and leave the stored ones alone.
   const beforeRefusal = await readJson(join(profile, 'settings.json'));
   await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'sharing');
-  const adv = page.locator('#settings-network-advanced');
-  if (!(await adv.evaluate((el: HTMLDetailsElement) => el.open))) await adv.locator('> summary').click();
+  await settingsSection(page, 'limits');
   await page.locator('#s-newcomer_credit').fill('0');
   await page.locator('#s-newcomer_credit').blur();
   await page.locator('#settings-status.err').waitFor();
@@ -566,15 +566,16 @@ test('a thinking model shows its reasoning apart from its answer, and a reply th
   const engine = await ENGINES['llama-server'](t, THINKING_MODEL, { options: ['--jinja', '--reasoning-format', 'deepseek'] });
   const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
   await acceptNotice(page);
-  const replyStored = () => page.waitForFunction(key => {
+  // The reply once it is stored, answered; `thinking` names which one (the retry replaces the first).
+  const replyStored = (thinking = true) => page.waitForFunction(([key, wanted]) => {
     const reply = JSON.parse(localStorage.getItem(key)).conversations[0].messages[1];
-    return reply?.answered_by ? reply : null;
-  }, CONVERSATIONS_KEY, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
+    return reply?.answered_by && (reply.thinking !== false) === wanted ? reply : null;
+  }, [CONVERSATIONS_KEY, thinking] as const, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
   const nextChatRequest = () => page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/v1/chat/completions');
 
   // Too few tokens for the model to finish thinking: the reply says so instead of showing nothing.
   await setChatMaxTokens(page, 32);
-  await page.locator('#chat-prompt').fill('Write a haiku about a motorcycle sidecar.');
+  await page.locator('#chat-prompt').fill('Write a haiku about a lighthouse.');
   await page.locator('#chat-prompt').press('Enter');
   const spent = await replyStored();
   assert.deepEqual([spent.content, spent.finish_reason, spent.reasoning.length > 0], ['', 'length', true]);
@@ -589,7 +590,7 @@ test('a thinking model shows its reasoning apart from its answer, and a reply th
   await reply.locator('[data-act="retry-without-thinking"]').click();
   const asked = (await retried).postDataJSON();
   assert.deepEqual([asked.reasoning_effort, asked.messages.map(message => message.role)], ['none', ['user']]);
-  const answered = await replyStored();
+  const answered = await replyStored(false);
   assert.ok(answered.content.trim().length > 0, JSON.stringify(answered));
   assert.equal(answered.reasoning, '');
   assert.doesNotMatch(await reply.locator('.chat-bubble').textContent(), /No text in this reply|tokens thinking/);
@@ -719,7 +720,8 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.cost}"]`).waitFor({ timeout: TIMEOUT_MS });
 
   // The Peers view shows how the provider is reached and its bottom inspector lists the models it offers.
-  const { connection } = (await stateOf(node)).peers[0];
+  // How the peer is reached is known once the connection has chosen a path.
+  const { connection } = (await pushedStateWhen(node, state => state.peers[0]?.connection)).peers[0];
   assert.equal(connection.kind, 'direct');
   await page.locator('#nav [data-view="peers"]').click();
   const peerRow = page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"]`);
@@ -777,14 +779,14 @@ test('a shared model whose license does not clearly allow public sharing stays o
 
   await page.locator('#nav [data-filter="local"]').click();
   await page.locator('#models-tbody tr[data-model-id]').click();
-  const control = page.locator(`#model-pane [data-public-override="${engine.model}"]`);
+  const control = page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`);
   assert.equal(await control.isChecked(), false);
   await answered(page, control.check());
   assert.deepEqual(await overridden(), [engine.model]);
   await pushedStateWhen(node, state => ownModel(state).shared_publicly);
 
   // Taken back, it leaves the public network, and the model stays shared with whoever else it was.
-  await answered(page, page.locator(`#model-pane [data-public-override="${engine.model}"]`).uncheck());
+  await answered(page, page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`).uncheck());
   assert.deepEqual(await overridden(), []);
   const after = await pushedStateWhen(node, state => !ownModel(state).shared_publicly);
   assert.equal(ownModel(after).share_requested, true);
@@ -1175,7 +1177,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await page.locator('#g-create').click();
   const [group] = (await pushedStateWhen(node, state => state.groups.length === 1)).groups;
   await page.locator('#swarms-pane-tabs [data-swarms-pane="models"]').click();
-  await page.locator(`[data-group="${group.group_id}"] [data-group-model="${engine.model}"]`).check();
+  await page.locator(`[data-group="${group.group_id}"] [data-group-model="${cssValue(engine.model)}"]`).check();
   await pushedStateWhen(node, state => state.groups[0].shared_models.includes(engine.model));
   await page.locator('#swarms-pane-tabs [data-swarms-pane="overview"]').click();
   await page.locator(`[data-group="${group.group_id}"] [data-group-invite-toggle]`).click();
@@ -1193,6 +1195,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   assert.equal((await ask()).status, 200);
 
   await page.locator(`[data-group="${group.group_id}"] [data-group-remove="${friend.sidecar.peerId}"]`).click();
+  await confirmYes(page);
   await pushedStateWhen(node, state => state.groups[0].members.length === 1);
   assert.notEqual((await ask()).status, 200);
 });
@@ -1234,6 +1237,7 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
   assert.ok(!JSON.stringify(await stateOf(node)).includes(key.slice(-20)));
 
   await page.locator(`[data-key="${made.id}"] [data-key-revoke]`).click();
+  await confirmYes(page);
   await pushedStateWhen(node, state => state.api_keys.keys[0].revoked);
   await assert.rejects(client.chat.completions.create({ model: engine.model, ...CHAT } as OpenAI.ChatCompletionCreateParamsNonStreaming), OpenAI.AuthenticationError);
 });
@@ -1247,7 +1251,7 @@ test('copy buttons write to the clipboard inside Electron and keep Peer ID visib
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
   await acceptNotice(page);
   await page.locator('#self-id').click();
-  await page.locator('#self-id').filter({ hasText: `Tester (${peerId.slice(0, 8)}) ✓` }).waitFor();
+  await page.locator('#self-id').filter({ hasText: 'Peer ID copied' }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), peerId);
 
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));

@@ -4,11 +4,28 @@
   .modal .choices { max-height: 50vh; overflow-y: auto; }
   .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
   .modal-backdrop.open { display: flex; }
-  .modal { display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); max-height: 100%; padding: 22px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; box-shadow: var(--shadow-lift); }
+  .modal { display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); max-height: 100%; padding: 22px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 8px; box-shadow: var(--shadow-lift); }
   .modal:focus { outline: none; }
-  .modal h3 { font: 700 var(--text-20)/1.15 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text-primary); }
+  .modal :is(h2, h3)#modal-title, .modal h3 { font: 700 var(--text-20)/1.15 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text-primary); }
   .prose { display: flex; flex-direction: column; gap: 10px; line-height: 1.6; color: var(--text-secondary); }
   .prose strong { color: var(--text-primary); }
   /* A dialog's buttons, at its end. */
-  .modal-actions { display: flex; gap: var(--space-4); justify-content: flex-end; }
+  .modal-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); justify-content: flex-end; margin-top: var(--space-4); }
+  /* A field in a dialog: its label above a full-width input. */
+  .modal-form { display: flex; flex-direction: column; gap: var(--space-3); }
+  .modal-form label { color: var(--text-secondary); font-size: var(--text-12); }
+  .modal-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; height: 32px; padding: 0 var(--space-4); border: 1px solid var(--border-active); border-radius: 4px; background: var(--bg-surface); color: inherit; }
+  .modal-form :is(input, select, textarea):focus { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; }
+  /* A phone: the dialog is a sheet from the bottom edge, its fields tall enough to type in without
+     the page zooming, and its buttons a stack of whole-width rows, the main one first. */
+  @media (max-width: 599px) {
+    .modal-backdrop { align-items: flex-end; padding: var(--space-11) 0 0; }
+    .modal { width: 100%; max-height: 100%; gap: var(--space-6); padding: var(--space-11) var(--space-8) var(--space-8); border-width: 1px 0 0; border-radius: 14px 14px 0 0; }
+    .modal :is(h2, h3)#modal-title, .modal h3 { font-size: var(--text-18); }
+    .modal-actions { flex-direction: column-reverse; align-items: stretch; gap: var(--space-4); }
+    .modal-actions .btn { justify-content: center; height: 44px; font-size: var(--text-15); }
+    .modal-form label { font-size: var(--text-13); }
+    .modal-form :is(input:not([type="checkbox"]):not([type="radio"]), select) { height: 44px; font-size: var(--text-16); }
+    .modal-form textarea { font-size: var(--text-16); }
+  }
 }

@@ -31,7 +31,7 @@
   .welcome-terms { max-width: 520px; font-size: var(--text-12); color: var(--text-muted); line-height: 1.5; }
   .welcome-terms .link-btn { margin: 0; padding: 0; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
   .welcome-terms .link-btn:hover { color: var(--accent); }
-  .welcome-version { font: 500 var(--text-11) var(--mono); color: var(--text-muted); opacity: 0.8; }
+  .welcome-version { font: 500 var(--text-11) var(--mono); color: var(--text-secondary); }
   .welcome-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; width: min(740px, 100%); max-height: 220px; overflow-y: auto; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--welcome-details-bg); color: var(--text-secondary); font-size: var(--text-11-5); line-height: 1.45; text-align: left; }
   #welcome-screen.terms-open .welcome-art { width: min(340px, 68%); }
   #welcome-screen.terms-open .welcome-title { font-size: var(--text-36); }
@@ -92,7 +92,19 @@
   .welcome-toggle input:checked { background: var(--select); }
   .welcome-toggle input:checked::after { transform: translateX(15px); }
   .welcome-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .welcome-cta-size { margin-left: 10px; font-weight: 500; opacity: 0.72; }
+  .welcome-cta { gap: var(--space-4); }
+  .welcome-cta__label { display: inline-flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+  .welcome-cta-size { font-weight: 500; opacity: 0.8; white-space: nowrap; }
+  /* The download button keeps its label on one line and its size on the line under it on a phone. */
+  @media (max-width: 480px) { #welcome-download-btn { flex-direction: column; gap: 0; height: auto; padding: var(--space-4) var(--space-10); } }
+  .welcome-skip { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 24px; }
+  .welcome-bar button { display: inline-flex; align-items: center; gap: var(--space-2); }
+  /* The last step's checklist of what the node can do now. */
+  .welcome-checks { display: flex; flex-direction: column; gap: var(--space-3); width: min(520px, 100%); margin: var(--space-8) 0 0; padding: 0; list-style: none; text-align: left; }
+  .welcome-check { display: flex; align-items: flex-start; gap: var(--space-4); font-size: var(--text-13); color: var(--text-secondary); }
+  .welcome-check strong { color: var(--text-primary); }
+  .welcome-check .icon { margin-top: 2px; color: var(--text-muted); }
+  .welcome-check[data-tone="ok"] .icon { color: var(--green); }
   .welcome-step:not([data-welcome-step="1"]) .welcome-cta { margin-top: 28px; }
   .welcome-cta:disabled { filter: saturate(0.6) brightness(0.9); cursor: default; transform: none; }
   .welcome-error { max-width: 520px; margin-top: 12px; font-size: var(--text-13); }
@@ -100,4 +112,12 @@
   .welcome-skip:hover { color: var(--text-primary); }
   @media (prefers-reduced-motion: reduce) { .welcome-step { animation: none; } .welcome-cta, .welcome-toggle input, .welcome-toggle input::after { transition: none; } }
   @media (max-height: 640px) { .welcome-art { width: min(440px, 100%); } .welcome-title { font-size: var(--text-36); } }
+  /* A phone: a headline that fits in two lines, and the checklist as a card of rows like the
+     preferences under it. */
+  @media (max-width: 599px) {
+    .welcome-title { font-size: var(--text-36); }
+    .welcome-checks { gap: 0; padding: var(--space-2) var(--space-7); background: var(--welcome-card-bg); border: 1px solid var(--border); border-radius: 10px; }
+    .welcome-check { padding: var(--space-4) 0; }
+    .welcome-check + .welcome-check { border-top: 1px solid var(--border); }
+  }
 }

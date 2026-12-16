@@ -199,6 +199,11 @@ test('HTTP server serves strict CSP without unsafe-inline scripts and serves /bo
     assert.match(csp, /script-src 'self'/);
     assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"), `CSP still allows unsafe-inline scripts: ${csp}`);
     assert.match(csp, /object-src 'none'/);
+    // HTML reaches the DOM only through the page's one Trusted Types policy (components/dom.ts),
+    // and styles only from stylesheets and the CSSOM.
+    assert.match(csp, /require-trusted-types-for 'script'/);
+    assert.match(csp, /trusted-types uswarm(;|$)/);
+    assert.match(csp, /style-src 'self'(;|$)/);
     const html = await res.text();
     assert.ok(html.includes('<script src="/boot.ts"></script>'));
     assert.ok(html.includes('<script type="module" src="/app.ts"></script>'));

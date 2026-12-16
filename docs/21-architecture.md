@@ -60,9 +60,9 @@ below adopts it).
 | Pattern | Where it applies here | Status |
 |---|---|---|
 | [Defense in depth](https://csrc.nist.gov/glossary/term/defense_in_depth) | Host check, origin check, JSON-only bodies, the control token, CSP | In use |
-| [Output encoding](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) | `esc()` on every value written into HTML | In use; numbers and labels too (F3) |
+| [Output encoding](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) | `esc()` on every value written into HTML | In use; numbers and labels too |
 | [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP) | The page's CSP allows only its own scripts | In use |
-| [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) | The browser refuses any HTML string that did not pass the one escaping policy | Planned (F6) |
+| [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) | The browser refuses any HTML string that did not pass the one escaping policy | In use (F6): `require-trusted-types-for 'script'; trusted-types uswarm`, the policy in `components/dom.ts` |
 | Secrets never on a command line | Engine keys and the control token come from the environment | In use |
 | Constant-time comparison | API keys and the control token | In use |
 
@@ -79,13 +79,13 @@ below adopts it).
 | Pattern | Where it applies here | Status |
 |---|---|---|
 | [Unidirectional data flow (Flux)](https://facebookarchive.github.io/flux/docs/in-depth-overview) | node-api → store → views; views never fetch (`src/page/README.md`) | In use |
-| [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | Partly; completed by F3 |
-| [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | Planned (F3) |
-| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | Planned (F3, F4) |
+| [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | In use |
+| [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | In use (F3) |
+| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | In use (F4): every view draws its controls through the components |
 | [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | In use (colors and font sizes; spacing used by new rules) |
 | [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | In use |
-| [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | Planned (F3) |
-| [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | Partly; completed by F4 |
+| [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | In use for new classes (`settings-card__title`, `setting-row--stacked`, `btn-row`); older names change with their component |
+| [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | In use (F4); a dialog's controls answer through `actions` in `components/dialog.ts` |
 
 ### Tests
 
@@ -118,7 +118,7 @@ writes, and has its own stylesheet and tests.
 | `empty-state.ts` | Empty state | 23 `<p class="empty">` blocks |
 | `download-strip.ts` | Progress (`role=progressbar`) | The copies in `discover-detail.ts` and `model-pane.ts` |
 | `copy-button.ts` | Button | `components/clipboard.ts`, 19 `data-copy` uses |
-| `tooltip.ts` | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) | `title` attributes that carry the only label |
+| `tooltip.ts` | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) | the browser's `title` on controls: every control's `data-tip`, one shared bubble |
 | `form-field.ts` | Labeled input | Inputs whose labels are written by hand in each settings view |
 | `dom.ts` | Render helpers | Already here |
 
@@ -133,9 +133,9 @@ writes, and has its own stylesheet and tests.
 
 The `<style>` block that was in `index.html` and its 43 inline `style` attributes, plus the fixed
 ones in the views, are in these files, each with its line in `STATIC_FILES` and its `<link>` in
-`index.html` (`src/page/README.md` lists them). Ten `style` attributes remain in the views, each a
-width or offset computed from data (progress bars, piece maps), so the CSP keeps `'unsafe-inline'`
-in `style-src` until F6 sets those through the CSSOM.
+`index.html` (`src/page/README.md` lists them). No `style` attribute remains: a width or offset
+computed from data (progress bars, piece maps, column widths) is set through the CSSOM
+(`style.setProperty`, `components/computed-styles.ts`), so `style-src` is `'self'` alone (F6).
 
 ## Target structure for the server
 
@@ -208,37 +208,73 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
 - [x] Remove the 13 unused selectors listed in phase F2
 - [x] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px (the type scale holds every size in use, so nothing moved; merging the half steps is a visual change for later)
-- [ ] Look at the running app: the page looks the same
+- [x] Look at the running app (the design pass that followed changed its looks on purpose; Loupe run `20261215-0242-polish-everything`)
 
 **F3 Components** (`src/page/components/`, each with its pattern link, stylesheet and tests)
-- [ ] `button`, `copy-button`
-- [ ] `dialog`, `confirm-dialog` (replaces `confirm()` in `row-menu.ts:91` and the confirmation in `settings/payments.ts:151`)
-- [ ] `context-menu` (replaces the 5 copies of menu positioning)
-- [ ] `tabs`, `splitter` (from `components/controls.ts`)
-- [ ] `data-table` with sortable headers and keyboard column resize (from `tables.ts`, `resizable-tables.ts`, and the copies in `model-table.ts` and `peers-view.ts`)
-- [ ] `switch`, `disclosure`, `tooltip`, `form-field`
-- [ ] `state-chip`, `badge`, `alert-strip`, `toast`, `empty-state`, `download-strip`
-- [ ] Escape every interpolated number and label (`model-table.ts:159,258,280`, `discover-detail.ts:164`, `wanted.ts:42,44`, `peers-view.ts:157,167,243`, `sidebar.ts:93,102`)
-- [ ] `components/clipboard.ts` stops importing the status bar view
-- [ ] Look at the running app
+- [x] `button`, `copy-button`
+- [x] `dialog`, `confirm-dialog` (replaces `confirm()` in `row-menu.ts` and the confirmation in `settings/payments.ts`; Clear chat asks through it too)
+- [x] `context-menu` (replaces the 5 copies of menu positioning)
+- [x] `tabs` (horizontal and vertical), `splitter` (from `components/controls.ts`)
+- [x] `data-table` with sortable headers and keyboard column resize (from `tables.ts`, `resizable-tables.ts`, and the copies in `model-table.ts` and `peers-view.ts`)
+- [x] `switch`, `disclosure`, `tooltip`, `form-field`, and `icon` (the one line-icon set)
+- [x] `state-chip`, `badge`, `alert-strip`, `toast`, `empty-state`, `download-strip`; each component has its tests in `tests/page/components/`
+- [x] Escape every interpolated number and label (`model-table.ts`, `discover-detail.ts`, `wanted.ts`, `peers-view.ts`, `sidebar.ts`)
+- [x] `components/clipboard.ts` stops importing the status bar view (replaced by `copy-button.ts`)
+- [x] Look at the running app
 
 **F4 Views**
-- [ ] Every view builds its buttons, chips, menus, tables and dialogs from the components
-- [ ] One delegated listener per view root, instead of rebinding `onclick` after each render
-- [ ] Split `views/gpu-pool/gpu-pool-view.ts` (748 lines) and `views/models/models-view.ts` by pane
-- [ ] The nine views that call `node-api/client.ts` directly go through actions, or the README says that is allowed
-- [ ] Port one small view (`wanted`, `activity`, `api-keys` or `conversation-list`) as the framework trial
-- [ ] Look at the running app
+- [x] Every view builds its buttons, chips, menus, tables and dialogs from the components: no view writes a `<button>`, `.btn`, `.state`, tag, badge, chip, empty state, checkbox row, switch or `<table>` by hand (155 buttons and links, 57 state chips, 18 tags, badges and chips, 22 empty states, 17 tables, 6 checkbox and switch rows). The components grew what the views needed, each with its test: `button` an icon after the label and a `bare` kind for buttons another pattern styles (segmented options, list items, the sidebar's links); `stateChip` an icon, trailing markup, a class and a paragraph form; `tag`, `badge` and `chip` an icon or variant; `dataTable` and `plainHeaderCells`; `trailingSwitch` for the welcome screen
+- [x] One delegated listener per view root, instead of rebinding `onclick` after each render: a dialog's controls answer through `actions` and `onSubmit` (`components/dialog.ts`), one listener bound on `#modal` by `mountDialog`, so the withdraw, recovery-key, share, earn-credit, magnet, link, torrent-limit and confirm dialogs bind nothing to what they draw; every other listener is bound in a view's `mount…()`
+- [x] Split `views/gpu-pool/gpu-pool-view.ts` and `views/models/models-view.ts` by pane: `renderGpuPool` works out `poolSnapshot()` (`pool-snapshot.ts`) and draws `pool-table.ts`, `pool-general.ts`, `pool-gpus.ts`, `pool-memory.ts`, `pool-tuning.ts` and `pool-logger.ts` from it; `mountModelsView` wires `model-list-controls.ts`, `model-pane-controls.ts` and the starter's controls (`starter.ts`)
+- [x] The views that called `node-api/client.ts` go through `store/actions/` (the commands they hand to `sendCommand` and `sendRequest` are re-exported there; `store/actions/groups.ts` is new); `src/page/README.md` states the one exception, the URLs of the CSV exports
+- [x] Framework trial: `views/models/wanted.ts` ported to lit-html and to Preact with htm, each checked headless and then discarded; the result, below, is to stay with the components
+- [x] Look at the running app: every screen in light and dark at 1,280 and 600 pixels, and 142 states (each tab, a selected row, row and column menus, every dialog with its error and its answer) captured headless before and after, pixel for pixel the same, with no console error or Trusted Types violation
+
+#### Framework trial
+
+`views/models/wanted.ts` (100 lines) was ported twice, the library's ESM files served unbuilt
+through `STATIC_FILES`: lit-html 3.3.3, and Preact 11.3.0 with htm 3.1.1. Both drew the same table
+as the components, checked in headless Chromium on a node with three wanted models (one named
+with markup): the same pixels, the same DOM (Preact's without the whitespace between cells),
+sorting, filtering, the empty state and state pushes working, no console error and no
+`securitypolicyviolation`. Both were then discarded.
+
+| Approach | Bytes added (gzip, raw) | View lines | Trusted Types | Store fit | Porting effort |
+|---|---|---|---|---|---|
+| Components (today) | 0 | 100 | One policy, `uswarm` | `part()` redraws a part when its string changes | — |
+| lit-html | 3.2 KB (7.3 KB) | 101 | Creates its own `lit-html` policy when loaded: under today's CSP the whole page fails to start; needs `trusted-types uswarm lit-html` | `render()` from the same store listener; on first render it adds to what a container holds, so static markup there must be cleared | Every string component needs a template twin; attribute names cannot be bound, so `button({ data })` and `dataAttrs` have no direct port |
+| Preact + htm | 5.5 KB (13.2 KB) | 104 | Nothing beyond `uswarm`: it writes `innerHTML` only for `dangerouslySetInnerHTML`, as given (so a reply's markdown would pass `uswarm`'s TrustedHTML) | `render()` from the same store listener; replaces what a container holds | The same twins for the 21 components, as functions of props; 26 view files that write through `setHtml` |
+
+Neither port made the view shorter or safer: both escape what they bind, as `esc()` does, but a
+string a component built can only be put into either by `unsafeHTML` or `dangerouslySetInnerHTML`,
+which is the sink the policy guards, so the port wrote the buttons, tag and copy button out by hand.
+Neither ships types for the type check without vendoring its `.d.ts` files too.
+
+**Recommendation:** stay with the components. The views already have what a framework would
+bring here (escaped markup from small functions, one delegated listener per view root, a part
+redrawn only when it changed), and the trial found no behaviour or look either port improved. Adopting
+one would mean a second set of components, a library of 3 to 6 KB gzip with its own update path, and,
+for lit-html, a second Trusted Types policy. Reconsider when a view needs to keep DOM state across
+redraws that `part()` cannot (focus or a caret inside a list that redraws); Preact with htm is then the
+fitter of the two, since it needs no change to the CSP.
 
 **F5 Accessibility**
-- [ ] `#modal` gets `aria-labelledby`
-- [ ] Every tab list has `role=tabpanel` and `aria-controls`
-- [ ] Column resize works from the keyboard
-- [ ] Status bar buttons have text labels, not only `title`
-- [ ] Status dots carry text, not only color; emoji icons have text alternatives
+- [x] `#modal` gets `aria-labelledby`
+- [x] Every tab list has `role=tabpanel` and `aria-controls` (`views/shell/page-tabs.ts`)
+- [x] Column resize works from the keyboard
+- [x] Status bar buttons have text labels, not only `title`
+- [x] Status dots carry text, not only color; emoji icons are replaced by line icons beside text labels
+
+**Design pass** (Loupe run `20261215-0242-polish-everything`: a classic desktop client with LM Studio's chat composer and settings cards)
+- [x] Settings as a section list with grouped cards, stacking under 1,024 pixels
+- [x] Chat composer card with the model chip inside it; keyboard model list; Options closes on Escape; Clear chat confirms
+- [x] One line-icon set; the selected view tinted, not solid; light and dark checked
+- [x] Every size from 390x844 to 2560x1440 fits: sidebar drawer, icon toolbar with tooltips, two-line rows on a phone, status bar without sideways scroll
+- [x] The window says when the node is gone (strip, dimmed and inert views)
+- [x] Desktop: Help menu with About on Windows and Linux; window background from the theme
 
 **F6 Trusted Types**
-- [ ] The page's CSP requires Trusted Types, with `shared/ui/escape-html.ts` as the one policy
+- [x] The page's CSP requires Trusted Types, with one policy (`uswarm`, in `components/dom.ts`) passing the markup `esc()` built; `tests/packaging/page-icons.test.ts` holds that no other module writes HTML
 
 ### Back end
 
@@ -300,7 +336,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
 - [x] A "Build on µSwarm" guide (X-4), and the API reference published with the docs: [`07-build-on-uswarm.md`](07-build-on-uswarm.md), and `.github/workflows/docs.yml` publishing `npm run docs:api` to GitHub Pages
 - [x] A versioning policy for the API, the SDK and the protocol (X-6, API-9): [Versioning](18-reference.md#versioning)
-- [ ] `src/page/README.md` lists the components and their patterns (with F3)
+- [x] `src/page/README.md` lists the components and their patterns (with F3)
 - [ ] Each docs change keeps the docs test passing: numbers, index, footers, links
 
 ## Site map
@@ -313,13 +349,13 @@ screens, what each holds, the files that draw it, and the components the plan gi
 | Screen (sidebar label) | Root element | Parts | View files | Components it will use |
 |---|---|---|---|---|
 | Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
-| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
+| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `model-list-controls.ts`, `row-menu.ts`, `model-pane.ts`, `model-pane-controls.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
 | Get Models | `#view-discover` | Search and filters, results list, detail pane, downloads | `views/discover/discover-controls.ts`, `discover-list.ts`, `discover-detail.ts` | `data-table`, `badge`, `download-strip`, `alert-strip` |
-| GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
+| GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-snapshot.ts`, `pool-table.ts`, `pool-general.ts`, `pool-gpus.ts`, `pool-memory.ts`, `pool-tuning.ts`, `pool-logger.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
 | Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/groups/groups-view.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
 | Peers | `#view-peers` | Connected peers and Leaderboard tabs; peers table with connection, credit and speed; column menu; peer pane with tabs (General, Models offered, Spot checks, Exchanges) | `views/peers/peers-view.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
 | Activity | `#view-credits` | Totals, Swarm Activity (periods, chart, export) | `views/activity/activity-view.ts` | `tabs`, `data-table` |
-| Settings | `#view-settings` | General, Engines, Network & sharing, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
+| Settings | `#view-settings` | General, Engines, Sharing & seeding, Privacy, Limits & rates, Discovery, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
 
 Around every screen (the window frame, in `views/shell/`, and the welcome screen):
 
@@ -430,6 +466,7 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `chat.ts` | Page: store | Action creators (async actions) | Keep |
 | `gpu-pool.ts` | Page: store | Action creators (async actions) | Keep |
+| `groups.ts` | Page: store | Action creators (commands for `sendRequest`) | Keep |
 | `gpu-pool-models.ts` | Page: store | Action creators (async actions) | Keep |
 | `models.ts` | Page: store | Action creators (async actions) | Keep |
 | `node.ts` | Page: store | Action creators (async actions) | Keep |
@@ -481,7 +518,9 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `gpu-pool-view.ts` | Page: views | Feature view | Use `badge`, `empty-state`; split by pane (748 lines) |
+| `gpu-pool-view.ts` | Page: views | Feature view | Done (F4): draws each pane from one snapshot |
+| `pool-general.ts`, `pool-gpus.ts`, `pool-logger.ts`, `pool-memory.ts`, `pool-table.ts`, `pool-tuning.ts` | Page: views | Feature view, one per pane | Keep |
+| `pool-snapshot.ts` | Page: views | Selector (view model) | Becomes store selectors when a framework takes the view |
 | `pool-controls.ts` | Page: views | Feature view | Use `context-menu` |
 | `pool-models.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 
@@ -498,12 +537,13 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `model-facts.ts` | Page: views | Feature view | Keep |
 | `model-pane.ts` | Page: views | Feature view | Use `download-strip`, `tabs` |
 | `model-table.ts` | Page: views | Feature view | `data-table` sort header, `context-menu` for columns; escape labels and numbers (F4) |
-| `models-view.ts` | Page: views | Feature view | Use `alert-strip`; split it (largest after `gpu-pool-view`) |
+| `model-list-controls.ts`, `model-pane-controls.ts` | Page: views | Event delegation, one root each | Keep |
+| `models-view.ts` | Page: views | Feature view | Done (F4): split by pane |
 | `network-filters.ts` | Page: views | Feature view | Use `context-menu` (F4) |
 | `row-menu.ts` | Page: views | Feature view | Use `context-menu`; replace `confirm()` with `confirm-dialog` |
 | `starter.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `torrent-limits.ts` | Page: views | Feature view | Seeding and torrent speed caps; use `form-field`, `dialog` (F3, F4) |
-| `wanted.ts` | Page: views | Feature view | Escape numbers; first candidate for a framework trial |
+| `wanted.ts` | Page: views | Feature view | Done (F4): the framework trial; stays on the components |
 
 ### `src/page/views/peers/`
 

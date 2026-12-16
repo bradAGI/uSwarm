@@ -102,7 +102,7 @@ Some peers are served past their credit line. Their replies are still booked and
 | Any peer, with `idle_seeding` on (the default) | While your node is serving no other peer request |
 | A peer that shares at least one model, or lends a public GPU Pool | Even while you are busy, up to `max_concurrent` |
 
-Turn `idle_seeding` off in Settings → Network & sharing to hold every public peer to its credit line.
+Turn `idle_seeding` off in Settings → Sharing & seeding to hold every public peer to its credit line.
 
 ### What this guarantees
 

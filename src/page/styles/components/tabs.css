@@ -2,15 +2,30 @@
 @layer components {
   .tabs { display: flex; align-items: center; overflow-x: auto; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
   .tabs button[role="tab"] { flex: none; height: 24px; padding: 0 12px; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: none; font-size: var(--text-12); font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+  .tabs button[role="tab"]:hover:not([aria-selected="true"]) { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text-primary); }
+  .tabs button[role="tab"] .icon { margin-right: var(--space-2); }
   .tabs button[role="tab"][aria-selected="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
-  .pane-toggle { flex: none; margin-left: auto; margin-right: 6px; height: 22px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: var(--text-11); cursor: pointer; }
+  /* Hide stays in view at the strip's end however far its tabs scroll. */
+  .pane-toggle { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; margin-right: 0; background: var(--bg-raised); height: 24px; padding: 0 8px; border: 0; border-radius: 4px; color: var(--text-muted); font-size: var(--text-11); cursor: pointer; }
   .pane-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
   .tabs .status-msg { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-11); }
   .tabs button[role="tab"] .state { margin-left: 6px; gap: 0; }
+  .tabs { scroll-snap-type: x proximity; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button[role="tab"] { scroll-snap-align: start; }
   @media (max-width: 700px) {
-    .tabs button { padding: 0 10px; }
-    /* Settings has too many sections for one row: they wrap, like the views above, rather than hide past the edge. */
-    #settings-tabs { flex-wrap: wrap; }
-    #settings-tabs button { flex: 1 0 auto; margin-bottom: -1px; border-bottom: 1px solid var(--border); }
+    /* Every tab and Hide stay in view: the strip wraps rather than scroll past the edge. */
+    .tabs { flex-wrap: wrap; overflow: visible; }
+    .tabs button[role="tab"] { flex: 1 1 auto; padding: 0 10px; border-bottom: 1px solid var(--border); }
+  }
+  @media (max-width: 599px) {
+    .tabs button[role="tab"] { height: 36px; font-size: var(--text-13); }
+    /* A phone's sheet: one row of finger-sized tabs that scrolls, Back held at its start. */
+    .pane > .tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-height: 44px; scroll-snap-type: none; }
+    .pane > .tabs button[role="tab"] { flex: 1 0 auto; height: 44px; padding: 0 var(--space-7); border-bottom: 0; font-size: var(--text-13); }
+    .pane > .tabs .pane-toggle { position: sticky; left: 0; z-index: 1; order: -1; height: 44px; margin: 0; padding: 0 var(--space-7) 0 var(--space-6); border-right: 1px solid var(--border); border-radius: 0; color: var(--accent); font-size: var(--text-13); font-weight: 600; }
+    .pane > .tabs .pane-toggle:hover { color: var(--accent-hover); }
+    /* A tab brought into view stops beside Back, never under it. */
+    .pane[data-collapsed="false"] > .tabs { scroll-padding-left: 96px; }
   }
 }

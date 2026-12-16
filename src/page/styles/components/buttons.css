@@ -1,8 +1,9 @@
 /* Buttons: the default, primary, danger and warning kinds, the small size, and the text-like
    action button used beside facts and messages. */
 @layer components {
-  .btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
+  .btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border-active); border-radius: 4px; background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
   .btn:hover { border-color: var(--border-active); background: var(--bg-hover); }
+  .btn:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, var(--bg-hover)); }
   .btn:disabled { opacity: 0.45; cursor: default; }
   .btn-primary { border-color: var(--select); background: var(--select); color: var(--on-accent); font-weight: 600; }
   .btn-primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
@@ -10,9 +11,17 @@
   .btn-danger:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); }
   .btn-warn { border-color: var(--amber); background: var(--orange-soft); color: var(--orange); font-weight: 600; }
   .btn-warn:hover { border-color: var(--orange); background: var(--orange-soft); }
-  .btn-sm { height: 20px; padding: 0 7px; border-radius: 2px; font-size: var(--text-11-5); }
-  td .btn { height: 20px; padding: 0 7px; border: 1px solid var(--border-active); border-radius: 2px; font-size: var(--text-11-5); }
+  .btn-sm { height: 24px; padding: 0 var(--space-4); border-radius: var(--radius); font-size: var(--text-12); }
+  td .btn { height: 24px; padding: 0 var(--space-4); border: 1px solid var(--border-active); border-radius: var(--radius); font-size: var(--text-12); }
+  .btn .icon { margin: 0 -1px; }
   a.btn { text-decoration: none; }
-  .chat-action { margin: 0 -6px; padding: 1px 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; cursor: pointer; }
+  /* A row's own action in a list: quiet text until its row is pointed at, chosen or focused, so the
+     names lead (the toolbar and the row menu carry the loud actions). */
+  .btn-row, td .btn-row { border-color: transparent; background: none; color: var(--accent); font-weight: 500; }
+  tr:hover .btn-row, td .btn-row:focus-visible { border-color: var(--border-active); }
+  .btn-row:hover { background: var(--accent-glow); }
+  .chat-action { display: inline-flex; align-items: center; min-height: 24px; margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; cursor: pointer; }
   .chat-action:hover { background: var(--bg-raised); color: var(--text-primary); }
+  /* The text a copy button puts on the clipboard where the Clipboard API is refused (components/copy-button.ts). */
+  .copy-button__buffer { position: fixed; opacity: 0; pointer-events: none; }
 }

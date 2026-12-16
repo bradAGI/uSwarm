@@ -169,8 +169,8 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
 
   // Bug 3: Copy Peer ID in status bar and wait until the copied notice is over and the label drawn again — zero ReferenceError!
   await page.locator('#self-id').click();
-  await page.waitForFunction(() => document.getElementById('self-id').dataset.copying === '1');
-  await page.waitForFunction(() => !document.getElementById('self-id').dataset.copying);
+  await page.waitForFunction(() => document.getElementById('self-id-label').dataset.copying === '1');
+  await page.waitForFunction(() => !document.getElementById('self-id-label').dataset.copying);
   assert.deepEqual(pageErrors, [], `unexpected pageerrors after peer ID copy: ${pageErrors.join('; ')}`);
 
   // Bug 5 (Pass 1 + Pass 2): Negative Max tokens clamps immediately when closing Options and never blocks Send.
@@ -199,7 +199,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await firstRow.click({ button: 'right' });
   const menuText = await page.locator('#row-menu').textContent();
   assert.match(menuText ?? '', /Edit price…/);
-  assert.doesNotMatch(menuText ?? '', /Edit ratio cost…/);
+  assert.doesNotMatch(menuText ?? '', /ratio/i);
   await page.keyboard.press('Escape');
 
   // Bonus: Paste Magnet modal reachable from Get Models.
@@ -240,7 +240,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.waitForFunction(() => (document.getElementById('leaderboard-tbody')?.textContent || '').includes('No peers match your filter.'));
   await page.locator('#list-search').fill('');
 
-  // Bug 7 & 10: New API key secret field sits in full-width column 2 with label to its left, sk-uswarm- prefix, and usage "credits at peers".
+  // Bug 7 & 10: New API key secret field sits in full-width column 2 with label to its left, sk-uswarm- prefix, and usage "points at peers".
   await page.locator('#nav button[data-view="settings"]').click();
   await page.locator('#settings-tabs [data-section="keys"]').click();
   await page.locator('#k-name').fill('QA Key');
@@ -257,7 +257,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.ok(keyLayout.inputW >= 300, `expected wide #k-secret input >=300px, got ${keyLayout.inputW}`);
   await page.locator('#k-list .group-card').first().waitFor({ state: 'visible' });
   const keyListText = await page.locator('#k-list').textContent();
-  assert.match(keyListText ?? '', /credits at peers/);
+  assert.match(keyListText ?? '', /points at peers/);
   assert.doesNotMatch(keyListText ?? '', /ratio units/);
 
   // GPU Pool table includes a dedicated "Time left" column and shows "—" when idle.

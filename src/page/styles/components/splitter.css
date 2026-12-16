@@ -12,4 +12,15 @@
   @media (max-width: 700px) {
     .splitter { display: none; }
   }
+  /* On a phone the pane is a sheet (components/splitter.ts): closed it is gone, so the list has the
+     whole view; open it is the whole view, and the list waits behind it until Back. A pane with a
+     tab that needs no row chosen (Get Models' downloads, the pool's settings and log) keeps its
+     tabs along the bottom, and a tab opens the sheet at it. */
+  @media (max-width: 599px) {
+    .pane[data-collapsed="true"]:not(#discover-pane, #pool-pane) { display: none; }
+    .pane[data-collapsed="true"] .pane-toggle { display: none; }
+    .pane[data-collapsed="true"] > .tabs { border-top: 1px solid var(--border); border-bottom: 0; }
+    :is(.view, .panel-box):has(> .pane[data-collapsed="false"]) > :not(.pane) { display: none !important; }
+    .pane[data-collapsed="false"] { flex: 1 1 auto; height: auto !important; min-height: 0; }
+  }
 }

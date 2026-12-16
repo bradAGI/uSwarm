@@ -3,7 +3,8 @@
   /* What a right-click on a list's header offers: the columns to show. */
   .context-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 170px; padding: 4px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
   .context-menu label { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 4px; cursor: pointer; }
-  .context-menu label:hover { background: var(--bg-raised); }
+  .context-menu label:hover, .context-menu label:has(input:focus) { background: var(--bg-raised); }
+  .context-menu .ctx-item:focus { background: var(--bg-raised); }
   .context-menu input { width: 15px; height: 15px; accent-color: var(--accent); }
   .context-menu .ctx-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; height: 28px; padding: 0 9px; border: 0; border-radius: 4px; background: none; text-align: left; white-space: nowrap; cursor: pointer; }
   .context-menu .ctx-item:hover { background: var(--bg-raised); }
@@ -19,4 +20,13 @@
   .filter-pop-menu input[type="range"] { width: 180px; accent-color: var(--accent); }
   /* A menu item that is a link looks like the others. */
   .context-menu a.ctx-item { text-decoration: none; color: inherit; }
+  /* A phone: a list's menu (a long press on a row) rises from the bottom edge as a sheet of rows to
+     tap, over wherever the script placed it; the filter popovers keep their place with bigger rows. */
+  @media (max-width: 599px) {
+    .context-menu { inset: auto 0 0 0 !important; max-height: 70vh; padding: var(--space-4) var(--space-4) var(--space-6); overflow-y: auto; border-width: 1px 0 0; border-radius: 14px 14px 0 0; }
+    .context-menu .ctx-item, .context-menu label { height: 48px; padding: 0 var(--space-7); font-size: var(--text-15); }
+    .context-menu .ctx-kbd { display: none; }
+    .filter-pop-menu { max-width: calc(100vw - 2 * var(--space-5)); }
+    .filter-pop-menu label { min-height: 40px; font-size: var(--text-14); white-space: normal; }
+  }
 }

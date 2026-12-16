@@ -1,24 +1,26 @@
 // The GPU Pool's controls: saving its settings, starting and stopping it, its row menu, presets and adding models.
+import { installPipelineEnv, startPipelineCommand, stopPipeline, uninstallPipelineEnv } from '../../store/actions/gpu-pool.ts';
 import { sendCommand } from '../../store/actions/node.ts';
-import * as client from '../../node-api/client.ts';
 import { addPoolModel, removePoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chatModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
+import { menuItem, menuSeparator, openContextMenu } from '../../components/context-menu.ts';
+import { icon } from '../../components/icon.ts';
 import { $, drawnParts } from '../../components/dom.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
+import { showStatus } from '../../components/toast.ts';
 import { closeAllMenus } from '../models/model-table.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { savingCluster } from './pool-models.ts';
 import { renderGpuPool } from './gpu-pool-view.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 
 export function showStatusMessage(message, tone) {
   const targetId = getState().currentView === 'pool' ? 'pool-status' : 'swarms-status';
-  const el = $(targetId);
-  if (!el) return;
-  el.textContent = message;
-  el.className = `status-msg ${tone}`;
+  showStatus($(targetId), message, tone);
 }
 
 export async function saveCluster(patch, keys = Object.keys(patch)) {
@@ -71,20 +73,16 @@ function showPoolRowMenu(x, y, repo) {
   const isActive = repo === activeRepo && (pipeline?.status === 'running' || pipeline?.status === 'starting' || pipeline?.status === 'waiting');
   const isRunning = repo === activeRepo && pipeline?.status === 'running';
   const items = [
-    `<button type="button" class="ctx-item${isRunning ? ' primary' : ''}" role="menuitem" data-pool-act="chat"><span>💬 Chat with this model</span></button>`,
+    menuItem({ tip: 'Open a chat with this model', label: 'Chat with this model', html: icon('chat'), tone: isRunning ? 'primary' : undefined, data: { poolAct: 'chat' } }),
     isActive
-      ? '<button type="button" class="ctx-item" role="menuitem" data-pool-act="stop"><span>■ Stop</span></button>'
-      : '<button type="button" class="ctx-item primary" role="menuitem" data-pool-act="start"><span>▶ Start</span></button>',
-    '<button type="button" class="ctx-item" role="menuitem" data-pool-act="copy"><span>Copy model ID</span></button>',
-    '<div class="ctx-sep" role="separator"></div>',
-    `<button type="button" class="ctx-item danger" role="menuitem" data-pool-act="remove"${isActive ? ' disabled title="Stop this model before removing"' : ''}><span>Remove from GPU Pool</span><span class="ctx-kbd">⌫</span></button>`,
+      ? menuItem({ tip: 'Stop running this model across the pool', label: 'Stop', html: icon('stop'), data: { poolAct: 'stop' } })
+      : menuItem({ tip: 'Run this model across the pooled GPUs', label: 'Start', html: icon('play'), tone: 'primary', data: { poolAct: 'start' } }),
+    menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy model ID', data: { poolAct: 'copy' } }),
+    menuSeparator(),
+    menuItem({ label: 'Remove from GPU Pool', shortcut: '⌫', tone: 'danger', data: { poolAct: 'remove' }, disabled: isActive, tip: isActive ? 'Stop this model before removing it' : 'Take this model out of the GPU Pool' }),
   ];
-  menu.innerHTML = items.join('');
   menu.dataset.repo = repo;
-  menu.hidden = false;
-  menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 8)}px`;
-  menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 8)}px`;
-  menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  openContextMenu(menu, items.join(''), x, y, 8);
 }
 
 async function removeSelectedPoolModel(repo) {
@@ -124,6 +122,8 @@ async function confirmAddPoolModel() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountPoolControls() {
+  // The models in the pool, the GPUs & layers list and the logger.
+  wireTableSorts($('view-pool'), () => renderGpuPool());
   $('pipeline-start').addEventListener('click', async () => {
     const repo = getState().selectedPoolRepo;
     if (!repo) return showStatusMessage('Add a model first', 'err');
@@ -134,15 +134,17 @@ export function mountPoolControls() {
     if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
     if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
     if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting') {
-      await clusterAction(client.stopPipeline, {});
+      await clusterAction(stopPipeline, {});
     }
     if (Object.keys(patch).length) await saveCluster(patch);
-    await clusterAction(client.startPipeline, {}, 'GPU Pool started');
+    await clusterAction(startPipelineCommand, {}, 'GPU Pool started');
   });
-  $('pipeline-stop').addEventListener('click', () => clusterAction(client.stopPipeline, {}, 'GPU Pool stopped'));
-  $('pipeline-env-install').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
-  $('pipeline-env-retry').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
-  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction(client.uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled'));
+  $('pipeline-stop').addEventListener('click', () => clusterAction(stopPipeline, {}, 'GPU Pool stopped'));
+  $('pipeline-env-install').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-retry').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-uninstall').addEventListener('click', async () => {
+    if (await confirmDialog({ title: 'Uninstall the pool\'s runtime?', message: 'Its files are removed from this device. The pool downloads them again the next time it needs them.', confirmLabel: 'Uninstall', danger: true })) clusterAction(uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled');
+  });
   $('view-pool').addEventListener('change', e => {
     const field = e.target as HTMLInputElement;
     const key = field.dataset.clusterSetting;
@@ -251,9 +253,10 @@ export function mountPoolControls() {
     update({ selectedPoolRepo: rows[next].dataset.poolRepo });
     renderGpuPool();
   });
-  $('pool-gpu-list').addEventListener('click', e => {
+  $('pool-gpu-list').addEventListener('click', async e => {
     const peerId = (e.target as HTMLElement).closest<HTMLElement>('[data-forget]')?.dataset.forget;
     if (!peerId) return;
+    if (!await confirmDialog({ title: 'Forget this machine?', message: 'It leaves the pool and is no longer one of your own machines. Pair it again with a new code to undo this.', confirmLabel: 'Forget machine', danger: true })) return;
     const without = list => list.filter(id => id !== peerId);
     saveCluster({ own_machines: without(getState().node.settings.own_machines), cluster_helpers: without(getState().node.settings.cluster_helpers), pipeline_helpers: without(getState().node.settings.pipeline_helpers ?? []) });
   });
@@ -303,12 +306,12 @@ export function mountPoolControls() {
     $('chat-prompt')?.focus();
   });
   $('pool-restart-apply')?.addEventListener('click', async () => {
-    await clusterAction(client.stopPipeline, {}, 'Restarting with new privacy settings…');
+    await clusterAction(stopPipeline, {}, 'Restarting with new privacy settings…');
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-general-facts')?.addEventListener('click', async e => {
     if (!(e.target as HTMLElement).closest<HTMLElement>('[data-pool-restart]')) return;
-    await clusterAction(client.stopPipeline, {}, 'Restarting with new privacy settings…');
+    await clusterAction(stopPipeline, {}, 'Restarting with new privacy settings…');
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-add-btn').addEventListener('click', () => {

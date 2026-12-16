@@ -7,8 +7,11 @@ The page puts them in these places:
 | Place | What is there |
 |---|---|
 | Settings → General | nickname, models folder, license lookup, desktop start and updates |
-| Settings → Engines | engines, their keys and folders, the GPU Pool backend |
-| Settings → Network & sharing | sharing switches, relay-only mode, desktop sharing rules; under **Advanced**, limits, prices and credit, spot checks, discovery servers |
+| Settings → Engines | engines, their keys and folders, the built-in engine, the GPU Pool backend |
+| Settings → Sharing & seeding | sharing switches, desktop sharing rules |
+| Settings → Privacy | relay-only mode, the prompt and output shield |
+| Settings → Limits & rates | limits, spot checks, rates and Swarm Points |
+| Settings → Discovery | Nostr relays, DHT entry points, relay servers |
 | Settings → API | the keyed listener and API keys |
 | Library, a model's details | sharing, prices, stated facts, seeding |
 | Friends & Devices | the public network switch, groups, pairing |
@@ -107,7 +110,7 @@ In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](14-cluste
 
 ## GPU Pool
 
-In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Network & sharing.
+In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Privacy.
 
 | Setting | Default | Description |
 |---|---|---|

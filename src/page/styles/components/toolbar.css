@@ -1,6 +1,10 @@
 /* The toolbar along the top of the content column, and its search and select controls. */
 @layer components {
-  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 4px 8px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+  /* The toolbar is a row of its own: every control 28px tall and centred in it, with room above and
+     below so nothing touches the list's header under its hairline, also where its items wrap. */
+  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-2); min-height: 44px; padding: var(--space-3) var(--space-4); background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+  #toolbar .btn { height: 28px; }
+  #toolbar :is(input, select) { height: 28px; }
   #toolbar .btn:not(.btn-primary):not(.btn-warn) { height: 28px; border-color: transparent; background: transparent; }
   #toolbar .btn:not(.btn-primary):not(.btn-warn):hover:not(:disabled) { border-color: var(--border-active); background: var(--bg-hover); }
   .toolbar-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; flex: none; }
@@ -9,6 +13,30 @@
   .select-sm { height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font-size: var(--text-12); cursor: pointer; }
   .bt-ico { display: inline-block; width: 13px; height: 13px; vertical-align: -2px; color: var(--accent); flex: none; }
   .select-sm:focus { border-color: var(--accent); outline: none; }
-  #list-search { flex: 1 1 140px; max-width: 220px; min-width: 110px; height: 26px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); }
+  #list-search { flex: 1 1 140px; max-width: 220px; min-width: 110px; height: 28px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); }
   #list-search:focus { border-color: var(--accent); outline: none; }
+  /* A toolbar button sits in a wrapper the view switch shows or hides; a wrapper whose button is
+     hidden takes no room. */
+  /* The view's name: for assistive technology, and shown on a phone's top bar (below). */
+  .toolbar-title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .toolbar-item { display: inline-flex; align-items: center; }
+  #toolbar .toolbar-item:not(:has(> button:not([hidden]))) { display: none; }
+  @media (max-width: 1023px) {
+    #toolbar .btn__label { display: none; }
+    #toolbar .btn { min-width: 30px; justify-content: center; }
+  }
+  /* A phone's top bar: finger-sized buttons, searches tall enough to type in without the page
+     zooming, and the view's name where no search takes the row. */
+  @media (max-width: 599px) {
+    #toolbar { gap: var(--space-4) var(--space-3); min-height: 52px; padding: var(--space-3) var(--space-5); }
+    #toolbar .btn, #toolbar .btn:not(.btn-primary):not(.btn-warn) { height: 36px; min-width: 36px; }
+    #toolbar :is(input[type="search"], .search) { height: 36px; font-size: var(--text-16); }
+    #list-search { flex: 1 1 0; min-width: 0; max-width: none; }
+    #toolbar:has(> :is(#list-search, .toolbar-search):not([hidden])) > .spacer { display: none; }
+    #toolbar .toolbar-search { flex: 1 1 0; max-width: none; }
+    #toolbar:not(:has(> :is(#list-search, .toolbar-search, .pool-lend-wrap, #peers-top-tabs, [data-views="swarms"], [data-views="models"]):not([hidden]))) > .toolbar-title { position: static; width: auto; height: auto; margin: 0 0 0 var(--space-2); clip-path: none; flex: 1 1 auto; min-width: 0; text-overflow: ellipsis; font: 600 var(--text-18) var(--display); color: var(--text-primary); }
+    /* Peers: the filter and the buttons on the first row, its two views halving the second. */
+    #toolbar > #peers-top-tabs { order: 10; flex: 1 1 100%; height: 36px; }
+    #toolbar #peers-top-tabs button { flex: 1 1 0; height: 34px; font-size: var(--text-13); }
+  }
 }

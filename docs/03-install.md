@@ -114,9 +114,10 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
 Closing the window keeps the node running in the menu bar (macOS) or tray (Windows, Linux). The tray
 menu shows the peer count and sharing status, and offers **Open µSwarm**, **Pause sharing** (or
 **Share now**, **Resume sharing**, **Follow the sharing rules again**), **Check for updates** and
-**Quit**. Linux desktops without a tray have the same items under the **Node** menu.
+**Quit**. Linux desktops without a tray have the same items under the **Node** menu. On Windows and
+Linux a **Help** menu has the documentation and **About µSwarm** with the version.
 
-Settings → Network & sharing holds two rules:
+Settings → Sharing & seeding holds two rules:
 
 - **Only while I am away:** serve peers only after `idle_minutes` (10 by default) without keyboard or
   mouse input, or while the screen is locked.

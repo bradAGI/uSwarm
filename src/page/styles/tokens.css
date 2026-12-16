@@ -9,7 +9,6 @@
     --bg-base: light-dark(#f0f0f0, #1f2225);
     --bg-surface: light-dark(#ffffff, #17191b);
     --bg-raised: light-dark(#e4e6e8, #292d31);
-    --bg-zebra: light-dark(#f5f7f9, #1c1f22);
     --bg-hover: light-dark(#e6eef7, #2a3138);
     --border: light-dark(#c5cacf, #363c42);
     --border-active: light-dark(#868e96, #68727c);
@@ -41,8 +40,6 @@
     --radius: 3px;
     --row: 26px;
 
-    /* A caution that is not an error: the gas note in the withdraw dialog. */
-    --warn: light-dark(#d29922, #d29922);
     /* A faint wash of the accent behind a box that asks for a decision. */
     --accent-wash: light-dark(rgba(36,104,180,0.06), rgba(61,134,220,0.10));
     /* What a mask shows in full: only its alpha counts. */

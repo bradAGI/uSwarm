@@ -1,21 +1,22 @@
 // Discover's controls: search, filters, sorting, tabs, the list and the detail pane.
-import { DISCOVER_DESCENDING_FIRST, FILES_DESCENDING_FIRST, nextSort } from '../../shared/ui/table-sort.ts';
-import * as client from '../../node-api/client.ts';
-import { btIndexDownload, btIndexSync, findModels } from '../../store/actions/models.ts';
+import { btIndexDownload, btIndexSync, cancelModelDownload, dismissModelDownload, findModels } from '../../store/actions/models.ts';
+import { startManagedEngine } from '../../store/actions/settings.ts';
+import { nextSort } from '../../shared/ui/table-sort.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { allModels } from '../../store/selectors.ts';
 import { DISCOVER_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { saveCluster } from '../gpu-pool/pool-controls.ts';
-import { copyText } from '../../components/clipboard.ts';
-import { wireTablistKeys } from '../../components/controls.ts';
-import { $ } from '../../components/dom.ts';
+import { copyText } from '../../components/copy-button.ts';
+import { wireTablistKeys } from '../../components/tabs.ts';
+import { $, into } from '../../components/dom.ts';
+import { wireTableSorts } from '../../components/data-table.ts';
 import { openPasteMagnetDialog } from '../shell/dialogs.ts';
 import { promptTorrentLimits, setModelSeeding } from '../models/torrent-limits.ts';
 import { modelDownloadAction } from '../models/models-view.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
-import { findOnDht } from '../models/wanted.ts';
+import { findOnDht, renderWanted } from '../models/wanted.ts';
 import { managedEngineAction } from '../settings/engines.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 import { renderDiscoverDetail } from './discover-detail.ts';
@@ -44,15 +45,17 @@ async function startPirateFaceDownload({ repo = null, magnet = null, filename = 
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountDiscoverControls() {
+  // The files, downloads and Wanted tables; the list of models has its own sort (above).
+  wireTableSorts($('view-discover'), table => (table === 'wanted-table' ? renderWanted() : renderDiscoverDetail()));
   $('discover-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const key = e.target.closest<HTMLElement>('[data-discover-sort]')?.dataset.discoverSort;
     if (!key) return;
-    update({ discoverView: nextSort(getState().discoverView, key, DISCOVER_DESCENDING_FIRST) });
+    update({ discoverView: nextSort(getState().discoverView, key) });
     storage.write(DISCOVER_VIEW_KEY, getState().discoverView);
     const scroller = $('discover-scroll');
     if (scroller) scroller.scrollTop = 0;
     // Sorting by Seeds or Leechers queries the full 139K index globally on the server.
-    if (key === 'seeders' || key === 'leechers') {
+    if (getState().discoverView.sort === key && (key === 'seeders' || key === 'leechers')) {
       update({ discoverSort: key });
       loadDiscover();
       return;
@@ -110,7 +113,7 @@ export function mountDiscoverControls() {
   $('discover-pf-sync').addEventListener('click', async () => {
     const btn = $('discover-pf-sync') as HTMLButtonElement;
     btn.disabled = true;
-    btn.innerHTML = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
+    into(btn).html = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
     update({ discoverError: null });
     try {
       const res = await btIndexSync({ force: true });
@@ -130,7 +133,9 @@ export function mountDiscoverControls() {
   });
   $('discover-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
-    if (cancel) return modelDownloadAction(client.cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    // A model already on this device is opened in the Library, not downloaded again.
+    if (e.target.closest('[data-discover-library]')) return switchView('models', 'local');
     const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
     if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
     const pfRepo = e.target.closest<HTMLButtonElement>('[data-discover-pf-repo]');
@@ -216,18 +221,12 @@ export function mountDiscoverControls() {
       switchView('pool');
       return;
     }
-    const filesSort = e.target.closest<HTMLElement>('[data-files-sort]');
-    if (filesSort) {
-      update({ filesView: nextSort(getState().filesView, filesSort.dataset.filesSort, FILES_DESCENDING_FIRST) });
-      renderDiscoverDetail();
-      return;
-    }
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
     const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');
-    if (startManaged) return managedEngineAction(client.startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
+    if (startManaged) return managedEngineAction(startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
-    if (cancel) return modelDownloadAction(client.cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
     const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
     if (dlLimit) {
       return promptTorrentLimits(
@@ -245,7 +244,7 @@ export function mountDiscoverControls() {
       return setModelSeeding(dlSeed, match ?? { name: key }, enable);
     }
     const dismiss = e.target.closest<HTMLElement>('[data-download-dismiss]');
-    if (dismiss) return modelDownloadAction(client.dismissModelDownload, dismiss.dataset.downloadDismiss, dismiss);
+    if (dismiss) return modelDownloadAction(dismissModelDownload, dismiss.dataset.downloadDismiss, dismiss);
     const inspectHf = e.target.closest<HTMLElement>('[data-discover-inspect-hf]');
     if (inspectHf) return inspectDiscoverRepo(inspectHf.dataset.discoverInspectHf, getState().discoverRevision, true);
     const retry = e.target.closest<HTMLElement>('[data-discover-retry]');
@@ -270,7 +269,7 @@ export function mountDiscoverControls() {
     if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, button: p2p });
     const runLocal = e.target.closest<HTMLElement>('[data-discover-run]');
     if (runLocal) {
-      managedEngineAction(client.startManagedEngine, { model_path: runLocal.dataset.discoverRun }, runLocal).then(() => {
+      managedEngineAction(startManagedEngine, { model_path: runLocal.dataset.discoverRun }, runLocal).then(() => {
         update({ discoverNotice: 'Model is running on built-in llama-server — ready in Chat and Models.' });
         renderDiscover();
       });

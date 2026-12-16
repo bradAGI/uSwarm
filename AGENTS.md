@@ -76,8 +76,17 @@ API replies) as part of a rename.
   - a new UI element (button, chip, badge, menu, dialog, tabs, table, form field...) starts from the
     component for it in the page's `components/` folder, and a missing one is added there with its
     stylesheet and tests, never written by hand in a view;
+  - a table is drawn with `sortableTable` (or `sortableHead` and `sortedRows`) from
+    `components/data-table.ts`, so that every data column sorts it the same way, by the raw value
+    behind the cell (`numberSort`, `timeSort`, `textSort`, `rankSort` in `src/shared/ui/table-sort.ts`);
+    only an action column is `plain`;
   - every value written into HTML goes through `esc()` (`src/shared/ui/escape-html.ts`), numbers and
     labels included, in text and in attributes alike;
+  - HTML reaches the page only through `setHtml` in `src/page/components/dom.ts` (or `into()` and
+    `part()`, which call it): the CSP requires Trusted Types and `uswarm` is the one policy, so a
+    direct `innerHTML` write is refused by the browser (`tests/packaging/page-icons.test.ts`);
+  - an icon comes from `src/page/components/icon.ts`, marked `aria-hidden` beside a text label or
+    an `aria-label`; no emoji or text glyph stands in for one;
   - no inline `style=""` attribute and no `<style>` block: a look is a class in a stylesheet under
     `src/page/styles/` (`base.css`, `components/`, `views/`), in that file's cascade layer
     (`@layer tokens, base, components, views`), served through `STATIC_FILES`; only a value

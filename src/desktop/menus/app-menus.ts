@@ -36,8 +36,22 @@ function updateItem({ status, version, progress }, { checkForUpdates, restartToU
 
 const peersLabel = count => `${count} ${count === 1 ? 'peer' : 'peers'} connected`;
 
+// Windows and Linux have no app menu, so the version and the docs are in a Help menu there, as
+// those desktops expect; macOS keeps About in the app menu.
+function helpMenu(commands): MenuItemConstructorOptions {
+  return {
+    role: 'help',
+    submenu: [
+      { id: 'docs', label: `${APP_TITLE} documentation`, click: commands.openDocs },
+      { type: 'separator' },
+      { id: 'about', label: `About ${APP_TITLE}`, click: commands.showAbout },
+    ],
+  };
+}
+
 // Shows the tray icon and keeps both menus in step with the node. `commands` are what the
-// items do: openWindow, toggleSharing, checkForUpdates, restartToUpdate and quit.
+// items do: openWindow, toggleSharing, checkForUpdates, restartToUpdate, quit, and for the Help
+// menu openDocs and showAbout.
 // Returns the tray, which the caller must keep: an icon whose object is collected disappears.
 export function createAppMenus(node, commands) {
   const tray = new Tray(TRAY_ICON);
@@ -70,6 +84,7 @@ export function createAppMenus(node, commands) {
       { role: 'editMenu' },
       { role: 'viewMenu' },
       { role: 'windowMenu' },
+      ...(process.platform === 'darwin' ? [] : [helpMenu(commands)]),
     ]));
   };
   node.on('changed', draw);

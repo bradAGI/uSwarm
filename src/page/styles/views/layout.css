@@ -2,8 +2,14 @@
    layout, which comes last so that it wins. */
 @layer views {
   #view-models > .scroll, #view-swarms > .scroll, #view-pool > .scroll, #view-peers .scroll, #view-discover > .scroll { background: var(--bg-surface); }
+  /* While the node is gone, what needs it is dimmed and out of reach (views/shell/node-state.ts). */
+  body.node-is-offline #main > .view, body.node-is-offline #toolbar [data-views], body.node-is-offline #toggle-sharing { opacity: 0.5; filter: grayscale(0.6); }
+  .node-offline { flex: none; gap: var(--space-4); }
+  /* Columns marked wide give way first, so a list fits a tablet without scrolling sideways. */
+  @media (max-width: 1023px) {
+    .wide { display: none; }
+  }
   @media (max-width: 700px) {
-    #toolbar .btn:not(.labeled) span, #nav h3, #nav button.sub, #nav .long, .wide { display: none; }
     /* The list and its details scroll as one, the details under the list, so names get the whole width. */
     #view-models, #view-peers { overflow-y: auto; }
     #view-models > .scroll, #view-models .pane .scroll, #view-peers > .scroll, #view-peers .pane .scroll { flex: none; overflow: visible; }

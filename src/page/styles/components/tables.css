@@ -1,4 +1,4 @@
-/* Tables: the classic dense desktop list, its sortable and resizable headers, zebra rows,
+/* Tables: the classic dense desktop list, its sortable and resizable headers, hairline rows,
    the selected row and the disclosure of a listing's copies. */
 @layer components {
   table { width: 100%; border-collapse: collapse; background: var(--bg-surface); font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
@@ -16,34 +16,83 @@
   .disclosure[aria-expanded="true"]::before { content: '\25BE'; }
   .disclosure:hover { background: var(--bg-hover); color: var(--text-primary); }
   td.copy { padding-left: 34px; }
-  /* A header that sorts its column; the arrow reserves width so labels never jump. */
-  th .sort { display: flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
+  /* A header that sorts its column (every data column of every grid); the arrow is a line icon
+     that keeps its width while hidden, so labels never jump when a column starts to sort. */
+  th .sort { display: flex; align-items: center; gap: 3px; width: 100%; min-width: 0; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
   th.num .sort { flex-direction: row-reverse; }
-  th .sort::after { content: '\25B2'; font-size: var(--text-10); line-height: 1; visibility: hidden; }
-  th[aria-sort="ascending"] .sort::after { visibility: visible; }
-  th[aria-sort="descending"] .sort::after { content: '\25BC'; visibility: visible; }
+  th .sort__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  th .sort__arrow { display: inline-flex; flex: none; visibility: hidden; color: var(--accent); }
+  th .sort__arrow .icon { width: 10px; height: 10px; }
+  th[aria-sort="ascending"] .sort__arrow, th[aria-sort="descending"] .sort__arrow { visibility: visible; }
+  th .sort:hover .sort__arrow { visibility: visible; color: var(--text-muted); }
+  th[aria-sort="ascending"] .sort:hover .sort__arrow, th[aria-sort="descending"] .sort:hover .sort__arrow { color: var(--accent); }
   th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--text-primary); background: var(--bg-hover); }
-  th .sort:hover { color: var(--text-primary); }
+  th .sort:hover { color: var(--accent); }
+  th .sort:active { color: var(--accent-hover); }
   th.col-gear { width: 28px; max-width: none; padding: 0; text-align: center; border-right: 0; }
   th.col-gear button { width: 28px; height: 26px; border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: var(--text-13); }
   th.col-gear button:hover { color: var(--text-primary); background: var(--bg-hover); }
   td.col-gear { width: 28px; max-width: none; padding: 0; }
-  .col-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; user-select: none; touch-action: none; }
-  .col-resizer::after { content: ''; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 2px; border-radius: 1px; background: transparent; transition: background 0.12s ease; }
-  .col-resizer:hover::after, .col-resizer.dragging::after { background: var(--accent); }
+  .col-resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; user-select: none; touch-action: none; }
+  .col-resizer::after { content: ''; position: absolute; top: 3px; bottom: 3px; right: 0; width: 2px; border-radius: 1px; background: transparent; transition: background 0.12s ease; }
+  .col-resizer:hover::after, .col-resizer.dragging::after, .col-resizer:focus-visible::after { background: var(--accent); }
+  .col-resizer:focus-visible { outline: none; }
+  th:last-child .col-resizer { display: none; }
   body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
   td.num, th.num { text-align: right; }
   tbody tr { background: var(--bg-surface); }
-  tbody tr:nth-child(odd) { background: var(--bg-zebra); }
+  tbody tr + tr td { border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
   tbody tr[data-model-id] { cursor: default; }
   td input[type="checkbox"] { display: block; width: 14px; height: 14px; margin: 0 auto; accent-color: var(--accent); }
   tbody tr:hover { background: var(--bg-hover); }
   tbody tr[aria-selected="true"] { background: var(--select); color: var(--on-accent); }
   tbody tr[aria-selected="true"]:hover { background: var(--select); }
   tbody tr[aria-selected="true"] .muted, tbody tr[aria-selected="true"] .verified, tbody tr[aria-selected="true"] .steep, tbody tr[aria-selected="true"] a, tbody tr[aria-selected="true"] .disclosure { color: color-mix(in srgb, var(--on-accent) 92%, transparent); }
-  tbody tr[aria-selected="true"] .tag, tbody tr[aria-selected="true"] .chip, tbody tr[aria-selected="true"] .badge { background: color-mix(in srgb, var(--on-accent) 18%, transparent); border-color: color-mix(in srgb, var(--on-accent) 45%, transparent); color: var(--on-accent); }
-  tbody tr[aria-selected="true"] .btn { background: color-mix(in srgb, var(--on-accent) 16%, transparent); border-color: color-mix(in srgb, var(--on-accent) 75%, transparent); color: var(--on-accent); }
+  /* On the selected row, chips and buttons keep the row's color behind their text, so it reads at full contrast. */
+  tbody tr[aria-selected="true"] .tag, tbody tr[aria-selected="true"] .chip, tbody tr[aria-selected="true"] .badge { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-accent) 55%, transparent); border-color: color-mix(in srgb, var(--on-accent) 55%, transparent); color: var(--on-accent); }
+  tbody tr[aria-selected="true"] .btn { background: transparent; border-color: color-mix(in srgb, var(--on-accent) 75%, transparent); color: var(--on-accent); }
   tbody tr[aria-selected="true"] .btn:hover { background: color-mix(in srgb, var(--on-accent) 28%, transparent); }
   tbody tr[aria-selected="true"] .btn-primary { background: var(--on-accent); border-color: var(--on-accent); color: var(--select); }
   tr[data-self] td { font-weight: 600; }
+  /* A phone-sized window: each row of the main lists is two lines, its name on the first and the
+     rest after it, so nothing breaks mid-word or scrolls sideways; the headers make way. */
+  @media (max-width: 600px) {
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) thead { display: none; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); padding: var(--space-3) var(--space-5); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td { display: block; flex: none; width: auto !important; height: auto; max-width: none; overflow: visible; padding: 0; border: 0 !important; font-size: var(--text-12); color: var(--text-secondary); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:first-child { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-13); color: var(--text-primary); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:last-child { margin-left: auto; }
+    /* Engines lead with their Use box: the box and the engine's name share the first line, and a long address wraps. */
+    #engine-choices-table tbody tr td:first-child { flex: none; }
+    #engine-choices-table tbody tr td:nth-child(2) { flex: 1 1 auto; min-width: 0; font-size: var(--text-13); color: var(--text-primary); }
+    #engine-choices-table tbody tr td.mono { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
+    /* A card's values keep their column's name. */
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-label]:not(:first-child)::before { content: attr(data-label); margin-right: var(--space-3); color: var(--text-muted); font-size: var(--text-11); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td.col-gear { display: none; }
+    /* A cell that holds only a dash says nothing once the headers are gone. */
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-empty] { display: none; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr[aria-selected="true"] td { color: var(--on-accent); }
+    table.cols-resized { table-layout: auto; }
+  }
+  /* The sort control above a table (data-table.ts `sortControl`): shown only where that table's
+     header makes way, so its columns still sort; a "Sort by" select and a direction button. */
+  .table-sort { display: none; }
+  @media (max-width: 600px) {
+    .table-sort:has(+ :is(#models-table, #swarms-table, #peers-table, #pool-table, .table--stack)) { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+    .table-sort .table-sort__field { display: flex; flex: 1 1 auto; min-width: 0; }
+    .table-sort .table-sort__field select { flex: 1 1 auto; min-width: 0; }
+    .table-sort .table-sort__direction { flex: none; justify-content: center; width: 28px; height: 28px; padding: 0; }
+    .table-sort .table-sort__direction .icon { width: 14px; height: 14px; }
+  }
+  /* A phone's list cards: room to tap, the name to read first, and every value at least 12px. */
+  @media (max-width: 599px) {
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr { gap: var(--space-2) var(--space-6); min-height: 56px; padding: var(--space-5) var(--space-8); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td { font-size: var(--text-13); line-height: 1.5; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:first-child { font-size: var(--text-15); font-weight: 600; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-label]:not(:first-child)::before { font-size: var(--text-12); }
+    .table-sort:has(+ :is(#models-table, #swarms-table, #peers-table, #pool-table, .table--stack)) { padding: var(--space-4) var(--space-5); }
+    .table-sort .table-sort__field select { height: 36px; font-size: var(--text-14); }
+    .table-sort .table-sort__direction { width: 36px; height: 36px; }
+  }
 }

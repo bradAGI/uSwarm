@@ -4,9 +4,13 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
+import { button } from '../../components/button.ts';
+import { closeDialog, openDialog } from '../../components/dialog.ts';
+import { stateChip } from '../../components/state-chip.ts';
+import { checkboxChoice } from '../../components/switch.ts';
 import { $ } from '../../components/dom.ts';
-import { closeModal, openModal } from '../shell/dialogs.ts';
 import { saveSharing } from './models-view.ts';
+import { textInput } from '../../components/form-field.ts';
 
 // Per-model BitTorrent & P2P file seeding toggle (`unseeded_models` opt-out list).
 export function torrentSeedingControl(model) {
@@ -29,7 +33,7 @@ export function torrentSeedingControl(model) {
   } else {
     detail = 'Enabled for this model. Seeds verified weights over BitTorrent & P2P when permitted by license.';
   }
-  return `<label class="choice"><input type="checkbox" data-toggle-seed="${esc(model.name)}"${enabled ? ' checked' : ''}><span class="choice-main"><strong>Seed model files (BitTorrent &amp; P2P)</strong><span>${esc(detail)}</span></span></label>`;
+  return checkboxChoice({ tip: 'Seed its files to other peers over BitTorrent', label: 'Seed model files (BitTorrent & P2P)', description: detail, checked: Boolean(enabled), data: { toggleSeed: model.name } });
 }
 
 export async function setModelSeeding(control, model, enable) {
@@ -56,8 +60,8 @@ export function parseMbpsToBps(raw) {
 }
 export function fmtCapTag(dlBps, ulBps) {
   const parts = [];
-  if (dlBps) parts.push(`↓${mbpsInputVal(dlBps)} MB/s`);
-  if (ulBps) parts.push(`↑${mbpsInputVal(ulBps)} MB/s`);
+  if (dlBps) parts.push(`down ${mbpsInputVal(dlBps)} MB/s`);
+  if (ulBps) parts.push(`up ${mbpsInputVal(ulBps)} MB/s`);
   return parts.join(' · ');
 }
 export function torrentLimitControl(model) {
@@ -67,10 +71,10 @@ export function torrentLimitControl(model) {
   const hasCap = Boolean(lim.download_bps || lim.upload_bps);
   return `<div class="strip">
     <span class="muted">Torrent speed caps (MB/s):</span>
-    <label class="field"><span>↓ Max DL</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
-    <label class="field"><span>↑ Max UL</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
-    <button type="button" class="btn btn-sm" data-set-torrent-limit="${esc(model.name)}">Save caps</button>
-    ${hasCap ? `<button type="button" class="btn btn-sm" data-clear-torrent-limit="${esc(model.name)}">Unlimited</button>` : ''}
+    <label class="field"><span>Max download</span>${textInput({ id: 'torrent-dl-limit', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(lim.download_bps) })}</label>
+    <label class="field"><span>Max upload</span>${textInput({ id: 'torrent-ul-limit', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(lim.upload_bps) })}</label>
+    ${button({ tip: 'Save these speed limits', label: 'Save caps', small: true, data: { setTorrentLimit: model.name } })}
+    ${hasCap ? button({ tip: 'Take the speed limits off', label: 'Unlimited', small: true, data: { clearTorrentLimit: model.name } }) : ''}
   </div>`;
 }
 export async function saveTorrentLimit(control, target, { download_bps = null, upload_bps = null } = {}) {
@@ -90,35 +94,34 @@ export async function saveTorrentLimit(control, target, { download_bps = null, u
   await saveSharing(control, { torrent_limits: next });
 }
 export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = null) {
-  openModal(`
-    <h2>Torrent speed limits</h2>
+  openDialog({ title: 'Torrent speed limits', body: `
     <p class="muted torrent-limits__intro">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
     <div class="torrent-limits__fields">
-      <label class="field"><span>↓ Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
-      <label class="field"><span>↑ Max upload (MB/s)</span><input id="m-tor-ul" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curUlBps))}"></label>
+      <label class="field"><span>Max download (MB/s)</span>${textInput({ id: 'm-tor-dl', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(curDlBps) })}</label>
+      <label class="field"><span>Max upload (MB/s)</span>${textInput({ id: 'm-tor-ul', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(curUlBps) })}</label>
     </div>
-    <p id="m-tor-err" class="state" data-tone="err" hidden></p>
+    ${stateChip('', 'err', { id: 'm-tor-err', paragraph: true, hidden: true })}
     <div class="modal-actions">
-      <button type="button" class="btn" id="m-tor-cancel">Cancel</button>
-      <button type="button" class="btn" id="m-tor-clear">Unlimited</button>
-      <button type="button" class="btn btn-primary" id="m-tor-save">Save caps</button>
+      ${button({ tip: 'Close without changing the limits', label: 'Cancel', id: 'm-tor-cancel', data: { close: true } })}
+      ${button({ tip: 'Take the speed limits off', label: 'Unlimited', id: 'm-tor-clear', data: { action: 'clear' } })}
+      ${button({ tip: 'Save these speed limits', label: 'Save caps', kind: 'primary', id: 'm-tor-save', data: { action: 'save' } })}
     </div>
-  `, true);
+  `, actions: {
+    clear: async control => {
+      await saveTorrentLimit(control, key, { download_bps: null, upload_bps: null });
+      closeDialog();
+    },
+    save: async control => {
+      const dlBps = parseMbpsToBps(($('m-tor-dl') as HTMLInputElement)?.value);
+      const ulBps = parseMbpsToBps(($('m-tor-ul') as HTMLInputElement)?.value);
+      if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
+        const err = $('m-tor-err');
+        if (err) { err.textContent = 'Enter a non-negative number in MB/s (or leave blank for Unlimited).'; err.hidden = false; }
+        return;
+      }
+      await saveTorrentLimit(control, key, { download_bps: dlBps, upload_bps: ulBps });
+      closeDialog();
+    },
+  } });
   $('m-tor-dl')?.focus();
-  $('m-tor-cancel')?.addEventListener('click', () => closeModal());
-  $('m-tor-clear')?.addEventListener('click', async () => {
-    await saveTorrentLimit($('m-tor-clear'), key, { download_bps: null, upload_bps: null });
-    closeModal();
-  });
-  $('m-tor-save')?.addEventListener('click', async () => {
-    const dlBps = parseMbpsToBps(($('m-tor-dl') as HTMLInputElement)?.value);
-    const ulBps = parseMbpsToBps(($('m-tor-ul') as HTMLInputElement)?.value);
-    if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
-      const err = $('m-tor-err');
-      if (err) { err.textContent = 'Enter a non-negative number in MB/s (or leave blank for Unlimited).'; err.hidden = false; }
-      return;
-    }
-    await saveTorrentLimit($('m-tor-save'), key, { download_bps: dlBps, upload_bps: ulBps });
-    closeModal();
-  });
 }
