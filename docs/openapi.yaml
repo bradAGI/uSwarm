@@ -699,8 +699,9 @@ paths:
       tags: [Downloads]
       summary: Cancel a download
       description: |
-        Stops an active download and removes its partial files. Answers with the node's whole state.
-        Answers 404 when no download of that model is active, and 409 when downloads are not enabled.
+        Stops an active or paused download and removes its partial files. Answers with the node's whole
+        state. Answers 404 when no download of that model is active or paused, and 409 when downloads are
+        not enabled.
       requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -711,6 +712,92 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
+
+  /api/models/download/pause:
+    post:
+      operationId: pauseModelDownload
+      tags: [Downloads]
+      summary: Pause a download
+      description: |
+        Stops a download that is fetching and keeps what arrived: its status becomes `paused` and its
+        partial files stay in `models_dir`. A download already verifying is left to finish. Answers with
+        the node's whole state. Answers 404 when no download of that model is fetching, and 409 when
+        downloads are not enabled.
+      requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+
+  /api/models/download/resume:
+    post:
+      operationId: resumeModelDownload
+      tags: [Downloads]
+      summary: Resume a paused download
+      description: |
+        Starts a paused download again from what it holds: a Hugging Face file with an HTTP Range
+        request from the size of its partial file (at the same commit), a peer download from the pieces
+        it saved. Every file is still checked whole against its SHA-256 at the end. Answers with the
+        node's whole state. Answers 404 when no download of that model is paused, 409 when downloads are
+        not enabled or no connected peer shares a peer download now, and 403 or 502 when Hugging Face
+        refuses or cannot be read.
+      requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '502': { $ref: '#/components/responses/Error' }
+
+  /api/models/reveal:
+    post:
+      operationId: revealModel
+      tags: [Downloads]
+      summary: Show a model's files
+      description: |
+        Shows the model's own file or folder in `models_dir` in the system's file manager. Only a path
+        the node found for that model is shown, never one a request names. Desktop app only
+        (`state.shell.can_reveal_path`). Answers `{ revealed: true }`. Answers 400 for a malformed
+        `model_id`, 404 when the model has no files in `models_dir`, and 409 outside the desktop app.
+      requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+
+  /api/models/card:
+    get:
+      operationId: getModelCard
+      tags: [Downloads]
+      summary: Read a model's card
+      description: |
+        The model card (`README.md`) kept in the model's own folder in `models_dir`, the card the node
+        reads its license from: `{ model_id, source: "local-card", text, truncated }`, the text cut at
+        256 KiB (`truncated`). The text is the card as written; the page draws it as Markdown, escaped.
+        Changes nothing. Answers 400 for a malformed `model_id` and 404 when no card is kept with the
+        model's files.
+      parameters:
+        - { name: model_id, in: query, required: true, description: 'The 64-hex id of a model on this device.', schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Error' }
 
   /api/models/download/dismiss:
     post:
@@ -797,8 +884,11 @@ paths:
         official LFS SHA-256 digests. Scripts and pickle weights are never listed. Changes nothing. Use it
         to choose `file` for `POST /api/models/pull-hf`.
 
-        Answers 400 for a malformed repository id or revision, 403 for a gated or private repository,
-        404 when Hugging Face has no such repository, and 502 when Hugging Face cannot be read.
+        A gated repository is listed with the owner's `hf_token`, sent to huggingface.co only.
+
+        Answers 400 for a malformed repository id or revision, 403 for a gated or private repository
+        the token (or no token) cannot open, 404 when Hugging Face has no such repository, and 502 when
+        Hugging Face cannot be read.
       parameters:
         - { name: repo, in: query, required: true, description: '`org/name` repository id.', schema: { type: string, examples: [Qwen/Qwen3-0.6B] } }
         - { name: revision, in: query, description: '`main`, or a full 40-hex commit id. Other branches and tags are refused with 400.', schema: { type: string, default: main } }
@@ -823,7 +913,7 @@ paths:
 
         A repository with several GGUF or `.rad` files needs `file` (409 otherwise). Answers 400 for a
         malformed repository id, revision or file name, or a repository with no supported model files;
-        403 for a gated or private repository; 404 when the repository or `file` is not there; 409 when
+        403 for a gated or private repository that `hf_token` (sent to huggingface.co only) cannot open; 404 when the repository or `file` is not there; 409 when
         downloads are not enabled on this node; and 502 when Hugging Face cannot be read.
       requestBody:
         required: true
@@ -1017,10 +1107,12 @@ paths:
       description: |
         Starts the managed `llama-server` on `127.0.0.1` with a model, waits for its `/health`, and
         adds it to the node's engines, installing `llama-server` first if needed. Without `model_path`
-        it loads the first GGUF in `models_dir`. Answers with the node's whole state.
+        it loads the first GGUF in `models_dir`. It starts with the `managed_ctx_size` and
+        `managed_gpu_layers` settings unless `ctx_size` or `gpu_layers` name others for this run.
+        Answers with the node's whole state.
 
         Answers 400 for a `model_path` that is not a string, not a `.gguf` file, or not inside
-        `models_dir`; 409 on a node without the managed engine or when no GGUF is downloaded; 502 when
+        `models_dir`, or a `ctx_size` or `gpu_layers` out of range; 409 on a node without the managed engine or when no GGUF is downloaded; 502 when
         `llama-server` stops while starting; and 504 when it does not become ready in time.
       requestBody:
         content:
@@ -1029,6 +1121,8 @@ paths:
               type: object
               properties:
                 model_path: { type: [string, 'null'], description: 'The `.gguf` file inside `models_dir` to load, as `GET /api/local-models` lists it.' }
+                ctx_size: { type: integer, minimum: 0, maximum: 4194304, description: 'The context window in tokens for this run (`-c`); 0 for the model''s own. Default: the `managed_ctx_size` setting.' }
+                gpu_layers: { type: integer, minimum: -1, maximum: 999, description: 'Layers put on the GPU for this run (`-ngl`); -1 leaves it to llama-server. Default: the `managed_gpu_layers` setting.' }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
@@ -2621,6 +2715,9 @@ components:
         share_model_files: { type: boolean, description: 'Let peers download the verified weights of the models this node shares over iroh QUIC. Default false.' }
         seed_models_dir: { type: boolean, description: 'Seed the verified models in `models_dir` to peers over iroh QUIC even when no engine has them loaded. Default false.' }
         models_dir: { type: string, maxLength: 4096, description: 'The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`.' }
+        hf_token: { type: string, maxLength: 4096, description: 'A Hugging Face access token for downloading from and listing the files of gated repositories, up to 4096 visible characters without spaces; `""` removes it. Sent to huggingface.co only, never to a download''s CDN redirect nor by the license lookup. Never shown back: the state says `has_hf_token`.' }
+        managed_ctx_size: { type: integer, minimum: 0, maximum: 4194304, description: 'The context window in tokens the built-in llama-server starts with (`-c`); 0 leaves it to llama-server, which takes the model''s own. Default 0.' }
+        managed_gpu_layers: { type: integer, minimum: -1, maximum: 999, description: 'How many layers the built-in llama-server puts on the GPU (`-ngl`); -1 leaves it to llama-server. Default -1.' }
         own_machines: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peer ids of the owner''s other machines, normally added by pairing (`POST /api/cluster/pair`). They are served without credit limits and are the only cluster helpers and private GPU Pool helpers.' }
         cluster_helpers: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'As the main machine: the helpers to spread the cluster''s model across. Each must be in `own_machines`.' }
         cluster_model: { type: string, maxLength: 4096, description: 'As the main machine: the full path of the GGUF file the cluster runs; empty for none.' }
@@ -2652,7 +2749,16 @@ components:
       additionalProperties: true
       properties:
         peer_id: { $ref: '#/components/schemas/PeerId' }
-        settings: { type: object, additionalProperties: true, description: 'The settings in force. `engine_keys` is left out.' }
+        settings: { type: object, additionalProperties: true, description: 'The settings in force. `engine_keys` and `hf_token` are left out.' }
+        has_hf_token: { type: boolean, description: 'Whether a Hugging Face token (`hf_token`) is set; the token itself never leaves the node.' }
+        models_disk:
+          type: [object, 'null']
+          description: The space on the disk that holds `models_dir`, read with `statfs` now and then; null when downloads are off or the folder cannot be read.
+          required: [path, free_bytes, total_bytes]
+          properties:
+            path: { type: string, description: 'The models folder the figures are for.' }
+            free_bytes: { type: integer, minimum: 0, description: 'Bytes free for this user on that disk.' }
+            total_bytes: { type: integer, minimum: 0, description: 'The size of that disk in bytes.' }
         engines:
           type: array
           description: Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.
@@ -2715,9 +2821,10 @@ components:
         version: { type: string, description: 'The version of µSwarm this node runs.' }
         shell:
           type: [object, 'null']
-          required: [version, can_start_at_login, updates]
+          required: [version, can_start_at_login, can_reveal_path, updates]
           description: What the desktop app around the node offers; null for a CLI node.
           properties:
             version: { type: string, description: 'The desktop app''s version.' }
             can_start_at_login: { type: boolean, description: 'Whether the app can register itself to start at login (a packaged app only).' }
+            can_reveal_path: { type: boolean, description: 'Whether the app can show a model''s file or folder in the system''s file manager (`POST /api/models/reveal`).' }
             updates: { type: [object, 'null'], additionalProperties: true, description: 'The updater: `status` (`disabled`, `idle`, `checking`, `downloading`, `ready` or `failed`), `version`, and `progress` (0 to 100) while downloading; null where there is none.' }

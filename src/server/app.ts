@@ -25,6 +25,7 @@ import { ModelTransfers } from './transfer/model-transfers.ts';
 import { licenseOf, loadLicenseOverrides } from './models/licenses.ts';
 import { LoadedModels } from './engines/loaded-models.ts';
 import { ManagedEngine } from './engines/managed-engine.ts';
+import { ModelsDisk } from './models/models-disk.ts';
 import { createModerator, loadBlockedTerms } from './safety/moderation.ts';
 import { NetworkMemory } from './network/network-memory.ts';
 import { PeerNetwork } from './network/peer-network.ts';
@@ -163,12 +164,17 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     pipeline.settingsChanged().catch(() => {});
     syncGpuPoolAd();
   });
-  const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
+  const managedEngine = new ManagedEngine({
+    dataDir,
+    modelsDir: () => transfers.modelsDir(),
+    options: () => ({ ctxSize: settings.get('managed_ctx_size'), gpuLayers: settings.get('managed_gpu_layers') }),
+  });
+  const modelsDisk = new ModelsDisk({ dir: () => transfers.modelsDir() });
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The facade is made before its keyed server, which answers through it.
   let facade = null;
   const keyListener = new KeyListener(() => createKeyServer(facade));
-  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
+  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, modelsDisk, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared; peers and the page are then told.
@@ -187,6 +193,7 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     }
     if (newlyCompleted.length) {
       library.scan().catch(e => log.error('[library] could not rescan after download:', e));
+      void modelsDisk.refresh();
       managedEngine.refresh().catch(e => log.error('[managed-engine] could not rescan after download:', e));
       for (const dl of newlyCompleted) {
         facade.onDownloadCompleted(dl).catch(e => log.error('[managed-engine] auto-start failed:', e));
@@ -195,6 +202,7 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
   };
   const onLibraryChanged = () => {
     managedEngine.refresh().catch(() => {});
+    void modelsDisk.refresh();
     network.republish();
     facade.emit('changed');
   };
@@ -206,6 +214,7 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     facts.off('changed', reidentify);
     transfers.off('changed', onTransferChanged);
     library.off('changed', onLibraryChanged);
+    modelsDisk.stop();
     await facts.close();
     if (server.listening) {
       server.closeAllConnections();
@@ -220,7 +229,8 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
     transfers.on('changed', onTransferChanged);
     library.on('changed', onLibraryChanged);
     await network.start();
-    await Promise.all([facade.refreshEngines(), library.scan(), managedEngine.refresh()]);
+    await Promise.all([facade.refreshEngines(), library.scan(), managedEngine.refresh(), modelsDisk.refresh()]);
+    modelsDisk.start();
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     if (controlToken !== null) {
       log.info(`[control] listening on ${host}:${(server.address() as AddressInfo).port}: authenticate using the token in ${join(dataDir, 'control-token')} (use TLS or an SSH tunnel beyond loopback)`);

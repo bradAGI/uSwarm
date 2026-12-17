@@ -85,7 +85,8 @@ These five are not settings; give them at each start:
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 
 An engine's key is never an option: give it in `USWARM_ENGINE_KEYS`
-([Keys](04-engines.md#keys)). The node removes it from the environment before starting anything.
+([Keys](04-engines.md#keys)), and a Hugging Face token for gated repositories in `USWARM_HF_TOKEN`.
+The node removes both from the environment before starting anything.
 
 **Output.** On a terminal, `start` prints a banner and a summary: the page, the OpenAI and Anthropic
 base URLs, the peer id, the data directory and the engines. When stdout is a program, its first

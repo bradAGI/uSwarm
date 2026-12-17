@@ -856,6 +856,12 @@ export type SettingsUpdate = {
   seed_models_dir?: boolean;
   /** The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`. */
   models_dir?: string;
+  /** A Hugging Face access token for downloading from and listing the files of gated repositories, up to 4096 visible characters without spaces; `""` removes it. */
+  hf_token?: string;
+  /** The context window in tokens the built-in llama-server starts with (`-c`); 0 leaves it to llama-server, which takes the model's own. */
+  managed_ctx_size?: number;
+  /** How many layers the built-in llama-server puts on the GPU (`-ngl`); -1 leaves it to llama-server. */
+  managed_gpu_layers?: number;
   /** Peer ids of the owner's other machines, normally added by pairing (`POST /api/cluster/pair`). */
   own_machines?: PeerId[];
   /** As the main machine: the helpers to spread the cluster's model across. */
@@ -967,6 +973,31 @@ export type CancelModelDownloadBody = {
 };
 export type CancelModelDownloadAnswer = { [key: string]: any };
 
+// POST /api/models/download/pause: Pause a download
+export type PauseModelDownloadBody = {
+  model_id: ModelId;
+};
+export type PauseModelDownloadAnswer = { [key: string]: any };
+
+// POST /api/models/download/resume: Resume a paused download
+export type ResumeModelDownloadBody = {
+  model_id: ModelId;
+};
+export type ResumeModelDownloadAnswer = { [key: string]: any };
+
+// POST /api/models/reveal: Show a model's files
+export type RevealModelBody = {
+  model_id: ModelId;
+};
+export type RevealModelAnswer = { [key: string]: any };
+
+// GET /api/models/card: Read a model's card
+export interface GetModelCardQuery {
+  /** The 64-hex id of a model on this device. */
+  model_id: string;
+}
+export type GetModelCardAnswer = { [key: string]: any };
+
 // POST /api/models/download/dismiss: Dismiss a finished download
 export type DismissModelDownloadBody = {
   model_id: ModelId;
@@ -1058,6 +1089,10 @@ export type InstallManagedEngineAnswer = State;
 export type StartManagedEngineBody = {
   /** The `.gguf` file inside `models_dir` to load, as `GET /api/local-models` lists it. */
   model_path?: string | null;
+  /** The context window in tokens for this run (`-c`); 0 for the model's own. */
+  ctx_size?: number;
+  /** Layers put on the GPU for this run (`-ngl`); -1 leaves it to llama-server. */
+  gpu_layers?: number;
 };
 export type StartManagedEngineAnswer = State;
 
@@ -1228,6 +1263,10 @@ export const OPERATIONS = {
   toggleSharing: { method: 'POST', path: '/api/sharing/toggle' },
   downloadModel: { method: 'POST', path: '/api/models/download' },
   cancelModelDownload: { method: 'POST', path: '/api/models/download/cancel' },
+  pauseModelDownload: { method: 'POST', path: '/api/models/download/pause' },
+  resumeModelDownload: { method: 'POST', path: '/api/models/download/resume' },
+  revealModel: { method: 'POST', path: '/api/models/reveal' },
+  getModelCard: { method: 'GET', path: '/api/models/card' },
   dismissModelDownload: { method: 'POST', path: '/api/models/download/dismiss' },
   findModel: { method: 'POST', path: '/api/models/find' },
   discoverModels: { method: 'GET', path: '/api/models/discover' },
@@ -1428,6 +1467,26 @@ export class ApiClient {
   // POST /api/models/download/cancel: Cancel a download
   cancelModelDownload(body: CancelModelDownloadBody, options?: CallOptions): Promise<CancelModelDownloadAnswer> {
     return this.#json('cancelModelDownload', { body: body, ...options });
+  }
+
+  // POST /api/models/download/pause: Pause a download
+  pauseModelDownload(body: PauseModelDownloadBody, options?: CallOptions): Promise<PauseModelDownloadAnswer> {
+    return this.#json('pauseModelDownload', { body: body, ...options });
+  }
+
+  // POST /api/models/download/resume: Resume a paused download
+  resumeModelDownload(body: ResumeModelDownloadBody, options?: CallOptions): Promise<ResumeModelDownloadAnswer> {
+    return this.#json('resumeModelDownload', { body: body, ...options });
+  }
+
+  // POST /api/models/reveal: Show a model's files
+  revealModel(body: RevealModelBody, options?: CallOptions): Promise<RevealModelAnswer> {
+    return this.#json('revealModel', { body: body, ...options });
+  }
+
+  // GET /api/models/card: Read a model's card
+  getModelCard(query: GetModelCardQuery, options?: CallOptions): Promise<GetModelCardAnswer> {
+    return this.#json('getModelCard', { query, ...options });
   }
 
   // POST /api/models/download/dismiss: Dismiss a finished download

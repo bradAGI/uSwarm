@@ -1,9 +1,12 @@
 // Downloads from the Hugging Face hub over HTTPS, with no dependency: search, a repository's file
 // listing with its digests, and the files themselves. It takes only the static files peer
 // transfers take (never `.py` scripts or pickle weights), checks every redirect, verifies each LFS
-// file's SHA-256, and saves into `models_dir`.
+// file's SHA-256, and saves into `models_dir`. The owner's token (`hf_token`), when given, goes
+// only to the hub itself (huggingface.co), never to the CDN a download is redirected to. A download
+// stopped with `PAUSED` as its abort reason keeps its `.part` files, and the next download of the
+// same files goes on from them with an HTTP Range request; every file is still checked whole.
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, open, rename, rm, stat, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
@@ -23,6 +26,10 @@ const MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024;
 const COMMIT_HEX = /^[0-9a-f]{40}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SHARD_GGUF = /^(.+)-(\d{5})-of-(\d{5})\.gguf$/i;
+
+// The abort reason that pauses a download: its partial files are kept to go on from.
+export const PAUSED = 'paused';
+const isPaused = signal => signal?.aborted && signal.reason === PAUSED;
 
 function isPrivateHost(host) {
   const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
@@ -64,19 +71,35 @@ function assertInside(targetPath, dir) {
   }
 }
 
-async function fetchWithSafeRedirects(url, { baseOrigin, allowLoopback, signal, headers = {}, timeoutMs = FILE_CONNECT_TIMEOUT_MS }) {
+// The Authorization header for a request to `url`: the owner's `token` as a bearer token when
+// `url` is on the hub's own origin (`baseOrigin`, huggingface.co), and nothing for any other host a
+// redirect leads to, such as the CDN, whose signed links need none.
+export function hubAuthorization(url: string, baseOrigin: string, token: string | null): Record<string, string> {
+  return token && new URL(url).origin === baseOrigin ? { Authorization: `Bearer ${token}` } : {};
+}
+
+// With `connectOnly`, `timeoutMs` bounds the wait for the answer's headers only, so that a large
+// file may take as long as it takes to arrive; otherwise it bounds the whole request, body included.
+async function fetchWithSafeRedirects(url, { baseOrigin, allowLoopback, signal, headers = {}, timeoutMs = FILE_CONNECT_TIMEOUT_MS, token = null, connectOnly = false }: { baseOrigin: string; allowLoopback: boolean; signal?: AbortSignal | null; headers?: Record<string, string>; timeoutMs?: number; token?: string | null; connectOnly?: boolean }) {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (!isAllowedDownloadUrl(current, baseOrigin, allowLoopback)) {
       throw new TransferError(400, 'Refused redirect to untrusted download host');
     }
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const response = await fetch(current, {
-      headers: { 'User-Agent': USER_AGENT, ...headers },
-      redirect: 'manual',
-      signal: combined,
-    });
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(new DOMException('The request timed out', 'TimeoutError')), timeoutMs);
+    timer.unref();
+    const combined = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
+    let response;
+    try {
+      response = await fetch(current, {
+        headers: { 'User-Agent': USER_AGENT, ...headers, ...hubAuthorization(current, baseOrigin, token) },
+        redirect: 'manual',
+        signal: combined,
+      });
+    } finally {
+      if (connectOnly) clearTimeout(timer);
+    }
     if (response.status >= 300 && response.status < 400) {
       const loc = response.headers.get('location');
       await response.body?.cancel();
@@ -277,7 +300,7 @@ export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_
 }
 
 // Lists safe top-level model/config/tokenizer files in a Hugging Face repository at `revision`.
-export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_URL, signal = null } = {}) {
+export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_URL, token = null, signal = null }: { revision?: string; hubUrl?: string; token?: string | null; signal?: AbortSignal | null } = {}) {
   if (!isRepoId(repo)) throw new TransferError(400, 'Invalid Hugging Face repository id (expected org/name)');
   const rev = validateRevision(revision);
   const base = hubUrl.replace(/\/+$/, '');
@@ -285,10 +308,10 @@ export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_UR
   const allowLoopback = isPrivateHost(new URL(base).hostname);
 
   // Resolve exact commit SHA when revision is 'main', plus tree listing with official LFS SHA-256 OIDs.
-  const commit = await resolveHfCommit(base, repo, rev, { baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS });
+  const commit = await resolveHfCommit(base, repo, rev, { baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS, token });
 
   const treeRes = await fetchWithSafeRedirects(`${base}/api/models/${repo}/tree/${encodeURIComponent(commit ?? rev)}`, {
-    baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS,
+    baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS, token,
   });
   if (treeRes.status === 404) {
     await treeRes.body?.cancel();
@@ -426,37 +449,59 @@ async function verifyDownloadedFile(path, entry) {
   }
 }
 
-async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, allowLoopback, signal, onBytes }) {
-  const response = await fetchWithSafeRedirects(url, { baseOrigin, allowLoopback, signal });
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error(`HTTP ${response.status} downloading ${url}`);
-  }
+// Adds the first `bytes` of the file at `path` to `hash`.
+async function hashPrefix(hash, path, bytes, signal) {
+  if (bytes <= 0) return;
+  for await (const chunk of createReadStream(path, { start: 0, end: bytes - 1, signal })) hash.update(chunk);
+}
+
+// Downloads `url` into `targetPath`. With `resume`, a partial file already there whose SHA-256 is
+// known is gone on from by an HTTP Range request (`onResumed` is told how many bytes it held); a
+// server that answers the whole file instead starts it over. The SHA-256 is of the whole file either way.
+async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, allowLoopback, signal, onBytes, onResumed = (_bytes: number) => {}, token = null, expectedSize = 0, resume = false }) {
+  let have = resume && expectedSha256 ? ((await stat(targetPath).catch(() => null))?.size ?? 0) : 0;
+  if (expectedSize > 0 && have > expectedSize) have = 0;
   const hash = createHash('sha256');
-  const out = createWriteStream(targetPath, { mode: 0o644 });
-  const reader = response.body.getReader();
-  try {
-    for (;;) {
-      if (signal?.aborted) throw new TransferError(499, 'Download canceled');
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = Buffer.from(value);
-      hash.update(chunk);
-      if (!out.write(chunk)) {
-        await new Promise<void>((resolve, reject) => {
-          out.once('drain', resolve);
-          out.once('error', reject);
-        });
-      }
-      onBytes(chunk.length);
+  if (have > 0 && have === expectedSize) {
+    await hashPrefix(hash, targetPath, have, signal);
+    onResumed(have);
+  } else {
+    const response = await fetchWithSafeRedirects(url, { baseOrigin, allowLoopback, signal, token, connectOnly: true, headers: have > 0 ? { Range: `bytes=${have}-` } : {} });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status} downloading ${url}`);
     }
-    await new Promise<void>((resolve, reject) => {
-      out.end(err => (err ? reject(err) : resolve()));
-    });
-  } catch (e) {
-    out.destroy();
-    reader.cancel().catch(() => {});
-    throw e;
+    const appending = have > 0 && response.status === 206 && response.headers.get('content-range')?.startsWith(`bytes ${have}-`);
+    if (appending) {
+      await hashPrefix(hash, targetPath, have, signal);
+      onResumed(have);
+    }
+    const out = createWriteStream(targetPath, { mode: 0o644, flags: appending ? 'a' : 'w' });
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        if (signal?.aborted) throw new TransferError(499, isPaused(signal) ? 'Download paused' : 'Download canceled');
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = Buffer.from(value);
+        hash.update(chunk);
+        if (!out.write(chunk)) {
+          await new Promise<void>((resolve, reject) => {
+            out.once('drain', resolve);
+            out.once('error', reject);
+          });
+        }
+        onBytes(chunk.length);
+      }
+      await new Promise<void>((resolve, reject) => {
+        out.end(err => (err ? reject(err) : resolve()));
+      });
+    } catch (e) {
+      // Flushed, so that a pause keeps every byte that arrived.
+      await new Promise<void>(resolve => out.end(() => resolve()));
+      reader.cancel().catch(() => {});
+      throw e;
+    }
   }
   const actualSha = hash.digest('hex');
   if (expectedSha256 && actualSha !== expectedSha256) {
@@ -466,8 +511,8 @@ async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, al
 }
 
 // Executes a verified Hugging Face HTTPS download into `modelsDir`, reporting progress via callbacks.
-export async function executeHfDownload({ repo, revision, selectedFile, listing: preListing = null, plan: prePlan = null, modelsDir, hubUrl = HUB_URL, signal, onMeta, onProgress, onStage }) {
-  const listing = preListing ?? await listHfRepoFiles(repo, { revision, hubUrl, signal });
+export async function executeHfDownload({ repo, revision, selectedFile, listing: preListing = null, plan: prePlan = null, modelsDir, hubUrl = HUB_URL, token = null, signal, onMeta, onProgress, onResumed = (_bytes: number) => {}, onStage }) {
+  const listing = preListing ?? await listHfRepoFiles(repo, { revision, hubUrl, token, signal });
   const plan = prePlan ?? planHfDownload(listing, selectedFile);
   const totalBytes = plan.files.reduce((sum, f) => sum + f.size, 0);
   await mkdir(modelsDir, { recursive: true });
@@ -488,13 +533,13 @@ export async function executeHfDownload({ repo, revision, selectedFile, listing:
 
     try {
       const fileUrl = `${base}/${repo}/resolve/${encodeURIComponent(revForUrl)}/${encodeURIComponent(entry.name)}`;
-      await downloadOneFile(fileUrl, partPath, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress });
+      await downloadOneFile(fileUrl, partPath, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress, onResumed, token, expectedSize: entry.size, resume: true });
       onStage('verifying');
       await verifyDownloadedFile(partPath, entry);
       await rename(partPath, dest);
       return dest;
     } catch (e) {
-      await unlink(partPath).catch(() => {});
+      if (!isPaused(signal)) await unlink(partPath).catch(() => {});
       throw e;
     }
   }
@@ -503,7 +548,7 @@ export async function executeHfDownload({ repo, revision, selectedFile, listing:
   assertInside(destDir, modelsDir);
   const partDir = `${destDir}.part`;
   onMeta({ format: plan.format, kind: 'dir', totalBytes, filesTotal: plan.files.length, revision: listing.commit ? `${repo.toLowerCase()}@${listing.commit}` : null, partPath: partDir });
-  await rm(partDir, { recursive: true, force: true }).catch(() => {});
+  // A folder left by a paused download is gone on from; each file in it is checked whole again.
   await mkdir(partDir, { recursive: true });
 
   try {
@@ -512,7 +557,7 @@ export async function executeHfDownload({ repo, revision, selectedFile, listing:
       const target = join(partDir, entry.name);
       assertInside(target, partDir);
       const fileUrl = `${base}/${repo}/resolve/${encodeURIComponent(revForUrl)}/${encodeURIComponent(entry.name)}`;
-      await downloadOneFile(fileUrl, target, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress });
+      await downloadOneFile(fileUrl, target, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress, onResumed, token, expectedSize: entry.size, resume: true });
     }
     onStage('verifying');
     for (const entry of plan.files) {
@@ -523,7 +568,7 @@ export async function executeHfDownload({ repo, revision, selectedFile, listing:
     await rename(partDir, destDir);
     return destDir;
   } catch (e) {
-    await rm(partDir, { recursive: true, force: true }).catch(() => {});
+    if (!isPaused(signal)) await rm(partDir, { recursive: true, force: true }).catch(() => {});
     throw e;
   }
 }

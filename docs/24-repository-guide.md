@@ -196,6 +196,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/models/local-models.ts` | A bounded scan for GGUF files and safetensors snapshots already on this machine |
 | `src/server/models/model-facts.ts` | `ModelFacts`: the one place that reads a model's facts and fingerprint from the model itself, cached in `model-facts.json` |
 | `src/server/models/model-library.ts` | Scans `models_dir` so files no engine has loaded can still be verified and seeded |
+| `src/server/models/models-disk.ts` | `ModelsDisk`: the free and total space of the disk that holds `models_dir`, read with `statfs` now and then |
 | `src/server/models/rad-header.ts` | Reads a radiance `.rad` container's header, metadata and weight directory, never its weights |
 
 ### src/server/network: peers and the swarm
@@ -542,7 +543,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/desktop/lifecycle/shutdown.ts` | `Shutdown`: the one way out, closing the node before the process ends |
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
 | `src/desktop/system/external-links.ts` | Receives `uswarm:` links from the OS and holds them until the node is ready |
-| `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, login item |
+| `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, showing a model's files, login item |
 | `src/desktop/updates/app-updates.ts` | `AppUpdates`: auto-updates from GitHub Releases, only in a packaged app |
 | `src/desktop/updates/mac-updater.ts` | The macOS updater that works for unsigned builds: reads the release feed from allowed hosts, checks the download's SHA-512 and swaps the app bundle |
 | `src/desktop/window/main-window.ts` | `MainWindow`: the app's one window, hidden rather than closed |
@@ -735,10 +736,12 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/economy/spot-checks.test.ts` | Spot checks on real nodes, and an impostor caught |
 | `tests/server/engines/engine-paths.test.ts` | Mapping engine paths to this machine with real folders and links |
 | `tests/server/engines/loaded.test.ts` | Whether a model is loaded, as real engines report it, and how askers use it |
+| `tests/server/engines/managed-engine.test.ts` | How the built-in llama-server is started: its context window and GPU layers settings |
 | `tests/server/engines/managed-privacy.test.ts` | The managed engine's release choice and install, and relay-only mode |
 | `tests/server/engines/radiance.test.ts` | A radiance model served from a `.rad` container, end to end |
 | `tests/server/engines/starter.test.ts` | The starter where no Ollama answers |
 | `tests/server/facade/node-events.test.ts` | Download progress and finished events from the downloads list |
+| `tests/server/facade/services/model-library-service.test.ts` | A model's card, showing its folder, the Hugging Face token kept unseen, the models disk, and pausing and resuming a download on a real node |
 | `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
@@ -748,6 +751,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/http/keyed-api.test.ts` | The keyed listener through both SDKs |
 | `tests/server/http/node-metrics.test.ts` | The Prometheus text `/metrics` answers |
 | `tests/server/models/gguf-header.test.ts` | The GGUF reader against real and damaged files |
+| `tests/server/models/hf-download.test.ts` | Hugging Face downloads: the token sent to the hub only, and a paused file gone on from by a Range request |
 | `tests/server/models/hf-hub.test.ts` | License lookups against replayed Hugging Face answers |
 | `tests/server/models/licenses.test.ts` | What a license allows, and the owner's overrides |
 | `tests/server/models/local-models.test.ts` | The scan for local snapshots and GGUF files |

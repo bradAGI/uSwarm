@@ -66,6 +66,9 @@ const MAX_SPOT_CHECKS_PER_MINUTE = 60;
 const MAX_ENGINE_KEY_LENGTH = 4096;
 // What an Authorization header can carry after "Bearer ": visible ASCII, no spaces.
 const ENGINE_KEY = /^[\x21-\x7e]*$/;
+// The longest context the built-in engine may be asked for, and the most layers it may be told to offload.
+export const MAX_MANAGED_CTX_SIZE = 4 * 1024 * 1024;
+export const MAX_MANAGED_GPU_LAYERS = 999;
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
@@ -166,6 +169,16 @@ export const DEFAULT_SETTINGS = {
   seed_models_dir: false,
   // Folder where P2P-downloaded model files are saved; empty uses `<data-dir>/models`.
   models_dir: '',
+  // A Hugging Face access token, for downloading from and listing the files of gated repositories.
+  // It is sent to huggingface.co only (never to a download's CDN redirect, and never by the license
+  // lookup), is never shown back (the state carries `has_hf_token`), and is kept sealed where the
+  // desktop app can seal it. Empty for none.
+  hf_token: '',
+  // The context window, in tokens, the built-in llama-server is started with (`-c`); 0 leaves it to
+  // llama-server, which takes the model's own.
+  managed_ctx_size: 0,
+  // How many layers the built-in llama-server puts on the GPU (`-ngl`); -1 leaves it to llama-server.
+  managed_gpu_layers: -1,
   // The rest take effect only in the desktop app, which can register itself with the system,
   // tell how long the owner has been away, and update itself.
   start_at_login: false,
@@ -316,6 +329,9 @@ const RULES = {
   share_model_files: boolean,
   seed_models_dir: boolean,
   models_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute folder path, or empty for the default models folder'],
+  hf_token: [v => typeof v === 'string' && v.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(v), `Must be a token of up to ${MAX_ENGINE_KEY_LENGTH} visible characters without spaces, or "" to remove it`],
+  managed_ctx_size: [v => Number.isInteger(v) && v >= 0 && v <= MAX_MANAGED_CTX_SIZE, `Must be a whole number of tokens up to ${MAX_MANAGED_CTX_SIZE}, or 0 for the model's own`],
+  managed_gpu_layers: [v => Number.isInteger(v) && v >= -1 && v <= MAX_MANAGED_GPU_LAYERS, `Must be a whole number of layers from 0 to ${MAX_MANAGED_GPU_LAYERS}, or -1 to leave it to llama-server`],
   cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
   pipeline_helper: boolean,
   pipeline_public_helper: boolean,
@@ -429,6 +445,7 @@ export class SettingsStore {
     if (current.engine_keys && typeof current.engine_keys === 'object' && !Array.isArray(current.engine_keys)) {
       current.engine_keys = unsealMap(current.engine_keys, secretBox);
     }
+    if (typeof current.hf_token === 'string') current.hf_token = unsealMap({ hf_token: current.hf_token }, secretBox).hf_token ?? '';
     if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettingsError({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
     if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettingsError({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
     // A file written by another version may hold settings this one does not have. Those are
@@ -495,6 +512,7 @@ export class SettingsStore {
     const stored = {
       ...next,
       engine_keys: sealMap(next.engine_keys, this.#secretBox),
+      ...sealMap({ hf_token: next.hf_token }, this.#secretBox),
       ...(nextListed.length && { [LISTED_MODELS]: nextListed }),
       ...(nextLegacyPrivate && { [LEGACY_PRIVATE_MODELS]: nextLegacyPrivate }),
     };

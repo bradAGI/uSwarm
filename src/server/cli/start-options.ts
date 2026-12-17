@@ -79,12 +79,15 @@ Units and secrets
   up (2k), and kept in base units, 10,000 per point. An engine's key is given in the environment,
   because a command line is visible to every user of the machine:
   USWARM_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
-  of the engines. Each key is sent to its own engine only.`;
+  of the engines. Each key is sent to its own engine only. USWARM_HF_TOKEN="<token>" sets the
+  Hugging Face token gated repositories need, sent to huggingface.co only.`;
 
 // The environment variable that carries engines' keys (envOf's name), and what separates an engine's URL from its key.
 export const ENGINE_KEYS = 'ENGINE_KEYS';
 const ENGINE_KEYS_VARIABLE = envName(ENGINE_KEYS);
 const KEY_SEPARATOR = '=';
+// The environment variable that carries the owner's Hugging Face token (envOf's name).
+export const HF_TOKEN = 'HF_TOKEN';
 
 // The engine keys given in the environment, as the `engine_keys` setting takes them. A bad
 // entry is reported without its text, which may be a key.
@@ -191,6 +194,8 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
     // Set but empty, the variable names no keys, and the saved ones stand.
     engine_keys: envOf(ENGINE_KEYS, env)?.trim() ? engineKeysFrom(envOf(ENGINE_KEYS, env)) : undefined,
+    // Likewise, set but empty, the saved token stands.
+    hf_token: envOf(HF_TOKEN, env)?.trim() || undefined,
   };
   const port = Number(values.port);
   if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port < 0 || port > 65535) {

@@ -1,9 +1,10 @@
 // What the node may ask of the app around it (`shell` in `startApp`, src/server/app.ts): how long
 // the owner has been away, what powers the machine, the app's updates, a keychain for secrets,
-// a native file picker and, where it can be done, starting at login. The page sees it as
+// a native file picker, showing a model's files in the file manager and, where it can be done,
+// starting at login. The page sees it as
 // `state.shell` and never talks to Electron itself.
 
-import { app, dialog, powerMonitor, safeStorage } from 'electron';
+import { app, dialog, powerMonitor, safeStorage, shell } from 'electron';
 import type { OpenDialogOptions } from 'electron';
 
 import { createSecretBox } from '../../server/config/secret-box.ts';
@@ -38,6 +39,7 @@ export function createShellBridge({ updates, mainWindow, checkForUpdates, instal
       const result = window ? await dialog.showOpenDialog(window, opts) : await dialog.showOpenDialog(opts);
       return { path: result.canceled ? null : (result.filePaths?.[0] ?? null), canceled: Boolean(result.canceled) };
     },
+    revealPath: path => shell.showItemInFolder(path),
     ...(canStartAtLogin(app) && {
       setLoginItem: openAtLogin => app.setLoginItemSettings({ openAtLogin, args: [HIDDEN_FLAG] }),
     }),

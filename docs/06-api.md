@@ -363,11 +363,15 @@ takes no code or pickle files. The state carries `downloads`, `models_dir`, `see
 | Route | What it does |
 |---|---|
 | `POST /api/models/download` | Starts a verified download of one model (`model_id`, 64 hex digits) from peers; `allow_hf_fallback: true` pulls it from Hugging Face when no peer has it. 400 for a malformed id or a format that cannot be verified; 404 when no peer advertises it; 409 while it downloads, when no connected peer shares it, or when downloads are off. |
-| `POST /api/models/download/cancel` | Cancels a download (`model_id`) and removes its partial files. |
+| `POST /api/models/download/cancel` | Cancels a running or paused download (`model_id`) and removes its partial files. |
+| `POST /api/models/download/pause` | Stops a download that is fetching (`model_id`) and keeps its partial files; its status becomes `paused`. 404 when none is fetching. |
+| `POST /api/models/download/resume` | Starts a paused download again from what it holds: a Hugging Face file by an HTTP Range request, a peer download from its saved pieces, each still checked by SHA-256 at the end. 404 when none is paused; 409 when no peer shares a peer download now. |
 | `POST /api/models/download/dismiss` | Removes a finished, canceled or failed download from `downloads`. 409 for one still running. |
+| `POST /api/models/reveal` | Shows a model's own file or folder in `models_dir` (`model_id`) in the file manager. Desktop app only (`shell.can_reveal_path`; 409 elsewhere); 404 when the model has no files there. Never takes a path. |
+| `GET /api/models/card` | The model card (`README.md`) kept in a model's own folder (`model_id`), as `{ model_id, source, text, truncated }`, cut at 256 KiB. 404 when there is none. |
 | `POST /api/models/find` | Looks up seeders of a model id or a Hugging Face repository (`query`) on the DHT and Nostr. |
 | `GET /api/models/discover` | Searches peers and Hugging Face (`source`: `all`, `swarm` or `hf`; `format`; `sort`; `dir`; `limit` up to 200; `offset`), with peer counts beside each. |
-| `GET /api/models/hf-files` | The files of a Hugging Face repository (`repo`, `revision`) that may be downloaded, with sizes and SHA-256 digests. |
+| `GET /api/models/hf-files` | The files of a Hugging Face repository (`repo`, `revision`) that may be downloaded, with sizes and SHA-256 digests. A gated repository is listed with `hf_token`, sent to huggingface.co only. |
 | `POST /api/models/pull-hf` | Pulls a Hugging Face repository into `models_dir`: from a peer that seeds it over iroh QUIC, else over HTTPS from Hugging Face. `auto_start` runs a GGUF when it lands; `auto_share` shares it. 409 for a repository of several GGUF files when `file` names none. |
 | `POST /api/models/delete` | Deletes a model's files from `models_dir`, by `model_id` or `path`. 403 for a path outside it, 404 when nothing is there. |
 | `GET /api/local-models` | The model files in `models_dir`, served or not. |
@@ -389,7 +393,7 @@ without the managed engine.
 | Route | What it does |
 |---|---|
 | `POST /api/managed-engine/install` | Uses an installed `llama-server`, or downloads the official release and checks its published SHA-256. |
-| `POST /api/managed-engine/start` | Starts it on a `.gguf` in `models_dir` (`model_path`, or the first found), installing first if needed, and adds it to the engines. 400 for a file that is not `.gguf` or is outside `models_dir`; 409 when no GGUF is downloaded. |
+| `POST /api/managed-engine/start` | Starts it on a `.gguf` in `models_dir` (`model_path`, or the first found), installing first if needed, and adds it to the engines. `ctx_size` and `gpu_layers` override `managed_ctx_size` and `managed_gpu_layers` for this run. 400 for a file that is not `.gguf` or is outside `models_dir`, or a value out of range; 409 when no GGUF is downloaded. |
 | `POST /api/managed-engine/stop` | Stops it. |
 | `POST /api/managed-engine/cancel` | Cancels the download and removes partial files. |
 | `POST /api/managed-engine/uninstall` | Removes a `llama-server` µSwarm downloaded. 409 for one it did not. |
