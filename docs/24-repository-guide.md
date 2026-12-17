@@ -825,6 +825,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/system/is-loopback-address.test.ts` | What counts as this machine's address, and what must not |
 | `tests/server/system/pick-native-path.test.ts` | The native picker, its API route and the page's folder buttons |
 | `tests/server/system/release-download.test.ts` | Release downloads: allowed hosts, size limits, SHA-256 checks |
+| `tests/server/transfer/peer/download-verification.test.ts` | A downloaded model's checks against a hostile seeder's manifest: bad headers, wrong bytes or sizes, files outside the folder |
 | `tests/server/transfer/peer/transfer-server.test.ts` | The seeder sent what a hostile peer would send: unshared models, unsafe names, pieces out of range, unknown operations, too many uploads |
 | `tests/server/transfer/model-transfers.test.ts` | Peer model downloads: single and multi-peer, verification, access control |
 
@@ -844,6 +845,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/regressions/get-models-flow.test.ts` | Get Models in the page against a local hub: search, open, download verified, see it in Library; a bad SHA-256 fails and leaves nothing |
 | `tests/regressions/gpu-pool-flow.test.ts` | A GPU Pool of a head and a paired helper started, chatted with and stopped from the page |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |
+| `tests/regressions/peers-table.test.ts` | The Peers view in the page: a row per connected peer, its facts, the filter and leaderboard, and blocking a peer |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
 | `tests/regressions/table-sorting.test.ts` | Every data column of every grid sorts ascending, descending, then back to its natural order, with aria-sort and a remembered sort, on a real node with two engines, two groups and a GPU pool (headless Chromium) |

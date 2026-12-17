@@ -8,7 +8,7 @@ import { wireDeltas } from '../../../src/shared/protocol/protocol.ts';
 import { HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, afterProbe } from '../../../src/shared/economy/spot-check.ts';
 import { Engine } from '../../../src/server/engines/engine.ts';
 import { SpotChecks } from '../../../src/server/economy/spot-checks.ts';
-import { ENGINES, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen, TOKEN_PRICE } from '../../support/helpers.ts';
+import { ENGINES, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, llamaServerOrStandIn, request, scratchDir, sharing, startNode, startRelay, stateWhen, TOKEN_PRICE } from '../../support/helpers.ts';
 
 const outcomes = (agreed, disagreed) => [...Array(agreed).fill(true), ...Array(disagreed).fill(false)];
 const judgedOn = recent => recent.reduce(afterProbe, NO_PROBES);
@@ -127,3 +127,80 @@ for (const ownCopy of [true, false]) {
     assert.equal(stored[`${liarId} ${MODEL_ID}`].failed, true);
   });
 }
+
+// A peer that offers the fixture's exact model, by its fingerprint and at `price`, and answers every request
+// with the same words, whatever was asked, with usage as an engine reports it. It offers no receipts.
+// `requests()` is how many requests it was sent; `stopped()` what made it stop answering, if anything did.
+const WRONG_WORDS = ['Zebra', ' quartz'];
+async function fixedImpostor(t, relay, price, askerId) {
+  const peer = await joinAsPeer(t, relay.url);
+  const offer = { model_id: MODEL_ID, name: 'stories260K', price, fingerprint: MODEL_FINGERPRINT, capabilities: ['chat'] };
+  const announced = new Set();
+  let read = 0;
+  let requests = 0;
+  let stopped = null;
+  (async () => {
+    for (;;) {
+      await peer.until(() => peer.inbox.length > read || [...peer.links].some(link => !announced.has(link)));
+      for (const link of peer.links as Set<any>) {
+        if (announced.has(link)) continue;
+        announced.add(link);
+        link.send({ type: 'catalog', models: [offer] });
+      }
+      while (read < peer.inbox.length) {
+        const message = peer.inbox[read++];
+        if (message.type !== 'request') continue;
+        requests++;
+        const asker: any = [...peer.links].find((link: any) => link.remotePeerId === askerId);
+        for (const text of WRONG_WORDS) wireDeltas({ text }).forEach(piece => asker.send({ type: 'fragment', job_id: message.job_id, ...piece }));
+        const usage = { prompt_tokens: 16, completion_tokens: WRONG_WORDS.length, total_tokens: 16 + WRONG_WORDS.length };
+        asker.send({ type: 'response', job_id: message.job_id, usage, finish_reason: 'stop' });
+      }
+    }
+  })().catch(error => { stopped = error; });
+  return { ...peer, requests: () => requests, stopped: () => stopped };
+}
+
+test('with no second model at all, a node holding the fixture catches a peer that claims its fingerprint but answers other words, asks it no more and turns to an honest provider, which its probes never mark', { timeout: TIMEOUT_MS }, async t => {
+  const [honestEngine, ownEngine, relay] = await Promise.all([llamaServerOrStandIn(t), llamaServerOrStandIn(t), startRelay(t)]);
+  const swarm = { nostr_relays: [relay.url], dht_bootstrap: [], iroh_relays: [], price_floor: 1, price_ceiling: 1 };
+  const honest = await startNode(t, { ...swarm, ...sharing(honestEngine) });
+  // The prober holds the fixture but shares nothing: its own engine is the truth its probes are held to.
+  const prober = await startNode(t, { ...swarm, engines: [ownEngine.url], spot_check_every: 1, spot_checks_per_minute: 60 });
+  const liar = await fixedImpostor(t, relay, MODEL_PRICE, idOf(prober));
+  const [honestId, liarId] = [idOf(honest), liar.identity.peerId];
+  await stateWhen(prober, state => [honestId, liarId].every(peerId => peerRow(state, peerId)?.models.length));
+
+  // One request at a time, each followed by one probe of either provider, until both were probed the minimum
+  // number of times and the impostor is marked.
+  let requests = 0;
+  const enough = state => checksOf(state, liarId)?.failed && checksOf(state, honestId)?.probes >= MIN_PROBES;
+  while (!enough(prober.facade.state())) {
+    assert.ok(requests < MAX_REQUESTS, `not settled in ${requests} requests: ${JSON.stringify(prober.facade.state().peers.map(peer => peer.spot_checks))}`);
+    const reply = await request(prober, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
+    assert.ifError(liar.stopped());
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    requests++;
+    await stateWhen(prober, state => probesIn(state) >= requests);
+  }
+  const marked = prober.facade.state();
+  const [caught, cleared] = [checksOf(marked, liarId), checksOf(marked, honestId)];
+  t.diagnostic(`after ${requests} requests: impostor ${caught.agreed} of ${caught.probes} agreed, honest ${cleared.agreed} of ${cleared.probes}`);
+  assert.equal(caught.failed, true);
+  assert.ok(caught.probes >= MIN_PROBES, 'no fewer probes than the rule needs');
+  assert.equal(caught.agreed, 0, 'not one of its answers began as the fixture\'s');
+  assert.ok(caught.spent > 0, 'its probes were paid for');
+  assert.deepEqual({ failed: cleared.failed, agreed: cleared.agreed }, { failed: false, agreed: cleared.probes }, 'every probe of the honest copy agreed with the prober\'s own');
+
+  // No more probes, so that nothing but the owner's requests could reach the impostor: none does.
+  await prober.facade.updateSettings({ spot_check_every: 0 });
+  const askedBefore = liar.requests();
+  for (let i = 0; i < 3; i++) {
+    const reply = await request(prober, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.equal(reply.body.uswarm.peer, honestId, 'the honest provider answers');
+    assert.ok(!reply.body.choices[0].message.content.startsWith(WRONG_WORDS[0]));
+  }
+  assert.equal(liar.requests(), askedBefore, 'the impostor was sent no request once it was marked');
+  assert.ifError(liar.stopped());
+});
