@@ -367,6 +367,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
+| `src/shared/ui/settings-file.ts` | A settings file: the settings as JSON without engine keys or paired machines, read back against the settings in force, the defaults a reset puts back, and what either would change |
+| `src/shared/ui/settings-search.ts` | What Settings' search box matches: every word typed in a setting's label or help text |
 
 ## src/page: the page
 
@@ -389,6 +391,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `src/page/lib/format.ts` | Pure text formatting of numbers, sizes, prices, credit and times |
+| `src/page/lib/save-file.ts` | Offers text the page made as a file to download |
 | `src/page/node-api/client.ts` | The only code that asks the node over HTTP, through the typed API client |
 | `src/page/node-api/events.ts` | The streams the page reads: the pushed state, a starter download, a chat reply |
 | `src/page/store/actions/chat.ts` | Chat actions: re-exports the streamed chat reply |
@@ -474,6 +477,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/settings/path-pickers.ts` | Settings: choosing files and folders through the app's dialog |
 | `src/page/views/settings/setting-readers.ts` | How a setting is shown in a field and read back, including credit |
 | `src/page/views/settings/settings-form.ts` | Settings: sections, the form's fields and saving them |
+| `src/page/views/settings/settings-file.ts` | Settings › General › Settings file: export, import and reset to defaults, each asking first with every change |
+| `src/page/views/settings/settings-search.ts` | Settings' search box: hides settings, cards, sections and section-list entries that do not match |
 | `src/page/views/shell/dialogs.ts` | The window's dialogs, one at a time, and links handed over from outside |
 | `src/page/views/shell/node-state.ts` | What is redrawn on every state push, and what shows while the node is gone |
 | `src/page/views/shell/page-tabs.ts` | Ties every tab list of the page to the panels it controls |
@@ -677,6 +682,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
+| `tests/shared/ui/settings-file.test.ts` | The settings file: what it leaves out, reading it back, the changes and the reset |
+| `tests/shared/ui/settings-search.test.ts` | Settings' search: query words and matching |
 
 ### tests/page
 

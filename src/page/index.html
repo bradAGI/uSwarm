@@ -628,7 +628,12 @@
             <option value="keys">API</option>
           </select>
         </label>
+        <div class="settings__search" role="search">
+          <label class="visually-hidden" for="settings-search">Search settings</label>
+          <input type="search" id="settings-search" placeholder="Search settings" autocomplete="off" spellcheck="false" aria-controls="settings-form" aria-describedby="settings-search-empty" data-tip="Show only the settings whose name or help holds these words">
+        </div>
         <form id="settings-form" class="settings__form scroll" novalidate>
+          <p class="settings__search-empty" id="settings-search-empty" role="status" hidden></p>
           <div class="settings__section" data-section="general" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
             <h2 class="settings__title">General</h2>
             <div class="settings-card">
@@ -656,6 +661,18 @@
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-license_lookup">Look up licenses on Hugging Face</label><p class="setting-row__hint" id="s-license_lookup-hint">Sends only a cached model's repository name and revision, never anything about you.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-license_lookup" aria-describedby="s-license_lookup-hint" data-tip="Read license details from Hugging Face"></div>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3 class="settings-card__title">Settings file</h3>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label" id="settings-file-label">Export, import or reset settings</span><p class="setting-row__hint" id="settings-file-hint">Export saves these settings as JSON, without engine keys or paired devices. Import and reset first show every setting they would change. Your identity, Swarm Points ledger, groups, paired devices and API keys are never touched.</p></div>
+                <div class="setting-row__control" role="group" aria-labelledby="settings-file-label" aria-describedby="settings-file-hint">
+                  <button type="button" class="btn" id="settings-export" data-tip="Save these settings as a JSON file, without secrets"><span data-icon="download"></span>Export</button>
+                  <button type="button" class="btn" id="settings-import" data-tip="Read settings from a JSON file, and see what would change first"><span data-icon="upload"></span>Import…</button>
+                  <button type="button" class="btn btn-danger" id="settings-reset" data-tip="Put every setting back to its default, after showing what would change"><span data-icon="refresh"></span>Reset…</button>
+                  <input type="file" id="settings-import-file" accept="application/json,.json" hidden>
+                </div>
               </div>
             </div>
             <div class="settings-card shell-only" hidden>

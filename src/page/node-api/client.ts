@@ -18,6 +18,7 @@ export const fetchState = () => api.getState();
 export const refresh = () => api.refreshEngines();
 export const toggleSharing = () => api.toggleSharing();
 export const putSettings = (patch: UpdateSettingsBody) => api.updateSettings(patch);
+export const fetchDefaultSettings = () => api.getDefaultSettings() as Promise<Record<string, unknown>>;
 export const fetchEngines = () => api.detectEngines();
 export const installManagedEngine = () => api.installManagedEngine();
 export const startManagedEngine = (body: StartManagedEngineBody) => api.startManagedEngine(body);

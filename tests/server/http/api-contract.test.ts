@@ -32,6 +32,7 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['an Anthropic message for a model nobody serves', 'POST', '/v1/messages', { ...CHAT, model: 'nobody-serves-this' }, ANTHROPIC],
   ['a setting that is valid', 'PUT', '/api/settings', { nickname: 'contract' }],
   ['a setting that is not', 'PUT', '/api/settings', { nickname: 'x'.repeat(40) }],
+  ['every setting\'s default', 'GET', '/api/settings/defaults'],
   ['the starter\'s status', 'GET', '/api/starter'],
   ['the models on disk', 'GET', '/api/local-models'],
   ['a group made', 'POST', '/api/groups', { name: 'contract' }],

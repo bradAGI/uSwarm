@@ -606,6 +606,25 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
 
+  /api/settings/defaults:
+    get:
+      operationId: getDefaultSettings
+      tags: [Settings]
+      summary: Get every setting's default
+      description: |
+        Answers with every setting as a new node starts with it (`docs/16-settings.md`), never
+        `engine_keys`. The page's "Reset to defaults" shows what would change from these, then sends
+        the change through `PUT /api/settings`. Changes nothing.
+      responses:
+        '200':
+          summary: The defaults
+          description: Every setting's default, by name. Amounts of credit are whole base units.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true, description: 'Every setting''s default, by name.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /api/engines:
     get:
       operationId: detectEngines

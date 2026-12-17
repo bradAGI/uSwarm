@@ -8,6 +8,7 @@ export const settingsRoutes = (facade): Routes => ({
     await facade.updateSettings(await readJson(request));
     return facade.state();
   },
+  'GET /api/settings/defaults': () => facade.defaultSettings(),
   'GET /api/engines': request => facade.detectEngines(request.socket.localPort),
   'POST /api/refresh': async request => {
     await readJson(request);

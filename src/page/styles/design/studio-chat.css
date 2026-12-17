@@ -73,6 +73,7 @@
   /* The running balance over the bars: a dashed line in the success colour, its key a dash. */
   :root[data-design="studio"] .chart-bars__line--balance { fill: none; stroke: var(--green); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
   :root[data-design="studio"] .chart-bars__key--balance::before { height: 0; border-top: 2px dashed var(--green); border-radius: 0; }
+  :root[data-design="studio"] .settings__search input { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-panel); color: var(--studio-text); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
   :root[data-design="studio"] .activity-filters select { height: var(--studio-h-32); padding: 0 var(--studio-space-8); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-panel); color: var(--studio-text); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
   :root[data-design="studio"] .chart-bars__span { margin-left: auto; }
   :root[data-design="studio"] .chart-bars__plot { display: block; width: 100%; height: 150px; overflow: visible; }
@@ -89,6 +90,9 @@
   @media (min-width: 1024px) {
     /* Settings' crumb names the section in the header line; the heading above the cards gives way. */
     :root[data-design="studio"] .settings__title { display: none; }
+    /* While searching, several sections show at once: each keeps its heading. */
+    :root[data-design="studio"] #view-settings[data-searching="true"] .settings__title { display: block; }
+    :root[data-design="studio"] .settings__search { padding: var(--studio-space-16) var(--studio-space-24) 0; }
     /* Activity: the four totals in one row, and its grouping and period in the section list, held
        where the list's items start (the header line is out of the grid's reach). */
     :root[data-design="studio"] #credits-kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }

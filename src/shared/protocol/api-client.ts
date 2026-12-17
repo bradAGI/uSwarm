@@ -971,6 +971,9 @@ export type GetStateAnswer = State;
 export type UpdateSettingsBody = SettingsUpdate;
 export type UpdateSettingsAnswer = State;
 
+// GET /api/settings/defaults: Get every setting's default
+export type GetDefaultSettingsAnswer = { [key: string]: any };
+
 // GET /api/engines: Detect local engines
 export type DetectEnginesAnswer = { [key: string]: any }[];
 
@@ -1259,6 +1262,7 @@ export const OPERATIONS = {
   getState: { method: 'GET', path: '/api/state' },
   streamState: { method: 'GET', path: '/api/events' },
   updateSettings: { method: 'PUT', path: '/api/settings' },
+  getDefaultSettings: { method: 'GET', path: '/api/settings/defaults' },
   detectEngines: { method: 'GET', path: '/api/engines' },
   refreshEngines: { method: 'POST', path: '/api/refresh' },
   toggleSharing: { method: 'POST', path: '/api/sharing/toggle' },
@@ -1440,6 +1444,11 @@ export class ApiClient {
   // PUT /api/settings: Update settings
   updateSettings(body: UpdateSettingsBody, options?: CallOptions): Promise<UpdateSettingsAnswer> {
     return this.#json('updateSettings', { body: body, ...options });
+  }
+
+  // GET /api/settings/defaults: Get every setting's default
+  getDefaultSettings(options?: CallOptions): Promise<GetDefaultSettingsAnswer> {
+    return this.#json('getDefaultSettings', { ...options });
   }
 
   // GET /api/engines: Detect local engines

@@ -15,6 +15,7 @@ import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi } from '../settings/engines.ts';
 import { fillSettings } from '../settings/settings-form.ts';
+import { applySettingsSearch } from '../settings/settings-search.ts';
 import { renderCreditsKpi, renderNav } from './sidebar.ts';
 import { renderSharingControl, renderStatusBar } from './status-bar.ts';
 import { renderGroups } from '../groups/groups-view.ts';
@@ -64,6 +65,7 @@ export function renderNodeState(first) {
     renderDesktopSettings();
     renderApiKeys();
     renderPrivacyUi();
+    applySettingsSearch();
   }
   if (!$('welcome-screen').hidden && getState().welcomeStep === 3) renderWelcomeEngine();
   if (first && !$('welcome-screen').hidden && getState().welcomeStep === 4) fillWelcomeToggles();

@@ -8,6 +8,7 @@ import { renderNav, renderViewHeader, switchView } from '../shell/sidebar.ts';
 import { renderEngineChoices, renderSettingsPoolStatus } from './engines.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
+import { isSearchingSettings } from './settings-search.ts';
 
 // A field of the settings form that holds a setting's text.
 type SettingInput = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -75,6 +76,11 @@ const SECTION_ALIASES = { asking: 'limits', advanced: 'limits' };
 export function showSettingsSection(section) {
   section = SECTION_ALIASES[section] ?? section;
   if (!SETTINGS_SECTIONS.includes(section)) section = 'general';
+  // While searching, every matching section is shown: a section chosen is scrolled to instead.
+  if (isSearchingSettings()) {
+    $('view-settings').querySelector<HTMLElement>(`.settings__section[data-section="${section}"]`)?.scrollIntoView({ block: 'start' });
+    return;
+  }
   update({ settingsSection: section });
   selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${section}"]`));
   ($('settings-section-select') as HTMLSelectElement).value = section;

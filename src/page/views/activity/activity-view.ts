@@ -134,7 +134,7 @@ function requestTable() {
   const sorted: typeof rows = sortedRows('activity-requests', ACTIVITY_REQUEST_COLUMNS, rows);
   const html = sorted.length
     ? `<thead><tr>${sortableHead('activity-requests', ACTIVITY_REQUEST_COLUMNS)}</tr></thead>
-      <tbody>${sorted.map(row => `<tr><td class="fit mono" title="${esc(new Date(row.time).toISOString())}">${esc(new Date(row.time).toLocaleString())}</td><td>${peerOpener(row.peer_id)}</td><td>${modelOpener(row.model_id)}</td><td class="fit">${esc(row.direction === 'served' ? 'Served' : 'Used')}</td><td class="fit num">${esc(tokens(row.prompt_tokens))}</td><td class="fit num">${esc(tokens(row.reply_tokens))}</td><td class="fit num">${esc(formatCredits(row.credits))}</td></tr>`).join('')}</tbody>`
+      <tbody>${sorted.map(row => `<tr><td class="fit mono" title="${esc(new Date(row.time).toISOString())}">${esc(new Date(row.time).toLocaleString())}</td><td>${peerOpener(row.peer_id)}</td><td>${modelOpener(row.model_id)}</td><td class="fit">${esc(row.direction === 'served' ? 'Served' : 'Used')}</td><td class="fit num" data-label="Read">${esc(tokens(row.prompt_tokens))}</td><td class="fit num" data-label="Written">${esc(tokens(row.reply_tokens))}</td><td class="fit num" data-label="Points">${esc(formatCredits(row.credits))}</td></tr>`).join('')}</tbody>`
     : '';
   const shown = requestLog.truncated ? `Showing the newest ${requestLog.requests.length} of ${requestLog.total} requests of the last ${activityDays} days; the CSV export adds up every one.` : '';
   return { html, note: sorted.length ? shown : `No requests ${activityPeer || activityModel ? 'match' : 'in the last ' + plural(activityDays, 'day')}.` };
@@ -176,6 +176,8 @@ export function renderActivity() {
     tab.tabIndex = selected ? 0 : -1;
   }
   let note = '';
+  // On a phone each request is a card (table--stack), its figures named (styles/views/activity.css).
+  $('activity-table').classList.toggle('table--stack', activityGroup === 'requests');
   if (activityGroup === 'requests') {
     loadRequests();
     const table = requestTable();

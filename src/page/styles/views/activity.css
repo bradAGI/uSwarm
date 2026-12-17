@@ -51,6 +51,7 @@
     #activity-periods button { height: 34px; padding: 0 var(--space-6); font-size: var(--text-13); }
     #activity-export { height: 36px; }
     .activity-filters { flex: 1 1 100%; }
-    .activity-filters select { flex: 1 1 0; max-width: none; height: 36px; font-size: var(--text-13); }
+    #activity-table.table--stack td[data-label]::before { content: attr(data-label) ' '; color: var(--text-muted); }
+    .activity-filters select { flex: 1 1 0; min-width: 0; max-width: none; height: 36px; font-size: var(--text-13); }
   }
 }

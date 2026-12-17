@@ -348,6 +348,7 @@ it. `GET /` and the files it loads serve the page.
 | Route | What it does |
 |---|---|
 | `PUT /api/settings` | Changes the settings named and returns the state. An unknown setting or a bad value is 400 (`invalid_settings`), nothing saved, with `errors` naming each setting at fault ([Settings](16-settings.md)). |
+| `GET /api/settings/defaults` | Every setting's default, as a new node starts with it, never `engine_keys`; changes nothing. |
 | `GET /api/engines` | Looks for inference servers at their default addresses on this machine, and their models. |
 | `POST /api/refresh` | Asks every engine again which models it serves, and returns the state. |
 | `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |

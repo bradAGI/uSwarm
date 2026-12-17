@@ -28,6 +28,7 @@ import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from '../settings/engines.ts';
 import { fillSettings } from '../settings/settings-form.ts';
+import { applySettingsSearch } from '../settings/settings-search.ts';
 import { renderGroups } from '../groups/groups-view.ts';
 
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
@@ -227,6 +228,7 @@ export function switchView(view, filter = getState().modelFilter) {
     fillSettings();
     renderPrivacyUi();
     scanEngines();
+    applySettingsSearch();
   }
   if (view === 'credits') {
     renderCreditsKpi();

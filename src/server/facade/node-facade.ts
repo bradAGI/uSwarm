@@ -37,6 +37,7 @@ import type { ModelTransfers } from '../transfer/model-transfers.ts';
 import type { NodeShell } from '../system/node-shell.ts';
 import type { PeerNetwork } from '../network/peer-network.ts';
 import type { PipelineCluster } from '../pipeline/pipeline-cluster.ts';
+import { DEFAULT_SETTINGS } from '../config/settings-store.ts';
 import type { SettingsStore } from '../config/settings-store.ts';
 import type { SharingGate } from '../network/sharing-gate.ts';
 import type { Starter } from '../engines/starter.ts';
@@ -349,6 +350,12 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
 
   updateSettings(patch: Record<string, unknown>): Promise<NodeState> {
     return this.#settingsService.update(patch);
+  }
+
+  // Every setting's default, as a new node starts with it; never an engine key.
+  defaultSettings(): Record<string, unknown> {
+    const { engine_keys: _keys, ...defaults } = structuredClone(DEFAULT_SETTINGS) as Record<string, unknown>;
+    return defaults;
   }
 
   // Private groups (src/server/network/groups.ts). Each change takes effect at once, for peers already
