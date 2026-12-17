@@ -1,6 +1,7 @@
 // Chat: the messages of a conversation, the replies as they arrive, and the setup steps of an empty chat.
 import { modelName } from '../../shared/models/model-name.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
+import { branchOf } from '../../shared/ui/conversations.ts';
 import { markdownBlocks } from '../../shared/ui/markdown.ts';
 import { creditsText, fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
@@ -71,8 +72,26 @@ const MESSAGE_ACTION_TIPS: Record<string, string> = {
   'retry-shorter': 'Ask again for a reply short enough for the Swarm Points you have',
   'earn-credit': 'See how sharing a model earns Swarm Points',
   regenerate: 'Ask the model for another reply',
-  edit: 'Change your message and send it again',
+  edit: 'Change your message and send it again, keeping this version as a branch',
 };
+
+// The "‹ 2/3 ›" switcher under a message that was edited: which version of the conversation from
+// that message on is shown, and buttons to the one before and after it.
+function branchSwitcher(message, idle) {
+  const branch = branchOf(message);
+  if (!branch) return '';
+  const shown = `${branch.at + 1}/${branch.count}`;
+  return `<span class="chat-branch" role="group" aria-label="${esc(`Version ${shown} of this message`)}">
+      ${button({ tip: 'Show the version before this one', html: icon('chevronLeft'), kind: 'bare', className: 'chat-icon', ariaLabel: 'Previous version', disabled: !idle || branch.at === 0, data: { act: 'branch-prev' } })}
+      <span class="chat-branch__count" aria-hidden="true">${esc(shown)}</span>
+      ${button({ tip: 'Show the version after this one', html: icon('chevronRight'), kind: 'bare', className: 'chat-icon', ariaLabel: 'Next version', disabled: !idle || branch.at === branch.count - 1, data: { act: 'branch-next' } })}
+    </span>`;
+}
+
+// The images a message of the owner's carries, as thumbnails (the page's policy allows `img-src data:`).
+const messageImages = message => (message.images?.length
+  ? `<div class="chat-images">${message.images.map((url, i) => `<img class="chat-images__thumb" src="${esc(url)}" alt="${esc(`Attached image ${i + 1}`)}">`).join('')}</div>`
+  : '');
 
 function messageHtml(conversation, message, index) {
   const idle = !inFlight.has(conversation.id);
@@ -85,11 +104,12 @@ function messageHtml(conversation, message, index) {
     closes && idle && message.retry_max_tokens && ['retry-shorter', `Retry with ${message.retry_max_tokens.toLocaleString()} tokens`],
     closes && idle && message.short_of_credit && ['earn-credit', 'How to earn Swarm Points'],
     closes && idle && !message.retry_max_tokens && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
-    index === lastUser && idle && ['edit', 'Edit'],
-  ].filter(Boolean).map(([act, label]) => button({ tip: MESSAGE_ACTION_TIPS[act] ?? label, label, kind: 'inline', data: { act } })).join('');
+    message.role === 'user' && idle && ['edit', 'Edit'],
+  ].filter(Boolean).map(([act, label]) => button({ tip: MESSAGE_ACTION_TIPS[act] ?? label, label, kind: 'inline', data: { act } })).join('')
+    + branchSwitcher(message, idle);
   const bubble = message.role === 'assistant'
     ? '<details class="chat-thinking" hidden><summary data-tip="Show or hide how the model reasoned">Thinking</summary><div class="chat-thinking-text"></div></details><div class="chat-bubble assistant md"></div>'
-    : `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>`;
+    : messageImages(message) + (message.content || message.role !== 'user' ? `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>` : '');
   const liveNote = message.role === 'assistant' && message.pending && message.live_tokens > 0
     ? chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`)
     : '';
@@ -290,7 +310,7 @@ export function renderComposer() {
   const busy = inFlight.has(chats.current);
   $('chat-send').hidden = busy;
   $('chat-stop').hidden = !busy;
-  $('chat-editing').hidden = !getState().editingLastMessage;
+  $('chat-editing').hidden = getState().editingIndex === null;
 }
 
 // Whether the open conversation lets a thinking model think; conversations from before the switch do.

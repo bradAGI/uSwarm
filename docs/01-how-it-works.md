@@ -160,6 +160,28 @@ default); a reply that hit the limit while thinking offers a retry with twice th
 thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
 before it deletes a conversation's messages.
 
+**Edit** works on any of your messages. Sending the edit starts a new branch of the conversation
+from that message and keeps the old one: a **‹ 1/2 ›** switcher under the message moves between
+them, and only the branch shown is sent to the model (each message keeps at most 10 versions).
+**Markdown**, above the conversation, saves it as a `.md` file, without notices or reasoning.
+
+**Options** also holds sampling for the conversation: **Temperature**, **Top P**, **Frequency
+penalty**, **Presence penalty**, **Seed** and **Stop sequences**. Empty uses the model's default,
+and only what you set is sent. A field shows only when the chosen model honors it: the node
+passes all of them to every engine and peer unchanged, while a GPU Pool model reads only
+temperature, Top P and seed.
+
+**Image** attaches pictures (PNG, JPEG, GIF or WebP, at most 8 per message) and shows only for
+a model that showed it takes images (or, on the network, whose providers offer it). A large
+picture is scaled down before it is kept, so that the history still fits the browser's storage.
+Redaction scans the text; images are sent as they are.
+
+The search box above **Conversations** finds a chat by its title or the text of its messages
+(press **/** in the chat to go there, **Enter** to open the first match, **Escape** to clear it).
+The pin on each row keeps that conversation at the top. Under **System prompt**, **Save as
+preset** keeps the prompt under a name in this browser (at most 30), **Apply** puts a preset into
+the open conversation and **Delete** removes one.
+
 Check the destination beside the model. Chat pins a local selection to the node's engines,
 including any configured LAN engines or pools. If no eligible local copy is available, the
 request fails. A peer running the whole model receives prior turns and your system prompt.
