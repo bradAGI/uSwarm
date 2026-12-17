@@ -797,6 +797,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/facade/services/model-library-service.test.ts` | A model's card, showing its folder, the Hugging Face token kept unseen, the models disk, and pausing and resuming a download on a real node |
 | `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
 | `tests/server/http/routes/activity-routes.test.ts` | The requests log after one real peer request, on both sides, with its tokens and cost |
+| `tests/server/http/routes/clusters-routes.test.ts` | GET /api/pipeline/log holds a pool run's lines exactly, and the page's export is the same text |
 | `tests/server/http/routes/logs-routes.test.ts` | GET /api/logs: levels, limits, refusals, no secret in any line, and none on the keyed listener |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
@@ -848,6 +849,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
 | `tests/desktop/system/event-notices.test.ts` | Desktop notifications' coalescing and rate limit, and the tray's activity line |
 | `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
+| `tests/desktop/tray.test.ts` | The tray's Open Chat, Open Settings and Copy peer ID, and node-event notifications only when they are on |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/activity-flow.test.ts` | The Activity view's peer and model filters give exactly those rows' totals, and a row opens Peers or Library on its entry |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
@@ -855,6 +857,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/regressions/get-models-flow.test.ts` | Get Models in the page against a local hub: search, open, download verified, see it in Library; a bad SHA-256 fails and leaves nothing |
 | `tests/regressions/gpu-pool-flow.test.ts` | A GPU Pool of a head and a paired helper started, chatted with and stopped from the page |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |
+| `tests/regressions/groups-flow.test.ts` | An invite's QR code decodes to exactly the invite shown, and the Online column follows a member's connection |
 | `tests/regressions/library-bulk.test.ts` | Library bulk delete (exactly the chosen files), Shift and Ctrl row selection, and bulk share and price |
 | `tests/regressions/peers-table.test.ts` | The Peers view in the page: a row per connected peer, its facts, the filter and leaderboard, and blocking a peer |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
