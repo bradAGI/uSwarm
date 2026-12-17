@@ -62,8 +62,8 @@ export function renderPoolTable(view: PoolSnapshot) {
       ? activeRemoteStages.reduce((sum, s) => sum + Math.round((s.vram_mb || 24576) / 1024), 0)
       : freePeers.reduce((sum, p) => sum + p.vram_gb, 0);
     const rowAllCloud = isRunning ? Boolean(pipeline?.all_cloud) : Boolean(settings.pipeline_all_cloud);
-    const availGb = rowAllCloud ? peerVramGb : (localVramGb + peerVramGb);
-    const rawNeededGb = estimateModelGb(entry.repo, isRowActive ? pipeline : null);
+    const availGb = Math.max(rowAllCloud ? peerVramGb : (localVramGb + peerVramGb), entry.seekingHaveGb || 0);
+    const rawNeededGb = estimateModelGb(entry.repo, isRowActive ? pipeline : null) || (entry.seekingNeededGb || 0);
     const isInt4Running = isRunning && stages.some(s => s.quantized_bits === 4);
     const neededGb = isInt4Running && rawNeededGb > 0 ? Math.max(1, Math.round(rawNeededGb * 0.5)) : rawNeededGb;
     const pct = neededGb > 0 ? Math.min(100, Math.round((availGb / neededGb) * 100)) : 100;
@@ -121,11 +121,13 @@ export function renderPoolTable(view: PoolSnapshot) {
       }
     }
     else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; statusKey = 'waiting'; }
+    else if (entry.seekingPeers > 0) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; statusKey = 'waiting'; }
     else if (entry.helping) { statusTone = 'ok'; statusLabel = 'Seeding layers'; statusKey = 'seeding'; }
     else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready to start'; }
     else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; statusKey = 'short'; }
 
     const warmBadge = entry.warmPeers > 0 ? ` ${badge('Warm', { ok: true, title: `${plural(entry.warmPeers, 'peer')} already cached shards for this model` })}` : '';
+    const seekingBadge = entry.seekingPeers > 0 ? ` ${badge('Seeking GPUs', { title: `${plural(entry.seekingPeers, 'peer')} opened this split and is waiting for more GPUs` })}` : '';
     const speedValue = isRunning && pipeline?.metrics?.tokens_per_second
       ? Number(pipeline.metrics.tokens_per_second)
       : isRowDownloading && spRow.bps > 0 ? Number(spRow.bps) : null;
@@ -136,7 +138,7 @@ export function renderPoolTable(view: PoolSnapshot) {
         : '—';
 
     const html = `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
-      <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}</td>
+      <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}${seekingBadge}</td>
       <td class="fit wide">${esc(swarmDisplayName(entry.swarm))}</td>
       <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i data-fill="${esc(percent(Math.max(4, barPct)))}"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
       <td class="fit">${stateChip(statusLabel, statusTone)}</td>

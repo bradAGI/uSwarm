@@ -6,7 +6,7 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
 import { loadDismissedPoolModels, loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { getState, update } from '../../store/store.ts';
-import { ENGINE_STATES, machineName, poolModelDisplayName, SHARD_ONLY_POOL_PRESETS, swarmDisplayName } from './pool-models.ts';
+import { ENGINE_STATES, estimateModelGb, machineName, poolModelDisplayName, SHARD_ONLY_POOL_PRESETS, swarmDisplayName } from './pool-models.ts';
 
 // Selects another model when the one selected is no longer in the pool.
 export function poolSnapshot() {
@@ -35,7 +35,7 @@ export function poolSnapshot() {
     ? (configuredRepo || pipeline.waiting?.model || pipeline.model || '')
     : '';
   const poolMap = new Map();
-  const upsertRow = (repo, swarm, flags: { userAdded?: boolean; helping?: boolean; warmPeers?: number } = {}) => {
+  const upsertRow = (repo, swarm, flags: { userAdded?: boolean; helping?: boolean; warmPeers?: number; seekingPeers?: number; seekingNeededGb?: number; seekingHaveGb?: number } = {}) => {
     const clean = String(repo || '').trim();
     if (!clean) return;
     const key = clean.toLowerCase();
@@ -44,9 +44,21 @@ export function poolSnapshot() {
       if (flags.userAdded) prev.userAdded = true;
       if (flags.helping) prev.helping = true;
       if (flags.warmPeers) prev.warmPeers = Math.max(prev.warmPeers || 0, flags.warmPeers);
+      if (flags.seekingPeers) prev.seekingPeers = (prev.seekingPeers || 0) + flags.seekingPeers;
+      if (flags.seekingNeededGb) prev.seekingNeededGb = Math.max(prev.seekingNeededGb || 0, flags.seekingNeededGb);
+      if (flags.seekingHaveGb) prev.seekingHaveGb = Math.max(prev.seekingHaveGb || 0, flags.seekingHaveGb);
       return;
     }
-    poolMap.set(key, { repo: clean, swarm: swarm || 'auto', userAdded: Boolean(flags.userAdded), helping: Boolean(flags.helping), warmPeers: flags.warmPeers || 0 });
+    poolMap.set(key, {
+      repo: clean,
+      swarm: swarm || 'auto',
+      userAdded: Boolean(flags.userAdded),
+      helping: Boolean(flags.helping),
+      warmPeers: flags.warmPeers || 0,
+      seekingPeers: flags.seekingPeers || 0,
+      seekingNeededGb: flags.seekingNeededGb || 0,
+      seekingHaveGb: flags.seekingHaveGb || 0,
+    });
   };
   if (activePipelineRepo) upsertRow(activePipelineRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
   else if (configuredRepo && !dismissedModels.has(configuredRepo.toLowerCase())) upsertRow(configuredRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
@@ -54,14 +66,24 @@ export function poolSnapshot() {
     if (h?.model) upsertRow(h.model, 'auto', { helping: true });
   }
   for (const m of savedModels) upsertRow(m.repo, m.swarm, { userAdded: true });
-  // Discover real peer-seeded (warm-cached) model swarms from connected GPU pool peers
+  // Discover real peer-seeded (warm-cached) model swarms and peers actively waiting for GPUs
   const warmCounts = new Map();
   for (const p of getState().node.peers) {
-    if (!p.gpu_pool?.public && !p.gpu_pool?.private) continue;
-    for (const r of (p.gpu_pool.cached_models ?? [])) {
-      const clean = String(r || '').trim();
-      if (!clean) continue;
-      warmCounts.set(clean, (warmCounts.get(clean) || 0) + 1);
+    if (p.gpu_pool?.public || p.gpu_pool?.private) {
+      for (const r of (p.gpu_pool.cached_models ?? [])) {
+        const clean = String(r || '').trim();
+        if (!clean) continue;
+        warmCounts.set(clean, (warmCounts.get(clean) || 0) + 1);
+      }
+    }
+    const seeking = p.gpu_pool?.seeking;
+    if (seeking?.model) {
+      const peerSwarm = p.gpu_pool.public ? 'auto' : (p.groups?.[0] || 'private');
+      upsertRow(seeking.model, peerSwarm, {
+        seekingPeers: 1,
+        seekingNeededGb: Number(seeking.needed_gb) || 0,
+        seekingHaveGb: Number(seeking.have_gb) || 0,
+      });
     }
   }
   for (const [repo, count] of warmCounts) {
@@ -205,9 +227,11 @@ export function poolSnapshot() {
           ? `Swarm open for ${pipeline.waiting.model} (~${pipeline.waiting.needed_gb} GB needed) — launches automatically as soon as helper GPUs join.`
           : isSelFailed && pipeline.error
             ? pipeline.error
-            : selectedEntry
-              ? `Click Start to run ${poolModelDisplayName(selectedEntry.repo)} on ${swarmDisplayName(selectedEntry.swarm)}.`
-              : 'Click Add model above to add a model to GPU Pool.';
+            : selectedEntry?.seekingPeers > 0
+              ? `${plural(selectedEntry.seekingPeers, 'peer')} opened a split for ${poolModelDisplayName(selectedEntry.repo)} (~${selectedEntry.seekingNeededGb || estimateModelGb(selectedEntry.repo, null)} GB needed) — leave Lend GPU on to join automatically.`
+              : selectedEntry
+                ? `Click Start to run ${poolModelDisplayName(selectedEntry.repo)} on ${swarmDisplayName(selectedEntry.swarm)}.`
+                : 'Click Add model above to add a model to GPU Pool.';
     engine = { tone: pTone, label: pLabel, note: statusNote, privacyDrift };
   }
 

@@ -341,12 +341,25 @@ export class Reply {
   }
 }
 
+const POOL_REPO_ID = /^\w(?:[\w.-]*\w)?\/\w(?:[\w.-]*\w)?$/;
+const isPoolRepoId = (v: string) => v.length > 0 && v.length <= MAX_NAME_LENGTH && !v.includes('..') && POOL_REPO_ID.test(v);
+
 function normalizeGpuPool(raw) {
-  if (!isObject(raw) || (raw.public !== true && raw.private !== true)) return null;
+  if (!isObject(raw)) return null;
+  const seekingRaw = isObject(raw.seeking) ? raw.seeking : null;
+  const seekingModel = typeof seekingRaw?.model === 'string' ? seekingRaw.model.trim() : '';
+  const seeking = isPoolRepoId(seekingModel)
+    ? {
+        model: seekingModel,
+        needed_gb: Math.min(1_000_000, Math.max(0, Math.round(Number(seekingRaw.needed_gb) || 0))),
+        have_gb: Math.min(1_000_000, Math.max(0, Math.round(Number(seekingRaw.have_gb) || 0))),
+      }
+    : null;
+  if (raw.public !== true && raw.private !== true && !seeking) return null;
   const cached_models = Array.isArray(raw.cached_models)
     ? [...new Set<string>(raw.cached_models
         .map(v => (typeof v === 'string' ? v.trim() : ''))
-        .filter(v => v.length > 0 && v.length <= MAX_NAME_LENGTH && /^[\w.-]+\/[\w.-]+$/.test(v)))]
+        .filter(isPoolRepoId))]
         .slice(0, 16)
     : [];
   return {
@@ -357,6 +370,7 @@ function normalizeGpuPool(raw) {
     vram_mb: mebibytes(raw.vram_mb) || 0,
     busy: raw.busy === true,
     cached_models,
+    ...(seeking ? { seeking } : {}),
   };
 }
 

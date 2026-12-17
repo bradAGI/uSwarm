@@ -319,36 +319,65 @@ export class PipelineCluster extends EventEmitter {
     return avail;
   }
 
+  #seekingInfoFor(forPublic: boolean, peerId: string | null = null) {
+    const w = this.#waiting;
+    const repo = typeof w?.modelInfo?.repo === 'string' ? w.modelInfo.repo.trim() : '';
+    if (!w || !repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+    const swarm = w.swarm || 'auto';
+    if (forPublic) {
+      if ((swarm !== 'public' && swarm !== 'auto') || !this.#settings.get('public_network')) return null;
+    } else if (peerId) {
+      const isOwn = this.#settings.get('own_machines').includes(peerId);
+      if (swarm === 'private') {
+        if (!isOwn) return null;
+      } else if (swarm !== 'public' && swarm !== 'auto') {
+        if (!this.#network.sharesGroupWith?.(peerId, swarm)) return null;
+      } else if (!this.#settings.get('public_network') && !isOwn && !this.#network.sharesGroupWith?.(peerId)) {
+        return null;
+      }
+    }
+    return {
+      model: repo,
+      needed_gb: Math.max(0, Math.round(Number(w.neededGb) || 0)),
+      have_gb: Math.max(0, Math.round(Number(w.localGb) || 0)),
+    };
+  }
+
   publicPoolInfo() {
-    if (!this.#settings.get('pipeline_public_helper') || !this.#settings.get('public_network') || !this.admits()) return null;
+    const seeking = this.#seekingInfoFor(true);
+    const lendingPublic = Boolean(this.#settings.get('pipeline_public_helper') && this.#settings.get('public_network') && this.admits());
+    if (!lendingPublic && !seeking) return null;
     const env = this.#envManager?.state();
     return {
-      public: true,
+      public: lendingPublic,
       private: false,
       label: env?.label || 'GPU',
       backend: env?.profile || 'auto',
-      vram_mb: this.#advertisedVramMb(),
-      busy: this.#helping.size > 0,
-      cached_models: this.#cachedModels,
+      vram_mb: lendingPublic ? this.#advertisedVramMb() : 0,
+      busy: lendingPublic ? this.#helping.size > 0 : false,
+      cached_models: lendingPublic ? this.#cachedModels : [],
+      ...(seeking ? { seeking } : {}),
     };
   }
 
   poolInfoForPeer(peerId) {
     const pub = this.publicPoolInfo();
-    if (pub) return pub;
-    if (!this.#settings.get('pipeline_helper') || !this.admits()) return null;
+    const seeking = this.#seekingInfoFor(false, peerId);
+    if (pub) return seeking && !pub.seeking ? { ...pub, seeking } : pub;
     const isOwn = peerId && this.#settings.get('own_machines').includes(peerId);
     const inGroup = peerId && Boolean(this.#network.sharesGroupWith?.(peerId));
-    if (!isOwn && !inGroup) return null;
+    const lendingPrivate = Boolean(this.#settings.get('pipeline_helper') && this.admits() && (isOwn || inGroup));
+    if (!lendingPrivate && !seeking) return null;
     const env = this.#envManager?.state();
     return {
       public: false,
-      private: true,
+      private: lendingPrivate,
       label: env?.label || 'GPU',
       backend: env?.profile || 'auto',
-      vram_mb: this.#advertisedVramMb(),
-      busy: this.#helping.size > 0,
-      cached_models: this.#cachedModels,
+      vram_mb: lendingPrivate ? this.#advertisedVramMb() : 0,
+      busy: lendingPrivate ? this.#helping.size > 0 : false,
+      cached_models: lendingPrivate ? this.#cachedModels : [],
+      ...(seeking ? { seeking } : {}),
     };
   }
 
@@ -681,14 +710,15 @@ export class PipelineCluster extends EventEmitter {
     const { allCloud, quantizeBits } = startOpts;
 
     // Solo / Seed-first swarm support:
-    // If no remote helper GPUs are online yet, NEVER dead-end the user!
+    // If no remote helper GPUs are online yet (or wait_for_helpers is explicitly set), NEVER dead-end:
     // - If the model fits in this device's memory budget, boot immediately as a 1-node local swarm.
     // - If the model is too large for this device alone, open the swarm in `waiting` state and
-    //   auto-launch the instant helper GPUs join the selected swarm!
-    if (helpers.length === 0) {
-      const localMb = this.#advertisedVramMb() || 16384;
-      const baseVramBudgetBytes = Math.round(localMb * 1024 * 1024 * 0.90);
-      const offloadRamMb = isMoeModel(modelInfo) ? this.#advertisedOffloadRamMb() : 0;
+    //   advertise `gpu_pool.seeking` to peers so they see it in GPU Pool and auto-launch when enough GPUs join!
+    if (helpers.length === 0 || opts.wait_for_helpers) {
+      const localMb = allCloud ? 0 : (this.#advertisedVramMb() || 16384);
+      const helperMb = helpers.reduce((sum, pid) => sum + Math.max(0, Number(this.#network.gpuPoolInfoOf?.(pid)?.vram_mb) || 0), 0);
+      const baseVramBudgetBytes = Math.round((localMb + helperMb) * 1024 * 1024 * 0.90);
+      const offloadRamMb = !allCloud && isMoeModel(modelInfo) ? this.#advertisedOffloadRamMb() : 0;
       const localBudgetBytes = baseVramBudgetBytes + Math.round(offloadRamMb * 1024 * 1024 * 0.75);
       // When MoE RAM offload is available and quantization is Auto (0), auto-INT4 halves expert weight bytes.
       const neededBytes = effectiveModelBytes(modelInfo, quantizeBits || (offloadRamMb > 0 ? 4 : 0));
@@ -700,11 +730,11 @@ export class PipelineCluster extends EventEmitter {
           isGroupScope,
           startOpts,
           neededGb: Math.max(1, Math.ceil(neededBytes / (1024 ** 3))),
-          localGb: Math.max(1, Math.round(localMb / 1024)),
+          localGb: Math.max(0, Math.round((localMb + helperMb) / 1024)),
         };
         this.#status = STATUS.waiting;
         this.#error = null;
-        this.#pushEvent(`Swarm open for ${modelInfo.modelName} (~${this.#waiting.neededGb} GB needed, ${this.#waiting.localGb} GB local) — waiting for helper GPUs`, 'warn', false);
+        this.#pushEvent(`Swarm open for ${modelInfo.modelName} (~${this.#waiting.neededGb} GB needed, ${this.#waiting.localGb} GB ready) — waiting for helper GPUs`, 'warn', false);
         this.emit('changed');
         return this.state();
       }

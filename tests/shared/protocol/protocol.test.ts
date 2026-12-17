@@ -276,3 +276,20 @@ test('a helper\'s load progress names its attempt and phase, with non-negative f
     assert.equal(parseMessage(JSON.stringify({ type: 'pipeline_progress', ...message })), null, JSON.stringify(message));
   }
 });
+
+test('a catalog gpu_pool carries seeking splits (even when not lending a GPU) and rejects malformed model ids', () => {
+  const seekingOnly = parseMessage(JSON.stringify({
+    type: 'catalog',
+    models: [],
+    gpu_pool: { public: false, private: false, vram_mb: 0, seeking: { model: 'mistralai/NemoChonk-Flash-422B-A24B-Preview', needed_gb: 241, have_gb: 64 } },
+  }));
+  assert.deepEqual(seekingOnly.gpu_pool.seeking, { model: 'mistralai/NemoChonk-Flash-422B-A24B-Preview', needed_gb: 241, have_gb: 64 });
+  assert.deepEqual([seekingOnly.gpu_pool.public, seekingOnly.gpu_pool.private], [false, false]);
+
+  const badSeeking = parseMessage(JSON.stringify({
+    type: 'catalog',
+    models: [],
+    gpu_pool: { public: false, private: false, seeking: { model: '../evil', needed_gb: 10, have_gb: 0 } },
+  }));
+  assert.equal('gpu_pool' in badSeeking, false);
+});

@@ -36,6 +36,8 @@ function showPoolTab(tab) {
 }
 
 export const SHARD_ONLY_POOL_PRESETS = [
+  { repo: 'mistralai/NemoChonk-Flash-422B-A24B-Preview', label: 'mistralai/NemoChonk-Flash-422B-A24B-Preview · 52L MXFP4 (~241 GB)', gb: 241, layers: 52 },
+  { repo: 'mistralai/NemoChonk-Nano-95B-A7B-Preview', label: 'mistralai/NemoChonk-Nano-95B-A7B-Preview · 40L MXFP4 (~59 GB)', gb: 59, layers: 40 },
   { repo: 'Qwen/Qwen3.8-Flash-Next-FP8', label: 'Qwen/Qwen3.8-Flash-Next-FP8 · 48L (~173 GB)', gb: 173, layers: 48 },
   { repo: 'Qwen/Qwen4-35B-A3B-FP8', label: 'Qwen/Qwen4-35B-A3B-FP8 · 40L (~56 GB)', gb: 56, layers: 40 },
   { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (~62 GB)', gb: 62, layers: 64 },

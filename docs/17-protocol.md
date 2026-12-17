@@ -58,7 +58,7 @@ sender's claim.
 |---|---|---|
 | `announce` | The sender's nickname | `nickname` |
 | `peers` | Peers the sender is connected to, for the receiver to dial | `peers[]`: `peer_id`, `address` |
-| `catalog` | The models the sender serves, at its posted prices, and its GPU Pool if it lends one | `models[]` (see `catalogModel`: `model_id`, `name`, `price`, `fingerprint`, the facts read from the weights, and claims such as `license`, `capabilities`, `sampling`, `loaded`, `ollama_tag`, `downloadable`, `source_stated`), `gpu_pool` (see `normalizeGpuPool`) |
+| `catalog` | The models the sender serves, at its posted prices, and its GPU Pool if it lends one or has an open split waiting for GPUs | `models[]` (see `catalogModel`: `model_id`, `name`, `price`, `fingerprint`, the facts read from the weights, and claims such as `license`, `capabilities`, `sampling`, `loaded`, `ollama_tag`, `downloadable`, `source_stated`), `gpu_pool` (see `normalizeGpuPool`, including optional `seeking: { model, needed_gb, have_gb }`) |
 | `wanted` | Models the sender was asked for, or asked for itself, that nobody served; replaces its last list | `models[]`: `model_id`, `name`, `fingerprint`, `ollama_tag` |
 
 ### Inference
