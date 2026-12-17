@@ -84,6 +84,7 @@ export class PipelineCluster extends EventEmitter {
   #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
   #helping = new Map(); // peerId -> { worker, abort, donePromise, reportPeer, attemptId, start_layer, end_layer, model, backend, device }
+  #vramTimer: ReturnType<typeof setInterval> | null = null;
   #queue = Promise.resolve();
   #helperHost;
   #head;
@@ -153,6 +154,15 @@ export class PipelineCluster extends EventEmitter {
     network.on('gone', peerId => this.#peerGone(peerId));
     network.on('changed', () => this.#maybePromoteWaiting());
     this.#refreshCachedModels().catch(() => {});
+    if (this.#envManager?.refreshFreeVram) {
+      this.#vramTimer = setInterval(() => {
+        if (this.#helping.size > 0 || this.#run || this.#starting) return;
+        const helperOn = Boolean(this.#settings.get('pipeline_helper'))
+          || (Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network')) && this.admits());
+        if (helperOn) this.#envManager.refreshFreeVram().catch(() => {});
+      }, 30_000);
+      this.#vramTimer.unref?.();
+    }
   }
 
   // A pool head stopped or switched models: abort whatever this machine is loading or serving for it.
@@ -632,6 +642,7 @@ export class PipelineCluster extends EventEmitter {
 
   async #start(opts: StartRequest = {}) {
     if (this.#run || this.#waiting) throw new ClusterError(409, 'Pipeline cluster is already running');
+    await this.#envManager?.refreshFreeVram?.().catch(() => {});
     const { modelDir, swarmScope, isGroupScope, helpers, standbyHelpers, hasPublicHelper, shardOrigin, startOpts } = await resolveStartOptions({
       opts,
       settings: this.#settings,
@@ -716,6 +727,10 @@ export class PipelineCluster extends EventEmitter {
   }
 
   async stopAll() {
+    if (this.#vramTimer) {
+      clearInterval(this.#vramTimer);
+      this.#vramTimer = null;
+    }
     await this.stop();
     for (const [peerId, entry] of [...this.#helping.entries()]) {
       this.#helping.delete(peerId);

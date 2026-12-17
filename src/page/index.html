@@ -385,6 +385,7 @@
       <span class="spacer"></span>
       <button type="button" class="btn btn-sm btn-primary" id="pipeline-env-retry" hidden data-tip="Set up the pool’s runtime again">Retry setup</button>
     </div>
+    <div class="strip strip-info" id="pool-live-match" hidden></div>
     <div class="scroll">
       <table id="pool-table">
         <thead><tr id="pool-columns"></tr></thead>
@@ -393,7 +394,7 @@
       <div class="context-menu" id="pool-row-menu" role="menu" aria-label="GPU Pool model actions" hidden></div>
       <div class="empty" id="pool-empty" hidden>
         <p><strong>No active model swarms yet.</strong></p>
-        <p>Click <strong>Add model</strong> above to pool GPUs for a model too big for one machine, <span id="pool-empty-lend">or turn on <strong>Lend GPU</strong> to help peers automatically.</span></p>
+        <p>Split a model across multiple GPUs when it doesn’t fit on one machine, <span id="pool-empty-lend">or turn on <strong>Lend GPU</strong> to help peers automatically.</span> Ready-to-use models from peers appear in <strong>Library</strong> and <strong>Chat</strong>.</p>
         <div class="starter-chips">
           <span class="muted text-11-5">Quick add a big model:</span>
           <button type="button" class="btn btn-sm" data-quick-pool="Qwen/Qwen3.8-Flash-Next-FP8" data-tip="Add this model to the pool"><span data-icon="plus"></span>Qwen/Qwen3.8-Flash-Next-FP8 (173 GB)</button>

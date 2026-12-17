@@ -263,6 +263,14 @@ export function mountPoolControls() {
   $('pool-remove-model').addEventListener('click', async () => {
     await removeSelectedPoolModel(getState().selectedPoolRepo);
   });
+  $('pool-live-match')?.addEventListener('click', e => {
+    const modelId = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-open-chat]')?.dataset.poolOpenChat;
+    if (!modelId) return;
+    update({ pendingChatPoolRepo: '' });
+    selectChatModel(modelId);
+    switchView('chat');
+    $('chat-prompt')?.focus();
+  });
   $('pool-empty').addEventListener('click', async e => {
     const repo = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pool]')?.dataset.quickPool;
     if (!repo) return;
