@@ -1,5 +1,5 @@
 // Chat: asking for a reply and writing it as it streams in, and the composer and message actions.
-import { acceptedSampling, acceptsImages, branchAt, conversationMarkdown, markdownFileName, needsChatApproval, requestRouting, requestSampling, requestTurns, revokeChatApproval, switchBranch, withImageParts } from '../../shared/ui/conversations.ts';
+import { acceptedSampling, acceptsImages, branchAt, needsChatApproval, requestRouting, requestSampling, requestTurns, revokeChatApproval, switchBranch, withImageParts } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { redactMessages, restoreRedactedText } from '../../shared/ui/prompt-redaction.ts';
 import type { RedactionFinding } from '../../shared/ui/prompt-redaction.ts';
@@ -222,16 +222,6 @@ function stopEditing() {
   renderComposer();
 }
 
-// Saves the open conversation as a Markdown file.
-function exportMarkdown() {
-  const conversation = currentChat();
-  const link = document.createElement('a');
-  link.download = markdownFileName(conversation);
-  link.href = URL.createObjectURL(new Blob([conversationMarkdown(conversation)], { type: 'text/markdown' }));
-  link.click();
-  URL.revokeObjectURL(link.href);
-}
-
 const MESSAGE_ACTIONS = {
   copy: (conversation, message, button) => copyText(button, message.content),
   regenerate(conversation) {
@@ -292,7 +282,6 @@ export function mountComposer() {
     } else if (e.key === 'Escape' && getState().editingIndex !== null) stopEditing();
   });
   $('chat-edit-cancel').addEventListener('click', stopEditing);
-  $('chat-export-md').addEventListener('click', exportMarkdown);
   mountAttachments(() => acceptsImages(chatModel()));
   mountPresets();
   $('chat-stop').addEventListener('click', () => {

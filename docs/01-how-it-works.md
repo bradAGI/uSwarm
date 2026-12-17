@@ -186,7 +186,8 @@ before it deletes a conversation's messages.
 **Edit** works on any of your messages. Sending the edit starts a new branch of the conversation
 from that message and keeps the old one: a **‹ 1/2 ›** switcher under the message moves between
 them, and only the branch shown is sent to the model (each message keeps at most 10 versions).
-**Markdown**, above the conversation, saves it as a `.md` file, without notices or reasoning.
+**Export**, under the conversations, opens a menu: **JSON** saves every conversation, and
+**Markdown** saves the open one as a `.md` file, without notices or reasoning.
 
 **Options** also holds sampling for the conversation: **Temperature**, **Top P**, **Frequency
 penalty**, **Presence penalty**, **Seed** and **Stop sequences**. Empty uses the model's default,

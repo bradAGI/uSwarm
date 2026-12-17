@@ -44,6 +44,7 @@
   :root[data-design="studio"] .context-menu .ctx-item:focus-visible { background: var(--studio-hover); outline: 2px solid var(--studio-blue); outline-offset: -2px; }
   :root[data-design="studio"] .context-menu .ctx-item.primary { color: var(--studio-text); font-weight: 500; }
   :root[data-design="studio"] .context-menu .ctx-kbd { margin-left: auto; padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .context-menu .ctx-hint { font-size: var(--studio-text-11); color: var(--studio-text-3); }
   :root[data-design="studio"] .context-menu .ctx-sep { margin: var(--studio-space-4) 0; background: var(--studio-line); }
   /* Dialogs: a 16 px title, 24 px padding, the actions right-aligned in a footer, a blurred backdrop. */
   :root[data-design="studio"] .modal { gap: var(--studio-space-16); padding: var(--studio-space-24); }

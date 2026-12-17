@@ -1,11 +1,13 @@
 // Chat: the list of conversations.
-import { conversationTitle, matchesSearch, newConversation, sortedConversations } from '../../shared/ui/conversations.ts';
+import { conversationMarkdown, conversationTitle, markdownFileName, matchesSearch, newConversation, sortedConversations } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { chats, currentChat, exportHistory, preservePendingChats, resumeChats, saveChats, trimChats } from '../../store/conversations.ts';
 import { getState, subscribe, update } from '../../store/store.ts';
 import { button } from '../../components/button.ts';
 import { $, into } from '../../components/dom.ts';
 import { icon } from '../../components/icon.ts';
+import { menuItem, openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
+import { saveFile } from '../../lib/save-file.ts';
 import { renderChat } from './messages.ts';
 import { textInput } from '../../components/form-field.ts';
 
@@ -122,12 +124,40 @@ export function mountConversationList() {
   $('chat-trim').addEventListener('click', async () => {
     if (!inFlight.size && await trimChats()) renderChat();
   });
-  $('chat-export').addEventListener('click', () => {
-    const link = document.createElement('a');
-    link.download = 'uswarm-chats.json';
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(exportHistory())], { type: 'application/json' }));
-    link.click();
-    URL.revokeObjectURL(link.href);
+  const exportButton = $('chat-export');
+  const exportMenu = $('chat-export-menu');
+  const closeExportMenu = (restoreFocus: boolean) => {
+    if (exportMenu.hidden) return;
+    exportMenu.hidden = true;
+    exportButton.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) exportButton.focus();
+  };
+  exportButton.addEventListener('click', () => {
+    if (!exportMenu.hidden) return closeExportMenu(false);
+    const open = currentChat();
+    const items = [
+      menuItem({ label: 'JSON', html: icon('download'), trailingHtml: '<span class="ctx-hint">every conversation</span>', data: { exportAs: 'json' }, tip: 'Save every conversation to a JSON file' }),
+      menuItem({ label: 'Markdown', html: icon('download'), trailingHtml: '<span class="ctx-hint">this conversation</span>', data: { exportAs: 'markdown' }, disabled: !open?.messages.length, tip: open?.messages.length ? 'Save the open conversation to a Markdown file' : 'Open a conversation with messages to save it as Markdown' }),
+    ];
+    exportMenu.hidden = false;
+    exportButton.setAttribute('aria-expanded', 'true');
+    const box = exportButton.getBoundingClientRect();
+    openContextMenu(exportMenu, items.join(''), box.left, box.bottom + 4);
+    if (box.bottom + 4 + exportMenu.offsetHeight > innerHeight) openContextMenu(exportMenu, items.join(''), box.left, box.top - 4 - exportMenu.offsetHeight);
+  });
+  wireMenuKeys(exportMenu);
+  exportMenu.addEventListener('keydown', e => {
+    if (e.key === 'Escape' || e.key === 'Tab') { if (e.key === 'Escape') e.preventDefault(); closeExportMenu(e.key === 'Escape'); }
+  });
+  exportMenu.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const kind = e.target.closest<HTMLElement>('[data-export-as]')?.dataset.exportAs;
+    if (!kind) return;
+    closeExportMenu(true);
+    if (kind === 'json') saveFile('uswarm-chats.json', JSON.stringify(exportHistory()), 'application/json');
+    else saveFile(markdownFileName(currentChat()), conversationMarkdown(currentChat()), 'text/markdown');
+  });
+  document.addEventListener('pointerdown', (e: PointerEvent & { target: HTMLElement }) => {
+    if (!exportMenu.hidden && !exportMenu.contains(e.target) && !exportButton.contains(e.target)) closeExportMenu(false);
   });
 
   $('conversations').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
