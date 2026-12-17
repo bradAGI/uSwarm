@@ -438,8 +438,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `src/page/views/activity/activity-view.ts` | Activity: credit earned and spent, by period, with its chart and table |
 | `src/page/views/chat/composer.ts` | Chat: sending a message, streaming the reply, message actions |
-| `src/page/views/chat/conversation-list.ts` | Chat: the list of conversations |
+| `src/page/views/chat/attachments.ts` | Chat: the images attached to the message being written, scaled to fit storage |
+| `src/page/views/chat/conversation-list.ts` | Chat: the list of conversations, its search and pins |
 | `src/page/views/chat/messages.ts` | Chat: a conversation's messages, replies as they arrive, setup steps of an empty chat |
+| `src/page/views/chat/presets.ts` | Chat: applying, saving and deleting system-prompt presets |
 | `src/page/views/chat/model-picker.ts` | Chat: choosing the model or listing and the chat's options |
 | `src/page/views/cluster/pairing.ts` | Pairing the owner's machines with codes, and starting and stopping the RPC cluster |
 | `src/page/views/discover/discover-controls.ts` | Get Models: search, filters, sorting, tabs and panes |

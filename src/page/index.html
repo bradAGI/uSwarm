@@ -137,6 +137,7 @@
   <section class="view" id="view-chat">
     <aside class="chat-list" id="chat-list" aria-label="Conversations">
       <div class="chat-list-head"><h3>Conversations</h3><button type="button" class="btn" id="chat-new" data-tip="Start a new conversation"><span data-icon="plus"></span>New</button></div>
+      <div class="chat-search"><span data-icon="search"></span><input type="search" id="chat-search" aria-label="Search conversations" aria-controls="conversations" placeholder="Search chats" autocomplete="off" data-tip="Find a conversation by its title or a message in it (Enter opens the first, Escape clears)"></div>
       <ul id="conversations"></ul>
       <button type="button" class="btn" id="chat-export" data-tip="Save every conversation to a JSON file"><span data-icon="download"></span>Export chats as JSON</button>
     </aside>
@@ -144,6 +145,7 @@
       <div class="strip chat-strip">
         <button type="button" class="btn chat-list-toggle" id="chat-list-toggle" aria-expanded="false" aria-controls="chat-list" data-tip="Show or hide your conversations"><span data-icon="chat"></span>Chats</button>
         <span class="spacer"></span>
+        <button type="button" class="btn" id="chat-export-md" data-tip="Save this conversation to a Markdown file"><span data-icon="download"></span>Markdown</button>
         <button type="button" class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row" data-tip="Give the model standing instructions for this conversation"><span data-icon="edit"></span>System prompt</button>
       </div>
       <div class="chat-editing" role="alert" id="chat-save-issue" hidden>
@@ -152,11 +154,20 @@
       </div>
       <div class="chat-system" id="chat-system-row" hidden>
         <textarea id="chat-system" rows="2" maxlength="8000" aria-label="System prompt for this conversation" placeholder="Optional. Instructions the model is given before this conversation, such as a role or a tone."></textarea>
+        <div class="chat-presets">
+          <label class="field chat-presets__field"><span>Preset</span><select id="chat-preset" aria-label="Saved system prompts"></select></label>
+          <button type="button" class="btn btn-sm" id="chat-preset-apply" data-tip="Replace this conversation's system prompt with the chosen preset">Apply</button>
+          <button type="button" class="btn btn-sm" id="chat-preset-delete" data-tip="Delete the chosen preset from this browser">Delete</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" id="chat-preset-save" data-tip="Save this system prompt under a name, to apply to other conversations"><span data-icon="plus"></span>Save as preset</button>
+        </div>
       </div>
       <div class="chat-messages" id="chat-messages" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
       <div class="chat-announce" id="chat-announce" role="status" aria-live="polite"></div>
-      <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel" data-tip="Stop editing and keep the message as it was">Cancel</button></div>
+      <div class="chat-editing" id="chat-editing" hidden><span>Editing a message. Sending starts a new branch from it; the current one is kept.</span><button type="button" class="chat-action" id="chat-edit-cancel" data-tip="Stop editing and keep the message as it was">Cancel</button></div>
       <form class="composer" id="composer" novalidate>
+        <div class="composer__images" id="chat-attachments" hidden></div>
+        <p class="status-msg" id="chat-attach-status" role="status" hidden></p>
         <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
         <div class="composer__bar">
           <div class="picker">
@@ -164,14 +175,26 @@
             <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" tabindex="-1" hidden></div>
           </div>
           <div class="composer-opt-wrap">
-            <button type="button" class="btn btn-sm composer__chip" id="chat-options-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-options-pop" data-tip="Thinking, reply length and how peers are chosen"><span data-icon="sliders"></span>Options</button>
+            <button type="button" class="btn btn-sm composer__chip" id="chat-options-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-options-pop" data-tip="Thinking, reply length and sampling for this chat"><span data-icon="sliders"></span>Options</button>
             <div class="composer-pop" id="chat-options-pop" role="dialog" aria-label="Chat options" hidden>
               <label for="chat-thinking"><span>Thinking</span><input type="checkbox" role="switch" class="switch" id="chat-thinking" checked aria-describedby="chat-thinking-hint" data-tip="Let the model think before it answers"></label>
               <p class="composer-pop__hint" id="chat-thinking-hint">Lets a thinking model think before it answers.</p>
               <label for="chat-max-tokens"><span>Max tokens</span><input type="number" id="chat-max-tokens" value="2048" min="1" aria-describedby="chat-max-tokens-hint"></label>
               <p class="composer-pop__hint" id="chat-max-tokens-hint">The longest reply, in tokens.</p>
+              <div class="composer-pop__sampling" id="chat-sampling" role="group" aria-labelledby="chat-sampling-title" aria-describedby="chat-sampling-hint">
+                <p class="composer-pop__title" id="chat-sampling-title">Sampling for this chat</p>
+                <label for="chat-temperature" data-sampling="temperature"><span>Temperature</span><input type="number" id="chat-temperature" min="0" max="2" step="0.1" placeholder="Default"></label>
+                <label for="chat-top-p" data-sampling="top_p"><span>Top P</span><input type="number" id="chat-top-p" min="0" max="1" step="0.05" placeholder="Default"></label>
+                <label for="chat-frequency-penalty" data-sampling="frequency_penalty"><span>Frequency penalty</span><input type="number" id="chat-frequency-penalty" min="-2" max="2" step="0.1" placeholder="Default"></label>
+                <label for="chat-presence-penalty" data-sampling="presence_penalty"><span>Presence penalty</span><input type="number" id="chat-presence-penalty" min="-2" max="2" step="0.1" placeholder="Default"></label>
+                <label for="chat-seed" data-sampling="seed"><span>Seed</span><input type="number" id="chat-seed" step="1" placeholder="Random"></label>
+                <label for="chat-stop-sequences" data-sampling="stop" class="composer-pop__stack"><span>Stop sequences</span><textarea id="chat-stop-sequences" rows="2" placeholder="One per line"></textarea></label>
+                <p class="composer-pop__hint" id="chat-sampling-hint">Empty uses the model's default. Only what this model honors is shown and sent.</p>
+              </div>
             </div>
           </div>
+          <button type="button" class="btn btn-sm composer__chip" id="chat-attach" hidden aria-controls="chat-attachments" data-tip="Attach images for this model to look at"><span data-icon="paperclip"></span>Image</button>
+          <input type="file" id="chat-attach-input" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
           <label class="field composer__trust" data-tip="Lock where messages in this chat may be sent (enforced by the node)"><span data-icon="lock"></span><select id="chat-trust" aria-label="Where this conversation may run">
             <option value="public">Anyone</option>
             <option value="groups">Friends &amp; Groups</option>

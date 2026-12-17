@@ -64,7 +64,8 @@ export interface PageState {
   exploreSort: any;
   chatSaveIssue: 'limit' | 'changed' | 'unreadable' | 'conflict' | 'storage' | null;
   rowEdit: RowEdit | null;
-  editingLastMessage: boolean;
+  // The index of the user message being edited in the open conversation, or null.
+  editingIndex: number | null;
   pinnedToEnd: boolean;
   detectedEngines: any[];
   pairDrawerOpen: boolean;
@@ -135,7 +136,7 @@ const state: PageState = {
   // The row of the list being renamed or waiting for its delete to be confirmed: { id, mode }.
   rowEdit: null,
   chatSaveIssue: null,
-  editingLastMessage: false,
+  editingIndex: null,
   // Whether the newest text is in view. A reader who has scrolled up is left where they are.
   pinnedToEnd: true,
   // Engines are chosen from what is running, not typed: the scan found these.

@@ -351,7 +351,7 @@ test('a fork keeps at most MAX_BRANCHES versions, dropping the oldest not shown'
   const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'v0')] };
   for (let i = 1; i <= MAX_BRANCHES + 3; i++) branchAt(conversation, 0, turn('user', `v${i}`));
   assert.deepEqual(branchOf(conversation.messages[0]), { at: MAX_BRANCHES - 1, count: MAX_BRANCHES });
-  assert.equal(conversation.messages[0].fork.tails[0][0].content, 'v4');
+  assert.equal(branchOf(conversation.messages[0]) && (conversation.messages[0] as { fork?: { tails: { content: string }[][] } }).fork.tails[0][0].content, 'v4');
   assert.ok(validConversationStore({ current: conversation.id, conversations: [conversation] }));
 });
 
