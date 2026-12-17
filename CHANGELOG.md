@@ -9,6 +9,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Mistral `params.json` + MXFP4 checkpoint & Mistral 5 license support:** `ModelFacts`, local model discovery, Hugging Face downloads, and P2P safetensors transfers now recognize Mistral's native `params.json` alongside `config.json`, detect MXFP4 quantization and unpack MXFP4 `U8` expert weights when counting parameters, and recognize `mistral-5-ecosystem-open-weight-license` (`paid_serving: 'forbidden'`, `sharing: 'unknown'` — allowed in private groups, never auto-shared publicly).
 
+### Fixed
+- **Thinking-off compatibility with Mistral vLLM tokenizers:** `Engine.infer` now steps down cleanly (caching the accepted form per model) when an engine returns HTTP 400 rejecting `chat_template_kwargs` or `reasoning_effort: "none"` instead of ignoring them.
+
 ## [0.1.0] - 2026-12-17
 
 First public open-source release of µSwarm (entries below `0.1.0` document earlier private pre-release development versions).

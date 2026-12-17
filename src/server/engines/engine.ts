@@ -39,9 +39,16 @@ const NOT_YET_STATUSES = [408, 429, 502, 503, 504];
 // `reasoning`, and Ollama's own API in `thinking`.
 const REASONING_FIELDS = ['reasoning_content', 'reasoning', 'thinking'];
 // How engines are asked to answer without thinking. A chat template reads `enable_thinking`
-// (llama-server, mlx_lm.server, vLLM), and Ollama reads `reasoning_effort`. Each engine
-// ignores the field it does not know, and a model that cannot stop thinking simply thinks.
-const NO_THINKING = { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' };
+// (llama-server, mlx_lm.server, vLLM), and Ollama reads `reasoning_effort`. Some engines
+// (such as vLLM with Mistral tokenizers or strict reasoning_effort validation) return 400
+// instead of ignoring unsupported fields; we step down to whichever form the engine accepts,
+// down to omitting both so a model that cannot stop thinking simply thinks.
+const NO_THINKING_ATTEMPTS: readonly Record<string, any>[] = [
+  { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' },
+  { reasoning_effort: 'none' },
+  {},
+];
+const NO_THINKING_REJECTED = /chat_template|reasoning_effort/i;
 const ENDPOINTS = { chat: '/chat/completions', completion: '/completions' };
 const isCount = value => Number.isInteger(value) && value >= 0;
 
@@ -70,6 +77,7 @@ class EngineRefusalError extends EngineError {
 export class Engine {
   #baseUrl;
   #apiKey;
+  #noThinkingLevel = new Map<string, number>();
 
   constructor(baseUrl, apiKey?) {
     this.#baseUrl = baseUrl.replace(/\/+$/, '');
@@ -185,15 +193,34 @@ export class Engine {
   async infer(model, { kind, thinking, ...fields }: { kind: string; thinking?: boolean; [field: string]: any }, { onDelta, signal }: { onDelta: (delta: any) => void; signal?: AbortSignal }) {
     const ended = kind === 'embedding'
       ? await this.#embed(model, fields.input, onDelta, signal)
-      : await this.#generate(ENDPOINTS[kind], { model, ...fields, ...(thinking === false && NO_THINKING) }, onDelta, signal);
+      : await this.#generate(ENDPOINTS[kind], model, fields, thinking, onDelta, signal);
     const { completion_tokens, prompt_tokens } = ended.usage ?? {};
     // Billing a count the engine never gave would be billing a guess.
     if (!isCount(completion_tokens) || !isCount(prompt_tokens)) throw new EngineError(UNMETERED_REFUSAL);
     return { usage: { completion_tokens, prompt_tokens }, finish_reason: ended.finish_reason };
   }
 
-  async #generate(path, body, onDelta, signal) {
-    const response = await this.#request(path, { ...body, stream: true, stream_options: { include_usage: true } }, signal);
+  async #openStream(path, model, fields, thinking, signal) {
+    const base = { model, ...fields, stream: true, stream_options: { include_usage: true } };
+    if (thinking !== false) return this.#request(path, base, signal);
+    let level = this.#noThinkingLevel.get(model) ?? 0;
+    for (;;) {
+      try {
+        return await this.#request(path, { ...base, ...NO_THINKING_ATTEMPTS[level] }, signal);
+      } catch (e) {
+        if (e instanceof EngineRefusalError && level + 1 < NO_THINKING_ATTEMPTS.length && NO_THINKING_REJECTED.test(e.message)) {
+          level += 1;
+          if (this.#noThinkingLevel.size >= 256) this.#noThinkingLevel.clear();
+          this.#noThinkingLevel.set(model, level);
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
+  async #generate(path, model, fields, thinking, onDelta, signal) {
+    const response = await this.#openStream(path, model, fields, thinking, signal);
     let usage;
     let finish = null;
     let calledTools = false;
