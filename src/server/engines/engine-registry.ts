@@ -6,6 +6,8 @@ import { isAbsolute, win32 } from 'node:path';
 
 import { SERVICES } from '../../shared/models/model-status.ts';
 import { KNOWN_ENGINES, detectEngines } from './engine-detection.ts';
+import { engineKindOf, samplingOf } from './engine-kind.ts';
+import type { EngineKind } from './engine-kind.ts';
 import { Engine, EngineError } from './engine.ts';
 import type { Capabilities } from './engine.ts';
 import { log } from '../core/logger.ts';
@@ -40,12 +42,20 @@ export interface EngineModel {
   hashing: boolean;
   facts: Record<string, any>;
   capabilities: Capabilities | null;
+  // The sampling fields its engine honors (src/server/engines/engine-kind.ts); none when the engine's kind is not known.
+  sampling: string[];
 }
+
+// Whether `model` reasons apart from its answer: as its engine states it (`facts.thinking`), else
+// as it showed when asked (`capabilities.thinking`); null while neither has said.
+export const thinks = (model: Pick<EngineModel, 'facts' | 'capabilities'>): boolean | null =>
+  model.facts?.thinking ?? model.capabilities?.thinking ?? null;
 
 // An engine and what it answered when last asked.
 export interface EngineListing {
   url: string;
   engine: Engine;
+  kind: EngineKind | null;
   error: string | null;
   models: EngineModel[];
 }
@@ -146,12 +156,12 @@ export class EngineRegistry extends EventEmitter {
       const apiKey = this.#keyOf(url);
       const engine = new Engine(url, apiKey);
       try {
-        const names = await engine.models();
+        const [names, kind] = await Promise.all([engine.models(), engineKindOf(url, apiKey)]);
         const facts = await this.#facts.describe({ url, apiKey, paths: this.#pathsOf(url), stated }, names);
-        return { url, engine, error: null, models: names.map(name => this.#model(name, facts.get(name), before.get(key(url, name)))) };
+        return { url, engine, kind, error: null, models: names.map(name => this.#model(name, facts.get(name), before.get(key(url, name)), kind)) };
       } catch (e) {
         if (!(e instanceof EngineError)) throw e;
-        return { url, engine, error: e.message, models: [] };
+        return { url, engine, kind: null, error: e.message, models: [] };
       }
     }));
     // An engine listed for the first time, or that started or stopped answering, is told of.
@@ -167,7 +177,7 @@ export class EngineRegistry extends EventEmitter {
     }
   }
 
-  #model(name, { fingerprint, hashing, ...facts }, before: EngineModel | undefined): EngineModel {
+  #model(name, { fingerprint, hashing, ...facts }, before: EngineModel | undefined, kind: EngineKind | null): EngineModel {
     const model_id = modelIdOf(fingerprint, publicName(name));
     const verified = fingerprint !== null;
     return {
@@ -181,6 +191,7 @@ export class EngineRegistry extends EventEmitter {
       hashing,
       facts,
       capabilities: this.#asked.get(model_id) ?? (verified ? this.#facts.capabilities(model_id) : null),
+      sampling: samplingOf(kind),
     };
   }
 
