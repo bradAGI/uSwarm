@@ -20,6 +20,33 @@ export type ModelId = string;
 // A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
 export type PeerId = string;
 
+// This node's own requests of a period, one per receipt, newest first.
+export type ActivityRequests = {
+  /** The period asked for, in days. */
+  days: number;
+  /** How many requests the period holds in all. */
+  total: number;
+  /** Whether older requests were left out to keep within `limit`. */
+  truncated: boolean;
+  /** The requests, newest first. */
+  requests: {
+    /** When the receipt was made, in milliseconds since the Unix epoch. */
+    time: number;
+    peer_id: PeerId;
+    /** The model's id as the receipt names it (64 hexadecimal digits for every model this version serves). */
+    model_id: string;
+    /** `served`: this node answered the peer; `used`: the peer answered this node. */
+    direction: "served" | "used";
+    /** Tokens read, as billed. */
+    prompt_tokens: number;
+    /** Tokens written, as billed. */
+    reply_tokens: number;
+    credits: BaseUnits;
+    input_price: BaseUnits;
+    output_price: BaseUnits;
+  }[];
+};
+
 // Whole base units of credit (10,000 to a credit).
 export type BaseUnits = number;
 
@@ -1169,6 +1196,15 @@ export type RevokeApiKeyBody = {
 };
 export type RevokeApiKeyAnswer = State;
 
+// GET /api/activity/requests: List this node's own requests
+export interface ListActivityRequestsQuery {
+  /** The period in days, up to today: 7, 30 or 90. */
+  days: 7 | 30 | 90;
+  /** The most requests to list, newest first: 1 to 500. */
+  limit?: number;
+}
+export type ListActivityRequestsAnswer = ActivityRequests;
+
 // GET /api/activity/export: Export activity as CSV
 export interface ExportActivityQuery {
   /** The period in days, up to today: 7, 30 or 90. */
@@ -1260,6 +1296,7 @@ export const OPERATIONS = {
   shareWithGroup: { method: 'PUT', path: '/api/groups/models' },
   createApiKey: { method: 'POST', path: '/api/keys' },
   revokeApiKey: { method: 'POST', path: '/api/keys/revoke' },
+  listActivityRequests: { method: 'GET', path: '/api/activity/requests' },
   exportActivity: { method: 'GET', path: '/api/activity/export' },
   checkForUpdates: { method: 'POST', path: '/api/updates/check' },
   installUpdate: { method: 'POST', path: '/api/updates/install' },
@@ -1588,6 +1625,11 @@ export class ApiClient {
   // POST /api/keys/revoke: Revoke an API key
   revokeApiKey(body: RevokeApiKeyBody, options?: CallOptions): Promise<RevokeApiKeyAnswer> {
     return this.#json('revokeApiKey', { body: body, ...options });
+  }
+
+  // GET /api/activity/requests: List this node's own requests
+  listActivityRequests(query: ListActivityRequestsQuery, options?: CallOptions): Promise<ListActivityRequestsAnswer> {
+    return this.#json('listActivityRequests', { query, ...options });
   }
 
   // GET /api/activity/export: Export activity as CSV

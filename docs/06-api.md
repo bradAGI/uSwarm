@@ -432,7 +432,8 @@ characters; a group lists at most 256 members.
 
 | Route | What it does |
 |---|---|
-| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits. |
+| `GET /api/activity/requests` | This node's own requests of the last `days` (7, 30 or 90), one per receipt, newest first, at most `limit` (500): peer, model, direction, tokens read and written, price and points in base units, with `total` and `truncated`. |
+| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits, `prompt_tokens` and `reply_tokens` both ways together. |
 
 ### Desktop
 

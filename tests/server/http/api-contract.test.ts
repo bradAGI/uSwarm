@@ -40,6 +40,8 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['a download cancelled that does not exist', 'POST', '/api/models/download/cancel', { model_id: 'nope' }],
   ['an update check outside the desktop app', 'POST', '/api/updates/check', {}],
   ['the activity export for a period it does not offer', 'GET', '/api/activity/export?days=3'],
+  ['the requests of a period', 'GET', '/api/activity/requests?days=7'],
+  ['the requests of a period it does not offer', 'GET', '/api/activity/requests?days=3'],
   ['a group invite with a body that is not JSON', 'POST', '/api/groups/invite', 'not json'],
   ['a state request from another site\'s page', 'GET', '/api/state', undefined, { 'sec-fetch-site': 'cross-site' }],
   ['a refresh posted by another site\'s page', 'POST', '/api/refresh', {}, { origin: 'http://example.com' }],

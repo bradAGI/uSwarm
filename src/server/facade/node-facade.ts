@@ -300,6 +300,11 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     };
   }
 
+  // This node's own requests of the `days` days up to today, newest first, at most `limit`.
+  activityRequests(days: number, limit: number) {
+    return this.#activity.requests(days, limit);
+  }
+
   // The activity of the `days` days up to today as CSV, one row per day, peer and model.
   activityCsv(days: number): string {
     return this.#activity.csv(days);

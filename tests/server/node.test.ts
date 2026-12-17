@@ -625,6 +625,12 @@ test('the activity export writes credit as exact decimal credits, from one base 
   assert.deepEqual(Object.fromEntries(rows.map(row => [column(row, 'model_id'), column(row, 'served_credits')])),
     Object.fromEntries(Object.entries(served).map(([modelId, [, text]]) => [modelId, text])));
   assert.ok(rows.every(row => column(row, 'used_credits') === '0'));
+  assert.ok(rows.every(row => column(row, 'prompt_tokens') === '0' && column(row, 'reply_tokens') === '1'), 'each row carries the tokens of its requests');
+
+  const log = await (await fetch(`${node.url}/api/activity/requests?days=7&limit=2`)).json();
+  assert.deepEqual([log.days, log.total, log.truncated, log.requests.length], [7, 4, true, 2]);
+  assert.ok(log.requests.every(row => row.direction === 'served' && row.peer_id === peer.peerId && row.reply_tokens === 1));
+  assert.equal((await fetch(`${node.url}/api/activity/requests?days=7&limit=0`)).status, 400);
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {
