@@ -380,11 +380,16 @@ export class ModelLibraryService {
   }
 
   // The model card (README.md) in the model's own folder, as text for the page to draw; the
-  // same card the node reads the license from. Cut at MAX_CARD_TEXT_BYTES.
+  // same card the node reads the license from. Refuses symlinks escaping the model folder.
+  // Cut at MAX_CARD_TEXT_BYTES.
   async modelCard(modelId) {
     const path = this.#ownPathOf(modelId);
-    const card = path && (await stat(path).catch(() => null))?.isDirectory() ? join(path, 'README.md') : null;
-    const file = card && await open(card, 'r').catch(() => null);
+    const realDir = path && (await stat(path).catch(() => null))?.isDirectory() ? await realpath(path).catch(() => null) : null;
+    const card = realDir ? join(realDir, 'README.md') : null;
+    const realCard = card ? await realpath(card).catch(() => null) : null;
+    const rel = realDir && realCard ? relative(realDir, realCard) : '';
+    const inside = Boolean(rel && rel.split(sep)[0] !== '..' && !isAbsolute(rel));
+    const file = inside && realCard ? await open(realCard, 'r').catch(() => null) : null;
     if (!file) throw new TransferError(404, 'No model card is kept with this model\'s files');
     try {
       if (!(await file.stat()).isFile()) throw new TransferError(404, 'No model card is kept with this model\'s files');

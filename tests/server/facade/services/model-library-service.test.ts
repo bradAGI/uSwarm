@@ -4,12 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 import { ALONE, MODEL, request, scratchDir, startNode, stateWhen } from '../../../support/helpers.ts';
+import { absent } from '../../../support/requirements.ts';
 
 const CARD = '---\nlicense: mit\n---\n# Story model\n\nA tiny model for tests.\n';
 
@@ -32,6 +33,17 @@ test('a model\'s card is read from its own folder, and only for a model the node
   assert.deepEqual(card.body, { model_id: model.model_id, source: 'local-card', text: CARD, truncated: false });
   assert.equal((await request(node, 'GET', `/api/models/card?model_id=${'0'.repeat(64)}`)).status, 404);
   assert.equal((await request(node, 'GET', '/api/models/card?model_id=../../etc/passwd')).status, 400);
+});
+
+test('a model card symlink pointing outside its model folder is refused', { skip: await absent('symlinks') }, async t => {
+  const { node, folder, model } = await nodeWithCardedModel(t);
+  const secretDir = await scratchDir();
+  const secretFile = join(secretDir, 'secret.txt');
+  await writeFile(secretFile, 'do not read');
+  await rm(join(folder, 'README.md'));
+  await symlink(secretFile, join(folder, 'README.md'));
+  const card = await request(node, 'GET', `/api/models/card?model_id=${model.model_id}`);
+  assert.equal(card.status, 404);
 });
 
 test('a model\'s folder is shown only by the desktop app, and only the folder the node found', async t => {

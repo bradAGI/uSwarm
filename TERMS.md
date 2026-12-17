@@ -17,3 +17,5 @@ These terms explain, in plain words, what you agree to by installing and using �
 7. **Network connections and privacy.** See [PRIVACY.md](PRIVACY.md) for what leaves your device (Nostr relays, BitTorrent Mainline DHT for peer discovery, iroh relays, Hugging Face, and GitHub when you check for updates or install runtimes), what connected peers see (including GPU Pool Split vs. All-Cloud modes), and what stays on your computer.
 
 8. **Use lawfully.** Do not use µSwarm to violate the law or harm others.
+
+9. **Copyright and repository notices.** The µSwarm project hosts no model weights and cannot remove files stored on third-party peers or external repositories. Concerns regarding files in this source repository may be submitted through [GitHub Issues](https://github.com/bradAGI/uSwarm/issues) or GitHub's DMCA takedown process.
