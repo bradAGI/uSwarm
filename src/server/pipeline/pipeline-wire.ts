@@ -129,14 +129,24 @@ export async function readIrohFrame(recv): Promise<PipelineFrame> {
   return { op, flags, meta, payload };
 }
 
+interface PendingRequest {
+  resolve: (frame: PipelineFrame) => void;
+  reject: (err: unknown) => void;
+}
+
 // Incremental frame reader for Node.js net.Socket (Unix domain sockets / loopback TCP).
+// Supports multi-in-flight request pipelining (writes serialized in strict FIFO framing order,
+// replies matched 1-to-1 in FIFO order) and O(N) chunked reassembly without quadratic Buffer.concat.
 export class SocketFrameClient {
   #socket;
-  #buf = Buffer.alloc(0);
-  #waiters = [];
-  #frames = [];
+  #chunks: (Buffer | null)[] = [];
+  #chunkHead = 0;
+  #chunkOffset = 0;
+  #bufferedBytes = 0;
+  #hdrScratch = Buffer.allocUnsafe(FRAME_HEADER_BYTES);
+  #pending: PendingRequest[] = [];
+  #frames: PipelineFrame[] = [];
   #closedError = null;
-  #queue = Promise.resolve();
 
   constructor(socket, { closeMessage = null } = {}) {
     this.#socket = socket;
@@ -156,53 +166,180 @@ export class SocketFrameClient {
     this.#socket.destroy();
   }
 
-  // Serialized request/response RPC call over the binary socket.
+  // Pipelined request/response RPC call over the binary socket.
+  // Frames are written immediately in strict FIFO call order (allowing Request N+1's payload
+  // to stream over the socket while Request N executes on GPU) and replies are matched 1-to-1
+  // in exact FIFO order.
   request(op, meta = {}, payload = null, flags = 0): Promise<PipelineFrame> {
-    const run = this.#queue.then(async () => {
-      if (this.#closedError) throw this.#closedError;
-      const frame = encodeFrame(op, meta, payload, flags);
-      await new Promise<void>((resolve, reject) => {
-        this.#socket.write(frame, err => (err ? reject(err) : resolve()));
-      });
-      const reply = await this.#nextFrame();
-      if (reply.op === OP_ERROR) {
-        throw new Error(reply.meta?.error || 'Stage worker error');
+    if (this.#closedError) return Promise.reject(this.#closedError);
+    let frame: Buffer;
+    try {
+      frame = encodeFrame(op, meta, payload, flags);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return new Promise<PipelineFrame>((resolve, reject) => {
+      const entry: PendingRequest = { resolve, reject };
+      if (this.#frames.length) {
+        this.#writeFrame(frame);
+        if (this.#closedError) {
+          reject(this.#closedError);
+          return;
+        }
+        this.#settle(entry, this.#frames.shift()!);
+        return;
       }
-      return reply;
+      this.#pending.push(entry);
+      this.#writeFrame(frame);
     });
-    this.#queue = run.then(() => {}, () => {});
-    return run;
   }
 
-  #nextFrame(): Promise<PipelineFrame> {
-    if (this.#frames.length) return Promise.resolve(this.#frames.shift());
-    if (this.#closedError) return Promise.reject(this.#closedError);
-    return new Promise((resolve, reject) => {
-      this.#waiters.push({ resolve, reject });
-    });
+  #writeFrame(frame: Buffer) {
+    try {
+      this.#socket.write(frame, err => {
+        if (err) {
+          this.#fail(err);
+          this.#socket.destroy();
+        }
+      });
+    } catch (err) {
+      this.#fail(err);
+      this.#socket.destroy();
+    }
+  }
+
+  #settle(entry: PendingRequest, reply: PipelineFrame) {
+    if (reply.op === OP_ERROR) {
+      entry.reject(new Error(reply.meta?.error || 'Stage worker error'));
+    } else {
+      entry.resolve(reply);
+    }
+  }
+
+  #peekHeader(out: Buffer) {
+    let need = FRAME_HEADER_BYTES;
+    let dst = 0;
+    let idx = this.#chunkHead;
+    let srcOff = this.#chunkOffset;
+    while (need > 0) {
+      const c = this.#chunks[idx++]!;
+      const take = Math.min(need, c.length - srcOff);
+      c.copy(out, dst, srcOff, srcOff + take);
+      dst += take;
+      need -= take;
+      srcOff = 0;
+    }
+  }
+
+  #consumeBytes(length: number, dest: Buffer | null) {
+    let remaining = length;
+    let dstOff = 0;
+    while (remaining > 0) {
+      const head = this.#chunks[this.#chunkHead]!;
+      const avail = head.length - this.#chunkOffset;
+      const take = Math.min(remaining, avail);
+      if (dest) {
+        head.copy(dest, dstOff, this.#chunkOffset, this.#chunkOffset + take);
+        dstOff += take;
+      }
+      this.#chunkOffset += take;
+      this.#bufferedBytes -= take;
+      remaining -= take;
+      if (this.#chunkOffset === head.length) {
+        this.#chunks[this.#chunkHead] = null;
+        this.#chunkHead++;
+        this.#chunkOffset = 0;
+      }
+    }
+    this.#compactChunks();
+  }
+
+  #compactChunks() {
+    if (this.#chunkHead === this.#chunks.length) {
+      this.#chunks.length = 0;
+      this.#chunkHead = 0;
+    } else if (this.#chunkHead >= 64 && this.#chunkHead * 2 >= this.#chunks.length) {
+      this.#chunks = this.#chunks.slice(this.#chunkHead);
+      this.#chunkHead = 0;
+    }
   }
 
   #onData(chunk) {
-    this.#buf = this.#buf.length ? Buffer.concat([this.#buf, chunk]) : chunk;
-    while (this.#buf.length >= FRAME_HEADER_BYTES) {
-      const op = this.#buf.readUInt8(0);
-      const flags = this.#buf.readUInt8(1);
-      const metaLen = this.#buf.readUInt32BE(2);
-      const payloadLen = this.#buf.readUInt32BE(6);
+    if (this.#closedError || !chunk || !chunk.length) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    this.#chunks.push(buf);
+    this.#bufferedBytes += buf.length;
+
+    while (this.#bufferedBytes >= FRAME_HEADER_BYTES) {
+      const first = this.#chunks[this.#chunkHead]!;
+      const firstAvail = first.length - this.#chunkOffset;
+      let op: number;
+      let flags: number;
+      let metaLen: number;
+      let payloadLen: number;
+      if (firstAvail >= FRAME_HEADER_BYTES) {
+        const off = this.#chunkOffset;
+        op = first.readUInt8(off);
+        flags = first.readUInt8(off + 1);
+        metaLen = first.readUInt32BE(off + 2);
+        payloadLen = first.readUInt32BE(off + 6);
+      } else {
+        this.#peekHeader(this.#hdrScratch);
+        op = this.#hdrScratch.readUInt8(0);
+        flags = this.#hdrScratch.readUInt8(1);
+        metaLen = this.#hdrScratch.readUInt32BE(2);
+        payloadLen = this.#hdrScratch.readUInt32BE(6);
+      }
       if (metaLen > MAX_META_BYTES || payloadLen > MAX_PAYLOAD_BYTES) {
         this.#fail(new Error(`Invalid stage worker frame size (${metaLen}, ${payloadLen})`));
         this.#socket.destroy();
         return;
       }
       const total = FRAME_HEADER_BYTES + metaLen + payloadLen;
-      if (this.#buf.length < total) break;
-      const metaRaw = this.#buf.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + metaLen);
-      const payload = Buffer.from(this.#buf.subarray(FRAME_HEADER_BYTES + metaLen, total));
-      this.#buf = this.#buf.subarray(total);
+      if (this.#bufferedBytes < total) break;
+
+      let metaStr = '';
+      let payload: Buffer;
+      if (firstAvail >= total) {
+        // Fast path: entire frame is already contiguous inside the head chunk.
+        const metaStart = this.#chunkOffset + FRAME_HEADER_BYTES;
+        const payloadStart = metaStart + metaLen;
+        if (metaLen) metaStr = first.toString('utf8', metaStart, payloadStart);
+        payload = payloadLen ? Buffer.from(first.subarray(payloadStart, payloadStart + payloadLen)) : Buffer.alloc(0);
+        this.#chunkOffset += total;
+        this.#bufferedBytes -= total;
+        if (this.#chunkOffset === first.length) {
+          this.#chunks[this.#chunkHead] = null;
+          this.#chunkHead++;
+          this.#chunkOffset = 0;
+          this.#compactChunks();
+        }
+      } else {
+        // Multi-chunk path: skip header, assemble meta & payload directly into exact-sized buffers.
+        this.#consumeBytes(FRAME_HEADER_BYTES, null);
+        if (metaLen) {
+          const cur = this.#chunks[this.#chunkHead]!;
+          if (cur.length - this.#chunkOffset >= metaLen) {
+            metaStr = cur.toString('utf8', this.#chunkOffset, this.#chunkOffset + metaLen);
+            this.#consumeBytes(metaLen, null);
+          } else {
+            const metaBuf = Buffer.allocUnsafe(metaLen);
+            this.#consumeBytes(metaLen, metaBuf);
+            metaStr = metaBuf.toString('utf8');
+          }
+        }
+        if (payloadLen) {
+          payload = Buffer.allocUnsafe(payloadLen);
+          this.#consumeBytes(payloadLen, payload);
+        } else {
+          payload = Buffer.alloc(0);
+        }
+      }
+
       let meta: FrameMeta = {};
       if (metaLen) {
         try {
-          meta = JSON.parse(metaRaw.toString('utf8'));
+          meta = JSON.parse(metaStr);
         } catch {
           this.#fail(new Error('Malformed stage worker metadata JSON'));
           this.#socket.destroy();
@@ -210,8 +347,8 @@ export class SocketFrameClient {
         }
       }
       const frame: PipelineFrame = { op, flags, meta, payload };
-      const waiter = this.#waiters.shift();
-      if (waiter) waiter.resolve(frame);
+      const waiter = this.#pending.shift();
+      if (waiter) this.#settle(waiter, frame);
       else this.#frames.push(frame);
     }
   }
@@ -219,6 +356,11 @@ export class SocketFrameClient {
   #fail(err) {
     if (this.#closedError) return;
     this.#closedError = err;
-    while (this.#waiters.length) this.#waiters.shift().reject(err);
+    this.#chunks.length = 0;
+    this.#chunkHead = 0;
+    this.#chunkOffset = 0;
+    this.#bufferedBytes = 0;
+    this.#frames.length = 0;
+    while (this.#pending.length) this.#pending.shift()!.reject(err);
   }
 }

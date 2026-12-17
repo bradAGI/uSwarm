@@ -200,6 +200,16 @@ def _softmax_filtered(logits_1d: np.ndarray, temperature: float, top_p: float) -
     return probs
 
 
+def _uniform_draw(seed: Optional[int], position: int) -> float:
+    """Deterministic uniform draw in [0, 1) keyed by `(seed, position)`."""
+    rng = (
+        np.random.default_rng((int(seed) + int(position) * 0x9E3779B9) & 0xFFFFFFFFFFFFFFFF)
+        if seed is not None
+        else np.random.default_rng()
+    )
+    return float(rng.random())
+
+
 def sample_token_from_logits(
     logits_1d: np.ndarray,
     temperature: float = 0.0,
@@ -212,8 +222,7 @@ def sample_token_from_logits(
     if temperature <= 0.0:
         return int(np.argmax(logits_1d))
     probs = _softmax_filtered(logits_1d, temperature, top_p)
-    rng = np.random.default_rng((int(seed) + position * 0x9E3779B9) & 0xFFFFFFFFFFFFFFFF) if seed is not None else np.random.default_rng()
-    u = float(rng.random())
+    u = _uniform_draw(seed, position)
     cdf = np.cumsum(probs)
     return int(np.searchsorted(cdf, u, side="right"))
 
@@ -255,4 +264,301 @@ def verify_speculative_logits(
     return {
         "accepted_count": len(accepted),
         "tokens": tokens,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GPU-resident sampling & speculative verification (CUDA / ROCm / MPS)
+# Avoids copying [T, 248k] float32 logits to CPU: computes topk(1024) + softmax +
+# nucleus mask + deterministic (seed, position) draw on GPU and transfers only int IDs.
+# ---------------------------------------------------------------------------
+
+def _sample_rows_gpu(
+    logits_2d: Any,
+    temperatures: list[float],
+    top_ps: list[float],
+    seeds: list[Optional[int]],
+    positions: list[int],
+    top_k_cap: int = 1024,
+    _force_tensor_path: bool = False,
+) -> list[int]:
+    """Vectorized GPU-resident sampling for `[N, V]` logits tensor.
+
+    Transfers only `[N]` integer token IDs to CPU. Falls back to CPU `sample_token_from_logits`
+    only when `logits_2d` is already on CPU (unless `_force_tensor_path=True`) or when a row's
+    `top_p` nucleus / tail draw falls outside the top-`top_k_cap` tokens.
+    """
+    import torch
+
+    if not isinstance(logits_2d, torch.Tensor):
+        return [
+            sample_token_from_logits(
+                logits_2d[i],
+                temperature=temperatures[i],
+                top_p=top_ps[i],
+                seed=seeds[i],
+                position=positions[i],
+            )
+            for i in range(len(positions))
+        ]
+
+    n_rows = int(logits_2d.shape[0])
+    if n_rows == 0:
+        return []
+    if logits_2d.device.type == "cpu" and not _force_tensor_path:
+        arr = logits_2d.detach().to(dtype=torch.float32).numpy()
+        return [
+            sample_token_from_logits(
+                arr[i],
+                temperature=temperatures[i],
+                top_p=top_ps[i],
+                seed=seeds[i],
+                position=positions[i],
+            )
+            for i in range(n_rows)
+        ]
+
+    # Fast greedy path: zero softmax / topk overhead, transfers only N int64s!
+    if all(float(t) <= 0.0 for t in temperatures):
+        return [int(x) for x in logits_2d.argmax(dim=-1).tolist()]
+
+    dev = logits_2d.device
+    vocab = int(logits_2d.shape[-1])
+    k = min(max(1, int(top_k_cap)), vocab)
+
+    temps_f = [float(t) for t in temperatures]
+    top_ps_f = [float(p) for p in top_ps]
+    u_list = [
+        _uniform_draw(seeds[i], positions[i]) if temps_f[i] > 0.0 else 0.0
+        for i in range(n_rows)
+    ]
+
+    temp_t = torch.tensor([max(t, 1e-6) for t in temps_f], device=dev, dtype=torch.float32).unsqueeze(-1)
+    greedy_mask = torch.tensor([t <= 0.0 for t in temps_f], device=dev, dtype=torch.bool)
+    top_p_t = torch.tensor(top_ps_f, device=dev, dtype=torch.float32)
+    use_top_p = (top_p_t > 0.0) & (top_p_t < 1.0)
+    u_t = torch.tensor(u_list, device=dev, dtype=torch.float32)
+
+    scaled = logits_2d.detach().float() / temp_t
+    lse = torch.logsumexp(scaled, dim=-1, keepdim=True)
+    top_vals, top_idx = torch.topk(scaled, k=k, dim=-1, sorted=True)
+    top_probs = torch.exp(top_vals - lse)
+    cum = torch.cumsum(top_probs, dim=-1)
+    total_mass = cum[:, -1]
+
+    # Nucleus mask on GPU: keep rank 0 and every rank where cumulative prob BEFORE it < top_p.
+    prev_cum = cum - top_probs
+    keep_nuc = prev_cum < top_p_t.unsqueeze(-1)
+    keep_nuc[:, 0] = True
+    nuc_probs = torch.where(keep_nuc, top_probs, torch.zeros_like(top_probs))
+    nuc_probs = nuc_probs / nuc_probs.sum(dim=-1, keepdim=True).clamp(min=1e-12)
+
+    # Sort top-k by vocab ID ascending so CDF jumps match CPU `sample_token_from_logits` identically
+    # whenever the full kept probability mass resides inside top-k (always true for nucleus fit or k == V).
+    id_order = torch.argsort(top_idx, dim=-1)
+    ordered_ids = torch.gather(top_idx, -1, id_order)
+    ordered_nuc_p = torch.gather(nuc_probs, -1, id_order)
+    ordered_full_p = torch.gather(top_probs / total_mass.clamp(min=1e-12).unsqueeze(-1), -1, id_order)
+
+    # For top_p >= 1.0: if k == V or mass >= 1 - 1e-6, vocab-ordered CDF matches CPU bit-for-bit;
+    # otherwise sample from descending `cum` when u < total_mass (exact distribution, deterministic).
+    full_mass_in_topk = (k == vocab) | (total_mass >= 1.0 - 1e-6)
+    use_vocab_order = use_top_p | full_mass_in_topk
+
+    vocab_p = torch.where(use_top_p.unsqueeze(-1), ordered_nuc_p, ordered_full_p)
+    vocab_cdf = torch.cumsum(vocab_p, dim=-1)
+    vocab_pick = torch.searchsorted(vocab_cdf, u_t.unsqueeze(-1), right=True).squeeze(-1).clamp(max=k - 1)
+    vocab_tok = ordered_ids.gather(-1, vocab_pick.unsqueeze(-1)).squeeze(-1)
+
+    desc_pick = torch.searchsorted(cum, u_t.unsqueeze(-1), right=True).squeeze(-1).clamp(max=k - 1)
+    desc_tok = top_idx.gather(-1, desc_pick.unsqueeze(-1)).squeeze(-1)
+
+    sampled = torch.where(use_vocab_order, vocab_tok, desc_tok)
+    sampled = torch.where(greedy_mask, top_idx[:, 0], sampled)
+
+    # Check whether each row was satisfied inside top-k without needing full-vocab CPU fallback.
+    if k == vocab:
+        fits = torch.ones((n_rows,), device=dev, dtype=torch.bool)
+    else:
+        fits_nuc = total_mass >= top_p_t
+        fits_full = full_mass_in_topk | (u_t < total_mass)
+        fits = greedy_mask | torch.where(use_top_p, fits_nuc, fits_full)
+
+    out_ids = [int(x) for x in sampled.tolist()]
+    fits_list = fits.tolist()
+    for i in range(n_rows):
+        if not fits_list[i]:
+            row_np = logits_2d[i].detach().to(device="cpu", dtype=torch.float32).numpy()
+            out_ids[i] = sample_token_from_logits(
+                row_np,
+                temperature=temps_f[i],
+                top_p=top_ps_f[i],
+                seed=seeds[i],
+                position=positions[i],
+            )
+    return out_ids
+
+
+def sample_token_from_logits_gpu(
+    logits_1d: Any,
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    position: int = 0,
+    top_k_cap: int = 1024,
+) -> int:
+    """GPU-resident single-token sampler matching `sample_token_from_logits` determinism."""
+    import torch
+
+    if not isinstance(logits_1d, torch.Tensor):
+        return sample_token_from_logits(
+            logits_1d, temperature=temperature, top_p=top_p, seed=seed, position=position
+        )
+    if temperature <= 0.0:
+        return int(logits_1d.argmax(dim=-1).item())
+    if logits_1d.device.type == "cpu":
+        return sample_token_from_logits(
+            logits_1d.detach().to(dtype=torch.float32).numpy(),
+            temperature=temperature,
+            top_p=top_p,
+            seed=seed,
+            position=position,
+        )
+    return _sample_rows_gpu(
+        logits_1d.unsqueeze(0),
+        temperatures=[float(temperature)],
+        top_ps=[float(top_p)],
+        seeds=[seed],
+        positions=[int(position)],
+        top_k_cap=top_k_cap,
+    )[0]
+
+
+def verify_speculative_logits_gpu(
+    logits_2d: Any,
+    draft_ids: list[int],
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    base_position: int = 0,
+    top_k_cap: int = 1024,
+) -> dict[str, Any]:
+    """GPU-resident speculative chain verification transferring ONLY integer token IDs to CPU."""
+    import torch
+
+    if not isinstance(logits_2d, torch.Tensor):
+        return verify_speculative_logits(
+            logits_2d,
+            draft_ids=draft_ids,
+            temperature=temperature,
+            top_p=top_p,
+            seed=seed,
+            base_position=base_position,
+        )
+    k = len(draft_ids)
+    n_rows = int(logits_2d.shape[0])
+    n_eval = min(n_rows, k + 1)
+    if n_eval <= 0:
+        return {"accepted_count": 0, "tokens": []}
+    rows = logits_2d[:n_eval]
+    if float(temperature) <= 0.0:
+        pred_list = [int(x) for x in rows.argmax(dim=-1).tolist()]
+    else:
+        pred_list = _sample_rows_gpu(
+            rows,
+            temperatures=[float(temperature)] * n_eval,
+            top_ps=[float(top_p)] * n_eval,
+            seeds=[seed] * n_eval,
+            positions=[int(base_position) + i for i in range(n_eval)],
+            top_k_cap=top_k_cap,
+        )
+    accepted: list[int] = []
+    for i in range(min(k, len(pred_list))):
+        t_tok = int(pred_list[i])
+        if t_tok == int(draft_ids[i]):
+            accepted.append(t_tok)
+        else:
+            return {
+                "accepted_count": len(accepted),
+                "tokens": accepted + [t_tok],
+            }
+    tokens = list(accepted)
+    if len(pred_list) > k:
+        tokens.append(int(pred_list[k]))
+    return {
+        "accepted_count": len(accepted),
+        "tokens": tokens,
+    }
+
+
+def verify_speculative_tree_gpu(
+    logits_2d: Any,
+    tree_tokens: list[int],
+    tree_parents: list[int],
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    base_position: int = 0,
+    top_k_cap: int = 1024,
+) -> dict[str, Any]:
+    """GPU-resident speculative tree verification transferring ONLY integer token IDs to CPU."""
+    import torch
+
+    M = len(tree_tokens)
+    children: dict[int, list[int]] = {}
+    for idx in range(1, M):
+        children.setdefault(int(tree_parents[idx]), []).append(idx)
+    depths = [0] * M
+    for i, p in enumerate(tree_parents):
+        depths[i] = 0 if int(p) < 0 else depths[int(p)] + 1
+
+    if isinstance(logits_2d, torch.Tensor):
+        if float(temperature) <= 0.0:
+            pred_list = [int(x) for x in logits_2d[:M].argmax(dim=-1).tolist()]
+        else:
+            pred_list = _sample_rows_gpu(
+                logits_2d[:M],
+                temperatures=[float(temperature)] * M,
+                top_ps=[float(top_p)] * M,
+                seeds=[seed] * M,
+                positions=[int(base_position) + depths[i] for i in range(M)],
+                top_k_cap=top_k_cap,
+            )
+    else:
+        pred_list = [
+            sample_token_from_logits(
+                logits_2d[i],
+                temperature=temperature,
+                top_p=top_p,
+                seed=seed,
+                position=int(base_position) + depths[i],
+            )
+            for i in range(M)
+        ]
+
+    accepted_indices = [0]
+    emitted_tokens: list[int] = []
+    accepted_drafts = 0
+    cur = 0
+    while True:
+        target_tok = int(pred_list[cur])
+        matched_child = None
+        for ch in children.get(cur, ()):
+            if int(tree_tokens[ch]) == target_tok:
+                matched_child = ch
+                break
+        emitted_tokens.append(target_tok)
+        if matched_child is None:
+            break
+        accepted_drafts += 1
+        accepted_indices.append(matched_child)
+        cur = matched_child
+        if cur not in children:
+            emitted_tokens.append(int(pred_list[cur]))
+            break
+
+    return {
+        "accepted_count": accepted_drafts,
+        "tokens": emitted_tokens,
+        "accepted_indices": accepted_indices,
     }

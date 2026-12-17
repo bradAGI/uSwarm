@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import collections
 import glob
+import importlib
 import inspect
 import json
 import math
@@ -66,8 +67,7 @@ except ImportError:
     QuantizedKVCache = None  # type: ignore
 from mlx_lm.utils import _get_classes, load_config
 
-from wire import sample_token_from_logits, verify_speculative_logits
-from speculative import build_tree_mask_numpy, detect_native_mtp_config, tree_depths, verify_speculative_tree
+from speculative import build_tree_mask_numpy, detect_native_mtp_config, tree_depths
 
 
 def _is_mlx_cuda() -> bool:
@@ -297,6 +297,70 @@ class UniversalPartialMLXModel(nn.Module):
         self.has_linear_layers = any(self.is_linear_layer)
         self.fa_idx: Optional[int] = next((i for i, lin in enumerate(self.is_linear_layer) if not lin), None)
         self.ssm_idx: Optional[int] = next((i for i, lin in enumerate(self.is_linear_layer) if lin), None)
+        self._compiled_embed: Optional[Any] = None
+        self._compiled_lm_head: Optional[Any] = None
+
+    @property
+    def has_compiled_projections(self) -> bool:
+        return self._compiled_embed is not None or self._compiled_lm_head is not None
+
+    def compile_projections(self, enabled: bool) -> bool:
+        """Compile pure-tensor projection paths (`embed_tokens` + `norm`/`lm_head`) with `mx.compile`.
+
+        Unlike compiling over `KVCache` objects (which MLX rejects at trace time), pure tensor-in /
+        tensor-out projections compile cleanly with `shapeless=True` and are verified with a tiny
+        probe immediately so `info()['mlx_compile']` truthfully reflects active compilation.
+        """
+        self._compiled_embed = None
+        self._compiled_lm_head = None
+        if not enabled or not callable(getattr(mx, "compile", None)):
+            return False
+        if self.is_first and hasattr(self, "embed_tokens"):
+            try:
+                embed_mod = self.embed_tokens
+                embed_scale = self.embed_scale
+
+                def _embed_proj(tok_ids: mx.array) -> mx.array:
+                    h = embed_mod(tok_ids)
+                    if embed_scale is not None:
+                        h = h * mx.array(embed_scale, dtype=h.dtype)
+                    return h
+
+                compiled_emb = mx.compile(_embed_proj, inputs=embed_mod.state, shapeless=True)
+                probe_emb = compiled_emb(mx.zeros((1, 1), dtype=mx.int32))
+                mx.eval(probe_emb)
+                self._compiled_embed = compiled_emb
+            except Exception:
+                self._compiled_embed = None
+
+        if self.is_last and hasattr(self, "norm"):
+            try:
+                norm_mod = self.norm
+                has_head = hasattr(self, "lm_head")
+                head_mod = self.lm_head if has_head else self.embed_tokens
+                softcap = float(self.final_logit_softcapping) if self.final_logit_softcapping else 0.0
+
+                def _lm_head_proj(h: mx.array) -> mx.array:
+                    h_n = norm_mod(h)
+                    logits = head_mod(h_n) if has_head else head_mod.as_linear(h_n)
+                    if softcap:
+                        logits = mx.tanh(logits / softcap) * softcap
+                    return logits
+
+                compiled_head = mx.compile(
+                    _lm_head_proj,
+                    inputs=[norm_mod.state, head_mod.state],
+                    shapeless=True,
+                )
+                norm_w = getattr(norm_mod, "weight", None)
+                probe_dtype = norm_w.dtype if isinstance(norm_w, mx.array) else mx.bfloat16
+                probe_logits = compiled_head(mx.zeros((1, 1, self.hidden_size), dtype=probe_dtype))
+                mx.eval(probe_logits)
+                self._compiled_lm_head = compiled_head
+            except Exception:
+                self._compiled_lm_head = None
+
+        return self.has_compiled_projections
 
     def make_stage_cache(self, kv_bits: int = 0) -> List[Any]:
         caches: List[Any]
@@ -336,11 +400,21 @@ class UniversalPartialMLXModel(nn.Module):
         tap_local_indices: Optional[Dict[int, int]] = None,
         captured_taps: Optional[Dict[int, mx.array]] = None,
         skip_lm_head: bool = False,
+        lm_head_pos: Optional[int] = None,
     ) -> mx.array:
         if self.is_first:
-            h = self.embed_tokens(x)
-            if self.embed_scale is not None:
-                h = h * mx.array(self.embed_scale, dtype=h.dtype)
+            if self._compiled_embed is not None:
+                try:
+                    h = self._compiled_embed(x)
+                except Exception:
+                    self._compiled_embed = None
+                    h = self.embed_tokens(x)
+                    if self.embed_scale is not None:
+                        h = h * mx.array(self.embed_scale, dtype=h.dtype)
+            else:
+                h = self.embed_tokens(x)
+                if self.embed_scale is not None:
+                    h = h * mx.array(self.embed_scale, dtype=h.dtype)
         else:
             h = x
 
@@ -373,6 +447,17 @@ class UniversalPartialMLXModel(nn.Module):
 
         if not self.is_last or skip_lm_head:
             return h
+        # Final-token-only lm_head on prefill: all taps above already captured full [1, S, H] states.
+        if lm_head_pos is not None and h.shape[1] > 1:
+            pos = int(lm_head_pos)
+            if pos < 0:
+                pos = int(h.shape[1]) + pos
+            h = h[:, pos : pos + 1, :]
+        if self._compiled_lm_head is not None:
+            try:
+                return self._compiled_lm_head(h)
+            except Exception:
+                self._compiled_lm_head = None
         h = self.norm(h)
         if hasattr(self, "lm_head"):
             logits = self.lm_head(h)
@@ -671,6 +756,14 @@ def _lazy_cache_metadata_arrays(cache: List[Any]) -> List[mx.array]:
     return out
 
 
+def _is_hybrid_cache(c: Any) -> bool:
+    return ArraysCache is not None and isinstance(c, ArraysCache)
+
+
+def _has_hybrid_caches(cache: List[Any]) -> bool:
+    return any(_is_hybrid_cache(c) for c in cache)
+
+
 def _arrays_cache_list(c: Any) -> Optional[List[Any]]:
     arrs = getattr(c, "cache", None)
     if isinstance(arrs, list):
@@ -683,13 +776,38 @@ def _arrays_cache_list(c: Any) -> Optional[List[Any]]:
     return None
 
 
-def _snapshot_hybrid_caches(cache: List[Any]) -> List[Optional[List[Optional[mx.array]]]]:
-    snaps: List[Optional[List[Optional[mx.array]]]] = []
+def _hybrid_cache_arrays(cache: List[Any]) -> List[mx.array]:
+    """Collect live MLX arrays inside non-KV `ArraysCache` layers for clean evaluation after replay."""
+    out: List[mx.array] = []
     for c in cache:
-        if ArraysCache is not None and isinstance(c, ArraysCache):
+        if _is_hybrid_cache(c):
             arrs = _arrays_cache_list(c)
             if arrs is not None:
-                snaps.append([mx.array(a) if isinstance(a, mx.array) else None for a in arrs])
+                for a in arrs:
+                    if isinstance(a, mx.array):
+                        out.append(a)
+            for attr in ("left_padding", "lengths"):
+                val = getattr(c, attr, None)
+                if isinstance(val, mx.array):
+                    out.append(val)
+    return out
+
+
+# Zero-copy immutable snapshot per layer: `(tuple(state_arrays), left_padding, lengths)` for `ArraysCache`, else `None`.
+HybridCacheSnap = List[Optional[Tuple[Tuple[Optional[mx.array], ...], Optional[mx.array], Optional[mx.array]]]]
+
+
+def _snapshot_hybrid_caches(cache: List[Any]) -> HybridCacheSnap:
+    """Snapshot lightweight immutable references to every `ArraysCache` layer (`conv_state`, `recurrent_state`)."""
+    snaps: HybridCacheSnap = []
+    for c in cache:
+        if _is_hybrid_cache(c):
+            arrs = _arrays_cache_list(c)
+            if arrs is not None:
+                arr_refs = tuple(a if isinstance(a, mx.array) else None for a in arrs)
+                lp = getattr(c, "left_padding", None)
+                lengths = getattr(c, "lengths", None)
+                snaps.append((arr_refs, lp if isinstance(lp, mx.array) else None, lengths if isinstance(lengths, mx.array) else None))
             else:
                 snaps.append(None)
         else:
@@ -697,14 +815,347 @@ def _snapshot_hybrid_caches(cache: List[Any]) -> List[Optional[List[Optional[mx.
     return snaps
 
 
-def _restore_hybrid_caches(cache: List[Any], snaps: List[Optional[List[Optional[mx.array]]]]) -> None:
+def _restore_hybrid_caches(cache: List[Any], snaps: HybridCacheSnap) -> None:
+    """Restore `ArraysCache` layers from a lightweight immutable snapshot."""
     for c, snap in zip(cache, snaps):
-        if snap is not None and ArraysCache is not None and isinstance(c, ArraysCache):
-            cloned = [mx.array(a) if isinstance(a, mx.array) else None for a in snap]
+        if snap is not None and _is_hybrid_cache(c):
+            arr_refs, lp, lengths = snap
+            restored = list(arr_refs)
             if isinstance(getattr(c, "cache", None), list):
-                c.cache = cloned
+                c.cache = restored
             else:
-                c.state = cloned
+                c.state = restored
+            if hasattr(c, "left_padding"):
+                c.left_padding = lp
+            if hasattr(c, "lengths"):
+                c.lengths = lengths
+
+
+def _mlx_async_eval(*arrays: mx.array) -> None:
+    """Schedule non-blocking GPU evaluation when MLX supports `async_eval`, else fall back to `mx.eval`."""
+    if not arrays:
+        return
+    fn = getattr(mx, "async_eval", None)
+    if callable(fn):
+        fn(*arrays)
+    else:
+        mx.eval(*arrays)
+
+
+# ---------------------------------------------------------------------------
+# Fast MLX GPU-side sampling & speculative verification (zero full-vocab CPU copy)
+# ---------------------------------------------------------------------------
+
+_MLX_SAMPLE_TOPK = 1024
+
+
+def _seeded_uniform(seed: Optional[int], position: int) -> float:
+    rng = (
+        np.random.default_rng((int(seed) + int(position) * 0x9E3779B9) & 0xFFFFFFFFFFFFFFFF)
+        if seed is not None
+        else np.random.default_rng()
+    )
+    return float(rng.random())
+
+
+def _mlx_topk_sample_core_eager(
+    logits_2d: mx.array,
+    inv_temp: mx.array,
+    top_p_arr: mx.array,
+    u_col: mx.array,
+) -> Tuple[mx.array, mx.array, mx.array]:
+    scaled = logits_2d.astype(mx.float32) * inv_temp
+    lse = mx.logsumexp(scaled, axis=-1, keepdims=True)
+    k = _MLX_SAMPLE_TOPK
+    top_idx = mx.argpartition(-scaled, kth=k - 1, axis=-1)[..., :k]
+    top_v = mx.take_along_axis(scaled, top_idx, axis=-1)
+    top_probs = mx.exp(top_v - lse)
+    order = mx.argsort(-top_probs, axis=-1)
+    sp = mx.take_along_axis(top_probs, order, axis=-1)
+    si = mx.take_along_axis(top_idx, order, axis=-1)
+    cum = mx.cumsum(sp, axis=-1)
+    mass_k = cum[..., -1]
+    prev_cum = cum - sp
+    use_top_p = (top_p_arr > 0.0) & (top_p_arr < 1.0)
+    keep = (prev_cum < top_p_arr) | (mx.arange(k) == 0)
+    kept = mx.where(keep, sp, mx.zeros_like(sp))
+    norm_p = kept / mx.maximum(mx.sum(kept, axis=-1, keepdims=True), mx.array(1e-12, dtype=mx.float32))
+    cdf = mx.where(use_top_p, mx.cumsum(norm_p, axis=-1), cum)
+    last_kept = mx.maximum(mx.sum(keep.astype(mx.int32), axis=-1) - 1, 0)
+    max_pick = mx.where(use_top_p.squeeze(-1), last_kept, mx.array(k - 1, dtype=mx.int32))
+    pick = mx.minimum(mx.sum((cdf <= u_col).astype(mx.int32), axis=-1), max_pick)
+    tok = mx.take_along_axis(si, pick[..., None], axis=-1).squeeze(-1)
+    prob = mx.take_along_axis(sp, pick[..., None], axis=-1).squeeze(-1)
+    needs_fb = mx.where(use_top_p.squeeze(-1), mass_k < top_p_arr.squeeze(-1), u_col.squeeze(-1) >= mass_k)
+    return tok, needs_fb, prob
+
+
+_MLX_TOPK_SAMPLE_COMPILED: Optional[Any] = None
+if callable(getattr(mx, "compile", None)):
+    try:
+        _MLX_TOPK_SAMPLE_COMPILED = mx.compile(_mlx_topk_sample_core_eager)
+    except Exception:
+        _MLX_TOPK_SAMPLE_COMPILED = None
+
+
+def _mlx_full_vocab_sample_row(
+    logits_1d: mx.array,
+    temperature: float,
+    top_p: float,
+    u_val: float,
+) -> Tuple[int, float]:
+    """Exact full-vocab GPU fallback when top-1024 cumulative mass < `top_p` (or `u >= mass_k`)."""
+    scaled = logits_1d.astype(mx.float32) / mx.array(max(float(temperature), 1e-6), dtype=mx.float32)
+    lse = mx.logsumexp(scaled, axis=-1)
+    order = mx.argsort(-scaled, axis=-1)
+    sp = mx.exp(scaled[order] - lse)
+    cum = mx.cumsum(sp, axis=-1)
+    v = int(scaled.shape[-1])
+    if 0.0 < top_p < 1.0:
+        prev_cum = cum - sp
+        keep = (prev_cum < mx.array(float(top_p), dtype=mx.float32)) | (mx.arange(v) == 0)
+        kept = mx.where(keep, sp, mx.zeros_like(sp))
+        norm_p = kept / mx.maximum(mx.sum(kept, axis=-1), mx.array(1e-12, dtype=mx.float32))
+        cdf = mx.cumsum(norm_p, axis=-1)
+        max_pick = mx.maximum(mx.sum(keep.astype(mx.int32), axis=-1) - 1, 0)
+    else:
+        cdf = cum
+        max_pick = mx.array(v - 1, dtype=mx.int32)
+    u_arr = mx.array(float(u_val), dtype=mx.float32)
+    pick = mx.minimum(mx.sum((cdf <= u_arr).astype(mx.int32), axis=-1), max_pick)
+    tok = order[pick]
+    prob = sp[pick]
+    mx.eval(tok, prob)
+    return int(tok.item()), float(prob.item())
+
+
+def _mlx_sample_tokens_2d(
+    logits_2d: mx.array,
+    temperatures: List[float],
+    top_ps: List[float],
+    seeds: List[Optional[int]],
+    positions: List[int],
+    return_probs: bool = False,
+) -> Tuple[List[int], Optional[List[float]]]:
+    """Batched MLX GPU-side sampling for `[N, V]` logits, materializing ONLY int token IDs (and optional probs)."""
+    n_rows = int(logits_2d.shape[0])
+    vocab = int(logits_2d.shape[-1])
+    if n_rows == 0:
+        return [], ([] if return_probs else None)
+
+    is_greedy = [float(t) <= 0.0 for t in temperatures]
+    if all(is_greedy):
+        if not return_probs:
+            toks = mx.argmax(logits_2d, axis=-1)
+            mx.eval(toks)
+            return [int(t) for t in toks.tolist()], None
+        f = logits_2d.astype(mx.float32)
+        toks = mx.argmax(f, axis=-1)
+        probs = mx.exp(mx.max(f, axis=-1) - mx.logsumexp(f, axis=-1))
+        mx.eval(toks, probs)
+        return [int(t) for t in toks.tolist()], [float(p) for p in probs.tolist()]
+
+    u_list = [_seeded_uniform(seeds[i], positions[i]) if not is_greedy[i] else 0.0 for i in range(n_rows)]
+    inv_t_list = [1.0 / max(float(temperatures[i]), 1e-6) if not is_greedy[i] else 1.0 for i in range(n_rows)]
+    tp_list = [float(top_ps[i]) for i in range(n_rows)]
+
+    inv_temp = mx.array(inv_t_list, dtype=mx.float32)[:, None]
+    top_p_arr = mx.array(tp_list, dtype=mx.float32)[:, None]
+    u_col = mx.array(u_list, dtype=mx.float32)[:, None]
+
+    if vocab > _MLX_SAMPLE_TOPK:
+        global _MLX_TOPK_SAMPLE_COMPILED
+        if _MLX_TOPK_SAMPLE_COMPILED is not None:
+            try:
+                tok_arr, fb_arr, prob_arr = _MLX_TOPK_SAMPLE_COMPILED(logits_2d, inv_temp, top_p_arr, u_col)
+            except Exception:
+                _MLX_TOPK_SAMPLE_COMPILED = None
+                tok_arr, fb_arr, prob_arr = _mlx_topk_sample_core_eager(logits_2d, inv_temp, top_p_arr, u_col)
+        else:
+            tok_arr, fb_arr, prob_arr = _mlx_topk_sample_core_eager(logits_2d, inv_temp, top_p_arr, u_col)
+    else:
+        scaled = logits_2d.astype(mx.float32) * inv_temp
+        lse = mx.logsumexp(scaled, axis=-1, keepdims=True)
+        order = mx.argsort(-scaled, axis=-1)
+        sp = mx.exp(mx.take_along_axis(scaled, order, axis=-1) - lse)
+        cum = mx.cumsum(sp, axis=-1)
+        prev_cum = cum - sp
+        use_top_p = (top_p_arr > 0.0) & (top_p_arr < 1.0)
+        keep = (prev_cum < top_p_arr) | (mx.arange(vocab) == 0)
+        kept = mx.where(keep, sp, mx.zeros_like(sp))
+        norm_p = kept / mx.maximum(mx.sum(kept, axis=-1, keepdims=True), mx.array(1e-12, dtype=mx.float32))
+        cdf = mx.where(use_top_p, mx.cumsum(norm_p, axis=-1), cum)
+        last_kept = mx.maximum(mx.sum(keep.astype(mx.int32), axis=-1) - 1, 0)
+        max_pick = mx.where(use_top_p.squeeze(-1), last_kept, mx.array(vocab - 1, dtype=mx.int32))
+        pick = mx.minimum(mx.sum((cdf <= u_col).astype(mx.int32), axis=-1), max_pick)
+        tok_arr = mx.take_along_axis(order, pick[..., None], axis=-1).squeeze(-1)
+        prob_arr = mx.take_along_axis(sp, pick[..., None], axis=-1).squeeze(-1)
+        fb_arr = mx.zeros((n_rows,), dtype=mx.bool_)
+
+    if any(is_greedy):
+        greedy_mask = mx.array(is_greedy, dtype=mx.bool_)
+        f = logits_2d.astype(mx.float32)
+        g_tok = mx.argmax(f, axis=-1)
+        tok_arr = mx.where(greedy_mask, g_tok, tok_arr)
+        fb_arr = mx.where(greedy_mask, mx.zeros((n_rows,), dtype=mx.bool_), fb_arr)
+        if return_probs:
+            g_prob = mx.exp(mx.max(f, axis=-1) - mx.logsumexp(f, axis=-1))
+            prob_arr = mx.where(greedy_mask, g_prob, prob_arr)
+
+    if return_probs:
+        mx.eval(tok_arr, fb_arr, prob_arr)
+        toks_out = [int(t) for t in tok_arr.tolist()]
+        probs_out: Optional[List[float]] = [float(p) for p in prob_arr.tolist()]
+    else:
+        mx.eval(tok_arr, fb_arr)
+        toks_out = [int(t) for t in tok_arr.tolist()]
+        probs_out = None
+
+    fb_flags = fb_arr.tolist()
+    for i, need_fb in enumerate(fb_flags):
+        if need_fb and not is_greedy[i]:
+            t_fb, p_fb = _mlx_full_vocab_sample_row(logits_2d[i], temperatures[i], top_ps[i], u_list[i])
+            toks_out[i] = t_fb
+            if probs_out is not None:
+                probs_out[i] = p_fb
+    return toks_out, probs_out
+
+
+def _mlx_sample_token(
+    logits_1d: mx.array,
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    position: int = 0,
+) -> int:
+    if temperature <= 0.0:
+        tok = mx.argmax(logits_1d)
+        mx.eval(tok)
+        return int(tok.item())
+    toks, _ = _mlx_sample_tokens_2d(
+        logits_1d[None, :],
+        temperatures=[temperature],
+        top_ps=[top_p],
+        seeds=[seed],
+        positions=[position],
+        return_probs=False,
+    )
+    return toks[0]
+
+
+def _mlx_sample_token_with_prob(
+    logits_1d: mx.array,
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    position: int = 0,
+) -> Tuple[int, float]:
+    if temperature <= 0.0:
+        f = logits_1d.astype(mx.float32)
+        tok = mx.argmax(f)
+        prob = mx.exp(mx.max(f) - mx.logsumexp(f))
+        mx.eval(tok, prob)
+        return int(tok.item()), float(prob.item())
+    toks, probs = _mlx_sample_tokens_2d(
+        logits_1d[None, :],
+        temperatures=[temperature],
+        top_ps=[top_p],
+        seeds=[seed],
+        positions=[position],
+        return_probs=True,
+    )
+    return toks[0], (probs[0] if probs else 1.0)
+
+
+def _mlx_verify_speculative(
+    logits_2d: mx.array,
+    draft_ids: List[int],
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    base_position: int = 0,
+) -> dict[str, Any]:
+    """Verify `k = len(draft_ids)` speculative drafts entirely on GPU in ONE batched MLX pass."""
+    k = len(draft_ids)
+    n_rows = int(logits_2d.shape[0])
+    positions = [base_position + i for i in range(n_rows)]
+    pred_list, _ = _mlx_sample_tokens_2d(
+        logits_2d,
+        temperatures=[temperature] * n_rows,
+        top_ps=[top_p] * n_rows,
+        seeds=[seed] * n_rows,
+        positions=positions,
+        return_probs=False,
+    )
+    accepted: List[int] = []
+    for i in range(min(k, n_rows)):
+        t_tok = int(pred_list[i])
+        if t_tok == int(draft_ids[i]):
+            accepted.append(t_tok)
+        else:
+            return {
+                "accepted_count": len(accepted),
+                "tokens": accepted + [t_tok],
+            }
+    tokens = list(accepted)
+    if n_rows > k:
+        tokens.append(int(pred_list[k]))
+    return {
+        "accepted_count": len(accepted),
+        "tokens": tokens,
+    }
+
+
+def _mlx_verify_speculative_tree(
+    logits_2d: mx.array,
+    tree_tokens: List[int],
+    tree_parents: List[int],
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    seed: Optional[int] = None,
+    base_position: int = 0,
+) -> dict[str, Any]:
+    """Verify a multi-branch speculative token tree entirely on GPU, transferring only `M` int token IDs."""
+    M = len(tree_tokens)
+    depths = tree_depths(tree_parents)
+    positions = [base_position + depths[i] for i in range(M)]
+    pred_list, _ = _mlx_sample_tokens_2d(
+        logits_2d[:M],
+        temperatures=[temperature] * M,
+        top_ps=[top_p] * M,
+        seeds=[seed] * M,
+        positions=positions,
+        return_probs=False,
+    )
+    children: Dict[int, List[int]] = {}
+    for idx in range(1, M):
+        children.setdefault(int(tree_parents[idx]), []).append(idx)
+
+    accepted_indices = [0]
+    emitted_tokens: List[int] = []
+    accepted_drafts = 0
+    cur = 0
+    while True:
+        target_tok = int(pred_list[cur])
+        matched_child = None
+        for ch in children.get(cur, ()):
+            if int(tree_tokens[ch]) == target_tok:
+                matched_child = ch
+                break
+        emitted_tokens.append(target_tok)
+        if matched_child is None:
+            break
+        accepted_drafts += 1
+        accepted_indices.append(matched_child)
+        cur = matched_child
+        if cur not in children:
+            emitted_tokens.append(int(pred_list[cur]))
+            break
+    return {
+        "accepted_count": accepted_drafts,
+        "tokens": emitted_tokens,
+        "accepted_indices": accepted_indices,
+    }
 
 
 def _merge_layer_caches(caches_for_layer: List[Any]) -> Optional[Any]:
@@ -1061,11 +1512,10 @@ class NativeMTPDraftHeadMLX:
     @staticmethod
     def _top1_prob(logits_1d: mx.array) -> Tuple[int, float]:
         f = logits_1d.astype(mx.float32)
-        idx = int(mx.argmax(f).item())
-        max_v = f[idx]
-        lse = mx.logsumexp(f)
-        prob = float(mx.exp(max_v - lse).item())
-        return idx, prob
+        tok = mx.argmax(f)
+        prob = mx.exp(mx.max(f) - mx.logsumexp(f))
+        mx.eval(tok, prob)
+        return int(tok.item()), float(prob.item())
 
     def ingest_and_draft(
         self,
@@ -1076,6 +1526,10 @@ class NativeMTPDraftHeadMLX:
         eos_token_ids: Optional[set[int]] = None,
         min_prob: float = 0.0,
         max_k: int = 0,
+        temperature: float = 0.0,
+        top_p: float = 1.0,
+        seed: Optional[int] = None,
+        base_position: int = 0,
     ) -> List[int]:
         if k <= 0 or h_pre_norm.shape[1] == 0 or not shifted_token_ids:
             return []
@@ -1084,13 +1538,34 @@ class NativeMTPDraftHeadMLX:
             cache = KVCache()
             self.sessions[session_id] = cache
         eff_max_k = max(k, int(max_k)) if max_k and max_k > k else k
+        need_prob = min_prob > 0.0 or eff_max_k > k
         L_in = min(int(h_pre_norm.shape[1]), len(shifted_token_ids))
         tok_arr = mx.array([shifted_token_ids[:L_in]], dtype=mx.int32)
         h_out, logits = self._step(h_pre_norm[:, :L_in, :], tok_arr, cache)
-        if min_prob > 0.0 or eff_max_k > k:
+        if temperature > 0.0:
+            if need_prob:
+                first_tok, last_prob = _mlx_sample_token_with_prob(
+                    logits[0, 0],
+                    temperature=temperature,
+                    top_p=top_p,
+                    seed=seed,
+                    position=base_position,
+                )
+            else:
+                first_tok = _mlx_sample_token(
+                    logits[0, 0],
+                    temperature=temperature,
+                    top_p=top_p,
+                    seed=seed,
+                    position=base_position,
+                )
+                last_prob = 1.0
+        elif need_prob:
             first_tok, last_prob = self._top1_prob(logits[0, 0])
         else:
-            first_tok = int(mx.argmax(logits[0, 0]).item())
+            first_tok_arr = mx.argmax(logits[0, 0])
+            mx.eval(first_tok_arr)
+            first_tok = int(first_tok_arr.item())
             last_prob = 1.0
         drafts = [first_tok]
         if k == 1 or (eos_token_ids and first_tok in eos_token_ids) or (min_prob > 0.0 and last_prob < min_prob):
@@ -1102,10 +1577,29 @@ class NativeMTPDraftHeadMLX:
             if step_i >= k and last_prob < 0.78:
                 break
             cur_h, logits_i = self._step(cur_h, mx.array([[cur_tok]], dtype=mx.int32), cache)
-            if min_prob > 0.0 or eff_max_k > k:
+            if temperature > 0.0:
+                if need_prob:
+                    nxt, last_prob = _mlx_sample_token_with_prob(
+                        logits_i[0, 0],
+                        temperature=temperature,
+                        top_p=top_p,
+                        seed=seed,
+                        position=base_position + step_i,
+                    )
+                else:
+                    nxt = _mlx_sample_token(
+                        logits_i[0, 0],
+                        temperature=temperature,
+                        top_p=top_p,
+                        seed=seed,
+                        position=base_position + step_i,
+                    )
+            elif need_prob:
                 nxt, last_prob = self._top1_prob(logits_i[0, 0])
             else:
-                nxt = int(mx.argmax(logits_i[0, 0]).item())
+                nxt_arr = mx.argmax(logits_i[0, 0])
+                mx.eval(nxt_arr)
+                nxt = int(nxt_arr.item())
             drafts.append(nxt)
             cur_tok = nxt
             if eos_token_ids and nxt in eos_token_ids:
@@ -1153,8 +1647,9 @@ class NativeMTPDraftHeadMLX:
         k1 = min(width, int(logp0.shape[-1]), max_nodes - 1)
         top_idx = mx.argpartition(-logp0, kth=k1 - 1)[:k1]
         top_vals = logp0[top_idx]
+        mx.eval(top_vals, top_idx)
         pairs = sorted(
-            [(float(top_vals[i].item()), int(top_idx[i].item())) for i in range(k1)],
+            zip([float(v) for v in top_vals.tolist()], [int(i) for i in top_idx.tolist()]),
             key=lambda x: x[0],
             reverse=True,
         )
@@ -1184,8 +1679,9 @@ class NativeMTPDraftHeadMLX:
                 break
             b_idx = mx.argpartition(-lpi, kth=branch_k - 1)[:branch_k]
             b_vals = lpi[b_idx]
+            mx.eval(b_vals, b_idx)
             bpairs = sorted(
-                [(float(b_vals[i].item()), int(b_idx[i].item())) for i in range(branch_k)],
+                zip([float(v) for v in b_vals.tolist()], [int(i) for i in b_idx.tolist()]),
                 key=lambda x: x[0],
                 reverse=True,
             )
@@ -1237,7 +1733,9 @@ class MLXStageBackend:
         self.config: Optional[dict[str, Any]] = None
         self.sessions: Dict[str, List[Any]] = {}
         self._seq_lens: Dict[str, int] = {}
-        self._pre_lookahead: Dict[str, Tuple[int, List[Optional[List[Optional[mx.array]]]]]] = {}
+        # Per-session lightweight rollback stack for hybrid linear-attention (`ArraysCache`) layers:
+        # entries are `(base_pos, end_pos, hybrid_snap, x_saved)`.
+        self._hybrid_snapshots: Dict[str, List[Tuple[int, int, HybridCacheSnap, Optional[mx.array]]]] = {}
         self._last_spec_missed: Dict[str, bool] = {}
         self._prefix_cache_cap = (
             0
@@ -1259,7 +1757,7 @@ class MLXStageBackend:
             os.environ.get("USWARM_MLX_COMPILE", "1").strip().lower() not in ("0", "false", "no", "off")
             and callable(getattr(mx, "compile", None))
         )
-        self._compiled_decode: Optional[Any] = None
+        self._async_eval_enabled = callable(getattr(mx, "async_eval", None))
         self.tp_size = 1
         self.tp_backend = "none"
         self._tp_group: Optional[Any] = None
@@ -1298,7 +1796,8 @@ class MLXStageBackend:
             "tp_backend": self.tp_backend,
             "quantized_bits": self.quantize_bits,
             "kv_bits": self.kv_bits,
-            "mlx_compile": bool(self._compiled_decode is not None),
+            "mlx_compile": bool(self.model is not None and self.model.has_compiled_projections),
+            "mlx_async_eval": self._async_eval_enabled,
             "mtp": self.mtp_config,
             "mtp_head": self.mtp_head.info() if self.mtp_head is not None else None,
             "wire_dtypes": ["bf16", "int8", "int4", "mxfp8", "fp16"],
@@ -1398,18 +1897,13 @@ class MLXStageBackend:
         self.config = config
         self.sessions.clear()
         self._seq_lens.clear()
-        self._pre_lookahead.clear()
+        self._hybrid_snapshots.clear()
         self._last_spec_missed.clear()
         self._prefix_cache.clear()
         self._batch_pools.clear()
-        self._compiled_decode = None
-        if self._mlx_compile_enabled:
-            try:
-                def _decode_step(inp, cache_list):
-                    return stage(inp, cache_list)
-                self._compiled_decode = mx.compile(_decode_step)
-            except Exception:
-                self._compiled_decode = None
+        # Compile pure-tensor projection paths (`embed_tokens`, `norm + lm_head`) with immediate probe
+        # verification so `info()['mlx_compile']` truthfully reflects whether compilation is active.
+        stage.compile_projections(self._mlx_compile_enabled)
         self.start_layer = start_layer
         self.end_layer = end_layer
         self.num_layers = stage.num_layers
@@ -1499,7 +1993,7 @@ class MLXStageBackend:
             return False
         self.sessions[session_id] = restored
         self._seq_lens[session_id] = target_len
-        self._pre_lookahead.pop(session_id, None)
+        self._hybrid_snapshots.pop(session_id, None)
         return True
 
     def _attach_mtp_draft(
@@ -1510,6 +2004,7 @@ class MLXStageBackend:
         base_pos: int,
         emitted_tokens: List[int],
         captured_taps: Dict[int, mx.array],
+        draft_base_pos: Optional[int] = None,
     ) -> None:
         if self.mtp_head is None or not emitted_tokens:
             return
@@ -1547,6 +2042,10 @@ class MLXStageBackend:
         adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("USWARM_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
         min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
         max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
+        temperature = float(meta.get("temperature", 0.0))
+        top_p = float(meta.get("top_p", 1.0))
+        seed = meta.get("seed")
+        eff_draft_base = int(draft_base_pos) if draft_base_pos is not None else (base_pos + len(emitted_tokens))
         drafts = self.mtp_head.ingest_and_draft(
             session_id,
             h_last[:, : len(shifted), :],
@@ -1555,6 +2054,10 @@ class MLXStageBackend:
             eos_token_ids=eos_set,
             min_prob=min_p,
             max_k=max_k_ext,
+            temperature=temperature,
+            top_p=top_p,
+            seed=seed,
+            base_position=eff_draft_base,
         )
         if drafts:
             if lookahead_k > 0 and len(drafts) > eagle_k:
@@ -1564,42 +2067,138 @@ class MLXStageBackend:
             else:
                 rep_meta["next_draft_ids"] = drafts
 
+    def _replay_hybrid_accepted(self, cache: List[Any], x_acc: mx.array) -> None:
+        """Replay ONLY accepted tokens after restoring a pre-verify `ArraysCache` snapshot."""
+        if self.model is None or int(x_acc.shape[1]) <= 0:
+            return
+        replay_out = self.model(x_acc, cache, skip_lm_head=True)
+        if self.tp_size > 1 and cache:
+            last_c = cache[-1]
+            if hasattr(last_c, "keys") and last_c.keys is not None and hasattr(mx, "depends"):
+                last_c.keys = mx.depends(last_c.keys, replay_out)
+        to_eval: List[mx.array] = [replay_out]
+        to_eval.extend(_hybrid_cache_arrays(cache))
+        to_eval.extend(_lazy_cache_metadata_arrays(cache))
+        mx.eval(*to_eval)
+
     def truncate(self, session_id: str, new_len: int) -> dict[str, Any]:
         if self.mtp_head is not None:
             self.mtp_head.truncate(session_id, new_len)
         self._flush_session_pools(session_id)
         cache = self.sessions.get(session_id)
         if not cache:
+            self._hybrid_snapshots.pop(session_id, None)
             return {"session_id": session_id, "seq_len": 0}
         cur = _cache_offset(cache, self._seq_lens.get(session_id, 0))
         if new_len < 0 or new_len > cur:
             raise ValueError(f"Invalid truncate new_len={new_len} for seq_len={cur}")
-        snap = self._pre_lookahead.pop(session_id, None)
-        if snap is not None and new_len <= snap[0]:
-            _restore_hybrid_caches(cache, snap[1])
         trim = cur - new_len
+        has_hybrid = (self.model is not None and self.model.has_linear_layers) or _has_hybrid_caches(cache)
         if trim > 0:
-            for c in cache:
-                if hasattr(c, "trim") and callable(c.trim):
-                    c.trim(trim)
+            handled_hybrid = False
+            if has_hybrid:
+                hist = self._hybrid_snapshots.get(session_id) or []
+                match_idx: Optional[int] = None
+                for idx in range(len(hist) - 1, -1, -1):
+                    if hist[idx][0] <= new_len:
+                        match_idx = idx
+                        break
+                if match_idx is not None:
+                    s_base, _s_end, s_snap, s_x = hist[match_idx]
+                    _restore_hybrid_caches(cache, s_snap)
+                    trim_to_base = cur - s_base
+                    if trim_to_base > 0:
+                        for c in cache:
+                            if hasattr(c, "trim") and callable(c.trim):
+                                c.trim(trim_to_base)
+                    replay_len = new_len - s_base
+                    if replay_len > 0 and s_x is not None and self.model is not None:
+                        x_acc = s_x[:, :replay_len]
+                        self._replay_hybrid_accepted(cache, x_acc)
+                        self._hybrid_snapshots[session_id] = hist[:match_idx] + [(s_base, new_len, s_snap, x_acc)]
+                    else:
+                        rem = hist[:match_idx]
+                        if rem:
+                            self._hybrid_snapshots[session_id] = rem
+                        else:
+                            self._hybrid_snapshots.pop(session_id, None)
+                    handled_hybrid = True
+                else:
+                    self._hybrid_snapshots.pop(session_id, None)
+            if not handled_hybrid:
+                for c in cache:
+                    if hasattr(c, "trim") and callable(c.trim):
+                        c.trim(trim)
+        elif has_hybrid:
+            hist = self._hybrid_snapshots.get(session_id)
+            if hist:
+                kept = [e for e in hist if e[0] < new_len]
+                if kept:
+                    self._hybrid_snapshots[session_id] = kept
+                else:
+                    self._hybrid_snapshots.pop(session_id, None)
         self._seq_lens[session_id] = new_len
         return {"session_id": session_id, "seq_len": _cache_offset(cache, new_len)}
 
     def compact_tree(self, session_id: str, base_len: int, keep_indices: List[int]) -> dict[str, Any]:
-        """Compact KV cache after a multi-branch tree verification, retaining only `keep_indices`."""
+        """Compact KV & hybrid `ArraysCache` after a multi-branch tree verification, retaining only `keep_indices`."""
         self._flush_session_pools(session_id)
         cache = self.sessions.get(session_id)
         if not cache:
+            self._hybrid_snapshots.pop(session_id, None)
             return {"session_id": session_id, "seq_len": 0}
         new_len = base_len + len(keep_indices)
-        # Fast path: contiguous prefix `[0, 1, ..., r-1]` is just an O(1) trim!
+        # Fast path: contiguous prefix `[0, 1, ..., r-1]` delegates to truncate() (handles both KV & hybrid rollback!).
         if keep_indices == list(range(len(keep_indices))):
             return self.truncate(session_id, new_len)
-        gather_idx = mx.array([base_len + i for i in keep_indices], dtype=mx.int32)
+
+        has_hybrid = (self.model is not None and self.model.has_linear_layers) or _has_hybrid_caches(cache)
+        if has_hybrid:
+            cur = _cache_offset(cache, self._seq_lens.get(session_id, 0))
+            hist = self._hybrid_snapshots.get(session_id) or []
+            match_idx: Optional[int] = None
+            for idx in range(len(hist) - 1, -1, -1):
+                if hist[idx][0] == base_len:
+                    match_idx = idx
+                    break
+            if match_idx is None:
+                for idx in range(len(hist) - 1, -1, -1):
+                    if hist[idx][0] <= base_len:
+                        match_idx = idx
+                        break
+            if match_idx is not None:
+                s_base, _s_end, s_snap, s_x = hist[match_idx]
+                _restore_hybrid_caches(cache, s_snap)
+                trim_to_base = cur - s_base
+                if trim_to_base > 0:
+                    for c in cache:
+                        if hasattr(c, "trim") and callable(c.trim):
+                            c.trim(trim_to_base)
+                if keep_indices and s_x is not None and self.model is not None:
+                    idx_arr = mx.array([int(i) for i in keep_indices], dtype=mx.int32)
+                    x_win = mx.take(s_x, idx_arr, axis=1)
+                    self._replay_hybrid_accepted(cache, x_win)
+                    self._hybrid_snapshots[session_id] = hist[:match_idx] + [(s_base, new_len, s_snap, x_win)]
+                else:
+                    rem = hist[:match_idx]
+                    if rem:
+                        self._hybrid_snapshots[session_id] = rem
+                    else:
+                        self._hybrid_snapshots.pop(session_id, None)
+                self._seq_lens[session_id] = new_len
+                return {"session_id": session_id, "seq_len": _cache_offset(cache, new_len)}
+
+        gather_idx = mx.array([base_len + int(i) for i in keep_indices], dtype=mx.int32)
         for c in cache:
             if hasattr(c, "keys") and c.keys is not None and c.values is not None:
-                c.keys[..., base_len:new_len, :] = c.keys[..., gather_idx, :]
-                c.values[..., base_len:new_len, :] = c.values[..., gather_idx, :]
+                if isinstance(c.keys, tuple) and isinstance(c.values, tuple):
+                    for tk in c.keys:
+                        tk[..., base_len:new_len, :] = tk[..., gather_idx, :]
+                    for tv in c.values:
+                        tv[..., base_len:new_len, :] = tv[..., gather_idx, :]
+                else:
+                    c.keys[..., base_len:new_len, :] = c.keys[..., gather_idx, :]
+                    c.values[..., base_len:new_len, :] = c.values[..., gather_idx, :]
                 c.offset = new_len
         self._seq_lens[session_id] = new_len
         return {"session_id": session_id, "seq_len": new_len}
@@ -1615,7 +2214,7 @@ class MLXStageBackend:
         self._flush_session_pools(session_id)
         self.sessions.pop(session_id, None)
         self._seq_lens.pop(session_id, None)
-        self._pre_lookahead.pop(session_id, None)
+        self._hybrid_snapshots.pop(session_id, None)
         self._last_spec_missed.pop(session_id, None)
         return {"session_id": session_id, "closed": True}
 
@@ -1669,10 +2268,6 @@ class MLXStageBackend:
             self.truncate(session_id, int(truncate_to))
 
         base_pos = _cache_offset(cache, self._seq_lens.get(session_id, 0))
-        if meta.get("lookahead") and self.model.has_linear_layers:
-            self._pre_lookahead[session_id] = (base_pos, _snapshot_hybrid_caches(cache))
-        elif not meta.get("lookahead"):
-            self._pre_lookahead.pop(session_id, None)
 
         main_len = meta.get("main_bytes")
         if main_len is not None and payload:
@@ -1692,46 +2287,63 @@ class MLXStageBackend:
             in_dtype = str(meta.get("wire_dtype", "bf16"))
             x = _decode_hidden_mlx(main_payload, (1, seq_len, self.hidden_size), in_dtype)
 
+        prefill_only = bool(meta.get("prefill_only"))
+        draft_ids = meta.get("draft_ids")
+        tree_tokens = meta.get("tree_tokens")
         tree_parents = meta.get("tree_parents")
+        s_pos = int(meta.get("sample_pos", -1))
+        if s_pos >= seq_len or s_pos < -seq_len:
+            s_pos = -1
+
+        # Snapshot immutable `ArraysCache` refs BEFORE any speculative chain/tree/lookahead/decoy pass
+        # so hybrid Gated DeltaNet models (Qwen3.5/Qwen4) roll back cleanly on rejected tokens!
+        has_hybrid = self.model.has_linear_layers or _has_hybrid_caches(cache)
+        if has_hybrid:
+            has_decoy_suffix = base_pos == 0 and seq_len > 1 and s_pos != -1 and s_pos != (seq_len - 1)
+            may_rollback = bool(
+                meta.get("lookahead")
+                or draft_ids is not None
+                or tree_parents is not None
+                or tree_tokens is not None
+                or (seq_len > 1 and base_pos > 0 and not prefill_only)
+                or has_decoy_suffix
+            )
+            if may_rollback:
+                entry = (base_pos, base_pos + seq_len, _snapshot_hybrid_caches(cache), x)
+                if meta.get("lookahead"):
+                    hist = self._hybrid_snapshots.setdefault(session_id, [])
+                    hist.append(entry)
+                    if len(hist) > 4:
+                        del hist[:-4]
+                else:
+                    self._hybrid_snapshots[session_id] = [entry]
+            else:
+                self._hybrid_snapshots.pop(session_id, None)
+
         custom_mask = None
         if tree_parents is not None and len(tree_parents) == seq_len:
             mask_bool = build_tree_mask_numpy(tree_parents, base_pos)
             custom_mask = mx.array(mask_bool)
 
         captured_taps: Dict[int, mx.array] = {}
-        _compile_cache_types = (KVCache, QuantizedKVCache) if QuantizedKVCache is not None else (KVCache,)
-        can_use_compiled = (
-            self._compiled_decode is not None
-            and not self.model.has_linear_layers
-            and seq_len == 1
-            and custom_mask is None
-            and not self._local_tap_indices
-            and base_pos > 0
-            and all(isinstance(c, _compile_cache_types) for c in cache)
+        # Final-token-only lm_head on ordinary final prefill chunks (taps still capture full [1, S, H] first!).
+        single_token_lm_head = bool(
+            self.model.is_last
+            and not prefill_only
+            and seq_len > 1
+            and draft_ids is None
+            and tree_tokens is None
+            and tree_parents is None
         )
-        prefill_only = bool(meta.get("prefill_only"))
-        if can_use_compiled and not prefill_only:
-            try:
-                out = self._compiled_decode(x, cache)
-            except Exception:
-                self._compiled_decode = None
-                out = self.model(
-                    x,
-                    cache,
-                    custom_mask=custom_mask,
-                    tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
-                    captured_taps=captured_taps,
-                    skip_lm_head=prefill_only,
-                )
-        else:
-            out = self.model(
-                x,
-                cache,
-                custom_mask=custom_mask,
-                tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
-                captured_taps=captured_taps,
-                skip_lm_head=prefill_only,
-            )
+        out = self.model(
+            x,
+            cache,
+            custom_mask=custom_mask,
+            tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
+            captured_taps=captured_taps,
+            skip_lm_head=prefill_only,
+            lm_head_pos=(s_pos if single_token_lm_head else None),
+        )
 
         # Keep distributed TP all-reduce ops synchronized with the last cache tensor (EXO tensor.py pattern).
         if self.tp_size > 1 and cache:
@@ -1744,7 +2356,7 @@ class MLXStageBackend:
         cur_cache_len = _cache_offset(cache, end_pos)
         lazy_meta = _lazy_cache_metadata_arrays(cache)
         if lazy_meta:
-            mx.eval(*lazy_meta)
+            _mlx_async_eval(*lazy_meta)
         if meta.get("save_prefix_id"):
             self.save_prefix(session_id, str(meta["save_prefix_id"]))
 
@@ -1784,7 +2396,8 @@ class MLXStageBackend:
             return rep_meta, out_bytes
 
         if prefill_only:
-            mx.eval(out)
+            # Overlap GPU execution of chunked prefill with network reception of the next chunk.
+            _mlx_async_eval(out)
             return (
                 {
                     "session_id": session_id,
@@ -1799,14 +2412,10 @@ class MLXStageBackend:
         temperature = float(meta.get("temperature", 0.0))
         top_p = float(meta.get("top_p", 1.0))
         seed = meta.get("seed")
-        draft_ids = meta.get("draft_ids")
-        tree_tokens = meta.get("tree_tokens")
 
         if tree_tokens is not None and tree_parents is not None:
-            logits_f32 = out[0].astype(mx.float32)
-            mx.eval(logits_f32)
-            result = verify_speculative_tree(
-                np.asarray(logits_f32),
+            result = _mlx_verify_speculative_tree(
+                out[0],
                 tree_tokens=tree_tokens,
                 tree_parents=tree_parents,
                 temperature=temperature,
@@ -1825,45 +2434,8 @@ class MLXStageBackend:
             )
 
         if draft_ids is not None:
-            if temperature <= 0.0:
-                # On-GPU greedy argmax: transfers 4*k bytes instead of 608 KB*k full logits!
-                preds = mx.argmax(out[0], axis=-1)
-                mx.eval(preds)
-                pred_list = preds.tolist()
-                accepted = []
-                k = len(draft_ids)
-                for i in range(min(k, len(pred_list))):
-                    t_tok = int(pred_list[i])
-                    if t_tok == int(draft_ids[i]):
-                        accepted.append(t_tok)
-                    else:
-                        self._last_spec_missed[session_id] = True
-                        rep_meta = {
-                            "session_id": session_id,
-                            "sampled": True,
-                            "cache_len": cur_cache_len,
-                            "accepted_count": len(accepted),
-                            "tokens": accepted + [t_tok],
-                        }
-                        self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, rep_meta["tokens"], captured_taps)
-                        return rep_meta, b""
-                self._last_spec_missed[session_id] = False
-                tokens = list(accepted)
-                if len(pred_list) > k:
-                    tokens.append(int(pred_list[k]))
-                rep_meta = {
-                    "session_id": session_id,
-                    "sampled": True,
-                    "cache_len": cur_cache_len,
-                    "accepted_count": len(accepted),
-                    "tokens": tokens,
-                }
-                self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, tokens, captured_taps)
-                return rep_meta, b""
-            logits_f32 = out[0].astype(mx.float32)
-            mx.eval(logits_f32)
-            result = verify_speculative_logits(
-                np.asarray(logits_f32),
+            result = _mlx_verify_speculative(
+                out[0],
                 draft_ids=draft_ids,
                 temperature=temperature,
                 top_p=top_p,
@@ -1877,35 +2449,45 @@ class MLXStageBackend:
                 "cache_len": cur_cache_len,
                 **result,
             }
-            self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, result["tokens"], captured_taps)
+            self._attach_mtp_draft(
+                rep_meta,
+                session_id,
+                meta,
+                base_pos,
+                result["tokens"],
+                captured_taps,
+                draft_base_pos=base_pos + len(result["tokens"]),
+            )
             return rep_meta, b""
 
-        s_pos = int(meta.get("sample_pos", -1))
-        if s_pos >= seq_len or s_pos < -seq_len:
-            s_pos = -1
+        logits_pos = 0 if single_token_lm_head else s_pos
+        row_logits = out[0, logits_pos, :]
         top_prob_val: Optional[float] = None
         alt_tok_val: Optional[int] = None
+        top1_tok_cached: Optional[int] = None
         if meta.get("return_top_prob"):
-            lg_f = out[0, s_pos, :].astype(mx.float32)
+            lg_f = row_logits.astype(mx.float32)
             lse = mx.logsumexp(lg_f, axis=-1)
             top_idx = mx.argpartition(-lg_f, kth=1)[:2]
             top_v = lg_f[top_idx]
             mx.eval(top_idx, top_v, lse)
-            order = [0, 1] if float(top_v[0].item()) >= float(top_v[1].item()) else [1, 0]
-            top_prob_val = float(math.exp(float(top_v[order[0]].item()) - float(lse.item())))
-            alt_tok_val = int(top_idx[order[1]].item())
+            v0, v1 = float(top_v[0].item()), float(top_v[1].item())
+            i0, i1 = int(top_idx[0].item()), int(top_idx[1].item())
+            if v0 >= v1:
+                top1_tok_cached, alt_tok_val, best_v = i0, i1, v0
+            else:
+                top1_tok_cached, alt_tok_val, best_v = i1, i0, v1
+            top_prob_val = float(math.exp(best_v - float(lse.item())))
+        sample_position = base_pos + (s_pos if s_pos >= 0 else seq_len + s_pos)
         if temperature <= 0.0:
-            # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
-            tok = int(mx.argmax(out[0, s_pos, :]).item())
+            tok = top1_tok_cached if top1_tok_cached is not None else _mlx_sample_token(row_logits, temperature=0.0)
         else:
-            last_logits = out[0, s_pos, :].astype(mx.float32)
-            mx.eval(last_logits)
-            tok = sample_token_from_logits(
-                np.asarray(last_logits),
+            tok = _mlx_sample_token(
+                row_logits,
                 temperature=temperature,
                 top_p=top_p,
                 seed=seed,
-                position=base_pos + (s_pos if s_pos >= 0 else seq_len + s_pos),
+                position=sample_position,
             )
         self._last_spec_missed[session_id] = False
         rep_meta: dict[str, Any] = {
@@ -1919,7 +2501,16 @@ class MLXStageBackend:
             rep_meta["top_prob"] = top_prob_val
         if alt_tok_val is not None:
             rep_meta["alt_token"] = alt_tok_val
-        self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, [tok], captured_taps)
+        draft_base = (s_pos + 1) if (base_pos == 0 and s_pos >= 0) else (cur_cache_len if base_pos == 0 else base_pos + 1)
+        self._attach_mtp_draft(
+            rep_meta,
+            session_id,
+            meta,
+            base_pos,
+            [tok],
+            captured_taps,
+            draft_base_pos=draft_base,
+        )
         return rep_meta, b""
 
     def forward_batch(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
@@ -2003,9 +2594,10 @@ class MLXStageBackend:
         out = self.model(x, batch_caches)
         for sid in session_ids:
             self._seq_lens[sid] = self._seq_lens.get(sid, 0) + 1
+            self._hybrid_snapshots.pop(sid, None)
         lazy_meta = _lazy_cache_metadata_arrays(batch_caches)
         if lazy_meta:
-            mx.eval(*lazy_meta)
+            _mlx_async_eval(*lazy_meta)
 
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or "bf16")
@@ -2024,16 +2616,13 @@ class MLXStageBackend:
         temps = [float(t) for t in (meta.get("temperatures") or [0.0] * B)]
         top_ps = [float(p) for p in (meta.get("top_ps") or [1.0] * B)]
         seeds = meta.get("seeds") or [None] * B
-        if all(t <= 0.0 for t in temps):
-            toks = mx.argmax(out[:, -1, :], axis=-1)
-            mx.eval(toks)
-            tok_list = [int(t) for t in toks.tolist()]
-        else:
-            logits_f32 = out[:, -1, :].astype(mx.float32)
-            mx.eval(logits_f32)
-            arr = np.asarray(logits_f32)
-            tok_list = [
-                sample_token_from_logits(arr[i], temperature=temps[i], top_p=top_ps[i], seed=seeds[i], position=int(batch_caches[0].offset[i].item()) if hasattr(batch_caches[0].offset, "__getitem__") else 0)
-                for i in range(B)
-            ]
+        positions = [max(0, self._seq_lens.get(sid, 1) - 1) for sid in session_ids]
+        tok_list, _ = _mlx_sample_tokens_2d(
+            out[:, -1, :],
+            temperatures=temps,
+            top_ps=top_ps,
+            seeds=seeds,
+            positions=positions,
+            return_probs=False,
+        )
         return ({"session_ids": session_ids, "sampled": True, "tokens": tok_list}, b"")

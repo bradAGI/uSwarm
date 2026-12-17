@@ -13,8 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
 import os
+import pickle
+import queue
 import signal
 import socket
+import struct
 import sys
 import threading
 import traceback
@@ -983,6 +986,512 @@ class StageServer:
         raise ValueError(f"Unknown pipeline op: {op}")
 
 
+# ---------------------------------------------------------------------------
+# Fast binary tensor-command broadcast channel for torchrun TP > 1
+# ---------------------------------------------------------------------------
+# Eliminates per-step Python pickle + dist.broadcast_object_list overhead on hot
+# OP_FORWARD decode/verify frames by packing standard fields into ONE preallocated
+# 128 x int64 tensor (1 KB) living on each rank's CUDA/HIP (or CPU/Gloo) device.
+# Rank 0 and Rank > 0 ALWAYS broadcast this same 128 x int64 tensor first:
+#   kind = 0 -> shutdown
+#   kind = 1 -> fast OP_FORWARD decode/verify (0 pickles, 1 collective total!)
+#   kind = 2 -> generic pickled uint8 blob of length cmd[1] via dist.broadcast
+#               (also lazily registers unseen session_id -> sid_slot in cmd[2])
+
+_TP_CMD_SLOTS = 128
+_TP_HDR_SLOTS = 18
+_TP_MAX_INLINE_INTS = _TP_CMD_SLOTS - _TP_HDR_SLOTS  # 110 int64 slots
+_TP_BLOB_SCRATCH_BYTES = 64 * 1024
+
+_TP_KIND_SHUTDOWN = 0
+_TP_KIND_FAST_FWD = 1
+_TP_KIND_PICKLE = 2
+
+_I64_MIN = -(1 << 63)
+_I64_MAX = (1 << 63) - 1
+_F64_STRUCT = struct.Struct("<d")
+_I64_STRUCT = struct.Struct("<q")
+
+_WIRE_DTYPE_TO_CODE: dict[str, int] = {
+    "bf16": 1,
+    "mxfp8": 2,
+    "int8": 3,
+    "int4": 4,
+    "fp16": 5,
+    "fp32": 6,
+}
+_CODE_TO_WIRE_DTYPE: dict[int, str] = {v: k for k, v in _WIRE_DTYPE_TO_CODE.items()}
+
+_FL_SEQ_LEN = 1 << 0
+_FL_TRUNCATE_TO = 1 << 1
+_FL_SAMPLE_POS = 1 << 2
+_FL_SEED = 1 << 3
+_FL_TEMPERATURE = 1 << 4
+_FL_TOP_P = 1 << 5
+_FL_EXPECT_KV_LEN = 1 << 6
+_FL_SPEC_VERIFY = 1 << 7
+_FL_LOOKAHEAD = 1 << 8
+_FL_PREFILL_ONLY = 1 << 9
+_FL_HAS_CHAIN_DIRECT = 1 << 10
+_FL_CHAIN_DIRECT_VAL = 1 << 11
+_FL_EAGLE3_K = 1 << 12
+_FL_EAGLE3_LOOKAHEAD_K = 1 << 13
+_FL_WIRE_DTYPE = 1 << 14
+_FL_OUT_WIRE_DTYPE = 1 << 15
+_FL_HAS_TOKEN_IDS = 1 << 16
+_FL_HAS_DRAFT_IDS = 1 << 17
+_FL_HAS_DECODE_PREV_IDS = 1 << 18
+_FL_HAS_EOS_TOKEN_IDS = 1 << 19
+
+_FAST_FWD_KEYS = frozenset({
+    "session_id",
+    "token_ids",
+    "draft_ids",
+    "decode_prev_ids",
+    "eos_token_ids",
+    "seq_len",
+    "truncate_to",
+    "sample_pos",
+    "seed",
+    "temperature",
+    "top_p",
+    "expect_kv_len",
+    "spec_verify",
+    "lookahead",
+    "prefill_only",
+    "chain_direct",
+    "eagle3_k",
+    "eagle3_lookahead_k",
+    "wire_dtype",
+    "out_wire_dtype",
+})
+
+
+def _is_i64(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and _I64_MIN <= val <= _I64_MAX
+
+
+def _is_i64_seq(val: Any) -> bool:
+    if not isinstance(val, (list, tuple)):
+        return False
+    for x in val:
+        if not _is_i64(x):
+            return False
+    return True
+
+
+def _f64_to_i64(val: float) -> int:
+    return _I64_STRUCT.unpack(_F64_STRUCT.pack(float(val)))[0]
+
+
+def _i64_to_f64(bits: int) -> float:
+    return _F64_STRUCT.unpack(_I64_STRUCT.pack(int(bits)))[0]
+
+
+class _TpCommandChannel:
+    """Lockstep TP command broadcast channel over NCCL/RCCL (CUDA/HIP) or Gloo (CPU)."""
+
+    def __init__(self, dist_mod: Any, rank: int, device_str: str) -> None:
+        import torch  # type: ignore
+
+        self._torch = torch
+        self._dist = dist_mod
+        self._rank = rank
+        backend = dist_mod.get_backend() if dist_mod.is_initialized() else "gloo"
+        if backend == "nccl" or (torch.cuda.is_available() and device_str.startswith("cuda")):
+            local_rank = int(os.environ.get("LOCAL_RANK", "0") or "0")
+            dev_name = device_str if device_str.startswith("cuda") else f"cuda:{local_rank}"
+            self._device = torch.device(dev_name)
+            self._is_cuda = True
+        else:
+            self._device = torch.device("cpu")
+            self._is_cuda = False
+
+        # Preallocated 1 KB command staging (CPU) + collective (CUDA/HIP or CPU) buffers.
+        self._cmd_cpu = torch.zeros(_TP_CMD_SLOTS, dtype=torch.int64, device="cpu")
+        self._cmd_np = self._cmd_cpu.numpy()
+        self._cmd_dev = (
+            torch.zeros(_TP_CMD_SLOTS, dtype=torch.int64, device=self._device)
+            if self._is_cuda
+            else self._cmd_cpu
+        )
+
+        # Preallocated 64 KB uint8 scratch buffer for kind=2 pickled frames.
+        self._blob_cap = _TP_BLOB_SCRATCH_BYTES
+        self._blob_cpu = torch.empty(self._blob_cap, dtype=torch.uint8, device="cpu")
+        self._blob_cpu_mv = memoryview(self._blob_cpu.numpy())
+        self._blob_dev = (
+            torch.empty(self._blob_cap, dtype=torch.uint8, device=self._device)
+            if self._is_cuda
+            else self._blob_cpu
+        )
+
+        # Synchronized session_id <-> integer slot mapping across all TP ranks.
+        self._sid_to_slot: dict[str, int] = {}
+        self._slot_to_sid: dict[int, str] = {}
+        self._next_slot = 1
+
+    def bind_thread(self) -> None:
+        """Ensure the current thread targets this rank's CUDA/HIP device for NCCL/RCCL calls."""
+        if self._is_cuda:
+            self._torch.cuda.set_device(self._device)
+
+    def _try_pack_fast(self, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> bool:
+        if f_op != OP_FORWARD or f_payload or not isinstance(f_meta, dict):
+            return False
+        sid_raw = f_meta.get("session_id")
+        if not isinstance(sid_raw, str):
+            return False
+        sid_slot = self._sid_to_slot.get(sid_raw)
+        if sid_slot is None:
+            return False
+        if not _FAST_FWD_KEYS.issuperset(f_meta.keys()):
+            return False
+
+        flags = 0
+        seq_len = 0
+        truncate_to = 0
+        sample_pos = 0
+        seed_val = 0
+        temp_bits = 0
+        top_p_bits = 0
+        expect_kv_len = 0
+        eagle3_k = 0
+        eagle3_lookahead_k = 0
+        wire_code = 0
+        out_wire_code = 0
+
+        if "seq_len" in f_meta:
+            v = f_meta["seq_len"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_SEQ_LEN
+            seq_len = v
+
+        if "truncate_to" in f_meta:
+            v = f_meta["truncate_to"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_TRUNCATE_TO
+            truncate_to = v
+
+        if "sample_pos" in f_meta:
+            v = f_meta["sample_pos"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_SAMPLE_POS
+            sample_pos = v
+
+        if "seed" in f_meta:
+            v = f_meta["seed"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_SEED
+            seed_val = v
+
+        if "temperature" in f_meta:
+            v = f_meta["temperature"]
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                return False
+            flags |= _FL_TEMPERATURE
+            temp_bits = _f64_to_i64(float(v))
+
+        if "top_p" in f_meta:
+            v = f_meta["top_p"]
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                return False
+            flags |= _FL_TOP_P
+            top_p_bits = _f64_to_i64(float(v))
+
+        if "expect_kv_len" in f_meta:
+            v = f_meta["expect_kv_len"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_EXPECT_KV_LEN
+            expect_kv_len = v
+
+        if "spec_verify" in f_meta:
+            if f_meta["spec_verify"] is not True:
+                return False
+            flags |= _FL_SPEC_VERIFY
+
+        if "lookahead" in f_meta:
+            if f_meta["lookahead"] is not True:
+                return False
+            flags |= _FL_LOOKAHEAD
+
+        if "prefill_only" in f_meta:
+            if f_meta["prefill_only"] is not True:
+                return False
+            flags |= _FL_PREFILL_ONLY
+
+        if "chain_direct" in f_meta:
+            v = f_meta["chain_direct"]
+            if not isinstance(v, bool):
+                return False
+            flags |= _FL_HAS_CHAIN_DIRECT
+            if v:
+                flags |= _FL_CHAIN_DIRECT_VAL
+
+        if "eagle3_k" in f_meta:
+            v = f_meta["eagle3_k"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_EAGLE3_K
+            eagle3_k = v
+
+        if "eagle3_lookahead_k" in f_meta:
+            v = f_meta["eagle3_lookahead_k"]
+            if not _is_i64(v):
+                return False
+            flags |= _FL_EAGLE3_LOOKAHEAD_K
+            eagle3_lookahead_k = v
+
+        if "wire_dtype" in f_meta:
+            v = f_meta["wire_dtype"]
+            c = _WIRE_DTYPE_TO_CODE.get(v) if isinstance(v, str) else None
+            if c is None:
+                return False
+            flags |= _FL_WIRE_DTYPE
+            wire_code = c
+
+        if "out_wire_dtype" in f_meta:
+            v = f_meta["out_wire_dtype"]
+            c = _WIRE_DTYPE_TO_CODE.get(v) if isinstance(v, str) else None
+            if c is None:
+                return False
+            flags |= _FL_OUT_WIRE_DTYPE
+            out_wire_code = c
+
+        toks = None
+        drafts = None
+        dec_prev = None
+        eos_ids = None
+        total_ints = 0
+
+        if "token_ids" in f_meta:
+            toks = f_meta["token_ids"]
+            if not _is_i64_seq(toks):
+                return False
+            flags |= _FL_HAS_TOKEN_IDS
+            total_ints += len(toks)
+
+        if "draft_ids" in f_meta:
+            drafts = f_meta["draft_ids"]
+            if not _is_i64_seq(drafts):
+                return False
+            flags |= _FL_HAS_DRAFT_IDS
+            total_ints += len(drafts)
+
+        if "decode_prev_ids" in f_meta:
+            dec_prev = f_meta["decode_prev_ids"]
+            if not _is_i64_seq(dec_prev):
+                return False
+            flags |= _FL_HAS_DECODE_PREV_IDS
+            total_ints += len(dec_prev)
+
+        if "eos_token_ids" in f_meta:
+            eos_ids = f_meta["eos_token_ids"]
+            if not _is_i64_seq(eos_ids):
+                return False
+            flags |= _FL_HAS_EOS_TOKEN_IDS
+            total_ints += len(eos_ids)
+
+        if total_ints > _TP_MAX_INLINE_INTS:
+            return False
+
+        arr = self._cmd_np
+        arr[0] = _TP_KIND_FAST_FWD
+        arr[1] = f_op
+        arr[2] = sid_slot
+        arr[3] = flags
+        arr[4] = len(toks) if toks is not None else 0
+        arr[5] = len(drafts) if drafts is not None else 0
+        arr[6] = len(dec_prev) if dec_prev is not None else 0
+        arr[7] = len(eos_ids) if eos_ids is not None else 0
+        arr[8] = seq_len
+        arr[9] = truncate_to
+        arr[10] = sample_pos
+        arr[11] = seed_val
+        arr[12] = temp_bits
+        arr[13] = top_p_bits
+        arr[14] = expect_kv_len
+        arr[15] = eagle3_k
+        arr[16] = eagle3_lookahead_k
+        arr[17] = (out_wire_code << 8) | wire_code
+
+        pos = _TP_HDR_SLOTS
+        if toks:
+            n = len(toks)
+            arr[pos : pos + n] = toks
+            pos += n
+        if drafts:
+            n = len(drafts)
+            arr[pos : pos + n] = drafts
+            pos += n
+        if dec_prev:
+            n = len(dec_prev)
+            arr[pos : pos + n] = dec_prev
+            pos += n
+        if eos_ids:
+            n = len(eos_ids)
+            arr[pos : pos + n] = eos_ids
+            pos += n
+        return True
+
+    def _unpack_fast(self, vals: list[int]) -> tuple[int, dict[str, Any], bytes]:
+        f_op = vals[1]
+        sid = self._slot_to_sid[vals[2]]
+        flags = vals[3]
+        n_toks = vals[4]
+        n_drafts = vals[5]
+        n_dec_prev = vals[6]
+        n_eos = vals[7]
+        meta: dict[str, Any] = {"session_id": sid}
+
+        if flags & _FL_SEQ_LEN:
+            meta["seq_len"] = vals[8]
+        if flags & _FL_TRUNCATE_TO:
+            meta["truncate_to"] = vals[9]
+        if flags & _FL_SAMPLE_POS:
+            meta["sample_pos"] = vals[10]
+        if flags & _FL_SEED:
+            meta["seed"] = vals[11]
+        if flags & _FL_TEMPERATURE:
+            meta["temperature"] = _i64_to_f64(vals[12])
+        if flags & _FL_TOP_P:
+            meta["top_p"] = _i64_to_f64(vals[13])
+        if flags & _FL_EXPECT_KV_LEN:
+            meta["expect_kv_len"] = vals[14]
+        if flags & _FL_SPEC_VERIFY:
+            meta["spec_verify"] = True
+        if flags & _FL_LOOKAHEAD:
+            meta["lookahead"] = True
+        if flags & _FL_PREFILL_ONLY:
+            meta["prefill_only"] = True
+        if flags & _FL_HAS_CHAIN_DIRECT:
+            meta["chain_direct"] = bool(flags & _FL_CHAIN_DIRECT_VAL)
+        if flags & _FL_EAGLE3_K:
+            meta["eagle3_k"] = vals[15]
+        if flags & _FL_EAGLE3_LOOKAHEAD_K:
+            meta["eagle3_lookahead_k"] = vals[16]
+        wire_codes = vals[17]
+        if flags & _FL_WIRE_DTYPE:
+            meta["wire_dtype"] = _CODE_TO_WIRE_DTYPE[wire_codes & 0xFF]
+        if flags & _FL_OUT_WIRE_DTYPE:
+            meta["out_wire_dtype"] = _CODE_TO_WIRE_DTYPE[(wire_codes >> 8) & 0xFF]
+
+        pos = _TP_HDR_SLOTS
+        if flags & _FL_HAS_TOKEN_IDS:
+            meta["token_ids"] = vals[pos : pos + n_toks]
+            pos += n_toks
+        if flags & _FL_HAS_DRAFT_IDS:
+            meta["draft_ids"] = vals[pos : pos + n_drafts]
+            pos += n_drafts
+        if flags & _FL_HAS_DECODE_PREV_IDS:
+            meta["decode_prev_ids"] = vals[pos : pos + n_dec_prev]
+            pos += n_dec_prev
+        if flags & _FL_HAS_EOS_TOKEN_IDS:
+            meta["eos_token_ids"] = vals[pos : pos + n_eos]
+            pos += n_eos
+        return f_op, meta, b""
+
+    def send(self, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> None:
+        if self._try_pack_fast(f_op, f_meta, f_payload):
+            if self._is_cuda:
+                self._cmd_dev.copy_(self._cmd_cpu)
+            self._dist.broadcast(self._cmd_dev, src=0)
+            return
+
+        # Generic path: pickle once and broadcast raw uint8 bytes on device.
+        raw = pickle.dumps((f_op, f_meta, f_payload), protocol=pickle.HIGHEST_PROTOCOL)
+        byte_len = len(raw)
+        reg_slot = 0
+        if f_op == OP_FORWARD and isinstance(f_meta, dict) and isinstance(f_meta.get("session_id"), str):
+            sid = f_meta["session_id"]
+            if sid not in self._sid_to_slot:
+                reg_slot = self._next_slot
+                self._next_slot += 1
+                self._sid_to_slot[sid] = reg_slot
+                self._slot_to_sid[reg_slot] = sid
+
+        self._cmd_np[0] = _TP_KIND_PICKLE
+        self._cmd_np[1] = byte_len
+        self._cmd_np[2] = reg_slot
+        if self._is_cuda:
+            self._cmd_dev.copy_(self._cmd_cpu)
+        self._dist.broadcast(self._cmd_dev, src=0)
+
+        if byte_len > 0:
+            if byte_len <= self._blob_cap:
+                self._blob_cpu_mv[:byte_len] = raw
+                blob = self._blob_dev[:byte_len]
+                if self._is_cuda:
+                    blob.copy_(self._blob_cpu[:byte_len])
+            else:
+                tmp_cpu = self._torch.empty(byte_len, dtype=self._torch.uint8, device="cpu")
+                memoryview(tmp_cpu.numpy())[:] = raw
+                blob = tmp_cpu.to(self._device) if self._is_cuda else tmp_cpu
+            self._dist.broadcast(blob, src=0)
+
+        if f_op == OP_OPEN:
+            self._sid_to_slot.clear()
+            self._slot_to_sid.clear()
+        elif f_op == OP_CLOSE and isinstance(f_meta, dict) and f_meta.get("session_id") is not None:
+            sid = str(f_meta["session_id"])
+            old_slot = self._sid_to_slot.pop(sid, None)
+            if old_slot is not None:
+                self._slot_to_sid.pop(old_slot, None)
+
+    def send_shutdown(self) -> None:
+        self._cmd_np[0] = _TP_KIND_SHUTDOWN
+        self._cmd_np[1] = 0
+        self._cmd_np[2] = 0
+        if self._is_cuda:
+            self._cmd_dev.copy_(self._cmd_cpu)
+        self._dist.broadcast(self._cmd_dev, src=0)
+
+    def recv(self) -> Optional[tuple[int, dict[str, Any], bytes]]:
+        self._dist.broadcast(self._cmd_dev, src=0)
+        if self._is_cuda:
+            self._cmd_cpu.copy_(self._cmd_dev)
+        kind = int(self._cmd_np[0])
+        if kind == _TP_KIND_SHUTDOWN:
+            return None
+        if kind == _TP_KIND_FAST_FWD:
+            return self._unpack_fast(self._cmd_cpu.tolist())
+        if kind == _TP_KIND_PICKLE:
+            byte_len = int(self._cmd_np[1])
+            reg_slot = int(self._cmd_np[2])
+            if byte_len <= self._blob_cap:
+                blob = self._blob_dev[:byte_len]
+                if byte_len > 0:
+                    self._dist.broadcast(blob, src=0)
+                    if self._is_cuda:
+                        self._blob_cpu[:byte_len].copy_(blob)
+                f_op, f_meta, f_payload = pickle.loads(self._blob_cpu_mv[:byte_len])
+            else:
+                blob = self._torch.empty(byte_len, dtype=self._torch.uint8, device=self._device)
+                self._dist.broadcast(blob, src=0)
+                tmp_cpu = blob.cpu() if self._is_cuda else blob
+                f_op, f_meta, f_payload = pickle.loads(memoryview(tmp_cpu.numpy()))
+
+            if f_op == OP_OPEN:
+                self._sid_to_slot.clear()
+                self._slot_to_sid.clear()
+            elif f_op == OP_CLOSE and isinstance(f_meta, dict) and f_meta.get("session_id") is not None:
+                sid = str(f_meta["session_id"])
+                old_slot = self._sid_to_slot.pop(sid, None)
+                if old_slot is not None:
+                    self._slot_to_sid.pop(old_slot, None)
+            elif reg_slot > 0 and isinstance(f_meta, dict) and isinstance(f_meta.get("session_id"), str):
+                sid = f_meta["session_id"]
+                self._sid_to_slot[sid] = reg_slot
+                self._slot_to_sid[reg_slot] = sid
+            return f_op, f_meta, f_payload
+        raise RuntimeError(f"Unknown TP broadcast command kind: {kind}")
+
+
 def _init_distributed_tp(device: str) -> tuple[Any, int, int, str]:
     """Initialize PyTorch distributed process group when launched under `torchrun` (`WORLD_SIZE > 1`)."""
     world_size = int(os.environ.get("WORLD_SIZE", "1") or "1")
@@ -1006,15 +1515,19 @@ def _init_distributed_tp(device: str) -> tuple[Any, int, int, str]:
 
 def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Optional[int] = None) -> None:
     dist, dist_rank, dist_world, effective_device = _init_distributed_tp(device)
+    tp_channel: Optional[_TpCommandChannel] = (
+        _TpCommandChannel(dist, dist_rank, effective_device)
+        if (dist is not None and dist_world > 1)
+        else None
+    )
     server = StageServer(backend_name=backend_name, device=effective_device)
 
     # Worker ranks (rank > 0 under `torchrun`) execute frames broadcast by rank 0 in lockstep.
-    if dist is not None and dist_world > 1 and dist_rank > 0:
+    if tp_channel is not None and dist_rank > 0:
+        tp_channel.bind_thread()
         try:
             while True:
-                box: list[Any] = [None]
-                dist.broadcast_object_list(box, src=0)
-                cmd = box[0]
+                cmd = tp_channel.recv()
                 if cmd is None:
                     break
                 f_op, f_meta, f_payload = cmd
@@ -1109,22 +1622,35 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
             active_conn.append(conn)
             try:
                 with conn:
-                    # Ordered concurrent pipeline dispatcher: allows 2-4 OP_FORWARD_BATCH frames
-                    # to overlap Stage 0 GPU with Stage 1 remote execution while writing replies back
-                    # to Node's SocketFrameClient in strict FIFO sequence order!
+                    # Ordered concurrent pipeline dispatcher:
+                    #  - `fwd_queue` (bounded maxsize=8) + dedicated single-thread `fwd_thread`
+                    #    overlaps reading & unpacking Frame N+1 on the socket while Frame N runs
+                    #    on GPU, preserving exact FIFO execution & reply-write order.
+                    #  - `pool` (4 threads) additionally overlaps Stage 0 GPU with Stage 1 remote
+                    #    Direct TLS 1.3 transit for OP_FORWARD_BATCH when dist_world <= 1.
+                    #  - Control ops (OP_OPEN, OP_CLOSE, OP_INFO, OP_TRUNCATE, connect/disconnect_direct)
+                    #    drain all prior in-flight work before running so there are zero races.
                     pool = ThreadPoolExecutor(max_workers=4)
+                    batch_sem = threading.BoundedSemaphore(8)
                     out_cond = threading.Condition()
                     ready_replies: dict[int, tuple[int, dict[str, Any], bytes]] = {}
                     next_write_seq = 0
                     conn_broken = False
+                    last_batch_seq = -1
+                    last_fifo_seq = -1
+
+                    def _drain_until(target_seq: int) -> None:
+                        with out_cond:
+                            while next_write_seq < target_seq and not conn_broken and not stop:
+                                out_cond.wait(timeout=0.002)
 
                     def _run_and_emit(seq_id: int, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> None:
                         nonlocal next_write_seq, conn_broken
-                        if dist is not None and dist_world > 1:
+                        if tp_channel is not None:
                             try:
-                                dist.broadcast_object_list([(f_op, f_meta, f_payload)], src=0)
+                                tp_channel.send(f_op, f_meta, f_payload)
                             except Exception:
-                                pass
+                                traceback.print_exc(file=sys.stderr)
                         try:
                             res = server.handle(f_op, f_meta, f_payload)
                         except Exception as exc:
@@ -1144,6 +1670,37 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                                         conn_broken = True
                             out_cond.notify_all()
 
+                    def _run_batch_and_release(seq_id: int, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> None:
+                        try:
+                            _run_and_emit(seq_id, f_op, f_meta, f_payload)
+                        finally:
+                            batch_sem.release()
+
+                    fwd_queue: queue.Queue[Optional[tuple[int, int, dict[str, Any], bytes]]] = queue.Queue(maxsize=8)
+
+                    def _fwd_worker() -> None:
+                        nonlocal next_write_seq
+                        if tp_channel is not None:
+                            tp_channel.bind_thread()
+                        while True:
+                            item = fwd_queue.get()
+                            try:
+                                if item is None:
+                                    return
+                                s_id, f_op, f_meta, f_payload = item
+                                if conn_broken or stop:
+                                    with out_cond:
+                                        if next_write_seq <= s_id:
+                                            next_write_seq = s_id + 1
+                                        out_cond.notify_all()
+                                    continue
+                                _run_and_emit(s_id, f_op, f_meta, f_payload)
+                            finally:
+                                fwd_queue.task_done()
+
+                    fwd_thread = threading.Thread(target=_fwd_worker, name="uswarm-fwd-fifo", daemon=True)
+                    fwd_thread.start()
+
                     seq = 0
                     try:
                         while not stop and not conn_broken:
@@ -1152,30 +1709,53 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                             except (EOFError, OSError):
                                 break
                             except Exception as exc:
-                                try:
-                                    write_frame(conn, OP_ERROR, {"error": str(exc)})
-                                except OSError:
-                                    pass
+                                _drain_until(seq)
+                                if not conn_broken:
+                                    try:
+                                        write_frame(conn, OP_ERROR, {"error": str(exc)})
+                                    except OSError:
+                                        pass
                                 break
                             cur_seq = seq
                             seq += 1
+                            helper = meta.get("helper") if op == OP_FORWARD else None
                             if op == OP_FORWARD_BATCH and server.direct_next is not None and dist_world <= 1:
-                                pool.submit(_run_and_emit, cur_seq, op, meta, payload)
+                                if last_fifo_seq >= next_write_seq:
+                                    _drain_until(last_fifo_seq + 1)
+                                    if conn_broken or stop:
+                                        break
+                                batch_sem.acquire()
+                                last_batch_seq = cur_seq
+                                try:
+                                    pool.submit(_run_batch_and_release, cur_seq, op, meta, payload)
+                                except Exception:
+                                    batch_sem.release()
+                                    raise
+                            elif (op == OP_FORWARD and helper not in ("connect_direct", "disconnect_direct")) or op == OP_FORWARD_BATCH:
+                                if last_batch_seq >= next_write_seq:
+                                    _drain_until(last_batch_seq + 1)
+                                    if conn_broken or stop:
+                                        break
+                                last_fifo_seq = cur_seq
+                                fwd_queue.put((cur_seq, op, meta, payload))
                             else:
-                                # Wait for any earlier pipelined batches to flush before running control/single-step ops.
-                                with out_cond:
-                                    while next_write_seq < cur_seq and not conn_broken:
-                                        out_cond.wait(timeout=0.002)
+                                # Control ops (OP_OPEN, OP_CLOSE, OP_INFO, OP_TRUNCATE, connect/disconnect_direct):
+                                # drain all prior pipelined work before executing so there are zero races.
+                                _drain_until(cur_seq)
+                                if conn_broken or stop:
+                                    break
                                 _run_and_emit(cur_seq, op, meta, payload)
                     finally:
+                        fwd_queue.put(None)
+                        fwd_thread.join()
                         pool.shutdown(wait=True)
             finally:
                 if conn in active_conn:
                     active_conn.remove(conn)
     finally:
-        if dist is not None and dist_world > 1:
+        if tp_channel is not None:
             try:
-                dist.broadcast_object_list([None], src=0)
+                tp_channel.send_shutdown()
             except Exception:
                 pass
             try:
@@ -1194,6 +1774,12 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
 
 
 def main() -> None:
+    if sys.platform.startswith("linux") and int(os.environ.get("WORLD_SIZE", "1") or 1) > 1:
+        try:
+            import ctypes as _ctypes
+            _ctypes.CDLL("libc.so.6").prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(description="µSwarm Pipeline Stage Worker")
     parser.add_argument("--socket", default=None, help="Unix domain socket path (POSIX)")
     parser.add_argument("--tcp-port", type=int, default=None, help="Loopback 127.0.0.1 TCP port (0 = ephemeral, used on Windows)")

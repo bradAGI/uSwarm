@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -797,6 +798,50 @@ def _top1_prob_torch(logits_1d: torch.Tensor) -> Tuple[int, float]:
     return int(idx.item()), prob
 
 
+def _top1_prob_torch_gpu(logits_1d: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Return `(argmax_idx_tensor, top1_prob_tensor)` directly on device with ZERO CPU sync."""
+    f = logits_1d.float()
+    max_v, idx = torch.max(f, dim=-1)
+    lse = torch.logsumexp(f, dim=-1)
+    prob = torch.exp(max_v - lse)
+    return idx, prob
+
+
+class _MTPStaticGraphCache:
+    """1-layer static KV cache for CUDA/HIP Graph capture of `NativeMTPDraftHead` rollouts."""
+
+    def __init__(self, k_buf: torch.Tensor, v_buf: torch.Tensor, write_pos: torch.Tensor) -> None:
+        self.k_buf = k_buf
+        self.v_buf = v_buf
+        self.write_pos = write_pos
+
+    def get_seq_length(self, layer_idx: int = 0) -> int:
+        return 0
+
+    def update(
+        self,
+        key_states: torch.Tensor,
+        value_states: torch.Tensor,
+        layer_idx: int = 0,
+        cache_kwargs: Optional[dict[str, Any]] = None,
+        **extra: Any,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        self.k_buf.index_copy_(2, self.write_pos, key_states)
+        self.v_buf.index_copy_(2, self.write_pos, value_states)
+        return self.k_buf, self.v_buf
+
+
+def _mtp_rocm_supports_hip_graphs(device: torch.device) -> bool:
+    if not getattr(torch.version, "hip", None):
+        return True
+    try:
+        gcn_arch = str(getattr(torch.cuda.get_device_properties(device), "gcnArchName", "") or "").lower()
+        base_arch = gcn_arch.split(":", 1)[0]
+        return base_arch.startswith(("gfx90a", "gfx94", "gfx95", "gfx11", "gfx12"))
+    except Exception:
+        return False
+
+
 class _GroupRMSNorm(nn.Module):
     """Per-stream zero-centered grouped RMSNorm used by Qwen4 hyper-connection MTP (`group_size=hidden_size`)."""
 
@@ -884,6 +929,18 @@ class NativeMTPDraftHead(nn.Module):
         self.register_buffer("_zero_scalar", torch.zeros((), device=device, dtype=dtype), persistent=False)
         self.register_buffer("_ninf_scalar", torch.full((), torch.finfo(dtype).min, device=device, dtype=dtype), persistent=False)
         self.sessions: Dict[str, Any] = {}
+        cg_env = os.environ.get("USWARM_MTP_CUDA_GRAPHS", "1").strip().lower()
+        self._use_cg: bool = (
+            device.type == "cuda"
+            and cg_env not in ("0", "false", "no", "off")
+            and (cg_env == "force" or _mtp_rocm_supports_hip_graphs(device))
+            and self.layout != "qwen4_hc_mtp"
+            and self.mtp_cache_cfg is None
+            and getattr(mtp_layer, "linear_attn", None) is None
+            and getattr(getattr(mtp_layer, "self_attn", None), "indexer", None) is None
+            and not getattr(config, "kv_lora_rank", None)
+        )
+        self._cg_bundle: Optional[dict[str, Any]] = None
         self.eval()
 
     @classmethod
@@ -1246,6 +1303,91 @@ class NativeMTPDraftHead(nn.Module):
         logits = self.lm_head(self.final_norm(h_out[:, -1:, :]))
         return h_out, logits
 
+    @staticmethod
+    def _extract_layer0_kv(cache: Any) -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
+        """Extract `(k, v)` tensors from layer 0 of an HF DynamicCache (4.x or 5.x)."""
+        layers = getattr(cache, "layers", None)
+        if layers and len(layers) > 0:
+            l0 = layers[0]
+            k = getattr(l0, "keys", None)
+            v = getattr(l0, "values", None)
+            if isinstance(k, torch.Tensor) and isinstance(v, torch.Tensor):
+                return k, v
+        kc = getattr(cache, "key_cache", None)
+        vc = getattr(cache, "value_cache", None)
+        if isinstance(kc, list) and isinstance(vc, list) and kc and vc:
+            if isinstance(kc[0], torch.Tensor) and isinstance(vc[0], torch.Tensor):
+                return kc[0], vc[0]
+        return None
+
+    def _ensure_mtp_cg(self, num_kv_heads: int, head_dim: int) -> dict[str, Any]:
+        """Capture a static 1-step CUDA/HIP graph for `NativeMTPDraftHead` autoregressive rollouts."""
+        if self._cg_bundle is not None:
+            return self._cg_bundle
+        assert self.eh_proj is not None
+        dev = self.device
+        dt = self.dtype
+        k_buf = torch.zeros((1, num_kv_heads, self.max_seq_len, head_dim), device=dev, dtype=dt)
+        v_buf = torch.zeros((1, num_kv_heads, self.max_seq_len, head_dim), device=dev, dtype=dt)
+        hid_buf = torch.zeros((1, 1, self.hidden_size), device=dev, dtype=dt)
+        tok_buf = torch.ones((1, 1), device=dev, dtype=torch.long)
+        pos_buf = torch.zeros((1,), device=dev, dtype=torch.long)
+        mask_buf = torch.full((1, 1, 1, self.max_seq_len), torch.finfo(dt).min, device=dev, dtype=dt)
+        gcache = _MTPStaticGraphCache(k_buf, v_buf, pos_buf)
+
+        def step() -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            emb = self.enorm(self.embed_tokens(tok_buf))
+            hn = self.hnorm(hid_buf)
+            x = self.eh_proj(torch.cat((emb, hn), dim=-1))
+            pos2d = pos_buf.unsqueeze(0)
+            pos_rot = pos2d[None, ...].expand(3, 1, 1) if self.uses_mrope else pos2d
+            kw: dict[str, Any] = {"attention_mask": mask_buf}
+            if self.layer_sig.get("has_pos_emb") and self.rotary_emb is not None:
+                kw["position_embeddings"] = self.rotary_emb(x, pos_rot)
+            if self.layer_sig.get("has_pos_ids"):
+                kw["position_ids"] = pos_rot
+            if self.layer_sig.get("has_use_cache"):
+                kw["use_cache"] = True
+            if self.layer_sig.get("has_cache"):
+                kw["cache"] = gcache
+            elif self.layer_sig.get("has_past_kv"):
+                kw["past_key_values"] = gcache
+            if self.layer_sig.get("has_cache_pos"):
+                kw["cache_position"] = pos_buf
+            out = self.mtp_layer(x, **kw)
+            h_out = out[0] if isinstance(out, tuple) else out
+            logits = self.lm_head(self.final_norm(h_out[:, -1:, :]))
+            idx_t, prob_t = _top1_prob_torch_gpu(logits[0, 0])
+            return h_out, idx_t.view(1, 1), prob_t.view(1)
+
+        with torch.cuda.device(dev):
+            stream = torch.cuda.Stream(device=dev)
+            stream.wait_stream(torch.cuda.current_stream(dev))
+            with torch.cuda.stream(stream):
+                for _ in range(3):
+                    h_out_buf, tok_out_buf, prob_out_buf = step()
+            torch.cuda.current_stream(dev).wait_stream(stream)
+
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g, stream=stream):
+                h_out_buf, tok_out_buf, prob_out_buf = step()
+            torch.cuda.current_stream(dev).wait_stream(stream)
+
+        self._cg_bundle = {
+            "graph": g,
+            "k_buf": k_buf,
+            "v_buf": v_buf,
+            "hid_buf": hid_buf,
+            "tok_buf": tok_buf,
+            "pos_buf": pos_buf,
+            "mask_buf": mask_buf,
+            "h_out_buf": h_out_buf,
+            "tok_out_buf": tok_out_buf,
+            "prob_out_buf": prob_out_buf,
+            "cache": gcache,
+        }
+        return self._cg_bundle
+
     @torch.inference_mode()
     def ingest_and_draft(
         self,
@@ -1274,14 +1416,98 @@ class NativeMTPDraftHead(nn.Module):
         h_out, logits = self._run_one(h_pre_norm[:, :L_in, :].to(device=self.device, dtype=self.dtype), tok_t, pos_ids, sess["cache"], end)
         sess["seq_len"] = end
 
-        if min_prob > 0.0 or eff_max_k > k:
-            first_tok, last_prob = _top1_prob_torch(logits[0, 0])
+        need_probs = (min_prob > 0.0) or (eff_max_k > k)
+        if k == 1 and eff_max_k == 1:
+            return [int(logits[0, 0].argmax().item())]
+
+        # Keep predicted token IDs (and optional top-1 probs) on GPU across all rollout steps;
+        # perform ONE single `.tolist()` sync after the k-step loop (zero per-step `.item()` stalls!).
+        draft_toks_gpu = torch.empty((eff_max_k,), device=self.device, dtype=torch.long)
+        draft_probs_gpu = torch.empty((eff_max_k,), device=self.device, dtype=torch.float32) if need_probs else None
+
+        if need_probs and draft_probs_gpu is not None:
+            first_idx_t, first_prob_t = _top1_prob_torch_gpu(logits[0, 0])
+            draft_toks_gpu[0] = first_idx_t
+            draft_probs_gpu[0] = first_prob_t
         else:
-            first_tok = int(logits[0, 0].argmax().item())
-            last_prob = 1.0
-        drafts = [first_tok]
-        if k == 1 or (eos_token_ids and first_tok in eos_token_ids) or (min_prob > 0.0 and last_prob < min_prob):
-            return drafts
+            first_idx_t = logits[0, 0].argmax()
+            draft_toks_gpu[0] = first_idx_t
+
+        def _trim_chunk(tok_vals: List[int], prob_vals: Optional[List[float]], start_i: int) -> Tuple[List[int], bool, float]:
+            kept: List[int] = []
+            last_p = 1.0
+            for idx_local, tv in enumerate(tok_vals):
+                gi = start_i + idx_local
+                pv = prob_vals[idx_local] if prob_vals is not None else 1.0
+                if gi >= k and last_p < 0.78:
+                    return kept, False, last_p
+                kept.append(int(tv))
+                last_p = pv
+                if eos_token_ids and tv in eos_token_ids:
+                    return kept, False, last_p
+                if min_prob > 0.0 and pv < min_prob:
+                    return kept, False, last_p
+            return kept, True, last_p
+
+        # Fast path: static CUDA/HIP Graph replay for standard-attention MTP rollouts (ZERO cache crop & ZERO syncs!)
+        if self._use_cg and k > 1:
+            kv0 = self._extract_layer0_kv(sess["cache"])
+            if kv0 is not None and int(kv0[0].shape[2]) >= end:
+                try:
+                    k0, v0 = kv0
+                    cg = self._ensure_mtp_cg(int(k0.shape[1]), int(k0.shape[3]))
+                    with torch.cuda.device(self.device):
+                        cg["k_buf"][:, :, :end, :].copy_(k0[:, :, :end, :])
+                        cg["v_buf"][:, :, :end, :].copy_(v0[:, :, :end, :])
+                        cg["hid_buf"].copy_(h_out[:, -1:, :])
+                        cg["tok_buf"].copy_(first_idx_t.view(1, 1))
+                        cur_pos = end
+                        for step_i in range(1, k):
+                            cg["pos_buf"].copy_(self._pos_table[cur_pos : cur_pos + 1])
+                            keep = (self._pos_table <= cur_pos).view(1, 1, 1, self.max_seq_len)
+                            cg["mask_buf"].copy_(torch.where(keep, self._zero_scalar, self._ninf_scalar))
+                            cg["graph"].replay()
+                            draft_toks_gpu[step_i] = cg["tok_out_buf"][0, 0]
+                            if draft_probs_gpu is not None:
+                                draft_probs_gpu[step_i] = cg["prob_out_buf"][0]
+                            cg["hid_buf"].copy_(cg["h_out_buf"])
+                            cg["tok_buf"].copy_(cg["tok_out_buf"])
+                            cur_pos += 1
+                        tok_k = draft_toks_gpu[:k].tolist()
+                        prob_k = draft_probs_gpu[:k].tolist() if draft_probs_gpu is not None else None
+                        drafts, cont, last_p = _trim_chunk(tok_k, prob_k, 0)
+                        if cont and eff_max_k > k and last_p >= 0.78:
+                            for step_i in range(k, eff_max_k):
+                                cg["pos_buf"].copy_(self._pos_table[cur_pos : cur_pos + 1])
+                                keep = (self._pos_table <= cur_pos).view(1, 1, 1, self.max_seq_len)
+                                cg["mask_buf"].copy_(torch.where(keep, self._zero_scalar, self._ninf_scalar))
+                                cg["graph"].replay()
+                                draft_toks_gpu[step_i] = cg["tok_out_buf"][0, 0]
+                                if draft_probs_gpu is not None:
+                                    draft_probs_gpu[step_i] = cg["prob_out_buf"][0]
+                                cg["hid_buf"].copy_(cg["h_out_buf"])
+                                cg["tok_buf"].copy_(cg["tok_out_buf"])
+                                cur_pos += 1
+                            tok_ext = draft_toks_gpu[k:eff_max_k].tolist()
+                            prob_ext = draft_probs_gpu[k:eff_max_k].tolist() if draft_probs_gpu is not None else None
+                            # Check continuation from last_p of step k-1
+                            ext_kept: List[int] = []
+                            prev_p = last_p
+                            for idx_local, tv in enumerate(tok_ext):
+                                if prev_p < 0.78:
+                                    break
+                                pv = prob_ext[idx_local] if prob_ext is not None else 1.0
+                                ext_kept.append(int(tv))
+                                prev_p = pv
+                                if eos_token_ids and tv in eos_token_ids:
+                                    break
+                                if min_prob > 0.0 and pv < min_prob:
+                                    break
+                            drafts.extend(ext_kept)
+                        return drafts
+                except Exception:
+                    self._use_cg = False
+                    self._cg_bundle = None
 
         # Enable past recording on DynamicCompressedLayer before speculative rollout so crop(-rolled) is exact!
         for l in getattr(sess["cache"], "layers", []):
@@ -1292,27 +1518,55 @@ class NativeMTPDraftHead(nn.Module):
                 except TypeError:
                     fn()
 
-        # Autoregressive multi-step rollout with optional confidence early-stop & high-confidence extension!
+        # Zero-sync GPU-resident eager rollout: keep `cur_tok_t` on GPU across all k steps,
+        # syncing ONCE via `.tolist()` at the end of the k-step loop (and at most once more for extension)!
         cur_h = h_out[:, -1:, :]
-        cur_tok = first_tok
+        cur_tok_t = first_idx_t.view(1, 1)
         cur_pos = end
-        for step_i in range(1, eff_max_k):
-            if step_i >= k and last_prob < 0.78:
-                break
-            t_i = torch.tensor([[cur_tok]], device=self.device, dtype=torch.long)
+        for step_i in range(1, k):
             p_i = self._pos_table[cur_pos : cur_pos + 1]
-            cur_h, logits_i = self._run_one(cur_h, t_i, p_i, sess["cache"], cur_pos + 1)
-            if min_prob > 0.0 or eff_max_k > k:
-                nxt, last_prob = _top1_prob_torch(logits_i[0, 0])
+            cur_h, logits_i = self._run_one(cur_h, cur_tok_t, p_i, sess["cache"], cur_pos + 1)
+            if need_probs and draft_probs_gpu is not None:
+                nxt_t, nxt_p = _top1_prob_torch_gpu(logits_i[0, 0])
+                draft_toks_gpu[step_i] = nxt_t
+                draft_probs_gpu[step_i] = nxt_p
             else:
-                nxt = int(logits_i[0, 0].argmax().item())
-            drafts.append(nxt)
-            cur_tok = nxt
+                nxt_t = logits_i[0, 0].argmax()
+                draft_toks_gpu[step_i] = nxt_t
+            cur_tok_t = nxt_t.view(1, 1)
             cur_pos += 1
-            if eos_token_ids and nxt in eos_token_ids:
-                break
-            if min_prob > 0.0 and last_prob < min_prob:
-                break
+
+        tok_k = draft_toks_gpu[:k].tolist()
+        prob_k = draft_probs_gpu[:k].tolist() if draft_probs_gpu is not None else None
+        drafts, cont, last_p = _trim_chunk(tok_k, prob_k, 0)
+
+        if cont and eff_max_k > k and last_p >= 0.78:
+            for step_i in range(k, eff_max_k):
+                p_i = self._pos_table[cur_pos : cur_pos + 1]
+                cur_h, logits_i = self._run_one(cur_h, cur_tok_t, p_i, sess["cache"], cur_pos + 1)
+                if need_probs and draft_probs_gpu is not None:
+                    nxt_t, nxt_p = _top1_prob_torch_gpu(logits_i[0, 0])
+                    draft_toks_gpu[step_i] = nxt_t
+                    draft_probs_gpu[step_i] = nxt_p
+                else:
+                    nxt_t = logits_i[0, 0].argmax()
+                    draft_toks_gpu[step_i] = nxt_t
+                cur_tok_t = nxt_t.view(1, 1)
+                cur_pos += 1
+            tok_ext = draft_toks_gpu[k:eff_max_k].tolist()
+            prob_ext = draft_probs_gpu[k:eff_max_k].tolist() if draft_probs_gpu is not None else None
+            prev_p = last_p
+            for idx_local, tv in enumerate(tok_ext):
+                if prev_p < 0.78:
+                    break
+                pv = prob_ext[idx_local] if prob_ext is not None else 1.0
+                drafts.append(int(tv))
+                prev_p = pv
+                if eos_token_ids and tv in eos_token_ids:
+                    break
+                if min_prob > 0.0 and pv < min_prob:
+                    break
+
         # Roll back speculative rollout entries in MTP cache so next verified step stays aligned with `end`.
         rolled = cur_pos - end
         if rolled > 0:
@@ -1502,4 +1756,4 @@ class NativeMTPDraftHead(nn.Module):
         }
 
     def info(self) -> dict[str, Any]:
-        return {"kind": "native_mtp", "layout": self.layout}
+        return {"kind": "native_mtp", "layout": self.layout, "cuda_graphs": self._use_cg}

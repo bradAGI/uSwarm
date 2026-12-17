@@ -37,10 +37,14 @@ from transformers import AutoConfig, AutoModelForCausalLM
 from transformers.cache_utils import DynamicCache
 
 from wire import (
+    _sample_rows_gpu,
     decode_mxfp8_numpy,
     encode_mxfp8_numpy,
     sample_token_from_logits,
+    sample_token_from_logits_gpu,
     verify_speculative_logits,
+    verify_speculative_logits_gpu,
+    verify_speculative_tree_gpu,
 )
 from eagle3 import (
     Eagle3DraftHead,
@@ -213,7 +217,9 @@ def resolve_dtype(config: Any, device: torch.device, dtype: str = "auto") -> tor
 
 
 class StaticStageKVCache:
-    """Preallocated per-session KV cache with O(1) truncate(), optional 8-bit FP8/INT8 storage, and slab pooling."""
+    """Preallocated per-session KV + optional hybrid DeltaNet static cache with O(1) attention truncate,
+    optional 8-bit FP8/INT8 KV storage, speculative rollback history for linear layers, and slab pooling.
+    """
 
     def __init__(
         self,
@@ -225,7 +231,9 @@ class StaticStageKVCache:
         dtype: torch.dtype,
         layer_devices: Optional[List[torch.device]] = None,
         kv_bits: int = 0,
+        linear_specs: Optional[Dict[int, Tuple[int, int, int, int, int]]] = None,
     ) -> None:
+        self.num_layers = num_layers
         self.max_seq_len = max_seq_len
         self.seq_len = 0
         self.compute_dtype = dtype
@@ -235,25 +243,44 @@ class StaticStageKVCache:
         self._end_pos = 0
         devs = layer_devices if (layer_devices and len(layer_devices) == num_layers) else [device] * num_layers
         self.layer_devices = devs
+        self.linear_specs: Dict[int, Tuple[int, int, int, int, int]] = dict(linear_specs or {})
+        self.has_linear: bool = bool(self.linear_specs)
+
+        # Static per-layer DeltaNet buffers for hybrid Qwen models (`linear_attention` layers need no KV cache!)
+        self.conv_states: List[Optional[torch.Tensor]] = [None] * num_layers
+        self.recurrent_states: List[Optional[torch.Tensor]] = [None] * num_layers
+        self.conv_has_prev: List[bool] = [False] * num_layers
+        self.rec_has_prev: List[bool] = [False] * num_layers
+        self._record_past: bool = False
+        self._rec_steps: int = 0
+        self._conv_history: Dict[int, torch.Tensor] = {}
+        self._rec_history: Dict[int, List[torch.Tensor]] = {}
+
+        for l_idx, spec in self.linear_specs.items():
+            conv_dim, conv_k, n_vh, dk, dv = spec
+            ldev = devs[l_idx]
+            self.conv_states[l_idx] = torch.zeros((1, conv_dim, conv_k), device=ldev, dtype=dtype)
+            self.recurrent_states[l_idx] = torch.zeros((1, n_vh, dk, dv), device=ldev, dtype=torch.float32)
+
         if self.kv_bits == 8:
             use_fp8 = hasattr(torch, "float8_e4m3fn") and all(_cuda_supports_fp8(d) for d in set(devs))
             self.kv_mode = "fp8" if use_fp8 else "int8"
             self.kv_dtype = torch.float8_e4m3fn if use_fp8 else torch.int8
             self._kv_max_q = 448.0 if use_fp8 else 127.0
-            self.k_cache = [
-                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=self.kv_dtype)
+            self.k_cache: List[Optional[torch.Tensor]] = [
+                None if i in self.linear_specs else torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=self.kv_dtype)
                 for i in range(num_layers)
             ]
-            self.v_cache = [
-                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=self.kv_dtype)
+            self.v_cache: List[Optional[torch.Tensor]] = [
+                None if i in self.linear_specs else torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=self.kv_dtype)
                 for i in range(num_layers)
             ]
-            self.k_scale: Optional[List[torch.Tensor]] = [
-                torch.empty((1, num_kv_heads, max_seq_len, 1), device=devs[i], dtype=torch.float16)
+            self.k_scale: Optional[List[Optional[torch.Tensor]]] = [
+                None if i in self.linear_specs else torch.empty((1, num_kv_heads, max_seq_len, 1), device=devs[i], dtype=torch.float16)
                 for i in range(num_layers)
             ]
-            self.v_scale: Optional[List[torch.Tensor]] = [
-                torch.empty((1, num_kv_heads, max_seq_len, 1), device=devs[i], dtype=torch.float16)
+            self.v_scale: Optional[List[Optional[torch.Tensor]]] = [
+                None if i in self.linear_specs else torch.empty((1, num_kv_heads, max_seq_len, 1), device=devs[i], dtype=torch.float16)
                 for i in range(num_layers)
             ]
         else:
@@ -261,15 +288,31 @@ class StaticStageKVCache:
             self.kv_dtype = dtype
             self._kv_max_q = 0.0
             self.k_cache = [
-                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+                None if i in self.linear_specs else torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
                 for i in range(num_layers)
             ]
             self.v_cache = [
-                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+                None if i in self.linear_specs else torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
                 for i in range(num_layers)
             ]
             self.k_scale = None
             self.v_scale = None
+
+    def reset(self) -> None:
+        self.seq_len = 0
+        self._record_past = False
+        self._rec_steps = 0
+        self._conv_history.clear()
+        self._rec_history.clear()
+        for l_idx in self.linear_specs:
+            cs = self.conv_states[l_idx]
+            rs = self.recurrent_states[l_idx]
+            if cs is not None:
+                cs.zero_()
+            if rs is not None:
+                rs.zero_()
+            self.conv_has_prev[l_idx] = False
+            self.rec_has_prev[l_idx] = False
 
     def get_seq_length(self, layer_idx: int = 0) -> int:
         return self.seq_len
@@ -278,6 +321,84 @@ class StaticStageKVCache:
         self._write_pos = cache_position
         self._write_pos_by_dev = {cache_position.device: cache_position}
         self._end_pos = end_pos
+
+    # --- Linear-attention (GatedDeltaNet) cache interface ---
+    def get_conv_state(self, layer_idx: int, state_idx: int = 0) -> Optional[torch.Tensor]:
+        if state_idx != 0 or not self.conv_has_prev[layer_idx]:
+            return None
+        return self.conv_states[layer_idx]
+
+    def get_recurrent_state(self, layer_idx: int, state_idx: int = 0) -> Optional[torch.Tensor]:
+        if state_idx != 0 or not self.rec_has_prev[layer_idx]:
+            return None
+        return self.recurrent_states[layer_idx]
+
+    def is_recording_past(self, layer_idx: int = 0) -> bool:
+        return self._record_past
+
+    def get_recurrent_states_to_keep(self, layer_idx: int = 0) -> int:
+        return self._rec_steps if self._record_past else 0
+
+    def increase_count(self, layer_idx: int = 0, state_idx: int = 0) -> None:
+        return
+
+    def activate_past_recording(self, steps: int = 0) -> None:
+        self._record_past = True
+        self._rec_steps = int(steps)
+        self._conv_history.clear()
+        self._rec_history.clear()
+
+    def clear_past_recording(self) -> None:
+        self._record_past = False
+        self._rec_steps = 0
+        self._conv_history.clear()
+        self._rec_history.clear()
+
+    def update_conv_state(
+        self,
+        conv_states: torch.Tensor,
+        layer_idx: int,
+        state_idx: int = 0,
+        conv_kernel_size: Optional[int] = None,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        st = self.conv_states[layer_idx]
+        assert st is not None
+        k_sz = int(conv_kernel_size or st.shape[-1])
+        if not self.conv_has_prev[layer_idx]:
+            self.conv_has_prev[layer_idx] = True
+            full = conv_states
+            if full.shape[-1] < k_sz:
+                full = torch.nn.functional.pad(full, (k_sz - full.shape[-1], 0))
+        else:
+            full = torch.cat((st, conv_states), dim=-1)
+        if self._record_past:
+            self._conv_history[layer_idx] = full
+        st.copy_(full[..., -k_sz:])
+        return full
+
+    def update_recurrent_state(
+        self,
+        recurrent_states: Any,
+        layer_idx: int,
+        state_idx: int = 0,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        rs = self.recurrent_states[layer_idx]
+        assert rs is not None
+        if isinstance(recurrent_states, list):
+            if self._record_past:
+                prev = rs.clone() if self.rec_has_prev[layer_idx] else torch.zeros_like(rs)
+                self._rec_history[layer_idx] = [prev] + list(recurrent_states)
+            last_state = recurrent_states[-1]
+        else:
+            if self._record_past:
+                prev = rs.clone() if self.rec_has_prev[layer_idx] else torch.zeros_like(rs)
+                self._rec_history[layer_idx] = [prev, recurrent_states.clone()]
+            last_state = recurrent_states
+        rs.copy_(last_state)
+        self.rec_has_prev[layer_idx] = True
+        return rs
 
     def update(
         self,
@@ -288,12 +409,18 @@ class StaticStageKVCache:
         **extra: Any,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         assert self._write_pos is not None
-        dev = self.k_cache[layer_idx].device
+        kc = self.k_cache[layer_idx]
+        vc = self.v_cache[layer_idx]
+        assert kc is not None and vc is not None
+        dev = kc.device
         wp = self._write_pos_by_dev.get(dev)
         if wp is None:
             wp = self._write_pos.to(device=dev, non_blocking=True)
             self._write_pos_by_dev[dev] = wp
         if self.kv_bits == 8 and self.k_scale is not None and self.v_scale is not None:
+            ks_buf = self.k_scale[layer_idx]
+            vs_buf = self.v_scale[layer_idx]
+            assert ks_buf is not None and vs_buf is not None
             max_q = self._kv_max_q
             ks = (key_states.abs().amax(dim=-1, keepdim=True).float() / max_q).clamp(min=1e-6)
             vs = (value_states.abs().amax(dim=-1, keepdim=True).float() / max_q).clamp(min=1e-6)
@@ -303,45 +430,97 @@ class StaticStageKVCache:
             else:
                 kq = torch.round(key_states.float() / ks).clamp(-max_q, max_q).to(self.kv_dtype)
                 vq = torch.round(value_states.float() / vs).clamp(-max_q, max_q).to(self.kv_dtype)
-            self.k_cache[layer_idx].view(torch.uint8).index_copy_(2, wp, kq.view(torch.uint8))
-            self.v_cache[layer_idx].view(torch.uint8).index_copy_(2, wp, vq.view(torch.uint8))
-            self.k_scale[layer_idx].index_copy_(2, wp, ks.to(torch.float16))
-            self.v_scale[layer_idx].index_copy_(2, wp, vs.to(torch.float16))
+            kc.view(torch.uint8).index_copy_(2, wp, kq.view(torch.uint8))
+            vc.view(torch.uint8).index_copy_(2, wp, vq.view(torch.uint8))
+            ks_buf.index_copy_(2, wp, ks.to(torch.float16))
+            vs_buf.index_copy_(2, wp, vs.to(torch.float16))
             dt = key_states.dtype
-            k_out = self.k_cache[layer_idx][:, :, : self._end_pos, :].to(dt) * self.k_scale[layer_idx][:, :, : self._end_pos, :].to(dt)
-            v_out = self.v_cache[layer_idx][:, :, : self._end_pos, :].to(dt) * self.v_scale[layer_idx][:, :, : self._end_pos, :].to(dt)
+            k_out = kc[:, :, : self._end_pos, :].to(dt) * ks_buf[:, :, : self._end_pos, :].to(dt)
+            v_out = vc[:, :, : self._end_pos, :].to(dt) * vs_buf[:, :, : self._end_pos, :].to(dt)
             return k_out, v_out
-        self.k_cache[layer_idx].index_copy_(2, wp, key_states)
-        self.v_cache[layer_idx].index_copy_(2, wp, value_states)
+        kc.index_copy_(2, wp, key_states)
+        vc.index_copy_(2, wp, value_states)
         return (
-            self.k_cache[layer_idx][:, :, : self._end_pos, :],
-            self.v_cache[layer_idx][:, :, : self._end_pos, :],
+            kc[:, :, : self._end_pos, :],
+            vc[:, :, : self._end_pos, :],
         )
 
     def snapshot_prefix(self, n: int) -> Tuple[Any, ...]:
         # Store prefix snapshots in CPU RAM so multi-turn prefix caching uses 0 MB of GPU VRAM!
-        k_s = [k[:, :, :n, :].detach().to(device="cpu").clone() for k in self.k_cache]
-        v_s = [v[:, :, :n, :].detach().to(device="cpu").clone() for v in self.v_cache]
+        k_s = [None if k is None else k[:, :, :n, :].detach().to(device="cpu").clone() for k in self.k_cache]
+        v_s = [None if v is None else v[:, :, :n, :].detach().to(device="cpu").clone() for v in self.v_cache]
+        lin_snap = (
+            (
+                [None if c is None else c.detach().to(device="cpu").clone() for c in self.conv_states],
+                [None if r is None else r.detach().to(device="cpu").clone() for r in self.recurrent_states],
+                list(self.conv_has_prev),
+                list(self.rec_has_prev),
+            )
+            if self.has_linear
+            else None
+        )
         if self.kv_bits == 8 and self.k_scale is not None and self.v_scale is not None:
-            ks_s = [s[:, :, :n, :].detach().to(device="cpu").clone() for s in self.k_scale]
-            vs_s = [s[:, :, :n, :].detach().to(device="cpu").clone() for s in self.v_scale]
-            return (k_s, v_s, ks_s, vs_s)
-        return (k_s, v_s, None, None)
+            ks_s = [None if s is None else s[:, :, :n, :].detach().to(device="cpu").clone() for s in self.k_scale]
+            vs_s = [None if s is None else s[:, :, :n, :].detach().to(device="cpu").clone() for s in self.v_scale]
+            return (k_s, v_s, ks_s, vs_s, lin_snap)
+        return (k_s, v_s, None, None, lin_snap)
 
     def restore_prefix_snap(self, snap: Tuple[Any, ...], target_len: int) -> None:
-        snap_k, snap_v, snap_ks, snap_vs = snap
+        if len(snap) >= 5:
+            snap_k, snap_v, snap_ks, snap_vs, lin_snap = snap[:5]
+        else:
+            snap_k, snap_v, snap_ks, snap_vs = snap[:4]
+            lin_snap = None
         for l_idx in range(len(self.k_cache)):
-            ldev = self.k_cache[l_idx].device
-            self.k_cache[l_idx][:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
-            self.v_cache[l_idx][:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
-            if snap_ks is not None and snap_vs is not None and self.k_scale is not None and self.v_scale is not None:
-                self.k_scale[l_idx][:, :, :target_len, :].copy_(snap_ks[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
-                self.v_scale[l_idx][:, :, :target_len, :].copy_(snap_vs[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+            kc = self.k_cache[l_idx]
+            vc = self.v_cache[l_idx]
+            if kc is not None and vc is not None and snap_k[l_idx] is not None and snap_v[l_idx] is not None:
+                ldev = kc.device
+                kc[:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+                vc[:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+                if snap_ks is not None and snap_vs is not None and self.k_scale is not None and self.v_scale is not None:
+                    ks_b = self.k_scale[l_idx]
+                    vs_b = self.v_scale[l_idx]
+                    if ks_b is not None and vs_b is not None:
+                        ks_b[:, :, :target_len, :].copy_(snap_ks[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+                        vs_b[:, :, :target_len, :].copy_(snap_vs[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+        if lin_snap is not None and self.has_linear:
+            s_conv, s_rec, s_chp, s_rhp = lin_snap
+            for l_idx in self.linear_specs:
+                cs = self.conv_states[l_idx]
+                rs = self.recurrent_states[l_idx]
+                if cs is not None and s_conv[l_idx] is not None:
+                    cs.copy_(s_conv[l_idx].to(device=cs.device, non_blocking=True))
+                if rs is not None and s_rec[l_idx] is not None:
+                    rs.copy_(s_rec[l_idx].to(device=rs.device, non_blocking=True))
+                self.conv_has_prev[l_idx] = bool(s_chp[l_idx])
+                self.rec_has_prev[l_idx] = bool(s_rhp[l_idx])
+        self.clear_past_recording()
         self.seq_len = target_len
 
     def truncate(self, new_len: int) -> None:
         if new_len < 0 or new_len > self.seq_len:
             raise ValueError(f"Invalid truncate new_len={new_len} for seq_len={self.seq_len}")
+        if new_len == 0:
+            self.reset()
+            return
+        delta = self.seq_len - new_len
+        if delta > 0 and self.has_linear:
+            for l_idx in self.linear_specs:
+                full_c = self._conv_history.get(l_idx)
+                cs = self.conv_states[l_idx]
+                if full_c is not None and cs is not None:
+                    k_sz = int(cs.shape[-1])
+                    end_i = int(full_c.shape[-1]) - delta
+                    start_i = end_i - k_sz
+                    if start_i >= 0 and end_i > start_i:
+                        cs.copy_(full_c[..., start_i:end_i])
+                hist_r = self._rec_history.get(l_idx)
+                rs = self.recurrent_states[l_idx]
+                if hist_r and rs is not None:
+                    keep_idx = max(0, len(hist_r) - 1 - delta)
+                    rs.copy_(hist_r[keep_idx])
+        self.clear_past_recording()
         self.seq_len = new_len
 
 
@@ -1174,15 +1353,17 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
                 hist = getattr(l, "_uswarm_recurrent_history", None)
                 if isinstance(hist, list) and hist:
                     # hist[0] is the pre-verify state; hist[1..seq_len] are states after each step.
-                    keep_idx = max(0, len(hist) - 1 - delta)
-                    snap = hist[keep_idx]
-                    rstates = getattr(l, "recurrent_states", None)
-                    if isinstance(rstates, dict):
-                        for idx_r, st in snap.items():
-                            if isinstance(rstates.get(idx_r), torch.Tensor) and rstates[idx_r].shape == st.shape:
-                                rstates[idx_r].copy_(st)
-                            else:
-                                rstates[idx_r] = st.clone()
+                    # When delta == 0 (all drafts accepted), rstates already holds hist[-1] -> zero copy!
+                    if delta > 0:
+                        keep_idx = max(0, len(hist) - 1 - delta)
+                        snap = hist[keep_idx]
+                        rstates = getattr(l, "recurrent_states", None)
+                        if isinstance(rstates, dict):
+                            for idx_r, st in snap.items():
+                                if isinstance(rstates.get(idx_r), torch.Tensor) and rstates[idx_r].shape == st.shape:
+                                    rstates[idx_r].copy_(st)
+                                else:
+                                    rstates[idx_r] = st.clone()
                     l._uswarm_recurrent_history = None
             elif hasattr(l, "crop"):
                 try:
@@ -1205,7 +1386,11 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
         rstates = getattr(l, "recurrent_states", None)
         if isinstance(rstates, list):
             for idx_r, st in enumerate(rstates):
-                if isinstance(st, torch.Tensor) and st.untyped_storage().nbytes() > st.numel() * st.element_size():
+                if isinstance(st, torch.Tensor) and hasattr(st, "untyped_storage") and st.untyped_storage().nbytes() > st.numel() * st.element_size():
+                    rstates[idx_r] = st.clone()
+        elif delta > 0 and isinstance(rstates, dict):
+            for idx_r, st in list(rstates.items()):
+                if isinstance(st, torch.Tensor) and hasattr(st, "untyped_storage") and st.untyped_storage().nbytes() > st.numel() * st.element_size():
                     rstates[idx_r] = st.clone()
     return cache
 
@@ -1376,6 +1561,7 @@ if _HAS_TRITON:
         K,
         by: tl.constexpr,
         bx: tl.constexpr,
+        SPLIT_K: tl.constexpr,
         stride_xm,
         stride_xk,
         stride_we,
@@ -1384,6 +1570,7 @@ if _HAS_TRITON:
         stride_se,
         stride_sn,
         stride_sk,
+        stride_ys,
         stride_ym,
         stride_yn,
         BLOCK_N: tl.constexpr,
@@ -1391,6 +1578,7 @@ if _HAS_TRITON:
     ):
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
+        pid_sk = tl.program_id(2)
         e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
         offs_k = tl.arange(0, BLOCK_K)
@@ -1401,7 +1589,13 @@ if _HAS_TRITON:
         s_base = s_ptr + e_id * stride_se
         x_row = x_ptr + pid_m * stride_xm
 
-        for k0 in range(0, K, BLOCK_K):
+        k_tiles = tl.cdiv(K, BLOCK_K)
+        tiles_per_split = tl.cdiv(k_tiles, SPLIT_K)
+        t_start = pid_sk * tiles_per_split
+        t_end = tl.minimum(t_start + tiles_per_split, k_tiles)
+
+        for kt in range(t_start, t_end):
+            k0 = kt * BLOCK_K
             k_ids = k0 + offs_k
             k_mask = k_ids < K
             x = tl.load(x_row + k_ids * stride_xk, mask=k_mask, other=0.0).to(tl.float32)
@@ -1414,7 +1608,11 @@ if _HAS_TRITON:
             scale = tl.load(s_base + sn_idx * stride_sn + sk_idx * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
             acc += tl.sum(w * x[None, :], axis=1) * scale
 
-        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
+        tl.store(
+            y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_n * stride_yn,
+            acc.to(y_ptr.dtype.element_ty),
+            mask=n_mask,
+        )
 
     @triton.jit
     def _block_fp8_moe_gate_up_silu_kernel(
@@ -1428,6 +1626,7 @@ if _HAS_TRITON:
         TOP_K,
         by: tl.constexpr,
         bx: tl.constexpr,
+        SPLIT_K: tl.constexpr,
         stride_xm,
         stride_xk,
         stride_we,
@@ -1436,18 +1635,21 @@ if _HAS_TRITON:
         stride_se,
         stride_sn,
         stride_sk,
+        stride_ys,
         stride_ym,
         stride_yn,
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
     ):
-        """Fused single-launch block-FP8 MoE gate+up GEMV + SiLU(gate)*up.
+        """Fused single-launch block-FP8 MoE gate+up GEMV + SiLU(gate)*up with optional Split-K.
 
         Reads x once per K-tile directly via `pid_m // TOP_K` (zero x_pairs copy), computes both
-        gate & up FP8 dot products with block scales in registers, and fuses SiLU(gate)*up.
+        gate & up FP8 dot products with block scales in registers, and fuses SiLU(gate)*up when SPLIT_K==1
+        (or writes [SPLIT_K, M_pairs, 2*I_DIM] fp32 partials when SPLIT_K>1 for a 1-op reduction).
         """
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
+        pid_sk = tl.program_id(2)
         tok_id = pid_m // TOP_K
         e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
@@ -1462,7 +1664,13 @@ if _HAS_TRITON:
         s_base = s_ptr + e_id * stride_se
         x_row = x_ptr + tok_id * stride_xm
 
-        for k0 in range(0, K, BLOCK_K):
+        k_tiles = tl.cdiv(K, BLOCK_K)
+        tiles_per_split = tl.cdiv(k_tiles, SPLIT_K)
+        t_start = pid_sk * tiles_per_split
+        t_end = tl.minimum(t_start + tiles_per_split, k_tiles)
+
+        for kt in range(t_start, t_end):
+            k0 = kt * BLOCK_K
             k_ids = k0 + offs_k
             k_mask = k_ids < K
             x = tl.load(x_row + k_ids * stride_xk, mask=k_mask, other=0.0).to(tl.float32)
@@ -1482,8 +1690,168 @@ if _HAS_TRITON:
             acc_g += tl.sum(wg * x[None, :], axis=1) * sg
             acc_u += tl.sum(wu * x[None, :], axis=1) * su
 
-        act = (acc_g * tl.sigmoid(acc_g)) * acc_u
-        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, act, mask=n_mask)
+        if SPLIT_K == 1:
+            act = (acc_g * tl.sigmoid(acc_g)) * acc_u
+            tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, act.to(y_ptr.dtype.element_ty), mask=n_mask)
+        else:
+            tl.store(y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_n * stride_yn, acc_g, mask=n_mask)
+            tl.store(y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_u * stride_yn, acc_u, mask=n_mask)
+
+    @triton.jit
+    def _block_fp8_moe_grouped_gemm_kernel(
+        x_ptr,
+        w_ptr,
+        s_ptr,
+        tile_expert_ptr,
+        tile_start_ptr,
+        tile_end_ptr,
+        sorted_tok_ptr,
+        y_ptr,
+        N,
+        K,
+        by: tl.constexpr,
+        bx: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_we,
+        stride_wn,
+        stride_wk,
+        stride_se,
+        stride_sn,
+        stride_sk,
+        stride_ym,
+        stride_yn,
+        GATHER_X: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        """Grouped tiled Block-FP8 MoE GEMM: reads each active expert's weights ONCE per BLOCK_M tokens."""
+        pid_t = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        m_start = tl.load(tile_start_ptr + pid_t)
+        m_end = tl.load(tile_end_ptr + pid_t)
+        if m_start >= m_end:
+            return
+        e_id = tl.load(tile_expert_ptr + pid_t).to(tl.int64)
+        offs_m = m_start + tl.arange(0, BLOCK_M)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_k = tl.arange(0, BLOCK_K)
+        m_mask = offs_m < m_end
+        n_mask = offs_n < N
+        if GATHER_X:
+            src_m = tl.load(sorted_tok_ptr + offs_m, mask=m_mask, other=0)
+        else:
+            src_m = offs_m
+
+        sn_idx = offs_n // by
+        w_base = w_ptr + e_id * stride_we
+        s_base = s_ptr + e_id * stride_se
+        acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+        for k0 in range(0, K, BLOCK_K):
+            k_ids = k0 + offs_k
+            k_mask = k_ids < K
+            a = tl.load(
+                x_ptr + src_m[:, None] * stride_xm + k_ids[None, :] * stride_xk,
+                mask=m_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            )
+            w = tl.load(
+                w_base + offs_n[:, None] * stride_wn + k_ids[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            sk_idx = k0 // bx
+            scale = tl.load(s_base + sn_idx * stride_sn + sk_idx * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
+            w_sc = (w * scale[:, None]).to(a.dtype)
+            acc += tl.dot(a, tl.trans(w_sc))
+
+        tl.store(
+            y_ptr + offs_m[:, None] * stride_ym + offs_n[None, :] * stride_yn,
+            acc.to(y_ptr.dtype.element_ty),
+            mask=m_mask[:, None] & n_mask[None, :],
+        )
+
+    @triton.jit
+    def _int4_moe_grouped_gemm_kernel(
+        x_ptr,
+        q_ptr,
+        s_ptr,
+        tile_expert_ptr,
+        tile_start_ptr,
+        tile_end_ptr,
+        sorted_tok_ptr,
+        y_ptr,
+        N,
+        K,
+        stride_xm,
+        stride_xk,
+        stride_qe,
+        stride_qn,
+        stride_qk,
+        stride_se,
+        stride_sn,
+        stride_sg,
+        stride_ym,
+        stride_yn,
+        GROUP_SIZE: tl.constexpr,
+        GATHER_X: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        """Grouped tiled packed-INT4 MoE GEMM: reads each active expert's weights ONCE per BLOCK_M tokens."""
+        pid_t = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        m_start = tl.load(tile_start_ptr + pid_t)
+        m_end = tl.load(tile_end_ptr + pid_t)
+        if m_start >= m_end:
+            return
+        e_id = tl.load(tile_expert_ptr + pid_t).to(tl.int64)
+        offs_m = m_start + tl.arange(0, BLOCK_M)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_k = tl.arange(0, BLOCK_K)
+        m_mask = offs_m < m_end
+        n_mask = offs_n < N
+        if GATHER_X:
+            src_m = tl.load(sorted_tok_ptr + offs_m, mask=m_mask, other=0)
+        else:
+            src_m = offs_m
+
+        q_base = q_ptr + e_id * stride_qe
+        s_base = s_ptr + e_id * stride_se
+        acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+        for k0 in range(0, K, BLOCK_K):
+            k_ids = k0 + offs_k
+            k_mask = k_ids < K
+            a = tl.load(
+                x_ptr + src_m[:, None] * stride_xm + k_ids[None, :] * stride_xk,
+                mask=m_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            )
+            kw = k_ids // 8
+            shift = (k_ids % 8) * 4
+            packed = tl.load(
+                q_base + offs_n[:, None] * stride_qn + kw[None, :] * stride_qk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0,
+            )
+            g_idx = k_ids // GROUP_SIZE
+            sc = tl.load(
+                s_base + offs_n[:, None] * stride_sn + g_idx[None, :] * stride_sg,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=1.0,
+            ).to(tl.float32)
+            w = (((packed >> shift[None, :]) & 0x0F).to(tl.float32) - 8.0) * sc
+            acc += tl.dot(a, tl.trans(w.to(a.dtype)))
+
+        tl.store(
+            y_ptr + offs_m[:, None] * stride_ym + offs_n[None, :] * stride_yn,
+            acc.to(y_ptr.dtype.element_ty),
+            mask=m_mask[:, None] & n_mask[None, :],
+        )
 
     @triton.jit
     def _int4_moe_gemv_kernel(
@@ -1682,36 +2050,173 @@ def _triton_block_fp8_linear(
     return y.reshape(*orig_shape[:-1], N)
 
 
+def _choose_moe_split_k(m_tokens: int, m_pairs: int, k_dim: int, k_blocks: int) -> int:
+    """Adaptive split-K for decode/verify MoE GEMVs so small-M decode saturates all GPU CUs/SMs."""
+    if k_blocks < 2:
+        return 1
+    if m_tokens <= 2 and k_dim >= 2048 and m_pairs <= 24 and k_blocks >= 4:
+        return 4
+    if m_tokens <= 4 and k_dim >= 1024 and m_pairs <= 48 and k_blocks >= 2:
+        return 2
+    return 1
+
+
+def _build_moe_grouped_schedule(
+    top_k_index: torch.Tensor,
+    num_experts: int,
+    block_m: int = 32,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Zero-sync GPU token-by-expert sort + tiled schedule `(order, sorted_tok, tile_expert, tile_start, tile_end, counts)`.
+
+    Produces a deterministic fixed-size schedule of at most `ceil(M_pairs / block_m) + num_experts` tiles
+    using pure GPU `argsort`, `bincount`, `cumsum`, and `searchsorted` (ZERO `.tolist()` / `.item()` syncs!).
+    """
+    dev = top_k_index.device
+    T, K = int(top_k_index.shape[0]), int(top_k_index.shape[1])
+    M_pairs = T * K
+    E = int(num_experts)
+    flat_e = top_k_index.reshape(-1)
+    order = torch.argsort(flat_e, stable=False)
+    sorted_tok = torch.div(order, K, rounding_mode="floor")
+
+    counts = torch.bincount(flat_e, minlength=E)
+    ends = torch.cumsum(counts, dim=0)
+    starts = ends - counts
+    n_tiles_per_e = (counts + (block_m - 1)) // block_m
+    tile_ends = torch.cumsum(n_tiles_per_e, dim=0)
+    tile_starts = tile_ends - n_tiles_per_e
+
+    max_tiles = (M_pairs + block_m - 1) // block_m + E
+    t_ids = torch.arange(max_tiles, device=dev, dtype=torch.long)
+    tile_expert_raw = torch.searchsorted(tile_ends, t_ids, right=True)
+    valid = tile_expert_raw < E
+    tile_expert = tile_expert_raw.clamp(max=max(0, E - 1))
+    local_tile = t_ids - tile_starts.index_select(0, tile_expert)
+    m_start = starts.index_select(0, tile_expert) + local_tile * block_m
+    m_end = torch.minimum(m_start + block_m, ends.index_select(0, tile_expert))
+    zero_t = torch.zeros_like(m_start)
+    tile_start = torch.where(valid, m_start, zero_t)
+    tile_end = torch.where(valid, m_end, zero_t)
+    return order, sorted_tok, tile_expert, tile_start, tile_end, counts
+
+
+def _triton_block_fp8_moe_grouped_gemm(
+    x: torch.Tensor,
+    qweight: torch.Tensor,
+    scale_inv: torch.Tensor,
+    tile_expert: torch.Tensor,
+    tile_start: torch.Tensor,
+    tile_end: torch.Tensor,
+    sorted_tok: torch.Tensor,
+    m_pairs: int,
+    block_size: Tuple[int, int],
+    gather_x: bool = True,
+    block_m: int = 32,
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x.is_cuda:
+        return None
+    by, bx = block_size
+    if bx % 64 != 0:
+        return None
+    N, K = int(qweight.shape[1]), int(qweight.shape[2])
+    y = torch.empty((m_pairs, N), device=x.device, dtype=x.dtype)
+    BLOCK_N = 64
+    BLOCK_K = 64
+    grid = (int(tile_expert.shape[0]), triton.cdiv(N, BLOCK_N))
+    with torch.cuda.device(x.device):
+        _block_fp8_moe_grouped_gemm_kernel[grid](
+            x, qweight, scale_inv,
+            tile_expert, tile_start, tile_end, sorted_tok, y,
+            N, K, by, bx,
+            x.stride(0), x.stride(1),
+            qweight.stride(0), qweight.stride(1), qweight.stride(2),
+            scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
+            y.stride(0), y.stride(1),
+            GATHER_X=gather_x,
+            BLOCK_M=block_m,
+            BLOCK_N=BLOCK_N,
+            BLOCK_K=BLOCK_K,
+            num_warps=4,
+        )
+    return y
+
+
+def _triton_int4_moe_grouped_gemm(
+    x: torch.Tensor,
+    qpacked: torch.Tensor,
+    scales: torch.Tensor,
+    tile_expert: torch.Tensor,
+    tile_start: torch.Tensor,
+    tile_end: torch.Tensor,
+    sorted_tok: torch.Tensor,
+    m_pairs: int,
+    group_size: int,
+    gather_x: bool = True,
+    block_m: int = 32,
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x.is_cuda or group_size % 8 != 0 or qpacked.shape[2] % 4 != 0:
+        return None
+    q32 = qpacked.view(torch.int32)
+    N, K_WORDS = int(q32.shape[1]), int(q32.shape[2])
+    K = K_WORDS * 8
+    y = torch.empty((m_pairs, N), device=x.device, dtype=x.dtype)
+    BLOCK_N = 64
+    BLOCK_K = 64
+    grid = (int(tile_expert.shape[0]), triton.cdiv(N, BLOCK_N))
+    with torch.cuda.device(x.device):
+        _int4_moe_grouped_gemm_kernel[grid](
+            x, q32, scales,
+            tile_expert, tile_start, tile_end, sorted_tok, y,
+            N, K,
+            x.stride(0), x.stride(1),
+            q32.stride(0), q32.stride(1), q32.stride(2),
+            scales.stride(0), scales.stride(1), scales.stride(2),
+            y.stride(0), y.stride(1),
+            GROUP_SIZE=group_size,
+            GATHER_X=gather_x,
+            BLOCK_M=block_m,
+            BLOCK_N=BLOCK_N,
+            BLOCK_K=BLOCK_K,
+            num_warps=4,
+        )
+    return y
+
+
 def _triton_block_fp8_moe_gemv(
     x_pairs: torch.Tensor,
     qweight: torch.Tensor,
     scale_inv: torch.Tensor,
     expert_ids: torch.Tensor,
     block_size: Tuple[int, int],
+    top_k: int = 8,
 ) -> Optional[torch.Tensor]:
     if not _HAS_TRITON or not x_pairs.is_cuda:
         return None
     by, bx = block_size
     if bx % 64 != 0:
         return None
-    M_pairs, K = x_pairs.shape
-    N = qweight.shape[1]
-    y = torch.empty((M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
+    M_pairs, K = int(x_pairs.shape[0]), int(x_pairs.shape[1])
+    N = int(qweight.shape[1])
     BLOCK_N = 32 if M_pairs <= 64 else 64
     BLOCK_K = 64
-    grid = (M_pairs, triton.cdiv(N, BLOCK_N))
+    n_tiles = triton.cdiv(N, BLOCK_N)
+    k_tiles = triton.cdiv(K, BLOCK_K)
+    m_tokens = max(1, M_pairs // max(1, int(top_k)))
+    split_k = _choose_moe_split_k(m_tokens, M_pairs, K, k_tiles)
+    y = torch.empty((split_k, M_pairs, N), device=x_pairs.device, dtype=(torch.float32 if split_k > 1 else x_pairs.dtype))
+    grid = (M_pairs, n_tiles, split_k)
     with torch.cuda.device(x_pairs.device):
         _block_fp8_moe_gemv_kernel[grid](
             x_pairs, qweight, scale_inv, expert_ids, y,
-            N, K, by, bx,
+            N, K, by, bx, split_k,
             x_pairs.stride(0), x_pairs.stride(1),
             qweight.stride(0), qweight.stride(1), qweight.stride(2),
             scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
-            y.stride(0), y.stride(1),
+            y.stride(0), y.stride(1), y.stride(2),
             BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
             num_warps=2 if BLOCK_N == 32 else 4,
         )
-    return y
+    return y[0] if split_k == 1 else y.sum(dim=0).to(x_pairs.dtype)
 
 
 def _triton_block_fp8_moe_gate_up_silu(
@@ -1728,24 +2233,33 @@ def _triton_block_fp8_moe_gate_up_silu(
     if bx % 64 != 0:
         return None
     M_pairs = int(expert_ids.shape[0])
-    I_DIM = qweight.shape[1] // 2
-    K = qweight.shape[2]
-    y = torch.empty((M_pairs, I_DIM), device=x.device, dtype=x.dtype)
+    I_DIM = int(qweight.shape[1]) // 2
+    K = int(qweight.shape[2])
     BLOCK_N = 32 if M_pairs <= 64 else 64
     BLOCK_K = 64
-    grid = (M_pairs, triton.cdiv(I_DIM, BLOCK_N))
+    n_tiles = triton.cdiv(I_DIM, BLOCK_N)
+    k_tiles = triton.cdiv(K, BLOCK_K)
+    m_tokens = max(1, M_pairs // max(1, int(top_k)))
+    split_k = _choose_moe_split_k(m_tokens, M_pairs, K, k_tiles)
+    out_n = I_DIM if split_k == 1 else (2 * I_DIM)
+    y = torch.empty((split_k, M_pairs, out_n), device=x.device, dtype=(torch.float32 if split_k > 1 else x.dtype))
+    grid = (M_pairs, n_tiles, split_k)
     with torch.cuda.device(x.device):
         _block_fp8_moe_gate_up_silu_kernel[grid](
             x, qweight, scale_inv, expert_ids, y,
-            I_DIM, K, int(top_k), by, bx,
+            I_DIM, K, int(top_k), by, bx, split_k,
             x.stride(0), x.stride(1),
             qweight.stride(0), qweight.stride(1), qweight.stride(2),
             scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
-            y.stride(0), y.stride(1),
+            y.stride(0), y.stride(1), y.stride(2),
             BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
             num_warps=2 if BLOCK_N == 32 else 4,
         )
-    return y
+    if split_k == 1:
+        return y[0]
+    gu = y.sum(dim=0)
+    g, u = gu.chunk(2, dim=-1)
+    return (torch.nn.functional.silu(g) * u).to(x.dtype).contiguous()
 
 
 def _triton_int4_moe_gemv(
@@ -1754,6 +2268,7 @@ def _triton_int4_moe_gemv(
     scales: torch.Tensor,
     expert_ids: torch.Tensor,
     group_size: int,
+    top_k: int = 8,
 ) -> Optional[torch.Tensor]:
     if not _HAS_TRITON or not x_pairs.is_cuda or group_size % 8 != 0 or qpacked.shape[2] % 4 != 0:
         return None
@@ -1761,15 +2276,17 @@ def _triton_int4_moe_gemv(
     if group_words < 4 or (group_words & (group_words - 1)) != 0:
         return None
     q32 = qpacked.view(torch.int32)
-    M_pairs, _K = x_pairs.shape
-    N, K_WORDS = q32.shape[1], q32.shape[2]
+    M_pairs, K = int(x_pairs.shape[0]), int(x_pairs.shape[1])
+    N, K_WORDS = int(q32.shape[1]), int(q32.shape[2])
     if K_WORDS % group_words != 0:
         return None
     BLOCK_N = 32 if M_pairs <= 64 else 64
     n_tiles = triton.cdiv(N, BLOCK_N)
-    split_k = 1
-    y = torch.empty((1, M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
-    grid = (M_pairs, n_tiles, 1)
+    groups_total = K_WORDS // group_words
+    m_tokens = max(1, M_pairs // max(1, int(top_k)))
+    split_k = _choose_moe_split_k(m_tokens, M_pairs, K, groups_total)
+    y = torch.empty((split_k, M_pairs, N), device=x_pairs.device, dtype=(torch.float32 if split_k > 1 else x_pairs.dtype))
+    grid = (M_pairs, n_tiles, split_k)
     with torch.cuda.device(x_pairs.device):
         _int4_moe_gemv_kernel[grid](
             x_pairs, q32, scales, expert_ids, y,
@@ -1781,7 +2298,7 @@ def _triton_int4_moe_gemv(
             BLOCK_N=BLOCK_N,
             num_warps=2 if BLOCK_N == 32 else 4,
         )
-    return y[0]
+    return y[0] if split_k == 1 else y.sum(dim=0).to(x_pairs.dtype)
 
 
 def _triton_int4_moe_gate_up_silu(
@@ -1799,15 +2316,19 @@ def _triton_int4_moe_gate_up_silu(
         return None
     q32 = qpacked.view(torch.int32)
     M_pairs = int(expert_ids.shape[0])
-    I_DIM = q32.shape[1] // 2
-    K_WORDS = q32.shape[2]
+    I_DIM = int(q32.shape[1]) // 2
+    K_WORDS = int(q32.shape[2])
+    K = K_WORDS * 8
     if K_WORDS % group_words != 0:
         return None
     BLOCK_N = 32 if M_pairs <= 64 else 64
     n_tiles = triton.cdiv(I_DIM, BLOCK_N)
-    split_k = 1
-    y = torch.empty((1, M_pairs, I_DIM), device=x.device, dtype=x.dtype)
-    grid = (M_pairs, n_tiles, 1)
+    groups_total = K_WORDS // group_words
+    m_tokens = max(1, M_pairs // max(1, int(top_k)))
+    split_k = _choose_moe_split_k(m_tokens, M_pairs, K, groups_total)
+    out_n = I_DIM if split_k == 1 else (2 * I_DIM)
+    y = torch.empty((split_k, M_pairs, out_n), device=x.device, dtype=(torch.float32 if split_k > 1 else x.dtype))
+    grid = (M_pairs, n_tiles, split_k)
     with torch.cuda.device(x.device):
         _int4_moe_gate_up_silu_kernel[grid](
             x, q32, scales, expert_ids, y,
@@ -1819,7 +2340,11 @@ def _triton_int4_moe_gate_up_silu(
             BLOCK_N=BLOCK_N,
             num_warps=2 if BLOCK_N == 32 else 4,
         )
-    return y[0]
+    if split_k == 1:
+        return y[0]
+    gu = y.sum(dim=0)
+    g, u = gu.chunk(2, dim=-1)
+    return (torch.nn.functional.silu(g) * u).to(x.dtype).contiguous()
 
 
 def _dequantize_block_fp8(
@@ -1939,9 +2464,10 @@ class _BlockFP8FusedExperts(nn.Module):
         self.register_buffer("down_scale_inv", torch.empty((num_experts, math.ceil(hidden_dim / by), math.ceil(intermediate_dim / bx)), dtype=dtype, device=device))
         self._triton_ok = _HAS_TRITON and device.type == "cuda"
         self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
+        self.defer_all_reduce = False
 
     def _maybe_all_reduce(self, out: torch.Tensor) -> torch.Tensor:
-        if self.tp_size > 1:
+        if self.tp_size > 1 and not self.defer_all_reduce:
             dist = getattr(torch, "distributed", None)
             if dist is not None and dist.is_available() and dist.is_initialized():
                 dist.all_reduce(out, op=dist.ReduceOp.SUM, group=self.tp_group)
@@ -1956,6 +2482,53 @@ class _BlockFP8FusedExperts(nn.Module):
         T, H = hidden_states.shape
         K = top_k_index.shape[1]
         dt = hidden_states.dtype
+
+        # Prefill / medium-to-large batch (T >= 32): GPU token-by-expert sorting + grouped tiled Triton GEMM
+        # reading each active expert's FP8 weights ONCE across all tokens routed to it (ZERO CPU syncs!).
+        if T >= 32 and self._triton_ok:
+            try:
+                block_m = 32
+                order, sorted_tok, tile_expert, tile_start, tile_end, _counts = _build_moe_grouped_schedule(
+                    top_k_index, self.num_experts, block_m=block_m
+                )
+                m_pairs = T * K
+                gu = _triton_block_fp8_moe_grouped_gemm(
+                    hidden_states.contiguous(),
+                    self.gate_up_qweight,
+                    self.gate_up_scale_inv,
+                    tile_expert,
+                    tile_start,
+                    tile_end,
+                    sorted_tok,
+                    m_pairs,
+                    self.block_size,
+                    gather_x=True,
+                    block_m=block_m,
+                )
+                if gu is not None:
+                    g, u = gu.chunk(2, dim=-1)
+                    act = (self.act_fn(g) * u).contiguous()
+                    dn = _triton_block_fp8_moe_grouped_gemm(
+                        act,
+                        self.down_qweight,
+                        self.down_scale_inv,
+                        tile_expert,
+                        tile_start,
+                        tile_end,
+                        sorted_tok,
+                        m_pairs,
+                        self.block_size,
+                        gather_x=False,
+                        block_m=block_m,
+                    )
+                    if dn is not None:
+                        sorted_w = top_k_weights.reshape(-1).index_select(0, order).to(dt).unsqueeze(-1)
+                        final_hidden_states = torch.zeros_like(hidden_states)
+                        final_hidden_states.index_add_(0, sorted_tok, dn * sorted_w)
+                        return self._maybe_all_reduce(final_hidden_states)
+            except Exception:
+                self._triton_ok = False
+
         if T <= 256:
             flat_e = top_k_index.reshape(-1)
             if self._triton_ok:
@@ -1967,12 +2540,12 @@ class _BlockFP8FusedExperts(nn.Module):
                         )
                     if act is None:
                         x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
-                        gu = _triton_block_fp8_moe_gemv(x_pairs, self.gate_up_qweight, self.gate_up_scale_inv, flat_e, self.block_size)
+                        gu = _triton_block_fp8_moe_gemv(x_pairs, self.gate_up_qweight, self.gate_up_scale_inv, flat_e, self.block_size, top_k=K)
                         if gu is not None:
                             g, u = gu.chunk(2, dim=-1)
                             act = (self.act_fn(g) * u).contiguous()
                     if act is not None:
-                        dn = _triton_block_fp8_moe_gemv(act, self.down_qweight, self.down_scale_inv, flat_e, self.block_size)
+                        dn = _triton_block_fp8_moe_gemv(act, self.down_qweight, self.down_scale_inv, flat_e, self.block_size, top_k=K)
                         if dn is not None:
                             return self._maybe_all_reduce((dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
                 except Exception:
@@ -1988,19 +2561,28 @@ class _BlockFP8FusedExperts(nn.Module):
                 out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
                 return self._maybe_all_reduce((out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
 
+        # Non-Triton (CPU / MPS) sorted fallback: sort once by expert ID (avoids O(E*T*K) torch.where scans!)
         final_hidden_states = torch.zeros_like(hidden_states)
-        uniq_e = torch.unique(top_k_index)
+        flat_e = top_k_index.reshape(-1)
+        order = torch.argsort(flat_e, stable=False)
+        sorted_tok = torch.div(order, K, rounding_mode="floor")
+        sorted_w = top_k_weights.reshape(-1).index_select(0, order).to(dt).unsqueeze(-1)
+        counts = torch.bincount(flat_e, minlength=self.num_experts)
+        nz = torch.nonzero(counts, as_tuple=False).reshape(-1)
+        ends = torch.cumsum(counts, dim=0)
+        starts = ends - counts
         chunk = 64
-        for start in range(0, uniq_e.numel(), chunk):
-            e_sub = uniq_e[start : start + chunk]
+        for start in range(0, nz.numel(), chunk):
+            e_sub = nz[start : start + chunk]
             gu_sub = _dequant_block_fp8_3d(self.gate_up_qweight.index_select(0, e_sub), self.gate_up_scale_inv.index_select(0, e_sub), self.block_size, dt)
             dn_sub = _dequant_block_fp8_3d(self.down_qweight.index_select(0, e_sub), self.down_scale_inv.index_select(0, e_sub), self.block_size, dt)
-            for j, e_id in enumerate(e_sub.tolist()):
-                tok_idx, k_pos = torch.where(top_k_index == e_id)
+            s_list = starts.index_select(0, e_sub).tolist()
+            e_list = ends.index_select(0, e_sub).tolist()
+            for j, (s_i, e_i) in enumerate(zip(s_list, e_list)):
+                tok_idx = sorted_tok[s_i:e_i]
                 cur = hidden_states.index_select(0, tok_idx)
                 g, u = torch.nn.functional.linear(cur, gu_sub[j]).chunk(2, dim=-1)
-                h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
-                h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
+                h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j]) * sorted_w[s_i:e_i]
                 final_hidden_states.index_add_(0, tok_idx, h)
         return self._maybe_all_reduce(final_hidden_states)
 
@@ -2052,9 +2634,10 @@ class _PackedInt4FusedExperts(nn.Module):
         self.register_buffer("down_s", torch.empty((num_experts, hidden_dim, intermediate_dim // group_size), dtype=dtype, device=device))
         self._triton_ok = _HAS_TRITON and device.type == "cuda"
         self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
+        self.defer_all_reduce = False
 
     def _maybe_all_reduce(self, out: torch.Tensor) -> torch.Tensor:
-        if self.tp_size > 1:
+        if self.tp_size > 1 and not self.defer_all_reduce:
             dist = getattr(torch, "distributed", None)
             if dist is not None and dist.is_available() and dist.is_initialized():
                 dist.all_reduce(out, op=dist.ReduceOp.SUM, group=self.tp_group)
@@ -2069,6 +2652,53 @@ class _PackedInt4FusedExperts(nn.Module):
         T, H = hidden_states.shape
         K = top_k_index.shape[1]
         dt = hidden_states.dtype
+
+        # Prefill / medium-to-large batch (T >= 32): GPU token-by-expert sorting + grouped tiled Triton GEMM
+        # reading each active expert's INT4 weights ONCE across all tokens routed to it (ZERO CPU syncs!).
+        if T >= 32 and self._triton_ok:
+            try:
+                block_m = 32
+                order, sorted_tok, tile_expert, tile_start, tile_end, _counts = _build_moe_grouped_schedule(
+                    top_k_index, self.num_experts, block_m=block_m
+                )
+                m_pairs = T * K
+                gu = _triton_int4_moe_grouped_gemm(
+                    hidden_states.contiguous(),
+                    self.gate_up_q,
+                    self.gate_up_s,
+                    tile_expert,
+                    tile_start,
+                    tile_end,
+                    sorted_tok,
+                    m_pairs,
+                    self.group_size,
+                    gather_x=True,
+                    block_m=block_m,
+                )
+                if gu is not None:
+                    g, u = gu.chunk(2, dim=-1)
+                    act = (self.act_fn(g) * u).contiguous()
+                    dn = _triton_int4_moe_grouped_gemm(
+                        act,
+                        self.down_q,
+                        self.down_s,
+                        tile_expert,
+                        tile_start,
+                        tile_end,
+                        sorted_tok,
+                        m_pairs,
+                        self.group_size,
+                        gather_x=False,
+                        block_m=block_m,
+                    )
+                    if dn is not None:
+                        sorted_w = top_k_weights.reshape(-1).index_select(0, order).to(dt).unsqueeze(-1)
+                        final_hidden_states = torch.zeros_like(hidden_states)
+                        final_hidden_states.index_add_(0, sorted_tok, dn * sorted_w)
+                        return self._maybe_all_reduce(final_hidden_states)
+            except Exception:
+                self._triton_ok = False
+
         if T <= 256:
             flat_e = top_k_index.reshape(-1)
             if self._triton_ok:
@@ -2080,12 +2710,12 @@ class _PackedInt4FusedExperts(nn.Module):
                         )
                     if act is None:
                         x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
-                        gu = _triton_int4_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, flat_e, self.group_size)
+                        gu = _triton_int4_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, flat_e, self.group_size, top_k=K)
                         if gu is not None:
                             g, u = gu.chunk(2, dim=-1)
                             act = (self.act_fn(g) * u).contiguous()
                     if act is not None:
-                        dn = _triton_int4_moe_gemv(act, self.down_q, self.down_s, flat_e, self.group_size)
+                        dn = _triton_int4_moe_gemv(act, self.down_q, self.down_s, flat_e, self.group_size, top_k=K)
                         if dn is not None:
                             return self._maybe_all_reduce((dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
                 except Exception:
@@ -2100,19 +2730,28 @@ class _PackedInt4FusedExperts(nn.Module):
                 out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
                 return self._maybe_all_reduce((out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1))
 
+        # Non-Triton (CPU / MPS) sorted fallback: sort once by expert ID (avoids O(E*T*K) torch.where scans!)
         final_hidden_states = torch.zeros_like(hidden_states)
-        uniq_e = torch.unique(top_k_index)
+        flat_e = top_k_index.reshape(-1)
+        order = torch.argsort(flat_e, stable=False)
+        sorted_tok = torch.div(order, K, rounding_mode="floor")
+        sorted_w = top_k_weights.reshape(-1).index_select(0, order).to(dt).unsqueeze(-1)
+        counts = torch.bincount(flat_e, minlength=self.num_experts)
+        nz = torch.nonzero(counts, as_tuple=False).reshape(-1)
+        ends = torch.cumsum(counts, dim=0)
+        starts = ends - counts
         chunk = 64
-        for start in range(0, uniq_e.numel(), chunk):
-            e_sub = uniq_e[start : start + chunk]
+        for start in range(0, nz.numel(), chunk):
+            e_sub = nz[start : start + chunk]
             gu_sub = _dequant_int4_3d(self.gate_up_q.index_select(0, e_sub), self.gate_up_s.index_select(0, e_sub), self.group_size, dt)
             dn_sub = _dequant_int4_3d(self.down_q.index_select(0, e_sub), self.down_s.index_select(0, e_sub), self.group_size, dt)
-            for j, e_id in enumerate(e_sub.tolist()):
-                tok_idx, k_pos = torch.where(top_k_index == e_id)
+            s_list = starts.index_select(0, e_sub).tolist()
+            e_list = ends.index_select(0, e_sub).tolist()
+            for j, (s_i, e_i) in enumerate(zip(s_list, e_list)):
+                tok_idx = sorted_tok[s_i:e_i]
                 cur = hidden_states.index_select(0, tok_idx)
                 g, u = torch.nn.functional.linear(cur, gu_sub[j]).chunk(2, dim=-1)
-                h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
-                h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
+                h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j]) * sorted_w[s_i:e_i]
                 final_hidden_states.index_add_(0, tok_idx, h)
         return self._maybe_all_reduce(final_hidden_states)
 
@@ -2831,6 +3470,7 @@ class _TensorParallelRowLinear(nn.Module):
         self.in_features = shard
         self.out_features = out_f
         self._group = group
+        self.defer_all_reduce = False
         self.weight = nn.Parameter(linear.weight.detach()[:, start:end].contiguous(), requires_grad=False)
         if linear.bias is not None:
             self.bias = nn.Parameter(linear.bias.detach().clone(), requires_grad=False)
@@ -2839,7 +3479,7 @@ class _TensorParallelRowLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = torch.nn.functional.linear(x, self.weight, None)
-        if torch.distributed.is_available() and torch.distributed.is_initialized():
+        if not self.defer_all_reduce and torch.distributed.is_available() and torch.distributed.is_initialized():
             torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=self._group)
         if self.bias is not None:
             out = out + self.bias
@@ -2855,6 +3495,7 @@ class _TensorParallelQuantRowLinear(nn.Module):
         self.in_features = int(getattr(inner, "in_features", 0))
         self.out_features = int(getattr(inner, "out_features", 0))
         self._group = group
+        self.defer_all_reduce = False
         if bias is not None:
             self.bias = nn.Parameter(bias.detach().clone(), requires_grad=False)
         else:
@@ -2862,7 +3503,7 @@ class _TensorParallelQuantRowLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.inner(x)
-        if torch.distributed.is_available() and torch.distributed.is_initialized():
+        if not self.defer_all_reduce and torch.distributed.is_available() and torch.distributed.is_initialized():
             torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=self._group)
         if self.bias is not None:
             out = out + self.bias
@@ -2910,6 +3551,7 @@ class _TensorParallelBlockFP8RowLinear(nn.Module):
         start = rank * shard
         s_start = rank * s_shard
         self._group = group
+        self.defer_all_reduce = False
         self.inner = _BlockFP8Linear(
             linear.qweight[:, start : start + shard].contiguous(),
             linear.weight_scale_inv[:, s_start : s_start + s_shard].contiguous(),
@@ -2922,10 +3564,54 @@ class _TensorParallelBlockFP8RowLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.inner(x)
-        if torch.distributed.is_available() and torch.distributed.is_initialized():
+        if not self.defer_all_reduce and torch.distributed.is_available() and torch.distributed.is_initialized():
             torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=self._group)
         if self.bias is not None:
             out = out + self.bias
+        return out
+
+
+class _DistributedParallelLmHead(nn.Module):
+    """Distributed vocab-sharded `lm_head` across TP ranks (`tp_size > 1`), 100% CUDA/HIP Graph capturable."""
+
+    def __init__(self, linear: nn.Linear, rank: int, world_size: int, group: Any = None) -> None:
+        super().__init__()
+        self.in_features = int(linear.in_features)
+        self.out_features = int(linear.out_features)
+        self.world_size = int(world_size)
+        self._group = group
+        self.shard_size = math.ceil(self.out_features / self.world_size)
+        start = rank * self.shard_size
+        end = min(start + self.shard_size, self.out_features)
+        w = linear.weight.detach()
+        w_slice = w[start:end].contiguous()
+        if w_slice.shape[0] < self.shard_size:
+            pad_rows = self.shard_size - w_slice.shape[0]
+            w_slice = torch.cat((w_slice, torch.zeros((pad_rows, self.in_features), device=w.device, dtype=w.dtype)), dim=0)
+        self.weight = nn.Parameter(w_slice, requires_grad=False)
+        if linear.bias is not None:
+            b = linear.bias.detach()
+            b_slice = b[start:end].contiguous()
+            if b_slice.shape[0] < self.shard_size:
+                pad_rows = self.shard_size - b_slice.shape[0]
+                b_slice = torch.cat((b_slice, torch.zeros((pad_rows,), device=b.device, dtype=b.dtype)), dim=0)
+            self.bias: Optional[nn.Parameter] = nn.Parameter(b_slice, requires_grad=False)
+        else:
+            self.bias = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        local = torch.nn.functional.linear(x, self.weight, self.bias)
+        dist = getattr(torch, "distributed", None)
+        if dist is None or not dist.is_available() or not dist.is_initialized():
+            return local[..., : self.out_features]
+        lead = local.shape[:-1]
+        local_2d = local.reshape(-1, self.shard_size).contiguous()
+        gathered = torch.empty((self.world_size, local_2d.shape[0], self.shard_size), device=local.device, dtype=local.dtype)
+        dist.all_gather_into_tensor(gathered, local_2d, group=self._group)
+        # Reorder [world_size, M, shard_size] -> [M, world_size * shard_size] -> [*lead, out_features]
+        out = gathered.transpose(0, 1).reshape(*lead, self.world_size * self.shard_size)
+        if self.world_size * self.shard_size != self.out_features:
+            out = out[..., : self.out_features]
         return out
 
 
@@ -3083,6 +3769,41 @@ def _apply_torch_tensor_parallel(
                 return _TensorParallelBlockFP8RowLinear(m, local_rank, eff_tp, group=tp_group)
             return _TensorParallelRowLinear(m, local_rank, eff_tp, group=tp_group)
 
+        def _shard_qkv_packed(m: Any, k_dim: int, v_dim: int) -> Optional[nn.Module]:
+            lk = k_dim // eff_tp
+            lv = v_dim // eff_tp
+            q0, q1 = local_rank * lk, (local_rank + 1) * lk
+            k0, k1 = k_dim + local_rank * lk, k_dim + (local_rank + 1) * lk
+            v0, v1 = 2 * k_dim + local_rank * lv, 2 * k_dim + (local_rank + 1) * lv
+            if isinstance(m, nn.Linear):
+                w = m.weight.detach()
+                w_cat = torch.cat((w[q0:q1], w[k0:k1], w[v0:v1]), dim=0).contiguous()
+                b_cat = None
+                if m.bias is not None:
+                    b = m.bias.detach()
+                    b_cat = torch.cat((b[q0:q1], b[k0:k1], b[v0:v1]), dim=0).contiguous()
+                out_lin = nn.Linear(m.in_features, 2 * lk + lv, bias=(b_cat is not None), device="meta")
+                out_lin.weight = nn.Parameter(w_cat, requires_grad=False)
+                if b_cat is not None:
+                    out_lin.bias = nn.Parameter(b_cat, requires_grad=False)
+                return out_lin
+            if isinstance(m, _BlockFP8Linear):
+                by, bx = m.block_size
+                if lk % by != 0 or lv % by != 0 or k_dim % by != 0:
+                    return None
+                qw = m.qweight.detach()
+                sw = m.weight_scale_inv.detach()
+                qw_cat = torch.cat((qw[q0:q1], qw[k0:k1], qw[v0:v1]), dim=0).contiguous()
+                sw_cat = torch.cat(
+                    (sw[q0 // by : q1 // by], sw[k0 // by : k1 // by], sw[v0 // by : v1 // by]), dim=0
+                ).contiguous()
+                b_cat = None
+                if m.bias is not None:
+                    b = m.bias.detach()
+                    b_cat = torch.cat((b[q0:q1], b[k0:k1], b[v0:v1]), dim=0).contiguous()
+                return _BlockFP8Linear(qw_cat, sw_cat, bias=b_cat, block_size=(by, bx))
+            return None
+
         sharded_layers = 0
         for layer in layers:
             attn = getattr(layer, "self_attn", None) or getattr(layer, "attn", None) or getattr(layer, "attention", None)
@@ -3103,6 +3824,66 @@ def _apply_torch_tensor_parallel(
                         attn.num_key_value_heads = attn.num_key_value_heads // eff_tp
                     sharded_layers += 1
 
+            # Tensor-parallel sharding of Qwen3.5 / Qwen4 GatedDeltaNet (`linear_attn`) across K/V heads!
+            lin_attn = getattr(layer, "linear_attn", None)
+            if lin_attn is not None:
+                nk = getattr(lin_attn, "num_k_heads", None)
+                nv = getattr(lin_attn, "num_v_heads", None)
+                kd = getattr(lin_attn, "key_dim", None)
+                vd = getattr(lin_attn, "value_dim", None)
+                in_qkv = getattr(lin_attn, "in_proj_qkv", None)
+                in_z = getattr(lin_attn, "in_proj_z", None)
+                in_b = getattr(lin_attn, "in_proj_b", None)
+                in_a = getattr(lin_attn, "in_proj_a", None)
+                out_p = getattr(lin_attn, "out_proj", None)
+                conv1d_m = getattr(lin_attn, "conv1d", None)
+                a_log = getattr(lin_attn, "A_log", None)
+                dt_bias = getattr(lin_attn, "dt_bias", None)
+                if (
+                    isinstance(nk, int) and isinstance(nv, int) and isinstance(kd, int) and isinstance(vd, int)
+                    and nk > 0 and nv > 0 and nk % eff_tp == 0 and nv % eff_tp == 0
+                    and kd % eff_tp == 0 and vd % eff_tp == 0
+                    and isinstance(conv1d_m, nn.Conv1d)
+                    and isinstance(a_log, torch.Tensor) and isinstance(dt_bias, torch.Tensor)
+                    and _can_col(in_z) and _can_col(in_b) and _can_col(in_a) and _can_row(out_p)
+                ):
+                    sharded_qkv = _shard_qkv_packed(in_qkv, kd, vd)
+                    if sharded_qkv is not None:
+                        lk = kd // eff_tp
+                        lv = vd // eff_tp
+                        lnv = nv // eff_tp
+                        q0, q1 = local_rank * lk, (local_rank + 1) * lk
+                        k0, k1 = kd + local_rank * lk, kd + (local_rank + 1) * lk
+                        v0, v1 = 2 * kd + local_rank * lv, 2 * kd + (local_rank + 1) * lv
+                        lin_attn.in_proj_qkv = sharded_qkv
+                        lin_attn.in_proj_z = _wrap_col(in_z)
+                        lin_attn.in_proj_b = _wrap_col(in_b)
+                        lin_attn.in_proj_a = _wrap_col(in_a)
+                        lin_attn.out_proj = _wrap_row(out_p)
+                        cw = conv1d_m.weight.detach()
+                        cw_cat = torch.cat((cw[q0:q1], cw[k0:k1], cw[v0:v1]), dim=0).contiguous()
+                        conv1d_m.weight = nn.Parameter(cw_cat, requires_grad=False)
+                        if conv1d_m.bias is not None:
+                            cb = conv1d_m.bias.detach()
+                            conv1d_m.bias = nn.Parameter(
+                                torch.cat((cb[q0:q1], cb[k0:k1], cb[v0:v1]), dim=0).contiguous(),
+                                requires_grad=False,
+                            )
+                        local_conv_dim = 2 * lk + lv
+                        conv1d_m.in_channels = local_conv_dim
+                        conv1d_m.out_channels = local_conv_dim
+                        conv1d_m.groups = local_conv_dim
+                        vh0, vh1 = local_rank * lnv, (local_rank + 1) * lnv
+                        lin_attn.A_log = nn.Parameter(a_log.detach()[vh0:vh1].contiguous(), requires_grad=False)
+                        lin_attn.dt_bias = nn.Parameter(dt_bias.detach()[vh0:vh1].contiguous(), requires_grad=False)
+                        lin_attn.num_k_heads = nk // eff_tp
+                        lin_attn.num_v_heads = lnv
+                        lin_attn.key_dim = lk
+                        lin_attn.value_dim = lv
+                        if hasattr(lin_attn, "conv_dim"):
+                            lin_attn.conv_dim = local_conv_dim
+                        sharded_layers += 1
+
             mlp = getattr(layer, "mlp", None) or getattr(layer, "feed_forward", None) or getattr(layer, "ffn", None)
             if mlp is not None:
                 for target_mlp in (mlp, getattr(mlp, "shared_expert", None), getattr(mlp, "shared_experts", None)):
@@ -3121,9 +3902,38 @@ def _apply_torch_tensor_parallel(
                 experts = getattr(mlp, "experts", None)
                 if isinstance(experts, (_BlockFP8FusedExperts, _PackedInt4FusedExperts)) and getattr(experts, "tp_size", 1) > 1:
                     sharded_layers += 1
+                    # Fuse routed-expert + shared-expert all-reduces into ONE NCCL/RCCL barrier per MoE layer!
+                    se = getattr(mlp, "shared_expert", None)
+                    se_down = getattr(se, "down_proj", None) if se is not None else None
+                    if (
+                        se_down is not None
+                        and hasattr(se_down, "defer_all_reduce")
+                        and getattr(se_down, "bias", None) is None
+                        and not getattr(mlp, "_uswarm_fused_tp_allreduce", False)
+                    ):
+                        import types
+
+                        experts.defer_all_reduce = True
+                        se_down.defer_all_reduce = True
+                        mlp._uswarm_fused_tp_allreduce = True  # type: ignore[attr-defined]
+                        mlp._uswarm_fused_tp_group = tp_group  # type: ignore[attr-defined]
+                        orig_mlp_fwd = mlp.forward
+
+                        def _make_fused_tp_mlp_fwd(orig_fn, grp):
+                            def _fwd(self, hidden_states: torch.Tensor) -> torch.Tensor:
+                                out = orig_fn(hidden_states)
+                                if torch.distributed.is_available() and torch.distributed.is_initialized():
+                                    torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=grp)
+                                return out
+                            return _fwd
+
+                        mlp.forward = types.MethodType(_make_fused_tp_mlp_fwd(orig_mlp_fwd, tp_group), mlp)  # type: ignore[method-assign]
 
         if sharded_layers == 0:
             return 1, "none"
+        mod._tp_group = tp_group  # type: ignore[attr-defined]
+        mod._tp_rank = local_rank  # type: ignore[attr-defined]
+        mod._tp_size = eff_tp  # type: ignore[attr-defined]
         backend_name = str(dist.get_backend(tp_group) if tp_group is not None else dist.get_backend())
         return eff_tp, backend_name
     except Exception:
@@ -3467,6 +4277,7 @@ def _quantize_stage_module(
                         if is_tp_row:
                             row_bias = child.bias.detach().to(target_dev) if child.bias is not None else None
                             qmod = _TensorParallelQuantRowLinear(qmod, bias=row_bias, group=child._group)
+                            qmod.defer_all_reduce = bool(getattr(child, "defer_all_reduce", False))
                         parts = name.split(".")
                         parent = layer
                         for p in parts[:-1]:
@@ -3557,23 +4368,112 @@ def _measure_torch_bandwidth_gbps(device: torch.device, fallback: float) -> floa
         return fallback
 
 
+def _extract_linear_specs(mod: UniversalPartialTorchModule) -> Dict[int, Tuple[int, int, int, int, int]]:
+    """Return `{local_idx: (conv_dim, conv_kernel_size, num_v_heads, head_k_dim, head_v_dim)}` for GDN layers."""
+    specs: Dict[int, Tuple[int, int, int, int, int]] = {}
+    for l_idx, layer in enumerate(mod.layers):
+        la = getattr(layer, "linear_attn", None)
+        if la is None:
+            continue
+        conv = getattr(la, "conv1d", None)
+        kd = getattr(la, "key_dim", None)
+        vd = getattr(la, "value_dim", None)
+        hkd = getattr(la, "head_k_dim", None)
+        hvd = getattr(la, "head_v_dim", None)
+        nvh = getattr(la, "num_v_heads", None)
+        if conv is None or not all(isinstance(x, int) and x > 0 for x in (kd, vd, hkd, hvd)):
+            continue
+        conv_dim = int(getattr(la, "conv_dim", 2 * kd + vd))
+        conv_k = int(conv.weight.shape[-1])
+        num_vh = int(nvh) if isinstance(nvh, int) and nvh > 0 else (vd // hvd)
+        specs[l_idx] = (conv_dim, conv_k, num_vh, int(hkd), int(hvd))
+    return specs
+
+
 class _StaticGraphCache:
-    """Fixed-shape KV cache returning full `[B, H_kv, max_seq_len, head_dim]` for CUDA Graph capture."""
+    """Fixed-shape KV + optional hybrid DeltaNet cache for full-stage CUDA/HIP Graph capture."""
 
     def __init__(
         self,
-        k_list: List[torch.Tensor],
-        v_list: List[torch.Tensor],
+        k_list: List[Optional[torch.Tensor]],
+        v_list: List[Optional[torch.Tensor]],
         write_pos_buf: torch.Tensor,
         batch_idx: Optional[torch.Tensor] = None,
+        conv_states: Optional[List[Optional[torch.Tensor]]] = None,
+        recurrent_states: Optional[List[Optional[torch.Tensor]]] = None,
+        conv_hist_bufs: Optional[Dict[int, torch.Tensor]] = None,
+        rec_hist_bufs: Optional[Dict[int, torch.Tensor]] = None,
+        seq_len_step: int = 1,
     ) -> None:
         self.k_cache = k_list
         self.v_cache = v_list
         self.write_pos = write_pos_buf
         self.batch_idx = batch_idx
+        self.conv_states = conv_states if conv_states is not None else [None] * len(k_list)
+        self.recurrent_states = recurrent_states if recurrent_states is not None else [None] * len(k_list)
+        self.conv_hist_bufs = conv_hist_bufs or {}
+        self.rec_hist_bufs = rec_hist_bufs or {}
+        self.seq_len_step = int(seq_len_step)
 
     def get_seq_length(self, layer_idx: int = 0) -> int:
         return 0
+
+    def get_conv_state(self, layer_idx: int, state_idx: int = 0) -> Optional[torch.Tensor]:
+        return self.conv_states[layer_idx] if state_idx == 0 else None
+
+    def get_recurrent_state(self, layer_idx: int, state_idx: int = 0) -> Optional[torch.Tensor]:
+        return self.recurrent_states[layer_idx] if state_idx == 0 else None
+
+    def is_recording_past(self, layer_idx: int = 0) -> bool:
+        return layer_idx in self.rec_hist_bufs
+
+    def get_recurrent_states_to_keep(self, layer_idx: int = 0) -> int:
+        return self.seq_len_step if layer_idx in self.rec_hist_bufs else 0
+
+    def increase_count(self, layer_idx: int = 0, state_idx: int = 0) -> None:
+        return
+
+    def update_conv_state(
+        self,
+        conv_states: torch.Tensor,
+        layer_idx: int,
+        state_idx: int = 0,
+        conv_kernel_size: Optional[int] = None,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        st = self.conv_states[layer_idx]
+        assert st is not None
+        k_sz = int(conv_kernel_size or st.shape[-1])
+        full = torch.cat((st, conv_states), dim=-1)
+        ch = self.conv_hist_bufs.get(layer_idx)
+        if ch is not None:
+            ch.copy_(full)
+        st.copy_(full[..., -k_sz:])
+        return full
+
+    def update_recurrent_state(
+        self,
+        recurrent_states: Any,
+        layer_idx: int,
+        state_idx: int = 0,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        rs = self.recurrent_states[layer_idx]
+        assert rs is not None
+        rh = self.rec_hist_bufs.get(layer_idx)
+        if isinstance(recurrent_states, list):
+            if rh is not None:
+                rh[:, 0].copy_(rs)
+                for idx_s, st_s in enumerate(recurrent_states):
+                    if idx_s + 1 < rh.shape[1]:
+                        rh[:, idx_s + 1].copy_(st_s)
+            rs.copy_(recurrent_states[-1])
+        else:
+            if rh is not None and rh.shape[1] >= 2:
+                rh[:, 0].copy_(rs)
+                rh[:, 1].copy_(recurrent_states)
+            rs.copy_(recurrent_states)
+        return rs
 
     def update(
         self,
@@ -3583,13 +4483,16 @@ class _StaticGraphCache:
         cache_kwargs: Optional[dict[str, Any]] = None,
         **extra: Any,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        kc = self.k_cache[layer_idx]
+        vc = self.v_cache[layer_idx]
+        assert kc is not None and vc is not None
         if self.batch_idx is not None:
-            self.k_cache[layer_idx][self.batch_idx, :, self.write_pos, :] = key_states[:, :, 0, :]
-            self.v_cache[layer_idx][self.batch_idx, :, self.write_pos, :] = value_states[:, :, 0, :]
+            kc[self.batch_idx, :, self.write_pos, :] = key_states[:, :, 0, :]
+            vc[self.batch_idx, :, self.write_pos, :] = value_states[:, :, 0, :]
         else:
-            self.k_cache[layer_idx].index_copy_(2, self.write_pos, key_states)
-            self.v_cache[layer_idx].index_copy_(2, self.write_pos, value_states)
-        return self.k_cache[layer_idx], self.v_cache[layer_idx]
+            kc.index_copy_(2, self.write_pos, key_states)
+            vc.index_copy_(2, self.write_pos, value_states)
+        return kc, vc
 
 
 def _run_stage_layers_graphed(
@@ -3602,14 +4505,25 @@ def _run_stage_layers_graphed(
     tap_bufs: Optional[Dict[int, torch.Tensor]] = None,
 ) -> torch.Tensor:
     assert mod.rotary_emb is not None
-    pos_emb = mod.rotary_emb(hidden_states, position_ids)
+    pos_rot = position_ids[None, ...].expand(3, *position_ids.shape) if mod.uses_mrope else position_ids
+    pos_emb_by_type: Dict[str, Any] = {}
+    if mod.rotary_takes_layer_type:
+        for lt in mod.distinct_layer_types:
+            pos_emb_by_type[lt] = mod.rotary_emb(hidden_states, pos_rot, layer_type=lt)
+    else:
+        g_emb = mod.rotary_emb(hidden_states, pos_rot)
+        for lt in mod.distinct_layer_types:
+            pos_emb_by_type[lt] = g_emb
     for local_idx, layer in enumerate(mod.layers):
         sig = mod._layer_sig_info[local_idx]
-        kw: Dict[str, Any] = {"attention_mask": attn_mask}
+        ltype = mod.layer_types[local_idx]
+        kw: Dict[str, Any] = {"attention_mask": (None if ltype == "linear_attention" else attn_mask)}
+        if sig["has_conv_mask"]:
+            kw["conv_mask"] = None
         if sig["has_pos_emb"]:
-            kw["position_embeddings"] = pos_emb
+            kw["position_embeddings"] = pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values()))
         if sig["has_pos_ids"]:
-            kw["position_ids"] = position_ids
+            kw["position_ids"] = pos_rot
         if sig["has_use_cache"]:
             kw["use_cache"] = True
         if sig["has_cache"]:
@@ -3635,21 +4549,27 @@ def _run_stage_layers_graphed(
 
 
 class CUDAGraphAccelerator:
-    """Static-shape CUDA Graph accelerator for NVIDIA CUDA stages (first, middle, last, or full).
+    """Static-shape CUDA/HIP Graph accelerator for NVIDIA CUDA and AMD ROCm stages (including hybrid Qwen
+    DeltaNet models for T in {1..4}, TP > 1 via NCCL/RCCL, and both greedy & sampled t > 0 decode).
 
     Eliminates eager PyTorch Python/kernel-launch overhead (~1,600-3,700 launches/tok -> 1 graph replay)
-    for decode (L=1), speculative verification (L<=20), and batched decode (B>1), with bit-exact parity
-    and automatic fallback to eager on unsupported shapes/architectures or non-greedy sampling.
+    with bit-exact parity and automatic fallback to eager on unsupported shapes/architectures.
     """
 
     def __init__(self, backend: "TorchStageBackend", pool_cap: int = 16) -> None:
         self.backend = backend
         self.pool_cap = pool_cap
         self.eligible = False
-        self._single_graphs: Dict[int, Dict[str, Any]] = {}
+        self._has_linear = False
+        self._linear_specs: Dict[int, Tuple[int, int, int, int, int]] = {}
+        self._single_graphs: Dict[Tuple[int, bool], Dict[str, Any]] = {}
         self._active_sid: Optional[str] = None
-        self._active_kv: Optional[Tuple[List[torch.Tensor], List[torch.Tensor]]] = None
-        self._batch_graphs: Dict[Tuple[str, ...], Dict[str, Any]] = {}
+        self._active_kv: Optional[Tuple[List[Optional[torch.Tensor]], List[Optional[torch.Tensor]]]] = None
+        self._active_conv: Optional[List[Optional[torch.Tensor]]] = None
+        self._active_rec: Optional[List[Optional[torch.Tensor]]] = None
+        self._last_single_bundle: Optional[Dict[str, Any]] = None
+        self._last_single_len: int = 0
+        self._batch_graphs: Dict[Tuple[Tuple[str, ...], bool], Dict[str, Any]] = {}
         self._k_range: Optional[torch.Tensor] = None
 
     def reset(self) -> None:
@@ -3657,7 +4577,13 @@ class CUDAGraphAccelerator:
         self._batch_graphs.clear()
         self._active_sid = None
         self._active_kv = None
+        self._active_conv = None
+        self._active_rec = None
+        self._last_single_bundle = None
+        self._last_single_len = 0
         self._k_range = None
+        self._has_linear = False
+        self._linear_specs = {}
         self.eligible = False
 
     def on_open(self) -> None:
@@ -3667,16 +4593,19 @@ class CUDAGraphAccelerator:
             return
         layer_devs = getattr(b, "layer_devices", [b.device])
         single_dev = len({str(d) for d in layer_devs}) == 1
-        # Only enable when every op inside the stage is static-shape CUDA Graph safe.
+        # In-process multi-GPU `_ParallelLmHead` spans >1 local device; distributed `_DistributedParallelLmHead` is 1 GPU/rank.
+        multi_dev_lm_head = isinstance(b.model.lm_head, _ParallelLmHead) and len(b.model.lm_head.devices) > 1
+        self._linear_specs = _extract_linear_specs(b.model) if b.model.has_linear_attention else {}
+        self._has_linear = bool(b.model.has_linear_attention)
+        # Enable full-stage CUDA/HIP graphs for standard, hybrid Qwen DeltaNet, and TP>1 stages!
         self.eligible = (
             single_dev
-            and b.tp_size == 1
+            and not multi_dev_lm_head
             and b.kv_bits == 0
             and b.use_static_cache
-            and not b.model.uses_mrope
             and b.model.rotary_emb is not None
-            and not b.model.rotary_takes_layer_type
             and b.model.rotary_emb_local is None
+            and not b.model.has_indexed_attention
             and not getattr(b.config, "sliding_window", None)
             and b.model.hc_count == 1
             and b.model.hyper_connection_mixer is None
@@ -3686,18 +4615,35 @@ class CUDAGraphAccelerator:
         if self.eligible:
             self._k_range = torch.arange(b.max_seq_len, device=b.device, dtype=torch.long)
 
-    def _ensure_single_kv(self) -> Tuple[List[torch.Tensor], List[torch.Tensor]]:
-        if self._active_kv is not None:
-            return self._active_kv
+    def _ensure_single_buffers(
+        self,
+    ) -> Tuple[List[Optional[torch.Tensor]], List[Optional[torch.Tensor]], List[Optional[torch.Tensor]], List[Optional[torch.Tensor]]]:
+        if self._active_kv is not None and self._active_conv is not None and self._active_rec is not None:
+            return self._active_kv[0], self._active_kv[1], self._active_conv, self._active_rec
         b = self.backend
         assert b.model is not None and b.config is not None
         n_layers = len(b.model.layers)
         head_dim = getattr(b.config, "head_dim", None) or (b.config.hidden_size // b.config.num_attention_heads)
         num_kv_heads = getattr(b.config, "num_key_value_heads", b.config.num_attention_heads)
-        k_list = [torch.zeros((1, num_kv_heads, b.max_seq_len, head_dim), device=b.device, dtype=b.dtype) for _ in range(n_layers)]
-        v_list = [torch.zeros((1, num_kv_heads, b.max_seq_len, head_dim), device=b.device, dtype=b.dtype) for _ in range(n_layers)]
+        if b.tp_size > 1 and num_kv_heads % b.tp_size == 0:
+            num_kv_heads = num_kv_heads // b.tp_size
+        k_list: List[Optional[torch.Tensor]] = [
+            None if i in self._linear_specs else torch.zeros((1, num_kv_heads, b.max_seq_len, head_dim), device=b.device, dtype=b.dtype)
+            for i in range(n_layers)
+        ]
+        v_list: List[Optional[torch.Tensor]] = [
+            None if i in self._linear_specs else torch.zeros((1, num_kv_heads, b.max_seq_len, head_dim), device=b.device, dtype=b.dtype)
+            for i in range(n_layers)
+        ]
+        conv_list: List[Optional[torch.Tensor]] = [None] * n_layers
+        rec_list: List[Optional[torch.Tensor]] = [None] * n_layers
+        for l_idx, (conv_dim, conv_k, n_vh, dk, dv) in self._linear_specs.items():
+            conv_list[l_idx] = torch.zeros((1, conv_dim, conv_k), device=b.device, dtype=b.dtype)
+            rec_list[l_idx] = torch.zeros((1, n_vh, dk, dv), device=b.device, dtype=torch.float32)
         self._active_kv = (k_list, v_list)
-        return self._active_kv
+        self._active_conv = conv_list
+        self._active_rec = rec_list
+        return k_list, v_list, conv_list, rec_list
 
     @torch.inference_mode()
     def flush_active_single(self) -> None:
@@ -3708,15 +4654,27 @@ class CUDAGraphAccelerator:
             k_list, v_list = self._active_kv
             pos = sess.seq_len
             for l_idx in range(len(k_list)):
-                sess.cache.k_cache[l_idx][0, :, :pos, :].copy_(k_list[l_idx][0, :, :pos, :])
-                sess.cache.v_cache[l_idx][0, :, :pos, :].copy_(v_list[l_idx][0, :, :pos, :])
+                if k_list[l_idx] is not None and sess.cache.k_cache[l_idx] is not None:
+                    sess.cache.k_cache[l_idx][0, :, :pos, :].copy_(k_list[l_idx][0, :, :pos, :])
+                    sess.cache.v_cache[l_idx][0, :, :pos, :].copy_(v_list[l_idx][0, :, :pos, :])
+            if self._has_linear and self._active_conv is not None and self._active_rec is not None:
+                for l_idx in self._linear_specs:
+                    if self._active_conv[l_idx] is not None and sess.cache.conv_states[l_idx] is not None:
+                        sess.cache.conv_states[l_idx].copy_(self._active_conv[l_idx])
+                        sess.cache.conv_has_prev[l_idx] = True
+                    if self._active_rec[l_idx] is not None and sess.cache.recurrent_states[l_idx] is not None:
+                        sess.cache.recurrent_states[l_idx].copy_(self._active_rec[l_idx])
+                        sess.cache.rec_has_prev[l_idx] = True
         self._active_sid = None
+        self._last_single_bundle = None
+        self._last_single_len = 0
 
     @torch.inference_mode()
-    def _flush_batch_graph(self, batch_key: Tuple[str, ...]) -> None:
-        bg = self._batch_graphs.pop(batch_key, None)
+    def _flush_batch_graph(self, bkey_full: Tuple[Tuple[str, ...], bool]) -> None:
+        bg = self._batch_graphs.pop(bkey_full, None)
         if bg is None:
             return
+        batch_key = bkey_full[0]
         bk, bv, positions = bg["bk"], bg["bv"], bg["positions"]
         for b_i, sid in enumerate(batch_key):
             sess = self.backend.sessions.get(sid)
@@ -3724,8 +4682,9 @@ class CUDAGraphAccelerator:
                 pos = positions[b_i]
                 if pos > 0:
                     for l_idx in range(len(bk)):
-                        sess.cache.k_cache[l_idx][0, :, :pos, :].copy_(bk[l_idx][b_i, :, :pos, :])
-                        sess.cache.v_cache[l_idx][0, :, :pos, :].copy_(bv[l_idx][b_i, :, :pos, :])
+                        if bk[l_idx] is not None and sess.cache.k_cache[l_idx] is not None:
+                            sess.cache.k_cache[l_idx][0, :, :pos, :].copy_(bk[l_idx][b_i, :, :pos, :])
+                            sess.cache.v_cache[l_idx][0, :, :pos, :].copy_(bv[l_idx][b_i, :, :pos, :])
                 sess.seq_len = pos
                 sess.cache.seq_len = pos
 
@@ -3733,18 +4692,18 @@ class CUDAGraphAccelerator:
     def flush_for_sessions(self, session_ids: List[str]) -> None:
         if self._active_sid in session_ids:
             self.flush_active_single()
-        for bkey in list(self._batch_graphs.keys()):
-            if any(sid in bkey for sid in session_ids):
-                self._flush_batch_graph(bkey)
+        for bkey_full in list(self._batch_graphs.keys()):
+            if any(sid in bkey_full[0] for sid in session_ids):
+                self._flush_batch_graph(bkey_full)
 
     @torch.inference_mode()
     def _bind_single_session(self, sid: str):
         b = self.backend
-        for bkey in list(self._batch_graphs.keys()):
-            if sid in bkey:
-                self._flush_batch_graph(bkey)
+        for bkey_full in list(self._batch_graphs.keys()):
+            if sid in bkey_full[0]:
+                self._flush_batch_graph(bkey_full)
         sess = b._get_session(sid)
-        k_list, v_list = self._ensure_single_kv()
+        k_list, v_list, conv_list, rec_list = self._ensure_single_buffers()
         if self._active_sid == sid:
             return sess, k_list, v_list
         if self._active_sid is not None:
@@ -3752,32 +4711,59 @@ class CUDAGraphAccelerator:
         pos = sess.seq_len
         if pos > 0:
             for l_idx in range(len(k_list)):
-                k_list[l_idx][0, :, :pos, :].copy_(sess.cache.k_cache[l_idx][0, :, :pos, :])
-                v_list[l_idx][0, :, :pos, :].copy_(sess.cache.v_cache[l_idx][0, :, :pos, :])
+                if k_list[l_idx] is not None and sess.cache.k_cache[l_idx] is not None:
+                    k_list[l_idx][0, :, :pos, :].copy_(sess.cache.k_cache[l_idx][0, :, :pos, :])
+                    v_list[l_idx][0, :, :pos, :].copy_(sess.cache.v_cache[l_idx][0, :, :pos, :])
+            if self._has_linear:
+                for l_idx in self._linear_specs:
+                    if conv_list[l_idx] is not None and sess.cache.conv_states[l_idx] is not None:
+                        if sess.cache.conv_has_prev[l_idx]:
+                            conv_list[l_idx].copy_(sess.cache.conv_states[l_idx])
+                        else:
+                            conv_list[l_idx].zero_()
+                    if rec_list[l_idx] is not None and sess.cache.recurrent_states[l_idx] is not None:
+                        if sess.cache.rec_has_prev[l_idx]:
+                            rec_list[l_idx].copy_(sess.cache.recurrent_states[l_idx])
+                        else:
+                            rec_list[l_idx].zero_()
+        elif self._has_linear:
+            for l_idx in self._linear_specs:
+                if conv_list[l_idx] is not None:
+                    conv_list[l_idx].zero_()
+                if rec_list[l_idx] is not None:
+                    rec_list[l_idx].zero_()
         self._active_sid = sid
+        self._last_single_bundle = None
+        self._last_single_len = 0
         return sess, k_list, v_list
 
     @torch.inference_mode()
-    def _get_or_capture_single_graph(self, L: int) -> Dict[str, Any]:
-        if L in self._single_graphs:
-            return self._single_graphs[L]
+    def _get_or_capture_single_graph(self, L: int, greedy: bool) -> Dict[str, Any]:
+        gkey = (L, bool(greedy))
+        if gkey in self._single_graphs:
+            return self._single_graphs[gkey]
         b = self.backend
         mod = b.model
         assert mod is not None and self._k_range is not None
         dev = b.device
         dtype = b.dtype
-        k_list, v_list = self._ensure_single_kv()
+        k_list, v_list, conv_list, rec_list = self._ensure_single_buffers()
 
-        # Save active KV slice so warmup/capture never corrupts a live session.
+        # Save active KV + DeltaNet states so warmup/capture NEVER corrupts a live session.
         saved_len = 0
         saved_k = None
         saved_v = None
+        saved_conv = None
+        saved_rec = None
         if self._active_sid is not None:
             sess = b.sessions.get(self._active_sid)
             if sess is not None and sess.seq_len > 0:
                 saved_len = sess.seq_len
-                saved_k = [k[:, :, :saved_len, :].clone() for k in k_list]
-                saved_v = [v[:, :, :saved_len, :].clone() for v in v_list]
+                saved_k = [None if k is None else k[:, :, :saved_len, :].clone() for k in k_list]
+                saved_v = [None if v is None else v[:, :, :saved_len, :].clone() for v in v_list]
+                if self._has_linear:
+                    saved_conv = [None if c is None else c.clone() for c in conv_list]
+                    saved_rec = [None if r is None else r.clone() for r in rec_list]
 
         try:
             if mod.is_first:
@@ -3790,7 +4776,22 @@ class CUDAGraphAccelerator:
             q_r = pos_buf[:, None]
             assert b._zero_scalar is not None and b._ninf_scalar is not None
             mask_buf = torch.where((k_r <= q_r).unsqueeze(0).unsqueeze(0), b._zero_scalar, b._ninf_scalar).clone()
-            cache_view = _StaticGraphCache(k_list, v_list, pos_buf)
+            conv_hist_bufs: Dict[int, torch.Tensor] = {}
+            rec_hist_bufs: Dict[int, torch.Tensor] = {}
+            if self._has_linear and L > 1:
+                for l_idx, (conv_dim, conv_k, n_vh, dk, dv) in self._linear_specs.items():
+                    conv_hist_bufs[l_idx] = torch.zeros((1, conv_dim, conv_k + L), device=dev, dtype=dtype)
+                    rec_hist_bufs[l_idx] = torch.zeros((1, L + 1, n_vh, dk, dv), device=dev, dtype=torch.float32)
+            cache_view = _StaticGraphCache(
+                k_list,
+                v_list,
+                pos_buf,
+                conv_states=conv_list if self._has_linear else None,
+                recurrent_states=rec_list if self._has_linear else None,
+                conv_hist_bufs=conv_hist_bufs,
+                rec_hist_bufs=rec_hist_bufs,
+                seq_len_step=L,
+            )
             tap_bufs: Dict[int, torch.Tensor] = {
                 l_idx: torch.zeros((1, L, b.hidden_size), device=dev, dtype=dtype)
                 for l_idx, _g_idx in b._local_tap_indices
@@ -3801,7 +4802,7 @@ class CUDAGraphAccelerator:
                 out = _run_stage_layers_graphed(
                     mod, h, pos2d_buf, pos_buf, mask_buf, cache_view, tap_bufs=(tap_bufs if tap_bufs else None)
                 )
-                if mod.is_last:
+                if mod.is_last and greedy:
                     return out[0].argmax(dim=-1)
                 return out
 
@@ -3819,31 +4820,86 @@ class CUDAGraphAccelerator:
         finally:
             if saved_len > 0 and saved_k is not None and saved_v is not None:
                 for l_idx in range(len(k_list)):
-                    k_list[l_idx][:, :, :saved_len, :].copy_(saved_k[l_idx])
-                    v_list[l_idx][:, :, :saved_len, :].copy_(saved_v[l_idx])
+                    if k_list[l_idx] is not None and saved_k[l_idx] is not None:
+                        k_list[l_idx][:, :, :saved_len, :].copy_(saved_k[l_idx])
+                        v_list[l_idx][:, :, :saved_len, :].copy_(saved_v[l_idx])
+            if self._has_linear and saved_conv is not None and saved_rec is not None:
+                for l_idx in self._linear_specs:
+                    if conv_list[l_idx] is not None and saved_conv[l_idx] is not None:
+                        conv_list[l_idx].copy_(saved_conv[l_idx])
+                    if rec_list[l_idx] is not None and saved_rec[l_idx] is not None:
+                        rec_list[l_idx].copy_(saved_rec[l_idx])
 
         bundle = {
             "graph": g,
+            "greedy": bool(greedy),
             "in_buf": in_buf,
             "pos_buf": pos_buf,
             "pos2d_buf": pos2d_buf,
             "mask_buf": mask_buf,
             "out_buf": out_buf,
             "tap_bufs": tap_bufs,
+            "conv_hist_bufs": conv_hist_bufs,
+            "rec_hist_bufs": rec_hist_bufs,
             "cache": cache_view,
         }
-        self._single_graphs[L] = bundle
+        self._single_graphs[gkey] = bundle
         return bundle
 
+    def _rollback_active_linear(self, delta: int) -> bool:
+        """Roll back active DeltaNet static buffers by `delta` tokens from the last graphed verify step."""
+        if not self._has_linear or delta <= 0:
+            return True
+        bundle = self._last_single_bundle
+        if (
+            bundle is None
+            or self._active_conv is None
+            or self._active_rec is None
+            or delta > self._last_single_len
+            or not bundle.get("rec_hist_bufs")
+        ):
+            return False
+        L = self._last_single_len
+        keep_idx = L - delta
+        for l_idx in self._linear_specs:
+            ch = bundle["conv_hist_bufs"].get(l_idx)
+            cs = self._active_conv[l_idx]
+            if ch is not None and cs is not None:
+                k_sz = int(cs.shape[-1])
+                end_i = int(ch.shape[-1]) - delta
+                start_i = end_i - k_sz
+                cs.copy_(ch[..., start_i:end_i])
+            rh = bundle["rec_hist_bufs"].get(l_idx)
+            rs = self._active_rec[l_idx]
+            if rh is not None and rs is not None:
+                rs.copy_(rh[:, keep_idx])
+        self._last_single_bundle = None
+        self._last_single_len = 0
+        return True
+
     def truncate(self, session_id: str, new_len: int) -> Optional[dict[str, Any]]:
-        for bkey in list(self._batch_graphs.keys()):
-            if session_id in bkey:
-                self._flush_batch_graph(bkey)
+        for bkey_full in list(self._batch_graphs.keys()):
+            if session_id in bkey_full[0]:
+                self._flush_batch_graph(bkey_full)
         if self._active_sid == session_id:
             sess = self.backend.sessions.get(session_id)
             if sess is not None:
                 if new_len < 0 or new_len > sess.seq_len:
                     raise ValueError(f"Invalid truncate new_len={new_len} for seq_len={sess.seq_len}")
+                delta = sess.seq_len - new_len
+                if new_len == 0 and self._has_linear:
+                    if self._active_conv is not None and self._active_rec is not None:
+                        for l_idx in self._linear_specs:
+                            if self._active_conv[l_idx] is not None:
+                                self._active_conv[l_idx].zero_()
+                            if self._active_rec[l_idx] is not None:
+                                self._active_rec[l_idx].zero_()
+                    sess.cache.reset()
+                elif delta > 0 and self._has_linear:
+                    if not self._rollback_active_linear(delta):
+                        # Cannot roll back beyond last graphed verify step -> flush to session cache.
+                        self.flush_active_single()
+                        return None
                 sess.seq_len = new_len
                 sess.cache.seq_len = new_len
                 return {"session_id": session_id, "seq_len": new_len}
@@ -3852,17 +4908,17 @@ class CUDAGraphAccelerator:
     def close(self, session_id: str) -> None:
         if self._active_sid == session_id:
             self._active_sid = None
-        for bkey in list(self._batch_graphs.keys()):
-            if session_id in bkey:
-                self._flush_batch_graph(bkey)
+            self._last_single_bundle = None
+            self._last_single_len = 0
+        for bkey_full in list(self._batch_graphs.keys()):
+            if session_id in bkey_full[0]:
+                self._flush_batch_graph(bkey_full)
 
     def can_handle_forward(self, meta: dict[str, Any]) -> bool:
         b = self.backend
         if not self.eligible or b.model is None or self._k_range is None:
             return False
         if meta.get("tree_parents") is not None or meta.get("compact_tree") is not None or meta.get("lookahead"):
-            return False
-        if b.model.is_last and float(meta.get("temperature", 0.0)) > 0.0:
             return False
         if b.model.is_first:
             token_ids = meta.get("token_ids")
@@ -3873,8 +4929,13 @@ class CUDAGraphAccelerator:
             seq_len = int(meta["seq_len"])
         sid = str(meta["session_id"])
         sess = b.sessions.get(sid)
+        # Hybrid DeltaNet models must run initial prefill eagerly (to initialize conv_state/recurrent_state from pos=0),
+        # then replay static CUDA/HIP Graphs for ALL decode & verify steps T in {1..4}!
+        if self._has_linear and (sess is None or sess.seq_len == 0):
+            return False
         is_prefill = (sess is None or sess.seq_len == 0) and seq_len > 1
-        return (not is_prefill) and 1 <= seq_len <= 20
+        max_l = 4 if self._has_linear else 20
+        return (not is_prefill) and 1 <= seq_len <= max_l
 
     @torch.inference_mode()
     def forward(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
@@ -3882,6 +4943,10 @@ class CUDAGraphAccelerator:
         assert b.model is not None and self._k_range is not None
         sid = str(meta["session_id"])
         seq_len = len(meta["token_ids"]) if b.model.is_first else int(meta["seq_len"])
+        temperature = float(meta.get("temperature", 0.0))
+        top_p = float(meta.get("top_p", 1.0))
+        seed = meta.get("seed")
+        greedy = (not b.model.is_last) or (temperature <= 0.0)
         with torch.cuda.device(b.device):
             sess, _k_list, _v_list = self._bind_single_session(sid)
             truncate_to = meta.get("truncate_to")
@@ -3889,6 +4954,10 @@ class CUDAGraphAccelerator:
                 t_len = int(truncate_to)
                 if t_len < 0 or t_len > sess.seq_len:
                     raise ValueError(f"Invalid truncate new_len={t_len} for seq_len={sess.seq_len}")
+                delta = sess.seq_len - t_len
+                if delta > 0 and self._has_linear:
+                    if not self._rollback_active_linear(delta):
+                        raise RuntimeError("Hybrid graph rollback exceeded recorded history")
                 sess.seq_len = t_len
                 sess.cache.seq_len = t_len
 
@@ -3896,7 +4965,7 @@ class CUDAGraphAccelerator:
             end_pos = base_pos + seq_len
             if end_pos > b.max_seq_len:
                 raise ValueError(f"Sequence length {end_pos} exceeds max_seq_len {b.max_seq_len}")
-            bundle = self._get_or_capture_single_graph(seq_len)
+            bundle = self._get_or_capture_single_graph(seq_len, greedy=greedy)
 
             main_payload, up_tap_bytes, up_tap_entries = b._split_payload_and_taps(meta, payload)
             if b.model.is_first:
@@ -3914,6 +4983,9 @@ class CUDAGraphAccelerator:
             bundle["mask_buf"].copy_(torch.where(keep, b._zero_scalar, b._ninf_scalar))
 
             bundle["graph"].replay()
+            if self._has_linear:
+                self._last_single_bundle = bundle if seq_len > 1 else None
+                self._last_single_len = seq_len if seq_len > 1 else 0
 
             sess.seq_len = end_pos
             sess.cache.seq_len = end_pos
@@ -3940,33 +5012,52 @@ class CUDAGraphAccelerator:
 
             draft_ids = meta.get("draft_ids")
             if draft_ids is not None:
-                pred_list = bundle["out_buf"].tolist()
-                accepted = []
-                k = len(draft_ids)
-                emitted: Optional[List[int]] = None
-                for i in range(min(k, len(pred_list))):
-                    t_tok = int(pred_list[i])
-                    if t_tok == int(draft_ids[i]):
-                        accepted.append(t_tok)
-                    else:
-                        emitted = accepted + [t_tok]
-                        break
-                if emitted is None:
-                    emitted = list(accepted)
-                    if len(pred_list) > k:
-                        emitted.append(int(pred_list[k]))
+                if greedy:
+                    pred_list = bundle["out_buf"].tolist()
+                    accepted = []
+                    k = len(draft_ids)
+                    emitted: Optional[List[int]] = None
+                    for i in range(min(k, len(pred_list))):
+                        t_tok = int(pred_list[i])
+                        if t_tok == int(draft_ids[i]):
+                            accepted.append(t_tok)
+                        else:
+                            emitted = accepted + [t_tok]
+                            break
+                    if emitted is None:
+                        emitted = list(accepted)
+                        if len(pred_list) > k:
+                            emitted.append(int(pred_list[k]))
+                    result = {"accepted_count": len(accepted), "tokens": emitted}
+                else:
+                    result = verify_speculative_logits_gpu(
+                        bundle["out_buf"][0],
+                        draft_ids=draft_ids,
+                        temperature=temperature,
+                        top_p=top_p,
+                        seed=seed,
+                        base_position=base_pos,
+                    )
                 rep_meta = {
                     "session_id": sid,
                     "sampled": True,
                     "cache_len": sess.seq_len,
-                    "accepted_count": len(accepted),
-                    "tokens": emitted,
+                    **result,
                 }
-                sess.last_spec_missed = len(accepted) < k
-                b._attach_eagle3_draft(rep_meta, sid, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
+                sess.last_spec_missed = int(result["accepted_count"]) < len(draft_ids)
+                b._attach_eagle3_draft(rep_meta, sid, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
                 return rep_meta, b""
 
-            tok = int(bundle["out_buf"][-1].item())
+            if greedy:
+                tok = int(bundle["out_buf"][-1].item())
+            else:
+                tok = sample_token_from_logits_gpu(
+                    bundle["out_buf"][0, -1, :],
+                    temperature=temperature,
+                    top_p=top_p,
+                    seed=seed,
+                    position=base_pos + seq_len - 1,
+                )
             rep_meta = {
                 "session_id": sid,
                 "sampled": True,
@@ -3980,16 +5071,10 @@ class CUDAGraphAccelerator:
 
     def can_handle_batch(self, meta: dict[str, Any]) -> bool:
         b = self.backend
-        if not self.eligible or b.model is None or self._k_range is None:
+        if not self.eligible or b.model is None or self._k_range is None or self._has_linear:
             return False
         session_ids = meta.get("session_ids") or []
-        if len(session_ids) <= 1:
-            return False
-        if b.model.is_last:
-            temps = meta.get("temperatures") or []
-            if any(float(t) > 0.0 for t in temps):
-                return False
-        return True
+        return len(session_ids) > 1
 
     @torch.inference_mode()
     def forward_batch(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
@@ -3997,10 +5082,14 @@ class CUDAGraphAccelerator:
         assert b.model is not None and b.config is not None and self._k_range is not None
         session_ids = [str(s) for s in meta["session_ids"]]
         B = len(session_ids)
-        batch_key = tuple(session_ids)
+        temps = [float(t) for t in (meta.get("temperatures") or [0.0] * B)]
+        top_ps = [float(p) for p in (meta.get("top_ps") or [1.0] * B)]
+        seeds = meta.get("seeds") or [None] * B
+        greedy = (not b.model.is_last) or all(t <= 0.0 for t in temps)
+        bkey_full = (tuple(session_ids), greedy)
 
         with torch.cuda.device(b.device):
-            if batch_key not in self._batch_graphs:
+            if bkey_full not in self._batch_graphs:
                 self.flush_for_sessions(session_ids)
                 while len(self._batch_graphs) >= self.pool_cap:
                     old_k = next(iter(self._batch_graphs.keys()))
@@ -4011,11 +5100,13 @@ class CUDAGraphAccelerator:
                 n_layers = len(b.model.layers)
                 head_dim = getattr(b.config, "head_dim", None) or (b.config.hidden_size // b.config.num_attention_heads)
                 num_kv_heads = getattr(b.config, "num_key_value_heads", b.config.num_attention_heads)
+                if b.tp_size > 1 and num_kv_heads % b.tp_size == 0:
+                    num_kv_heads = num_kv_heads // b.tp_size
                 dev = b.device
                 dtype = b.dtype
 
-                bk = [torch.zeros((B, num_kv_heads, b.max_seq_len, head_dim), device=dev, dtype=dtype) for _ in range(n_layers)]
-                bv = [torch.zeros((B, num_kv_heads, b.max_seq_len, head_dim), device=dev, dtype=dtype) for _ in range(n_layers)]
+                bk: List[Optional[torch.Tensor]] = [torch.zeros((B, num_kv_heads, b.max_seq_len, head_dim), device=dev, dtype=dtype) for _ in range(n_layers)]
+                bv: List[Optional[torch.Tensor]] = [torch.zeros((B, num_kv_heads, b.max_seq_len, head_dim), device=dev, dtype=dtype) for _ in range(n_layers)]
 
                 if b.model.is_first:
                     in_buf = torch.ones((B, 1), device=dev, dtype=torch.long)
@@ -4034,7 +5125,7 @@ class CUDAGraphAccelerator:
                     h = mod.embed_tokens(in_buf) if mod.is_first else in_buf
                     out = _run_stage_layers_graphed(mod, h, pos2d_buf, pos_buf, mask_buf, bcache)
                     if mod.is_last:
-                        return out[:, -1, :].argmax(dim=-1)
+                        return out[:, -1, :].argmax(dim=-1) if greedy else out[:, -1, :]
                     return out
 
                 stream = torch.cuda.Stream(device=dev)
@@ -4051,17 +5142,20 @@ class CUDAGraphAccelerator:
 
                 # Populate real prefilled KV into bk, bv after warmup/capture.
                 for l_idx in range(n_layers):
+                    assert bk[l_idx] is not None and bv[l_idx] is not None
                     bk[l_idx].zero_()
                     bv[l_idx].zero_()
                 for b_i, sess in enumerate(sessions):
                     pos = sess.seq_len
                     if pos > 0:
                         for l_idx in range(n_layers):
-                            bk[l_idx][b_i, :, :pos, :].copy_(sess.cache.k_cache[l_idx][0, :, :pos, :])
-                            bv[l_idx][b_i, :, :pos, :].copy_(sess.cache.v_cache[l_idx][0, :, :pos, :])
+                            if bk[l_idx] is not None and sess.cache.k_cache[l_idx] is not None:
+                                bk[l_idx][b_i, :, :pos, :].copy_(sess.cache.k_cache[l_idx][0, :, :pos, :])
+                                bv[l_idx][b_i, :, :pos, :].copy_(sess.cache.v_cache[l_idx][0, :, :pos, :])
 
-                self._batch_graphs[batch_key] = {
+                self._batch_graphs[bkey_full] = {
                     "graph": g,
+                    "greedy": greedy,
                     "bk": bk,
                     "bv": bv,
                     "bidx": bidx,
@@ -4074,7 +5168,7 @@ class CUDAGraphAccelerator:
                     "out_buf": out_buf,
                 }
 
-            bg = self._batch_graphs[batch_key]
+            bg = self._batch_graphs[bkey_full]
             base_positions = bg["positions"]
             if max(p + 1 for p in base_positions) > b.max_seq_len:
                 raise ValueError(f"Batched sequence length {max(p + 1 for p in base_positions)} exceeds max_seq_len {b.max_seq_len}")
@@ -4110,7 +5204,16 @@ class CUDAGraphAccelerator:
                     out_bytes,
                 )
 
-            tok_list = [int(t) for t in bg["out_buf"].tolist()]
+            if greedy:
+                tok_list = [int(t) for t in bg["out_buf"].tolist()]
+            else:
+                tok_list = _sample_rows_gpu(
+                    bg["out_buf"],
+                    temperatures=temps,
+                    top_ps=top_ps,
+                    seeds=list(seeds),
+                    positions=list(base_positions),
+                )
             return ({"session_ids": session_ids, "sampled": True, "tokens": tok_list}, b"")
 
 
@@ -4195,7 +5298,7 @@ class TorchStageBackend:
         use_cg = (
             self.device.type == "cuda"
             and cg_env not in ("0", "false", "no", "off")
-            and (cg_env == "force" or not getattr(torch.version, "hip", None))
+            and (cg_env == "force" or _rocm_supports_hip_graphs(self.device))
         )
         self._cuda_graphs: Optional[CUDAGraphAccelerator] = CUDAGraphAccelerator(self, pool_cap=16) if use_cg else None
 
@@ -4241,7 +5344,7 @@ class TorchStageBackend:
             "supports_tree_spec": True,
             "supports_prefix_cache": self._prefix_cache_cap > 0,
             "prefix_cache_entries": len(self._prefix_cache),
-            "prefix_cache_exact_only": not self.use_static_cache,
+            "prefix_cache_exact_only": (not self.use_static_cache) or bool(self.model is not None and self.model.has_linear_attention),
             "supports_tp": self.device.type == "cuda" and torch.cuda.device_count() > 1,
             "gpu_count": torch.cuda.device_count() if self.device.type == "cuda" else 1,
             "supports_fp8": _cuda_supports_fp8(self.device),
@@ -4357,14 +5460,21 @@ class TorchStageBackend:
         self.layer_devices: List[torch.device] = mod.layer_devices
         self.tail_device: torch.device = mod.tail_device
 
-        # DeepSeek-V2/V3 MLA and Qwen4/Qwen3.5 hybrid linear/indexed attention use HF's DynamicCache(config=stage_config).
+        # DeepSeek-V2/V3 MLA and Qwen4 indexed/QSA attention use HF's DynamicCache(config=stage_config).
+        # Hybrid Qwen GatedDeltaNet models (without indexed/QSA attention) use StaticStageKVCache with
+        # preallocated DeltaNet conv_state/recurrent_state buffers -> full-stage CUDA/HIP Graph capture!
         model_type = getattr(config, "model_type", "")
+        linear_specs = _extract_linear_specs(mod) if mod.has_linear_attention else {}
+        all_linear_supported = (not mod.has_linear_attention) or all(
+            (i in linear_specs) for i, lt in enumerate(mod.layer_types) if lt == "linear_attention"
+        )
         self.use_static_cache = (
             not bool(getattr(config, "kv_lora_rank", None))
-            and not mod.has_linear_attention
             and not mod.has_indexed_attention
+            and all_linear_supported
             and model_type not in ("deepseek_v2", "deepseek_v3")
         )
+        self._linear_specs: Dict[int, Tuple[int, int, int, int, int]] = linear_specs
         self.model = mod
         self.config = config
         self.dtype = dtype
@@ -4401,17 +5511,26 @@ class TorchStageBackend:
         )
         if (
             mod.is_last
-            and self.tp_size == 1
             and not is_tied
-            and len(unique_cuda_devs) >= 2
             and isinstance(mod.lm_head, nn.Linear)
             and mod.lm_head.out_features >= 32768
             and os.environ.get("USWARM_TP_LM_HEAD", "1").strip().lower() not in ("0", "false", "no", "off")
         ):
-            try:
-                mod.lm_head = _ParallelLmHead(mod.lm_head, unique_cuda_devs, self.tail_device)
-            except Exception:
-                pass
+            if self.tp_size > 1:
+                try:
+                    mod.lm_head = _DistributedParallelLmHead(
+                        mod.lm_head,
+                        rank=int(getattr(mod, "_tp_rank", 0)),
+                        world_size=self.tp_size,
+                        group=getattr(mod, "_tp_group", None),
+                    )
+                except Exception:
+                    pass
+            elif len(unique_cuda_devs) >= 2:
+                try:
+                    mod.lm_head = _ParallelLmHead(mod.lm_head, unique_cuda_devs, self.tail_device)
+                except Exception:
+                    pass
         self.mtp_config = detect_native_mtp_config(model_dir)
         self.eagle3_head = None
         self.mtp_head = None
@@ -4470,10 +5589,9 @@ class TorchStageBackend:
         if self._cuda_graphs is not None:
             self._cuda_graphs.on_open()
         if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda":
-            self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device, include_ffn=(self.tp_size == 1))
+            self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device, include_ffn=True)
             if (
-                self.tp_size == 1
-                and self.mtp_head is not None
+                self.mtp_head is not None
                 and hasattr(self.mtp_head, "mtp_layer")
                 and os.environ.get("USWARM_HYBRID_MLP_GRAPHS", "1").strip().lower() not in ("0", "false", "no", "off")
                 and _rocm_supports_hip_graphs(self.tail_device)
@@ -4827,7 +5945,7 @@ class TorchStageBackend:
             if self.use_static_cache:
                 if self._kv_slab_pool:
                     cache = self._kv_slab_pool.pop()
-                    cache.seq_len = 0
+                    cache.reset()
                 else:
                     head_dim = getattr(self.config, "head_dim", None) or (self.config.hidden_size // self.config.num_attention_heads)
                     num_kv_heads = getattr(self.config, "num_key_value_heads", self.config.num_attention_heads)
@@ -4842,6 +5960,7 @@ class TorchStageBackend:
                         dtype=self.dtype,
                         layer_devices=getattr(self, "layer_devices", None),
                         kv_bits=self.kv_bits,
+                        linear_specs=getattr(self, "_linear_specs", None),
                     )
             else:
                 try:
@@ -4894,16 +6013,23 @@ class TorchStageBackend:
         if isinstance(sess.cache, StaticStageKVCache):
             src = torch.tensor([base_len + i for i in keep_indices], device=self.device, dtype=torch.long)
             for l_idx in range(len(sess.cache.k_cache)):
-                l_src = _move_to_device(src, sess.cache.k_cache[l_idx].device)
+                kc = sess.cache.k_cache[l_idx]
+                vc = sess.cache.v_cache[l_idx]
+                if kc is None or vc is None:
+                    continue
+                l_src = _move_to_device(src, kc.device)
                 if sess.cache.kv_bits == 8:
-                    sess.cache.k_cache[l_idx].view(torch.uint8)[:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].view(torch.uint8).index_select(2, l_src)
-                    sess.cache.v_cache[l_idx].view(torch.uint8)[:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].view(torch.uint8).index_select(2, l_src)
+                    kc.view(torch.uint8)[:, :, base_len:new_len, :] = kc.view(torch.uint8).index_select(2, l_src)
+                    vc.view(torch.uint8)[:, :, base_len:new_len, :] = vc.view(torch.uint8).index_select(2, l_src)
                 else:
-                    sess.cache.k_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].index_select(2, l_src)
-                    sess.cache.v_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].index_select(2, l_src)
+                    kc[:, :, base_len:new_len, :] = kc.index_select(2, l_src)
+                    vc[:, :, base_len:new_len, :] = vc.index_select(2, l_src)
                 if sess.cache.k_scale is not None and sess.cache.v_scale is not None:
-                    sess.cache.k_scale[l_idx][:, :, base_len:new_len, :] = sess.cache.k_scale[l_idx].index_select(2, l_src)
-                    sess.cache.v_scale[l_idx][:, :, base_len:new_len, :] = sess.cache.v_scale[l_idx].index_select(2, l_src)
+                    ks = sess.cache.k_scale[l_idx]
+                    vs = sess.cache.v_scale[l_idx]
+                    if ks is not None and vs is not None:
+                        ks[:, :, base_len:new_len, :] = ks.index_select(2, l_src)
+                        vs[:, :, base_len:new_len, :] = vs.index_select(2, l_src)
             sess.cache.seq_len = new_len
             sess.seq_len = new_len
             return {"session_id": session_id, "seq_len": new_len}
@@ -4943,7 +6069,7 @@ class TorchStageBackend:
         target_len = saved_len if prefix_len is None else int(prefix_len)
         if target_len <= 0 or target_len > saved_len:
             return False
-        if kind == "dynamic" and target_len != saved_len:
+        if (kind == "dynamic" or (self.model is not None and self.model.has_linear_attention)) and target_len != saved_len:
             return False
         self._prefix_cache.move_to_end(prefix_id)
         if self._cuda_graphs is not None:
@@ -4983,7 +6109,7 @@ class TorchStageBackend:
             and isinstance(closed_sess.cache, StaticStageKVCache)
             and len(self._kv_slab_pool) < self._kv_slab_pool_cap
         ):
-            closed_sess.cache.seq_len = 0
+            closed_sess.cache.reset()
             self._kv_slab_pool.append(closed_sess.cache)
         else:
             del closed_sess
@@ -5106,6 +6232,11 @@ class TorchStageBackend:
         needs_rollback = bool(meta.get("spec_verify") or meta.get("draft_ids") or meta.get("tree_tokens") or meta.get("lookahead"))
         if isinstance(sess.cache, StaticStageKVCache):
             sess.cache.prepare_step(cache_position, end_pos)
+            if sess.cache.has_linear:
+                if base_pos > 0 and seq_len > 1 and needs_rollback:
+                    sess.cache.activate_past_recording(seq_len)
+                else:
+                    sess.cache.clear_past_recording()
         elif base_pos > 0 and seq_len > 1 and needs_rollback:
             # Enable speculative rollback recording ONLY on speculative verify / lookahead steps (never multi-turn prefill!).
             _activate_dynamic_cache_past_recording(sess.cache, seq_len)
@@ -5188,13 +6319,20 @@ class TorchStageBackend:
         layer_devs = getattr(self, "layer_devices", None)
         tap_lookup = dict(self._local_tap_indices)
         captured_taps: Dict[int, torch.Tensor] = {}
-        # HuggingFace GatedDeltaNet / hybrid SSM layers only consume cached recurrent_state when seq_len == 1;
-        # step multi-token suffixes 1 token at a time after prefix restore OR when speculative verify runs on a
-        # LinearAttentionLayer cache that overwrites recurrent_states in place without native history recording.
+        # Patched GDN layers (and HF 5.x LinearAttentionLayer / StaticStageKVCache) prepend cached conv_state
+        # and pass initial_state for seq_len > 1, so multi-token post-prefix prompts run in ONE vectorized forward pass!
         all_gdn_patched = all(
             getattr(getattr(l, "linear_attn", None), "_uswarm_gdn_patched", False)
             for l in self.model.layers
             if getattr(l, "linear_attn", None) is not None
+        )
+        cache_supports_multi_token_resume = (
+            isinstance(sess.cache, StaticStageKVCache)
+            or all_gdn_patched
+            or any(
+                hasattr(l, "has_previous_state") and hasattr(l, "update_conv_state")
+                for l in getattr(sess.cache, "layers", [])
+            )
         )
         needs_manual_ssm_history = (
             needs_rollback
@@ -5207,7 +6345,7 @@ class TorchStageBackend:
             )
         )
         step_hybrid_suffix = (
-            (isinstance(prefix_restore, dict) or needs_manual_ssm_history)
+            ((isinstance(prefix_restore, dict) and not cache_supports_multi_token_resume) or needs_manual_ssm_history)
             and not isinstance(sess.cache, StaticStageKVCache)
             and self.model.has_linear_attention
             and seq_len > 1
@@ -5384,25 +6522,34 @@ class TorchStageBackend:
             )
 
         assert self.model.lm_head is not None
-        if self.model.hyper_connection_mixer is not None:
-            hidden_states = self.model.hyper_connection_mixer(hidden_states)
-        if self.model.norm is not None:
-            hidden_states = self.model.norm(hidden_states)
-        logits = self.model.lm_head(hidden_states)
-        if self.model.final_logit_softcapping:
-            cap = float(self.model.final_logit_softcapping)
-            logits = torch.tanh(logits / cap) * cap
-
         temperature = float(meta.get("temperature", 0.0))
         top_p = float(meta.get("top_p", 1.0))
         seed = meta.get("seed")
         draft_ids = meta.get("draft_ids")
         tree_tokens = meta.get("tree_tokens")
 
+        is_spec_multi = (tree_tokens is not None and tree_parents is not None) or (draft_ids is not None)
+        s_pos = int(meta.get("sample_pos", -1))
+        if s_pos >= seq_len or s_pos < -seq_len:
+            s_pos = -1
+        eff_pos = s_pos if s_pos >= 0 else seq_len + s_pos
+
+        # Speedup #2: on ordinary prefill / single-token decode (not speculative chain/tree verify),
+        # slice ONLY the target hidden row BEFORE final mixer + RMSNorm + 248k-vocab lm_head!
+        # (`captured_taps` already holds full `[1, seq_len, H]` pre-norm states for MTP / EAGLE-3.)
+        h_for_head = hidden_states if is_spec_multi else hidden_states[:, eff_pos : eff_pos + 1, :]
+        if self.model.hyper_connection_mixer is not None:
+            h_for_head = self.model.hyper_connection_mixer(h_for_head)
+        if self.model.norm is not None:
+            h_for_head = self.model.norm(h_for_head)
+        logits = self.model.lm_head(h_for_head)
+        if self.model.final_logit_softcapping:
+            cap = float(self.model.final_logit_softcapping)
+            logits = torch.tanh(logits / cap) * cap
+
         if tree_tokens is not None and tree_parents is not None:
-            logits_np = logits[0].detach().to(device="cpu", dtype=torch.float32).numpy()
-            result = verify_speculative_tree(
-                logits_np,
+            result = verify_speculative_tree_gpu(
+                logits[0],
                 tree_tokens=tree_tokens,
                 tree_parents=tree_parents,
                 temperature=temperature,
@@ -5433,36 +6580,8 @@ class TorchStageBackend:
             return rep_meta, b""
 
         if draft_ids is not None:
-            if temperature <= 0.0:
-                # On-GPU greedy argmax: transfers 4*k bytes instead of 608 KB*k full logits!
-                pred_list = logits[0].argmax(dim=-1).tolist()
-                accepted = []
-                k = len(draft_ids)
-                emitted: Optional[List[int]] = None
-                for i in range(min(k, len(pred_list))):
-                    t_tok = int(pred_list[i])
-                    if t_tok == int(draft_ids[i]):
-                        accepted.append(t_tok)
-                    else:
-                        emitted = accepted + [t_tok]
-                        break
-                if emitted is None:
-                    emitted = list(accepted)
-                    if len(pred_list) > k:
-                        emitted.append(int(pred_list[k]))
-                sess.last_spec_missed = len(accepted) < k
-                rep_meta = {
-                    "session_id": session_id,
-                    "sampled": True,
-                    "cache_len": sess.seq_len,
-                    "accepted_count": len(accepted),
-                    "tokens": emitted,
-                }
-                self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
-                return rep_meta, b""
-            logits_np = logits[0].detach().to(device="cpu", dtype=torch.float32).numpy()
-            result = verify_speculative_logits(
-                logits_np,
+            result = verify_speculative_logits_gpu(
+                logits[0],
                 draft_ids=draft_ids,
                 temperature=temperature,
                 top_p=top_p,
@@ -5479,30 +6598,22 @@ class TorchStageBackend:
             self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
             return rep_meta, b""
 
-        s_pos = int(meta.get("sample_pos", -1))
-        if s_pos >= seq_len or s_pos < -seq_len:
-            s_pos = -1
         top_prob_val: Optional[float] = None
         alt_tok_val: Optional[int] = None
         if meta.get("return_top_prob"):
-            lg_f = logits[0, s_pos, :].float()
+            lg_f = logits[0, 0, :].float()
             top2_v, top2_i = torch.topk(lg_f, k=min(2, int(lg_f.shape[-1])))
             lse = torch.logsumexp(lg_f, dim=-1)
             top_prob_val = float(torch.exp(top2_v[0] - lse).item())
             if int(top2_i.shape[0]) >= 2:
                 alt_tok_val = int(top2_i[1].item())
-        if temperature <= 0.0:
-            # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
-            tok = int(logits[0, s_pos, :].argmax().item())
-        else:
-            last_logits = logits[0, s_pos, :].detach().to(device="cpu", dtype=torch.float32).numpy()
-            tok = sample_token_from_logits(
-                last_logits,
-                temperature=temperature,
-                top_p=top_p,
-                seed=seed,
-                position=base_pos + (s_pos if s_pos >= 0 else seq_len + s_pos),
-            )
+        tok = sample_token_from_logits_gpu(
+            logits[0, 0, :],
+            temperature=temperature,
+            top_p=top_p,
+            seed=seed,
+            position=base_pos + eff_pos,
+        )
         sess.last_spec_missed = False
         rep_meta: dict[str, Any] = {
             "session_id": session_id,
@@ -5575,6 +6686,7 @@ class TorchStageBackend:
             sessions = [self._get_session(sid) for sid in session_ids]
             can_batch = (
                 self.use_static_cache
+                and not self.model.has_linear_attention
                 and self.kv_bits == 0
                 and self.tp_size == 1
                 and not self.model.uses_mrope
@@ -5750,11 +6862,13 @@ class TorchStageBackend:
         if all(t <= 0.0 for t in temps):
             tok_list = [int(t) for t in logits[:, -1, :].argmax(dim=-1).tolist()]
         else:
-            arr = logits[:, -1, :].detach().to(device="cpu", dtype=torch.float32).numpy()
-            tok_list = [
-                sample_token_from_logits(arr[i], temperature=temps[i], top_p=top_ps[i], seed=seeds[i], position=new_positions[i] - 1)
-                for i in range(B)
-            ]
+            tok_list = _sample_rows_gpu(
+                logits[:, -1, :],
+                temperatures=temps,
+                top_ps=top_ps,
+                seeds=list(seeds),
+                positions=[p - 1 for p in new_positions],
+            )
         return ({"session_ids": session_ids, "sampled": True, "tokens": tok_list}, b"")
 
     @torch.inference_mode()
@@ -5888,9 +7002,11 @@ class TorchStageBackend:
         if all(t <= 0.0 for t in temps):
             tok_list = [int(t) for t in logits[:, -1, :].argmax(dim=-1).tolist()]
         else:
-            arr = logits[:, -1, :].detach().to(device="cpu", dtype=torch.float32).numpy()
-            tok_list = [
-                sample_token_from_logits(arr[i], temperature=temps[i], top_p=top_ps[i], seed=seeds[i], position=new_positions[i] - 1)
-                for i in range(B)
-            ]
+            tok_list = _sample_rows_gpu(
+                logits[:, -1, :],
+                temperatures=temps,
+                top_ps=top_ps,
+                seeds=list(seeds),
+                positions=[p - 1 for p in new_positions],
+            )
         return ({"session_ids": session_ids, "sampled": True, "tokens": tok_list}, b"")
