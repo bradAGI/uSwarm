@@ -312,4 +312,46 @@ test('Mistral 5 params.json models count hybrid blocks, flag MoE/MXFP4, and Rang
   assert.equal(tensorNeededForStage('mtp_linear.weight', { startLayer: 2, endLayer: 4, numLayers: 4, hasMtp: true }), true);
   assert.equal(tensorNeededForStage('mtp_layers.0.experts.0.w1.weight', { startLayer: 2, endLayer: 4, numLayers: 4, hasMtp: true }), true);
   assert.equal(tensorNeededForStage('tok_embeddings.weight', { startLayer: 2, endLayer: 4, numLayers: 4, hasMtp: true }), true);
+
+  // Split (Head + Tail) with extraRanges across only 2 giant shards still Range-slices BOTH stages
+  // instead of pulling full shards (e.g. ~10 GB instead of 38 GB on NemoChonk-Flash).
+  const ht1 = mkSafetensors({ 'layers.0.attention.wq.weight': Buffer.alloc(16, 1), 'layers.1.ffn.ffn.w1.weight': Buffer.alloc(16, 2), 'layers.4.experts.0.w1.weight': Buffer.alloc(8192, 9) });
+  const ht2 = mkSafetensors({ 'tok_embeddings.weight': Buffer.alloc(32, 3), 'layers.6.attention.wq.weight': Buffer.alloc(16, 4), 'layers.7.ffn.ffn.w1.weight': Buffer.alloc(16, 5), 'output.weight': Buffer.alloc(32, 6), 'layers.5.experts.0.w1.weight': Buffer.alloc(8192, 8) });
+  const htIndex = {
+    metadata: { total_size: ht1.length + ht2.length },
+    weight_map: {
+      'layers.0.attention.wq.weight': 'consolidated-00001-of-00002.safetensors',
+      'layers.1.ffn.ffn.w1.weight': 'consolidated-00001-of-00002.safetensors',
+      'layers.4.experts.0.w1.weight': 'consolidated-00001-of-00002.safetensors',
+      'tok_embeddings.weight': 'consolidated-00002-of-00002.safetensors',
+      'layers.6.attention.wq.weight': 'consolidated-00002-of-00002.safetensors',
+      'layers.7.ffn.ffn.w1.weight': 'consolidated-00002-of-00002.safetensors',
+      'output.weight': 'consolidated-00002-of-00002.safetensors',
+      'layers.5.experts.0.w1.weight': 'consolidated-00002-of-00002.safetensors',
+    },
+  };
+  const htDir = await scratchDir();
+  const htRes = await ensureStageShards({
+    repo: 'mistralai/TestChonkHT',
+    targetDir: htDir,
+    startLayer: 0,
+    endLayer: 1,
+    extraRanges: [{ start_layer: 3, end_layer: 4 }],
+    numLayers: 4,
+    includeTokenizer: false,
+    fetchFn: repository({
+      'params.json': Buffer.from(JSON.stringify(params)),
+      'consolidated.safetensors.index.json': Buffer.from(JSON.stringify(htIndex)),
+      'consolidated-00001-of-00002.safetensors': ht1,
+      'consolidated-00002-of-00002.safetensors': ht2,
+    }).fetchFn,
+  });
+  assert.ok(htRes.downloaded.includes('stage-0-1.safetensors'));
+  assert.ok(htRes.downloaded.includes('stage-3-4.safetensors'));
+  const headSliced = await readFile(join(htDir, 'stage-0-1.safetensors'));
+  const headHdr = JSON.parse(headSliced.subarray(8, 8 + Number(headSliced.readBigUInt64LE(0))).toString('utf8'));
+  assert.deepEqual(Object.keys(headHdr).filter(k => k !== '__metadata__').sort(), ['layers.0.attention.wq.weight', 'layers.1.ffn.ffn.w1.weight', 'tok_embeddings.weight']);
+  const tailSliced = await readFile(join(htDir, 'stage-3-4.safetensors'));
+  const tailHdr = JSON.parse(tailSliced.subarray(8, 8 + Number(tailSliced.readBigUInt64LE(0))).toString('utf8'));
+  assert.deepEqual(Object.keys(tailHdr).filter(k => k !== '__metadata__').sort(), ['layers.6.attention.wq.weight', 'layers.7.ffn.ffn.w1.weight', 'output.weight']);
 });

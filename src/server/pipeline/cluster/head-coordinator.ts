@@ -88,6 +88,7 @@ export class HeadCoordinator {
     progress.begin();
     const replicaGroups = helpers.length ? planReplicas(helpers, stagesPerReplica) : [[]];
     const replicas = [];
+    const usedHelpers: string[] = [];
     const openedWorkers = [];
     const openedRemotes = [];
     attemptAbort.signal.addEventListener('abort', () => {
@@ -126,6 +127,7 @@ export class HeadCoordinator {
         for (const extra of standby) {
           try { await extra.client.close(); } catch {}
         }
+        for (const r of orderedRemotes) usedHelpers.push(r.peerId);
         this.#showPlan(progress, { modelInfo, orderedRemotes, remoteSplits, headSplit, tailSplit, useAllCloud });
         const splitDesc = [
           ...(!useAllCloud && headSplit ? [`Head [${headSplit.start_layer}..${headSplit.end_layer})`] : []),
@@ -286,7 +288,7 @@ export class HeadCoordinator {
           onStats: this.#onStats,
         }));
       }
-      return { replicas, activeHelpers: replicaGroups.flat() };
+      return { replicas, activeHelpers: usedHelpers };
     } catch (err) {
       attemptAbort.abort(err);
       for (const r of openedRemotes) r.close();

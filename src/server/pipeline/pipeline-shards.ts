@@ -526,30 +526,37 @@ export async function ensureStageShards({
   }
   const safePlanShards = [...mergedShards].sort();
 
-  // 3a. For scattered multi-shard checkpoints (e.g. Mistral 5 lexicographically sorted shards where a
-  // 4-block stage would otherwise pull 10/13 = 200 GB of shards for only ~20 GB of weights), fetch ONLY
-  // each shard's tiny header + exact tensor byte ranges via HTTP Range and write `stage-{s}-{e}.safetensors`.
-  const slicedName = `stage-${startLayer}-${endLayer}.safetensors`;
-  const slicedDest = join(dir, slicedName);
+  // 3a. For scattered multi-shard checkpoints (e.g. Mistral 5 lexicographically sorted shards where
+  // Head + Tail or a helper stage would otherwise pull 38-200 GB of shards for only ~4-20 GB of
+  // weights), fetch ONLY each shard's tiny header + exact tensor byte ranges via HTTP Range and
+  // write one `stage-{s}-{e}.safetensors` bundle per layer range.
+  const sliceRanges: Array<{ startLayer: number; endLayer: number }> = [
+    { startLayer, endLayer },
+    ...(Array.isArray(extraRanges) ? extraRanges : [])
+      .filter(extra => extra && typeof extra === 'object')
+      .map(extra => ({
+        startLayer: Number(extra.start_layer ?? extra.startLayer ?? 0),
+        endLayer: Number(extra.end_layer ?? extra.endLayer ?? 0),
+      })),
+  ];
   const canRangeSlice = Boolean(
     hybridLayerPattern
     && resolvedIndex?.weight_map
-    && (!Array.isArray(extraRanges) || extraRanges.length === 0)
-    && safePlanShards.length >= 3
+    && safePlanShards.length >= 1
   );
-  if (canRangeSlice && (await existsNonEmpty(slicedDest))) {
-    skipped += safePlanShards.length;
-    return finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked });
-  }
   if (canRangeSlice) {
-    const sliced = await tryRangeSlicedStage({
+    const slicedChecks = await Promise.all(
+      sliceRanges.map(r => existsNonEmpty(join(dir, `stage-${r.startLayer}-${r.endLayer}.safetensors`))),
+    );
+    if (slicedChecks.every(Boolean)) {
+      skipped += safePlanShards.length;
+      return finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked });
+    }
+    const slicedNames = await tryRangeSlicedRanges({
       dir,
-      slicedDest,
-      slicedName,
+      sliceRanges,
       baseUrl,
       resolvedIndex,
-      startLayer,
-      endLayer,
       numLayers,
       tieWordEmbeddings,
       hybridLayerPattern,
@@ -560,8 +567,8 @@ export async function ensureStageShards({
       token,
       onProgress,
     });
-    if (sliced) {
-      downloaded.push(slicedName);
+    if (slicedNames) {
+      downloaded.push(...slicedNames);
       return finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked });
     }
   }
@@ -781,17 +788,14 @@ async function fetchRemoteSafetensorsHeader(url: string, expectedTotalSize: numb
   return { dataOffset, tensors: parsed as Record<string, any> };
 }
 
-// Downloads ONLY the needed tensors of `[startLayer, endLayer)` via HTTP Range from scattered
-// remote safetensors shards and writes a valid local `stage-{start}-{end}.safetensors` bundle.
-// Returns true when range-slicing succeeded, or false to fall back to standard full-shard download.
-async function tryRangeSlicedStage({
+// Downloads ONLY the needed tensors of each `[startLayer, endLayer)` range via HTTP Range from
+// remote safetensors shards and writes valid local `stage-{start}-{end}.safetensors` bundles.
+// Returns the written filenames when range-slicing succeeded, or null to fall back to full shards.
+async function tryRangeSlicedRanges({
   dir,
-  slicedDest,
-  slicedName,
+  sliceRanges,
   baseUrl,
   resolvedIndex,
-  startLayer,
-  endLayer,
   numLayers,
   tieWordEmbeddings,
   hybridLayerPattern,
@@ -801,10 +805,10 @@ async function tryRangeSlicedStage({
   signal,
   token,
   onProgress,
-}) {
+}): Promise<string[] | null> {
   // If all full shards are already local on disk, skip remote slicing entirely.
   const localChecks = await Promise.all(safePlanShards.map(s => existsNonEmpty(join(dir, s))));
-  if (localChecks.every(Boolean)) return false;
+  if (localChecks.every(Boolean)) return null;
 
   const weightMap = resolvedIndex.weight_map as Record<string, string>;
   const hasMtp = Object.keys(weightMap).some(k => {
@@ -812,44 +816,74 @@ async function tryRangeSlicedStage({
     return low.startsWith('mtp.') || low.startsWith('mtp_');
   });
   const sublayerBlocks = blocksOfSublayers(hybridLayerPattern);
-  const keysByShard = new Map<string, string[]>();
-  for (const [key, shard] of Object.entries(weightMap)) {
-    if (!isSafeFilename(shard)) continue;
-    if (!tensorNeededForStage(key, { startLayer, endLayer, numLayers, tieWordEmbeddings, hasMtp, sublayerBlocks })) continue;
-    if (!keysByShard.has(shard)) keysByShard.set(shard, []);
-    keysByShard.get(shard)!.push(key);
-  }
-  if (keysByShard.size < 3) return false;
 
+  // Plan tensors per range; only slice ranges whose `stage-{s}-{e}.safetensors` is not already present.
   const digestMap = await digests();
   const opts = { fetchFn, signal, token };
-  let totalShardBytes = 0;
+  const headerCache = new Map<string, { shardSize: number; url: string; dataOffset: number; tensors: Record<string, any> }>();
+  const uniqueTouchedShards = new Set<string>();
   let totalNeededBytes = 0;
-  const planEntries: { shard: string; url: string; shardSize: number; dataOffset: number; tensors: { name: string; dtype: string; shape: number[]; begin: number; end: number }[] }[] = [];
 
-  for (const [shard, keys] of [...keysByShard.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const listed = digestMap.get(shard);
-    const shardSize = listed?.size ?? 0;
-    if (!listed?.sha256 || shardSize <= 0) return false;
-    totalShardBytes += shardSize;
-    const url = `${baseUrl}/${shard}`;
-    const hdr = await fetchRemoteSafetensorsHeader(url, shardSize, opts);
-    if (!hdr) return false;
-    const shardTensors = [];
-    for (const name of keys) {
-      const meta = hdr.tensors[name];
-      if (!meta || !Array.isArray(meta.data_offsets) || meta.data_offsets.length !== 2) return false;
-      const [begin, end] = meta.data_offsets;
-      if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || end < begin) return false;
-      totalNeededBytes += end - begin;
-      shardTensors.push({ name, dtype: meta.dtype, shape: meta.shape, begin, end });
+  type TensorSlice = { name: string; dtype: string; shape: number[]; begin: number; end: number };
+  type ShardPlanEntry = { shard: string; url: string; shardSize: number; dataOffset: number; tensors: TensorSlice[] };
+  type RangePlan = { startLayer: number; endLayer: number; slicedName: string; slicedDest: string; neededBytes: number; entries: ShardPlanEntry[] };
+  const pendingPlans: RangePlan[] = [];
+  let alreadyDoneFiles = 0;
+
+  for (const r of sliceRanges) {
+    const slicedName = `stage-${r.startLayer}-${r.endLayer}.safetensors`;
+    const slicedDest = join(dir, slicedName);
+    if (await existsNonEmpty(slicedDest)) {
+      alreadyDoneFiles++;
+      continue;
     }
-    shardTensors.sort((a, b) => a.begin - b.begin);
-    planEntries.push({ shard, url, shardSize, dataOffset: hdr.dataOffset, tensors: shardTensors });
+    const keysByShard = new Map<string, string[]>();
+    for (const [key, shard] of Object.entries(weightMap)) {
+      if (!isSafeFilename(shard)) continue;
+      if (!tensorNeededForStage(key, { startLayer: r.startLayer, endLayer: r.endLayer, numLayers, tieWordEmbeddings, hasMtp, sublayerBlocks })) continue;
+      if (!keysByShard.has(shard)) keysByShard.set(shard, []);
+      keysByShard.get(shard)!.push(key);
+    }
+    if (keysByShard.size < 1) return null;
+
+    let rangeNeededBytes = 0;
+    const entries: ShardPlanEntry[] = [];
+    for (const [shard, keys] of [...keysByShard.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      uniqueTouchedShards.add(shard);
+      let cached = headerCache.get(shard);
+      if (!cached) {
+        const listed = digestMap.get(shard);
+        const shardSize = listed?.size ?? 0;
+        if (!listed?.sha256 || shardSize <= 0) return null;
+        const url = `${baseUrl}/${shard}`;
+        const hdr = await fetchRemoteSafetensorsHeader(url, shardSize, opts);
+        if (!hdr) return null;
+        cached = { shardSize, url, dataOffset: hdr.dataOffset, tensors: hdr.tensors };
+        headerCache.set(shard, cached);
+      }
+      const shardTensors: TensorSlice[] = [];
+      for (const name of keys) {
+        const meta = cached.tensors[name];
+        if (!meta || !Array.isArray(meta.data_offsets) || meta.data_offsets.length !== 2) return null;
+        const [begin, end] = meta.data_offsets;
+        if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || end < begin) return null;
+        rangeNeededBytes += end - begin;
+        shardTensors.push({ name, dtype: meta.dtype, shape: meta.shape, begin, end });
+      }
+      shardTensors.sort((a, b) => a.begin - b.begin);
+      entries.push({ shard, url: cached.url, shardSize: cached.shardSize, dataOffset: cached.dataOffset, tensors: shardTensors });
+    }
+    totalNeededBytes += rangeNeededBytes;
+    pendingPlans.push({ startLayer: r.startLayer, endLayer: r.endLayer, slicedName, slicedDest, neededBytes: rangeNeededBytes, entries });
+  }
+
+  let totalShardBytes = 0;
+  for (const shard of uniqueTouchedShards) {
+    totalShardBytes += headerCache.get(shard)?.shardSize ?? 0;
   }
 
   // Only slice if we save at least 35% vs downloading the full shards.
-  if (totalNeededBytes <= 0 || totalShardBytes <= 0 || totalNeededBytes >= totalShardBytes * 0.65) return false;
+  if (totalNeededBytes <= 0 || totalShardBytes <= 0 || totalNeededBytes >= totalShardBytes * 0.65) return null;
 
   // Check free disk space against the sliced output size.
   const fsInfo = await statfs(dir).catch(() => null);
@@ -860,37 +894,10 @@ async function tryRangeSlicedStage({
     }
   }
 
-  // Build deterministic output safetensors header in the exact order tensors will be written.
-  const outHeader: Record<string, any> = { __metadata__: { format: 'pt', uswarm_stage: `${startLayer}-${endLayer}` } };
-  let outOffset = 0;
-  for (const entry of planEntries) {
-    for (const t of entry.tensors) {
-      const len = t.end - t.begin;
-      outHeader[t.name] = { dtype: t.dtype, shape: t.shape, data_offsets: [outOffset, outOffset + len] };
-      outOffset += len;
-    }
-  }
-  const headerJson = Buffer.from(JSON.stringify(outHeader), 'utf8');
-  const lenPrefix = Buffer.alloc(8);
-  lenPrefix.writeBigUInt64LE(BigInt(headerJson.length), 0);
-
-  const partPath = `${slicedDest}.part`;
-  const out = createWriteStream(partPath);
-  let streamErr: Error | null = null;
-  out.on('error', err => { streamErr = err; });
-  const writeBuf = (buf: Buffer) => {
-    if (streamErr) return Promise.reject(streamErr);
-    if (out.write(buf)) return Promise.resolve();
-    return new Promise<void>((res, rej) => {
-      const onDrain = () => { out.off('error', onErr); res(); };
-      const onErr = (err: Error) => { out.off('drain', onDrain); rej(err); };
-      out.once('drain', onDrain);
-      out.once('error', onErr);
-    });
-  };
-
   const startedAt = Date.now();
   let bytesDone = 0;
+  let doneFiles = alreadyDoneFiles;
+  const totalFiles = sliceRanges.length;
   let lastEmit = 0;
   const emit = (currentFile: string, force = false) => {
     if (!onProgress) return;
@@ -899,70 +906,104 @@ async function tryRangeSlicedStage({
     lastEmit = now;
     const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
     onProgress({
-      done_files: 0,
-      total_files: 1,
+      done_files: doneFiles,
+      total_files: totalFiles,
       bytes_done: bytesDone,
       bytes_total: totalNeededBytes,
       bps: Math.round(bytesDone / elapsedSec),
-      current_file: `${slicedName} ← ${currentFile}`,
+      current_file: currentFile,
     });
   };
 
-  try {
-    await writeBuf(lenPrefix);
-    await writeBuf(headerJson);
-    emit(planEntries[0].shard, true);
-
-    for (const entry of planEntries) {
-      // Group sorted tensors into bounded contiguous Range spans (<= RANGE_CHUNK_BYTES each).
-      const groups: { spanStart: number; spanEnd: number; items: typeof entry.tensors }[] = [];
+  const writtenNames: string[] = [];
+  for (const rp of pendingPlans) {
+    // Build deterministic output safetensors header in the exact order tensors will be written.
+    const outHeader: Record<string, any> = { __metadata__: { format: 'pt', uswarm_stage: `${rp.startLayer}-${rp.endLayer}` } };
+    let outOffset = 0;
+    for (const entry of rp.entries) {
       for (const t of entry.tensors) {
-        if (t.end === t.begin) continue;
-        const last = groups[groups.length - 1];
-        if (last && t.begin - last.spanEnd <= RANGE_MERGE_GAP_BYTES && t.end - last.spanStart <= RANGE_CHUNK_BYTES) {
-          last.spanEnd = Math.max(last.spanEnd, t.end);
-          last.items.push(t);
-        } else {
-          groups.push({ spanStart: t.begin, spanEnd: t.end, items: [t] });
-        }
+        const len = t.end - t.begin;
+        outHeader[t.name] = { dtype: t.dtype, shape: t.shape, data_offsets: [outOffset, outOffset + len] };
+        outOffset += len;
       }
-      for (const grp of groups) {
-        const spanLen = grp.spanEnd - grp.spanStart;
-        if (spanLen <= RANGE_CHUNK_BYTES) {
-          const buf = await fetchRangeBytes(entry.url, entry.dataOffset + grp.spanStart, entry.dataOffset + grp.spanEnd - 1, entry.shardSize, opts);
-          if (!buf) throw new Error(`Remote shard ${entry.shard} rejected Range request`);
-          for (const t of grp.items) {
-            await writeBuf(buf.subarray(t.begin - grp.spanStart, t.end - grp.spanStart));
-            bytesDone += t.end - t.begin;
+    }
+    const headerJson = Buffer.from(JSON.stringify(outHeader), 'utf8');
+    const lenPrefix = Buffer.alloc(8);
+    lenPrefix.writeBigUInt64LE(BigInt(headerJson.length), 0);
+
+    const partPath = `${rp.slicedDest}.part`;
+    const out = createWriteStream(partPath);
+    let streamErr: Error | null = null;
+    out.on('error', err => { streamErr = err; });
+    const writeBuf = (buf: Buffer) => {
+      if (streamErr) return Promise.reject(streamErr);
+      if (out.write(buf)) return Promise.resolve();
+      return new Promise<void>((res, rej) => {
+        const onDrain = () => { out.off('error', onErr); res(); };
+        const onErr = (err: Error) => { out.off('drain', onDrain); rej(err); };
+        out.once('drain', onDrain);
+        out.once('error', onErr);
+      });
+    };
+
+    try {
+      await writeBuf(lenPrefix);
+      await writeBuf(headerJson);
+      emit(`${rp.slicedName} ← ${rp.entries[0].shard}`, true);
+
+      for (const entry of rp.entries) {
+        // Group sorted tensors into bounded contiguous Range spans (<= RANGE_CHUNK_BYTES each).
+        const groups: { spanStart: number; spanEnd: number; items: TensorSlice[] }[] = [];
+        for (const t of entry.tensors) {
+          if (t.end === t.begin) continue;
+          const last = groups[groups.length - 1];
+          if (last && t.begin - last.spanEnd <= RANGE_MERGE_GAP_BYTES && t.end - last.spanStart <= RANGE_CHUNK_BYTES) {
+            last.spanEnd = Math.max(last.spanEnd, t.end);
+            last.items.push(t);
+          } else {
+            groups.push({ spanStart: t.begin, spanEnd: t.end, items: [t] });
           }
-          emit(entry.shard, false);
-        } else {
-          // Single giant tensor (> 32 MiB, e.g. tok_embeddings): stream in RANGE_CHUNK_BYTES slices.
-          for (const t of grp.items) {
-            for (let pos = t.begin; pos < t.end; pos += RANGE_CHUNK_BYTES) {
-              const endPos = Math.min(t.end, pos + RANGE_CHUNK_BYTES);
-              const buf = await fetchRangeBytes(entry.url, entry.dataOffset + pos, entry.dataOffset + endPos - 1, entry.shardSize, opts);
-              if (!buf) throw new Error(`Remote shard ${entry.shard} rejected Range request`);
-              await writeBuf(buf);
-              bytesDone += endPos - pos;
-              emit(entry.shard, false);
+        }
+        for (const grp of groups) {
+          const spanLen = grp.spanEnd - grp.spanStart;
+          if (spanLen <= RANGE_CHUNK_BYTES) {
+            const buf = await fetchRangeBytes(entry.url, entry.dataOffset + grp.spanStart, entry.dataOffset + grp.spanEnd - 1, entry.shardSize, opts);
+            if (!buf) throw new Error(`Remote shard ${entry.shard} rejected Range request`);
+            for (const t of grp.items) {
+              await writeBuf(buf.subarray(t.begin - grp.spanStart, t.end - grp.spanStart));
+              bytesDone += t.end - t.begin;
+            }
+            emit(`${rp.slicedName} ← ${entry.shard}`, false);
+          } else {
+            // Single giant tensor (> 32 MiB, e.g. tok_embeddings): stream in RANGE_CHUNK_BYTES slices.
+            for (const t of grp.items) {
+              for (let pos = t.begin; pos < t.end; pos += RANGE_CHUNK_BYTES) {
+                const endPos = Math.min(t.end, pos + RANGE_CHUNK_BYTES);
+                const buf = await fetchRangeBytes(entry.url, entry.dataOffset + pos, entry.dataOffset + endPos - 1, entry.shardSize, opts);
+                if (!buf) throw new Error(`Remote shard ${entry.shard} rejected Range request`);
+                await writeBuf(buf);
+                bytesDone += endPos - pos;
+                emit(`${rp.slicedName} ← ${entry.shard}`, false);
+              }
             }
           }
         }
       }
+      await new Promise<void>((res, rej) => {
+        out.end(() => res());
+        out.once('error', rej);
+      });
+      await rename(partPath, rp.slicedDest);
+      doneFiles++;
+      writtenNames.push(rp.slicedName);
+      emit(rp.slicedName, true);
+    } catch (e) {
+      out.destroy();
+      await rm(partPath, { force: true }).catch(() => {});
+      throw e;
     }
-    await new Promise<void>((res, rej) => {
-      out.end(() => res());
-      out.once('error', rej);
-    });
-    emit(slicedName, true);
-    await rename(partPath, slicedDest);
-    return true;
-  } catch (e) {
-    out.destroy();
-    await rm(partPath, { force: true }).catch(() => {});
-    throw e;
   }
+  return writtenNames;
 }
 
 async function folderStats(dirPath) {

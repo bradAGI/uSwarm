@@ -20,7 +20,7 @@ class RelaySocket extends WebSocket {
   declare once: (event: string, listener: (error: Error) => void) => this;
   close(...args) {
     if (this.readyState === WebSocket.CONNECTING) {
-      this.once('error', error => log.warn(`[discovery] left ${this.url} before it answered: ${error.message}`));
+      this.once('error', error => log.debug(`[discovery] left ${this.url} before it answered: ${error.message}`));
     }
     super.close(...args);
   }
@@ -31,10 +31,9 @@ useWebSocketImplementation(RelaySocket);
 
 // Run by different people, so no one of them can keep nodes from meeting.
 export const DEFAULT_NOSTR_RELAYS = [
-  'wss://nos.lol',
+  'wss://relay.damus.io',
   'wss://relay.primal.net',
   'wss://relay.snort.social',
-  'wss://nostr.mom',
   'wss://offchain.pub',
   'wss://relay.nostr.net',
   'wss://nostr.bitcoiner.social',
@@ -219,92 +218,197 @@ export function healthLog() {
 // Cap how many distinct peers a relay flood can trigger dials for in one refresh window, per channel.
 const MAX_ANNOUNCEMENTS_PER_WINDOW = 128;
 const MAX_INVALID_PER_CHANNEL = 512;
+const MAX_RELAY_BACKOFF_MS = 30 * 60_000;
+
+const waitMs = (ms: number) => new Promise<void>(resolve => {
+  const t = setTimeout(resolve, ms);
+  t.unref?.();
+});
 
 export function joinBulletin({ relays, places, onAddress, seedAnnouncement = null, onSeedListing = null, refreshMs = REFRESH_MS }) {
   const pool = new SimplePool();
   const report = healthLog();
-  let subscriptions = [];
+  const relayBackoff = new Map<string, { failures: number; nextTryAt: number }>();
+  const subsByRelay = new Map<string, { sig: string; subs: Array<{ close: () => void }> }>();
   const seenByChannel = new Map(); // channel tag -> Set(pubkey) of opened announcements
   const triedByChannel = new Map(); // channel tag -> Set(pubkey) of attempted pubkeys
+  const seenSeeds = new Set<string>();
+  let invalidSeeds = 0;
   let stopped = false;
+  let announcing = false;
+  let announcePending = false;
+  const maxBackoffMs = Math.max(refreshMs, Math.min(MAX_RELAY_BACKOFF_MS, refreshMs * 16));
+  const publishStaggerMs = refreshMs >= 10_000 ? 1500 : 0;
 
   const publicPlace = () => places().find(place => place.channel.tag === PUBLIC_CHANNEL.tag) ?? null;
 
-  async function announce() {
+  function recordSuccess(url: string) {
+    relayBackoff.delete(url);
+    report(url);
+  }
+
+  function recordFailure(url: string, reason: any) {
+    const prev = relayBackoff.get(url);
+    const failures = (prev?.failures ?? 0) + 1;
+    const delay = Math.min(maxBackoffMs, refreshMs * (2 ** Math.min(failures - 1, 4)));
+    const jitter = refreshMs >= 10_000 ? Math.floor(Math.random() * 5_000) : 0;
+    relayBackoff.set(url, { failures, nextTryAt: Date.now() + delay + jitter });
+    report(url, reason);
+  }
+
+  function dueRelays(): string[] {
+    const now = Date.now();
+    const ready = relays.filter(url => (relayBackoff.get(url)?.nextTryAt ?? 0) <= now);
+    return ready.length > 0 ? ready : [...relays];
+  }
+
+  function closeRelaySubs(url: string) {
+    const entry = subsByRelay.get(url);
+    if (!entry) return;
+    subsByRelay.delete(url);
+    for (const sub of entry.subs) sub.close();
+  }
+
+  function publishToDue(event) {
+    const targets = dueRelays();
+    pool.publish(targets, event).forEach((published, j) => {
+      const url = targets[j];
+      published.then(
+        () => recordSuccess(url),
+        reason => {
+          closeRelaySubs(url);
+          recordFailure(url, reason);
+        },
+      );
+    });
+  }
+
+  async function announceOnce() {
     const active = places();
+    let publishedCount = 0;
     for (let i = 0; i < active.length; i++) {
       if (stopped) return;
+      if (publishedCount > 0 && publishStaggerMs > 0) {
+        await waitMs(publishStaggerMs + Math.floor(Math.random() * 400));
+        if (stopped) return;
+      }
       const event = await active[i].announcement();
       if (stopped) return;
-      pool.publish(relays, event).forEach((published, j) =>
-        published.then(() => report(relays[j]), reason => report(relays[j], reason)));
+      publishToDue(event);
+      publishedCount++;
     }
     if (stopped || !seedAnnouncement || !publicPlace()) return;
     const seedEvent = await seedAnnouncement();
     if (!seedEvent || stopped) return;
-    pool.publish(relays, seedEvent).forEach((published, j) =>
-      published.then(() => report(relays[j]), reason => report(relays[j], reason)));
+    if (publishedCount > 0 && publishStaggerMs > 0) {
+      await waitMs(publishStaggerMs + Math.floor(Math.random() * 400));
+      if (stopped) return;
+    }
+    publishToDue(seedEvent);
   }
 
-  // Subscribing afresh reaches relays that were down the last time, and has every relay
-  // repeat the announcements it holds, so a node that could not be reached is tried again.
+  async function announce() {
+    if (announcing) {
+      announcePending = true;
+      return;
+    }
+    announcing = true;
+    try {
+      do {
+        announcePending = false;
+        await announceOnce();
+      } while (announcePending && !stopped);
+    } finally {
+      announcing = false;
+    }
+  }
+
+  // Keeps healthy relay subscriptions open across refresh ticks and only subscribes (or re-subscribes)
+  // on relays that are due and not currently connected, or when the active channel set changes.
   // Each channel subscribes separately so a public relay flood cannot eclipse private groups
   // and one REQ filter does not bundle all of a node's channels together.
   function listen() {
-    for (const sub of subscriptions) sub.close();
-    subscriptions = [];
     seenByChannel.clear();
     triedByChannel.clear();
+    seenSeeds.clear();
+    invalidSeeds = 0;
     const listening = places();
-    if (!listening.length) return;
-    const since = nowSeconds() - ANNOUNCEMENT_TTL_S;
-    for (const place of listening) {
-      const channelKey = place.channel.keyId ?? place.channel.tag;
-      const seen = new Set();
-      const tried = new Set();
-      seenByChannel.set(channelKey, seen);
-      triedByChannel.set(channelKey, tried);
-      const dTags = typeof place.channel.tags === 'function' ? place.channel.tags() : [place.channel.tag];
-      const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': dTags, since };
-      subscriptions.push(pool.subscribe(relays, filter, {
-        onevent: event => {
-          const pubkey = event?.pubkey;
-          if (!pubkey || pubkey === place.self || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
-          if (tried.has(pubkey)) return;
-          if (tried.size >= MAX_INVALID_PER_CHANNEL) {
-            // Evict the oldest tried entry so a burst of junk events cannot permanently lock out valid peers.
-            const oldest = tried.values().next().value;
-            if (oldest !== undefined) tried.delete(oldest);
-          }
-          tried.add(pubkey);
-          announcedAddress(event, place.channel, place.self)
-            .then(address => {
-              if (!address || stopped || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
-              seen.add(pubkey);
-              onAddress(address);
-            })
-            .catch(e => log.error('[discovery] reading an announcement failed:', e));
-        },
-      }));
+    if (!listening.length) {
+      for (const url of [...subsByRelay.keys()]) closeRelaySubs(url);
+      return;
     }
     const pub = publicPlace();
-    if (pub && onSeedListing) {
-      const seenSeeds = new Set();
-      let invalidSeeds = 0;
-      const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': [SEED_INDEX_TAG], since };
-      subscriptions.push(pool.subscribe(relays, filter, {
-        onevent: event => {
-          const pubkey = event?.pubkey;
-          if (!pubkey || pubkey === pub.self || seenSeeds.size >= MAX_ANNOUNCEMENTS_PER_WINDOW || invalidSeeds >= MAX_INVALID_PER_CHANNEL) return;
-          const listing = parseSeedAnnouncement(event, pub.self);
-          if (!listing) {
-            invalidSeeds++;
-            return;
-          }
-          seenSeeds.add(pubkey);
-          if (!stopped) onSeedListing(listing);
-        },
-      }));
+    const channelSpecs = listening.map(place => {
+      const channelKey = place.channel.keyId ?? place.channel.tag;
+      const dTags = typeof place.channel.tags === 'function' ? place.channel.tags() : [place.channel.tag];
+      seenByChannel.set(channelKey, new Set());
+      triedByChannel.set(channelKey, new Set());
+      return { place, channelKey, dTags };
+    });
+    const sig = JSON.stringify({
+      channels: channelSpecs.map(c => [c.channelKey, c.dTags]),
+      seeds: Boolean(pub && onSeedListing),
+    });
+
+    const connStatus = typeof pool.listConnectionStatus === 'function' ? pool.listConnectionStatus() : new Map<string, boolean>();
+    const normalizedStatus = new Map<string, boolean>();
+    for (const [k, v] of connStatus.entries()) normalizedStatus.set(k.replace(/\/+$/, ''), v);
+
+    const targets = new Set(dueRelays());
+    for (const url of relays) {
+      const existing = subsByRelay.get(url);
+      const isConnected = normalizedStatus.get(url.replace(/\/+$/, '')) === true;
+      if (existing && existing.sig === sig && isConnected) {
+        continue;
+      }
+      closeRelaySubs(url);
+      if (!targets.has(url)) continue;
+
+      const since = nowSeconds() - ANNOUNCEMENT_TTL_S;
+      const relaySubs: Array<{ close: () => void }> = [];
+      for (const { place, channelKey, dTags } of channelSpecs) {
+        const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': dTags, since };
+        relaySubs.push(pool.subscribe([url], filter, {
+          onevent: event => {
+            const seen = seenByChannel.get(channelKey);
+            const tried = triedByChannel.get(channelKey);
+            if (!seen || !tried) return;
+            const pubkey = event?.pubkey;
+            if (!pubkey || pubkey === place.self || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
+            if (tried.has(pubkey)) return;
+            if (tried.size >= MAX_INVALID_PER_CHANNEL) {
+              // Evict the oldest tried entry so a burst of junk events cannot permanently lock out valid peers.
+              const oldest = tried.values().next().value;
+              if (oldest !== undefined) tried.delete(oldest);
+            }
+            tried.add(pubkey);
+            announcedAddress(event, place.channel, place.self)
+              .then(address => {
+                if (!address || stopped || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
+                seen.add(pubkey);
+                onAddress(address);
+              })
+              .catch(e => log.error('[discovery] reading an announcement failed:', e));
+          },
+        }));
+      }
+      if (pub && onSeedListing) {
+        const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': [SEED_INDEX_TAG], since };
+        relaySubs.push(pool.subscribe([url], filter, {
+          onevent: event => {
+            const pubkey = event?.pubkey;
+            if (!pubkey || pubkey === pub.self || seenSeeds.size >= MAX_ANNOUNCEMENTS_PER_WINDOW || invalidSeeds >= MAX_INVALID_PER_CHANNEL) return;
+            const listing = parseSeedAnnouncement(event, pub.self);
+            if (!listing) {
+              invalidSeeds++;
+              return;
+            }
+            seenSeeds.add(pubkey);
+            if (!stopped) onSeedListing(listing);
+          },
+        }));
+      }
+      subsByRelay.set(url, { sig, subs: relaySubs });
     }
   }
 
@@ -322,8 +426,7 @@ export function joinBulletin({ relays, places, onAddress, seedAnnouncement = nul
     stop() {
       stopped = true;
       clearInterval(timer);
-      for (const sub of subscriptions) sub.close();
-      subscriptions = [];
+      for (const url of [...subsByRelay.keys()]) closeRelaySubs(url);
       pool.destroy();
     },
   };
