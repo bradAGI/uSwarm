@@ -135,6 +135,23 @@ export const LICENSE_TERMS = {
     conditions: ['Testing, research, personal and evaluation use only, away from end users'],
     text_url: 'https://mistral.ai/static/licenses/MNPL-0.1.md',
   },
+  // Read on 2026-12-17 from mistralai/NemoChonk-Nano-95B-A7B-Preview/LICENSE.md. Section 2:
+  // whoever operates a "Model as a Service business" (giving third parties inference or
+  // post-training access via API or hosted endpoints with meaningful control over inputs or
+  // parameters) or exceeds US$1 billion in annual revenue needs a separate commercial license
+  // from Mistral before using the Model for any purpose. Selling it is therefore not granted
+  // here, and serving peers on the public network is unknown (not plainly a MaaS business, nor
+  // plainly exempt), while private groups remain allowed.
+  'mistral-5-ecosystem-open-weight-license': {
+    name: 'Mistral 5 Ecosystem Open-Weight License',
+    paid_serving: 'forbidden',
+    sharing: 'unknown',
+    conditions: [
+      'Operating a Model as a Service business or exceeding US$1 billion in annual revenue needs a separate commercial license from Mistral',
+      KEEP_NOTICES,
+    ],
+    text_url: `${HF}/mistralai/NemoChonk-Nano-95B-A7B-Preview/raw/main/LICENSE.md`,
+  },
   'tongyi-qianwen': {
     name: 'Tongyi Qianwen License',
     paid_serving: 'allowed',

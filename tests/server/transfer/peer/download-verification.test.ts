@@ -73,7 +73,9 @@ test('files whose digests match are still refused when they are not what their n
     return verifyBundleFiles([await written(partDir, name, bytes)], partDir, join(partDir, 'none.json'), null);
   };
   await check('config.json', Buffer.from('{"model_type":"qwen2"}'));
+  await check('params.json', Buffer.from('{"dim":3072,"n_layers":72}'));
   await assert.rejects(check('config.json', Buffer.from('[1]')), /config\.json is not a valid JSON object/);
+  await assert.rejects(check('params.json', Buffer.from('[1]')), /params\.json is not a valid JSON object/);
   await assert.rejects(check('adapter_config.json', Buffer.from('"text"')), /adapter_config\.json is not a valid JSON object/);
   await assert.rejects(check('model.safetensors', safetensors('[]')), /not a JSON object/);
   await assert.rejects(check('model-00001-of-00002.gguf', Buffer.from('ZZZZ rest')), /does not start with GGUF magic/);

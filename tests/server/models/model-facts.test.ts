@@ -856,3 +856,44 @@ test('a model named by a file path is told to peers by the file name, and every 
     assert.equal(publicName(name), name);
   }
 });
+
+test('a Mistral params.json MXFP4 safetensors folder gives context, unpacked parameters, MXFP4 quantization, license and fingerprint', async () => {
+  const dir = await scratchDir();
+  const params = {
+    dim: 3072,
+    n_layers: 72,
+    max_position_embeddings: 1048576,
+    moe: { num_experts: 512, num_experts_per_tok: 10, experts_fake_quant: 'mxfp4' },
+    quantization: { qscheme_weight: 'BLOCK', qformat_weight: 'fp8_e4m3' },
+    converted: { PackMxfp4RoutedExperts: true },
+  };
+  await writeFile(join(dir, 'params.json'), JSON.stringify(params));
+  await writeFile(join(dir, 'README.md'), '---\nlicense: other\nlicense_name: mistral-5-ecosystem-open-weight-license\nlicense_link: LICENSE.md\n---\n');
+  // 8x16 U8 packed MXFP4 weight (= 256 4-bit weights, 128 bytes) + 8x1 U8 scale (8 bytes, skipped) + 4x4 BF16 weight (= 16 weights, 32 bytes).
+  const headerObj = {
+    'layers.0.experts.0.w1.weight': { dtype: 'U8', shape: [8, 16], data_offsets: [0, 128] },
+    'layers.0.experts.0.w1.weight_scale': { dtype: 'U8', shape: [8, 1], data_offsets: [128, 136] },
+    'layers.0.norm.weight': { dtype: 'BF16', shape: [4, 4], data_offsets: [136, 168] },
+  };
+  const headerBuf = Buffer.from(JSON.stringify(headerObj), 'utf8');
+  const lenBuf = Buffer.alloc(8);
+  lenBuf.writeBigUInt64LE(BigInt(headerBuf.length), 0);
+  await writeFile(join(dir, 'consolidated-00001-of-00001.safetensors'), Buffer.concat([lenBuf, headerBuf, Buffer.alloc(168)]));
+
+  const facts = await openFacts();
+  let read = await facts.ofModelDir(dir);
+  while (read.hashing) {
+    await once(facts, 'changed');
+    read = await facts.ofModelDir(dir);
+  }
+  await facts.close();
+
+  assert.equal(read.source, 'safetensors-dir');
+  assert.equal(read.format, 'safetensors');
+  assert.equal(read.context_length, 1048576);
+  assert.equal(read.parameters, 256 + 16);
+  assert.deepEqual(read.quantization, { label: 'MXFP4', bits: 4, scheme: 'mxfp' });
+  assert.deepEqual(read.license, { id: 'other', name: 'mistral-5-ecosystem-open-weight-license', link: null });
+  assert.equal(read.fingerprint?.kind, 'sha256-parts');
+  assertWellFormed(read);
+});

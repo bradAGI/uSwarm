@@ -25,26 +25,33 @@ function repoFromSnapshotPath(dirPath) {
 
 async function inspectSnapshotDir(dirPath, entries) {
   const names = new Set(entries.map(e => e.name));
-  if (!names.has('config.json')) return null;
+  const configFile = names.has('config.json') ? 'config.json' : names.has('params.json') ? 'params.json' : null;
+  if (!configFile) return null;
   const hasSafetensors =
     names.has('model.safetensors.index.json') ||
+    names.has('consolidated.safetensors.index.json') ||
     entries.some(e => (e.isFile() || e.isSymbolicLink()) && e.name.endsWith('.safetensors'));
   if (!hasSafetensors) return null;
 
   let rawConfig;
   try {
-    rawConfig = JSON.parse(await readFile(join(dirPath, 'config.json'), 'utf8'));
+    rawConfig = JSON.parse(await readFile(join(dirPath, configFile), 'utf8'));
   } catch {
     return null;
   }
   const cfg = rawConfig?.text_config && typeof rawConfig.text_config === 'object' ? rawConfig.text_config : rawConfig;
-  const layers = Number(cfg?.num_hidden_layers);
+  const layers = Number(cfg?.num_hidden_layers ?? cfg?.n_layers);
   if (!Number.isInteger(layers) || layers < 1) return null;
 
   let sizeBytes = 0;
-  if (names.has('model.safetensors.index.json')) {
+  const indexFile = names.has('model.safetensors.index.json')
+    ? 'model.safetensors.index.json'
+    : names.has('consolidated.safetensors.index.json')
+      ? 'consolidated.safetensors.index.json'
+      : null;
+  if (indexFile) {
     try {
-      const idx = JSON.parse(await readFile(join(dirPath, 'model.safetensors.index.json'), 'utf8'));
+      const idx = JSON.parse(await readFile(join(dirPath, indexFile), 'utf8'));
       if (Number(idx?.metadata?.total_size) > 0) sizeBytes = Number(idx.metadata.total_size);
     } catch {}
   }

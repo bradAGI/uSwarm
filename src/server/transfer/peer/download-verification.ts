@@ -4,7 +4,7 @@
 import { open, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { gitBlobSha1File, sha256File } from '../file-safety.ts';
+import { gitBlobSha1File, isConfigFileName, sha256File } from '../file-safety.ts';
 import { OPEN_READ_FLAGS, assertInside } from './disk-access.ts';
 
 const MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024;
@@ -107,7 +107,7 @@ export async function verifyBundleFiles(files, partDir, metaPath, signal, expect
         }
       }
     }
-    if (entry.name === 'config.json' || entry.name === 'adapter_config.json') {
+    if (isConfigFileName(entry.name)) {
       const parsed = JSON.parse(await readFile(target, 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error(`Downloaded ${entry.name} is not a valid JSON object`);

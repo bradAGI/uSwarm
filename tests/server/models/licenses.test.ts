@@ -54,6 +54,19 @@ test('a model under the Qwen Community License is never sold, shared only when i
   assert.deepEqual([maySharePublicly(record, false), maySharePublicly(record, true)], [false, true]);
 });
 
+test('a model under the Mistral 5 Ecosystem Open-Weight License is never sold, allowed in private groups, and public only on override', () => {
+  const mistral5 = { id: 'other', name: 'mistral-5-ecosystem-open-weight-license', link: null };
+  const record = licenseOf(declaring(mistral5));
+  assert.deepEqual([record.license, record.paid_serving, record.sharing, record.source_url], [
+    LICENSE_TERMS['mistral-5-ecosystem-open-weight-license'].name,
+    'forbidden',
+    'unknown',
+    'https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/raw/main/LICENSE.md',
+  ]);
+  assert.deepEqual([mayShare(record), allowsSharing(record)], [true, false]);
+  assert.deepEqual([maySharePublicly(record, false), maySharePublicly(record, true)], [false, true]);
+});
+
 test('groups get any model whose license does not forbid sharing; the public network only one whose license allows it, or that its owner overrides, and never one whose license forbids it', () => {
   for (const sharing of PERMISSIONS) {
     for (const paid_serving of PERMISSIONS) {

@@ -13,7 +13,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { HUB_URL } from './hf-hub.ts';
 import { isRepoId } from './hf-snapshot.ts';
 import { isLoopbackAddress } from '../system/is-loopback-address.ts';
-import { gitBlobSha1File, isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/file-safety.ts';
+import { gitBlobSha1File, isConfigFileName, isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/file-safety.ts';
 import { TransferError } from '../transfer/transfer-error.ts';
 import { USER_AGENT } from '../system/user-agent.ts';
 
@@ -355,7 +355,7 @@ export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_UR
   const ggufFiles = files.filter(f => f.name.toLowerCase().endsWith('.gguf'));
   const safetensorsFiles = files.filter(f => f.name.toLowerCase().endsWith('.safetensors'));
   const radFiles = files.filter(f => f.name.toLowerCase().endsWith('.rad'));
-  const hasConfig = files.some(f => f.name === 'config.json' || f.name === 'adapter_config.json');
+  const hasConfig = files.some(f => isConfigFileName(f.name));
 
   let kind = 'unknown';
   if (hasConfig && safetensorsFiles.length > 0) kind = 'safetensors-bundle';
@@ -431,7 +431,7 @@ async function verifyDownloadedFile(path, entry) {
   if (entry.size > 0 && info.size !== entry.size) {
     throw new Error(`${entry.name} size mismatch (expected ${entry.size}, got ${info.size})`);
   }
-  if (entry.name === 'config.json' || entry.name === 'adapter_config.json') {
+  if (isConfigFileName(entry.name)) {
     const { readFile } = await import('node:fs/promises');
     const parsed = JSON.parse(await readFile(path, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${entry.name} is not a valid JSON object`);

@@ -92,7 +92,7 @@ import { ggufQuantization, ggufQuantizationNamed, quantizationOfParts, statedQua
 import { hostFileAllowed, hostPathOf } from '../engines/engine-paths.ts';
 import { GgufError, readGguf } from './gguf-header.ts';
 import { CURRENT_REVISION, HubCards } from './hf-hub.ts';
-import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.ts';
+import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isPackedMxfp4, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.ts';
 import { isSafeBundleFileName } from '../transfer/file-safety.ts';
 import { RadError, hasRadMagic, readRad } from './rad-header.ts';
 import { ollamaThinks, templateThinks } from './thinking-signs.ts';
@@ -374,7 +374,7 @@ export class ModelFacts extends EventEmitter {
       const realDir = await realpath(dirPath);
       const [config, adapterConfig] = await Promise.all([readConfig(realDir), readAdapterConfig(realDir)]);
       if (!config && !adapterConfig) return NOTHING;
-      const weights = await countWeights(realDir, config?.quantization);
+      const weights = await countWeights(realDir, config?.quantization, isPackedMxfp4(config));
       if (!weights) return NOTHING;
       const entries = (await readdir(realDir)).sort();
       const safePaths = [];
@@ -504,7 +504,7 @@ export class ModelFacts extends EventEmitter {
       readConfig(snapshot.dir),
       readAdapterConfig(snapshot.dir),
     ]);
-    const weights = await countWeights(snapshot.dir, config?.quantization);
+    const weights = await countWeights(snapshot.dir, config?.quantization, isPackedMxfp4(config));
     // The card of this repository at this revision is its publisher's own statement about
     // these weights, wherever it is read, so a license looked up counts as much as one read
     // from the cache. For a conversion that is the word of whoever converted it, so the

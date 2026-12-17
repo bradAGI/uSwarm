@@ -7,7 +7,7 @@
 //   - `parts`: a split GGUF or multi-file safetensors model (`sha256-parts` fingerprint).
 import { createHash } from 'node:crypto';
 
-import { isSafeBundleFileName, isSafeGgufPartName } from '../file-safety.ts';
+import { isConfigFileName, isSafeBundleFileName, isSafeGgufPartName } from '../file-safety.ts';
 
 const MIB = 1024 * 1024;
 export const MAX_PIECE_BYTES = 8 * MIB;
@@ -72,7 +72,7 @@ export function isValidDirManifest(manifest, expectedRevision) {
     if (!file.pieces.every(h => typeof h === 'string' && SHA256_HEX.test(h))) return false;
     totalSize += file.size;
     totalPieces += file.pieces.length;
-    if (file.name === 'config.json' || file.name === 'adapter_config.json') hasConfig = true;
+    if (isConfigFileName(file.name)) hasConfig = true;
     if (file.name.endsWith('.safetensors') && file.size > 0) hasWeights = true;
   }
 
@@ -111,7 +111,7 @@ export function isValidPartsManifest(manifest, expectedPartsSha) {
     if (!file.pieces.every(h => typeof h === 'string' && SHA256_HEX.test(h))) return false;
     totalSize += file.size;
     totalPieces += file.pieces.length;
-    if (file.name === 'config.json' || file.name === 'adapter_config.json') hasConfig = true;
+    if (isConfigFileName(file.name)) hasConfig = true;
     if (file.name.endsWith('.safetensors') && file.size > 0) hasWeights = true;
   }
 

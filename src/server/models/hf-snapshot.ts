@@ -145,7 +145,7 @@ export function quantizedFromOf(card, repoId) {
   return bases?.length === 1 ? bases[0] : null;
 }
 
-// config.json (or adapter_config.json for LoRA adapters) as an object, or null when absent or not a JSON object.
+// config.json (or Mistral's params.json), or adapter_config.json for LoRA adapters, as an object.
 async function readJsonConfig(dir, fileName) {
   const file = await openOrNull(join(dir, fileName));
   if (!file) return null;
@@ -166,7 +166,9 @@ async function readJsonConfig(dir, fileName) {
   }
 }
 
-export const readConfig = dir => readJsonConfig(dir, 'config.json');
+export async function readConfig(dir) {
+  return (await readJsonConfig(dir, 'config.json')) ?? (await readJsonConfig(dir, 'params.json'));
+}
 export const readAdapterConfig = dir => readJsonConfig(dir, 'adapter_config.json');
 
 async function readExact(file, length, position) {
@@ -209,12 +211,20 @@ export async function readTensorTable(path) {
 
 const elementsOf = shape => (Array.isArray(shape) && shape.every(n => Number.isSafeInteger(n) && n >= 0) ? shape.reduce((product, n) => product * n, 1) : NaN);
 
-// The weights one tensor table stands for. A packed tensor holds `bits` of each
+// The weights one tensor table stands for. An MLX packed tensor holds `bits` of each
 // weight in 32-bit words, so its weights are its words times 32 / bits; the scales
 // and biases beside it describe the packing and are not weights of the model.
-function parametersIn(tensors: Record<string, any>, quantization) {
+// A packed MXFP4 checkpoint holds two 4-bit weights per U8 byte with a sibling `.weight_scale`.
+function parametersIn(tensors: Record<string, any>, quantization, packedMxfp4 = false) {
   let parameters = 0;
   for (const [name, tensor] of Object.entries(tensors)) {
+    if (packedMxfp4) {
+      if (name.endsWith('.weight_scale') && tensors[name.slice(0, -'_scale'.length)]?.dtype === 'U8') continue;
+      if (name.endsWith('.weight') && tensor?.dtype === 'U8' && Object.hasOwn(tensors, `${name}_scale`)) {
+        parameters += elementsOf(tensor?.shape) * 2;
+        continue;
+      }
+    }
     const [, layer, part] = /^(.*)\.(weight|scales|biases)$/.exec(name) ?? [];
     const packed = layer !== undefined && tensors[`${layer}.weight`]?.dtype === PACKED_DTYPE && Object.hasOwn(tensors, `${layer}.scales`);
     if (packed && part !== 'weight') continue;
@@ -257,7 +267,7 @@ export async function countSingleSafetensors(path) {
 //   file_bytes, tensor_bytes their size on disk, and that size without the headers
 //   dtype                    the dtype most of their bytes are stored as (Dtype in safetensors' src/tensor.rs)
 // `quantization` is the block of that name in an MLX config.json, when there is one.
-export async function countWeights(dir, quantization?) {
+export async function countWeights(dir, quantization?, packedMxfp4 = false) {
   let names;
   try {
     names = (await readdir(dir)).filter(name => SAFETENSORS.test(name));
@@ -273,7 +283,7 @@ export async function countWeights(dir, quantization?) {
   }
   if (!tables.length) return null;
   const sum = count => tables.reduce((total, table) => total + count(table), 0);
-  const parameters = sum(table => parametersIn(table.tensors, quantization));
+  const parameters = sum(table => parametersIn(table.tensors, quantization, packedMxfp4));
   return {
     parameters: Number.isSafeInteger(parameters) && parameters > 0 ? parameters : null,
     file_bytes: sum(table => table.file_bytes),
@@ -334,13 +344,29 @@ const QUANT_METHODS = {
   'compressed-tensors': compressedTensors,
 };
 
+// Whether `config` (config.json or Mistral's params.json) declares MXFP4 packed U8 weights.
+export function isPackedMxfp4(config) {
+  return config?.converted?.PackMxfp4RoutedExperts === true
+    || config?.moe?.experts_fake_quant === 'mxfp4'
+    || config?.quantization_config?.quant_method === 'mxfp4';
+}
+
+// Mistral's params.json `quantization.qformat_weight` names for floating-point weight formats.
+const MISTRAL_QFORMATS = { fp8_e4m3: PLAIN_DTYPES.F8_E4M3, fp8_e5m2: PLAIN_DTYPES.F8_E5M2 };
+
 // How a snapshot's weights are stored, as its `config` and `weights` (countWeights) say it, in
 // whatever shape that is: normalized by quantizationOf.
 function storedAs(config, weights) {
-  const mlx = isObject(config?.quantization) ? config.quantization : null;
+  const mlx = isObject(config?.quantization) && ('bits' in config.quantization || 'mode' in config.quantization) ? config.quantization : null;
   if (mlx) {
     if (mlx.mode !== undefined && mlx.mode !== 'affine') return isKeyOf(BLOCK_FLOATS, mlx.mode) && BLOCK_FLOATS[mlx.mode];
     return wholeBits(mlx.bits) && wholeBits(mlx.group_size) && { label: `${mlx.bits}-bit (g${mlx.group_size})`, bits: mlx.bits, scheme: 'int' };
+  }
+  if (config?.converted?.PackMxfp4RoutedExperts === true || isKeyOf(BLOCK_FLOATS, config?.moe?.experts_fake_quant)) {
+    return isKeyOf(BLOCK_FLOATS, config?.moe?.experts_fake_quant) ? BLOCK_FLOATS[config.moe.experts_fake_quant] : BLOCK_FLOATS.mxfp4;
+  }
+  if (isObject(config?.quantization) && isKeyOf(MISTRAL_QFORMATS, config.quantization.qformat_weight)) {
+    return MISTRAL_QFORMATS[config.quantization.qformat_weight];
   }
   const stated = isObject(config?.quantization_config) ? config.quantization_config : null;
   if (stated) {

@@ -3,7 +3,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import { isSafeBundleFileName, isSafeGgufPartName } from '../file-safety.ts';
+import { isConfigFileName, isSafeBundleFileName, isSafeGgufPartName } from '../file-safety.ts';
 import { assertInside, hashFilePieces } from './disk-access.ts';
 import { MAX_BUNDLE_FILES, MAX_METADATA_FILE_BYTES, MAX_PIECES, partsHashOf, pieceSizeFor, treeHashOf } from './transfer-manifests.ts';
 
@@ -59,9 +59,9 @@ export class ManifestBuilder {
       if (candidates.length > MAX_BUNDLE_FILES) throw new Error('Snapshot exceeds maximum file count');
     }
 
-    const hasConfig = candidates.some(c => c.name === 'config.json' || c.name === 'adapter_config.json');
+    const hasConfig = candidates.some(c => isConfigFileName(c.name));
     const hasWeights = candidates.some(c => c.name.endsWith('.safetensors') && c.size > 0);
-    if (!hasConfig || !hasWeights) throw new Error('Snapshot folder is missing config.json/adapter_config.json or safetensors weights');
+    if (!hasConfig || !hasWeights) throw new Error('Snapshot folder is missing config.json/params.json/adapter_config.json or safetensors weights');
 
     const signature = candidates.map(c => `${c.name}:${c.size}:${c.mtimeMs}`).join('|');
     const cached = this.#manifests.get(dirPath);

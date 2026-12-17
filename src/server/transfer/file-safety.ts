@@ -22,6 +22,10 @@ export function isSafeBundleFileName(name) {
   return SAFE_BUNDLE_EXT.test(name) || SAFE_BUNDLE_DOC.test(name);
 }
 
+// Config files that anchor a safetensors model or adapter bundle: Hugging Face's config.json,
+// PEFT's adapter_config.json, and Mistral's native params.json.
+export const isConfigFileName = name => name === 'config.json' || name === 'adapter_config.json' || name === 'params.json';
+
 export function isSafeGgufPartName(name) {
   if (typeof name !== 'string' || !SAFE_FILENAME_CHARS.test(name)) return false;
   if (WINDOWS_RESERVED_NAME.test(name)) return false;
