@@ -1,6 +1,17 @@
 /* How the views sit in the window: per-view overrides of the shell, and the narrow-window
    layout, which comes last so that it wins. */
 @layer views {
+  /* The list of keyboard shortcuts (views/shell/shortcuts.ts): wider than a question, groups in
+     columns where there is room, each key a cap. */
+  .modal:has(.shortcuts) { width: min(760px, 100%); }
+  .shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-8) var(--space-10); }
+  .shortcuts__title { margin-bottom: var(--space-3); font: 600 var(--text-11) var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+  .shortcuts__list { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
+  .shortcuts__row { display: grid; grid-template-columns: minmax(96px, auto) 1fr; align-items: baseline; gap: var(--space-6); }
+  .shortcuts__row dt { white-space: nowrap; }
+  .shortcuts__row dd { margin: 0; color: var(--text-secondary); font-size: var(--text-13); }
+  .shortcuts kbd { display: inline-block; min-width: 22px; padding: 0 var(--space-2); border: 1px solid var(--border-active); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-raised); font: 500 var(--text-12)/1.5 var(--mono); text-align: center; color: var(--text-primary); }
+  .shortcuts__plus { margin: 0 var(--space-1); color: var(--text-muted); font-size: var(--text-11); }
   #view-models > .scroll, #view-swarms > .scroll, #view-pool > .scroll, #view-peers .scroll, #view-discover > .scroll { background: var(--bg-surface); }
   /* While the node is gone, what needs it is dimmed and out of reach (views/shell/node-state.ts). */
   body.node-is-offline #main > .view, body.node-is-offline #toolbar [data-views], body.node-is-offline #toggle-sharing { opacity: 0.5; filter: grayscale(0.6); }

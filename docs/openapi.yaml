@@ -183,8 +183,16 @@ tags:
     parent: node-api
     kind: nav
     description: |
-      CSV exports of the credit served and used, for the owner's records. Each
-      answer is offered as a file to keep.
+      CSV exports of the credit served and used, for the owner's records, each offered as a file
+      to keep, and the log of this node's own requests with their tokens.
+  - name: Logs
+    summary: Recent log lines
+    parent: node-api
+    kind: nav
+    description: |
+      The last lines the node logged (up to 1,000), kept in memory only, for the owner to read in
+      the page. The same lines the node writes to stderr: never a key, a token or the text the
+      content check judges.
   - name: Desktop
     summary: Desktop app
     parent: node-api
@@ -197,7 +205,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, API keys, Activity, Desktop]
+    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, API keys, Activity, Logs, Desktop]
 
 # The control listener needs no authentication from this machine (the control token from others);
 # the keyed listener needs one of the two schemes. Inference routes declare all three alternatives.
@@ -605,6 +613,25 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
+
+  /api/settings/defaults:
+    get:
+      operationId: getDefaultSettings
+      tags: [Settings]
+      summary: Get every setting's default
+      description: |
+        Answers with every setting as a new node starts with it (`docs/16-settings.md`), never
+        `engine_keys`. The page's "Reset to defaults" shows what would change from these, then sends
+        the change through `PUT /api/settings`. Changes nothing.
+      responses:
+        '200':
+          summary: The defaults
+          description: Every setting's default, by name. Amounts of credit are whole base units.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true, description: 'Every setting''s default, by name.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/engines:
     get:
@@ -1457,6 +1484,31 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
 
   # ════════════════════════════ Activity ════════════════════════════
+  /api/activity/requests:
+    get:
+      operationId: listActivityRequests
+      tags: [Activity]
+      summary: List this node's own requests
+      description: |
+        Lists the requests of the last `days` days that this node served or used, one per receipt it
+        holds and is a party to, newest first, at most `limit` (500 at most, and by default). Each
+        names the peer, the model, the direction, the tokens read and written, the price and the
+        Swarm Points it cost, in base units. `total` counts them all, so `truncated` says whether
+        older ones were left out. Answers 400 for a period it does not offer or a bad limit.
+      parameters:
+        - { name: days, in: query, required: true, description: 'The period in days, up to today: 7, 30 or 90.', schema: { type: integer, enum: [7, 30, 90] } }
+        - { name: limit, in: query, required: false, description: 'The most requests to list, newest first: 1 to 500. Default 500.', schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        '200':
+          summary: The requests
+          description: This node's own requests of the period, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivityRequests' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /api/activity/export:
     get:
       operationId: exportActivity
@@ -1464,11 +1516,37 @@ paths:
       summary: Export activity as CSV
       description: |
         Downloads the activity of the last `days` days as CSV, one row per UTC day, peer and model.
-        `served_credits` and `used_credits` are in credits as exact decimal text. Answers 400 for a period it does not offer.
+        `served_credits` and `used_credits` are in credits as exact decimal text; `prompt_tokens` and
+        `reply_tokens` are the tokens read and written by those requests, both ways together. Answers 400 for a period it does not offer.
       parameters:
         - { name: days, in: query, required: true, description: 'The period in days, up to today: 7, 30 or 90.', schema: { type: integer, enum: [7, 30, 90] } }
       responses:
         '200': { $ref: '#/components/responses/Csv' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ════════════════════════════ Logs ════════════════════════════
+  /api/logs:
+    get:
+      operationId: getLogs
+      tags: [Logs]
+      summary: Read the recent log lines
+      description: |
+        Answers with the newest lines the node logged at `level` or more severe, oldest first, at
+        most `limit`. The node keeps the last 1,000 lines it wrote, in memory only, as the same text it
+        writes to stderr (which never holds a key, a token or the text the content check judges).
+        Answers 400 for an unknown level or a bad limit.
+      parameters:
+        - { name: level, in: query, required: false, description: 'The least severe level to include: error, warn, info or debug. Default debug (every line kept).', schema: { type: string, enum: [error, warn, info, debug] } }
+        - { name: limit, in: query, required: false, description: 'The most lines to answer with, newest kept: 1 to 1000. Default 1000.', schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        '200':
+          summary: The lines
+          description: The recent log lines, oldest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogLines' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1773,6 +1851,48 @@ components:
       type: string
       pattern: '^[0-9a-f]{32}$'
       description: A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
+    LogLines:
+      type: object
+      required: [capacity, lines]
+      description: The recent lines the node logged.
+      properties:
+        capacity: { type: integer, description: 'The most lines the node keeps in memory.' }
+        lines:
+          type: array
+          description: The lines, oldest first.
+          items:
+            type: object
+            required: [time, level, text]
+            description: One line as the node wrote it.
+            properties:
+              time: { type: integer, description: 'When it was written, in milliseconds since the Unix epoch.' }
+              level: { type: string, enum: [error, warn, info, debug], description: 'Its level.' }
+              text: { type: string, description: 'The line as written to stderr in the text format, with its fields (such as `request_id=`), without the level.' }
+    ActivityRequests:
+      type: object
+      required: [days, requests, total, truncated]
+      description: This node's own requests of a period, one per receipt, newest first.
+      properties:
+        days: { type: integer, description: 'The period asked for, in days.' }
+        total: { type: integer, minimum: 0, description: 'How many requests the period holds in all.' }
+        truncated: { type: boolean, description: 'Whether older requests were left out to keep within `limit`.' }
+        requests:
+          type: array
+          description: The requests, newest first.
+          items:
+            type: object
+            required: [time, peer_id, model_id, direction, prompt_tokens, reply_tokens, credits, input_price, output_price]
+            description: One request, from the receipt both sides signed.
+            properties:
+              time: { type: integer, description: 'When the receipt was made, in milliseconds since the Unix epoch.' }
+              peer_id: { $ref: '#/components/schemas/PeerId' }
+              model_id: { type: string, description: 'The model''s id as the receipt names it (64 hexadecimal digits for every model this version serves).' }
+              direction: { type: string, enum: [served, used], description: '`served`: this node answered the peer; `used`: the peer answered this node.' }
+              prompt_tokens: { type: integer, minimum: 0, description: 'Tokens read, as billed.' }
+              reply_tokens: { type: integer, minimum: 0, description: 'Tokens written, as billed.' }
+              credits: { $ref: '#/components/schemas/BaseUnits' }
+              input_price: { $ref: '#/components/schemas/BaseUnits' }
+              output_price: { $ref: '#/components/schemas/BaseUnits' }
     BaseUnits:
       type: integer
       minimum: 0
@@ -2613,6 +2733,7 @@ components:
         share_on_ac_only: { type: boolean, description: 'Desktop app only: serve peers only while the machine is not on battery. Default false.' }
         start_at_login: { type: boolean, description: 'Desktop app only: start when the owner logs in. Default false.' }
         auto_update: { type: boolean, description: 'Desktop app only: look for a new version at every launch. Default false.' }
+        desktop_notifications: { type: boolean, description: 'Desktop app only: show notifications for a peer''s first connection this session, a finished download, serving stopped by the content check and a group joined, coalesced and at most one of each kind a minute. Default false.' }
         cluster_helper: { type: boolean, description: 'Lend this machine''s memory to your other machines'' llama.cpp RPC cluster. Needs `cluster_interface` and `cluster_network_trusted`. Default false.' }
         cluster_interface: { type: string, description: 'The IP address of the one network interface a helper''s tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. `cluster_helper` needs it.' }
         cluster_network_trusted: { type: boolean, description: 'The owner''s word that the network on `cluster_interface` is trusted, which helping needs. Default false.' }
@@ -2674,7 +2795,7 @@ components:
         unsigned_receipt_limit: { type: integer, description: 'How many receipts in a row a peer may leave unsigned before this node stops serving it.' }
         route_sorts: { type: array, items: { type: string }, description: 'The values a request''s `provider.sort` can take.' }
         leaderboard: { type: array, items: { type: object, additionalProperties: true }, description: 'Peers ranked by standing as this node sees it, this node included (`is_self`).' }
-        activity: { type: object, additionalProperties: true, description: 'Activity rows by UTC day, peer and model over the last 90 days, and credit totals, for the Activity view.' }
+        activity: { type: object, additionalProperties: true, description: 'Activity rows by UTC day, peer and model over the last 90 days (`served` and `used` in base units, `prompt_tokens` and `reply_tokens` both ways together), and credit totals, for the Activity view.' }
         wanted: { type: array, items: { type: object, additionalProperties: true }, description: 'Models asked for that nobody served, with where each could be fetched (`fetch`).' }
         moderation:
           type: object
@@ -2711,7 +2832,7 @@ components:
               properties:
                 url: { type: [string, 'null'], description: 'The URL where the keyed API answers, or null when it does not listen.' }
                 error: { type: [string, 'null'], description: 'Why it does not listen where `api_listen` says, or null.' }
-            keys: { type: array, items: { type: object, additionalProperties: true }, description: 'Every key, newest first, with `id`, `name`, `prefix`, `created_at`, `revoked`, `limits`, and its use `today` and over the `last_30_days` (`requests`, `prompt_tokens`, `completion_tokens`, `credits` in base units).' }
+            keys: { type: array, items: { type: object, additionalProperties: true }, description: 'Every key, newest first, with `id`, `name`, `prefix`, `created_at` and `last_used_at` (milliseconds since the Unix epoch; `last_used_at` null until a request comes through it), `revoked`, `limits`, and its use `today` and over the `last_30_days` (`requests`, `prompt_tokens`, `completion_tokens`, `credits` in base units).' }
         version: { type: string, description: 'The version of µSwarm this node runs.' }
         shell:
           type: [object, 'null']

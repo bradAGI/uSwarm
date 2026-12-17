@@ -609,6 +609,7 @@
     <div class="panel-box" id="credits-activity-panel">
       <div class="strip">
         <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
+        <div class="activity-filters" id="activity-filters" role="group" aria-label="Narrow the activity"></div>
         <span class="spacer"></span>
         <a class="btn" id="activity-export" download data-tip="Save this activity as a spreadsheet file"><span data-icon="download"></span>Export CSV</a>
       </div>
@@ -619,6 +620,7 @@
           <button type="button" role="tab" data-group="model" aria-controls="activity-table" data-tip="Group the activity by model">By model</button>
           <button type="button" role="tab" data-group="peer" aria-controls="activity-table" data-tip="Group the activity by peer">By peer</button>
           <button type="button" role="tab" data-group="day" aria-controls="activity-table" data-tip="Group the activity by day">By day</button>
+          <button type="button" role="tab" data-group="requests" aria-controls="activity-table" data-tip="List each request, with its tokens and points">Requests</button>
         </div>
         <table id="activity-table" role="tabpanel"></table>
         <p class="note" id="activity-note"></p>
@@ -649,7 +651,12 @@
             <option value="keys">API</option>
           </select>
         </label>
+        <div class="settings__search" role="search">
+          <label class="visually-hidden" for="settings-search">Search settings</label>
+          <input type="search" id="settings-search" placeholder="Search settings" autocomplete="off" spellcheck="false" aria-controls="settings-form" aria-describedby="settings-search-empty" data-tip="Show only the settings whose name or help holds these words">
+        </div>
         <form id="settings-form" class="settings__form scroll" novalidate>
+          <p class="settings__search-empty" id="settings-search-empty" role="status" hidden></p>
           <div class="settings__section" data-section="general" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
             <h2 class="settings__title">General</h2>
             <div class="settings-card">
@@ -679,6 +686,29 @@
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-license_lookup" aria-describedby="s-license_lookup-hint" data-tip="Read license details from Hugging Face"></div>
               </div>
             </div>
+            <div class="settings-card">
+              <h3 class="settings-card__title">Settings file</h3>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label" id="settings-file-label">Export, import or reset settings</span><p class="setting-row__hint" id="settings-file-hint">Export saves these settings as JSON, without engine keys or paired devices. Import and reset first show every setting they would change. Your identity, Swarm Points ledger, groups, paired devices and API keys are never touched.</p></div>
+                <div class="setting-row__control" role="group" aria-labelledby="settings-file-label" aria-describedby="settings-file-hint">
+                  <button type="button" class="btn" id="settings-export" data-tip="Save these settings as a JSON file, without secrets"><span data-icon="download"></span>Export</button>
+                  <button type="button" class="btn" id="settings-import" data-tip="Read settings from a JSON file, and see what would change first"><span data-icon="upload"></span>Import…</button>
+                  <button type="button" class="btn btn-danger" id="settings-reset" data-tip="Put every setting back to its default, after showing what would change"><span data-icon="refresh"></span>Reset…</button>
+                  <input type="file" id="settings-import-file" accept="application/json,.json" hidden>
+                </div>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3 class="settings-card__title">Help</h3>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label">Node log</span><p class="setting-row__hint" id="settings-open-logs-hint">The last lines this node logged, with a level filter, copy and download. Kept in memory only.</p></div>
+                <div class="setting-row__control"><button type="button" class="btn" id="settings-open-logs" aria-describedby="settings-open-logs-hint" data-tip="Show the last lines this node logged"><span data-icon="info"></span>View log</button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label">Keyboard shortcuts</span><p class="setting-row__hint" id="settings-open-shortcuts-hint">Every shortcut the page answers to. Press ? anywhere outside a text field to see them.</p></div>
+                <div class="setting-row__control"><button type="button" class="btn" id="settings-open-shortcuts" aria-describedby="settings-open-shortcuts-hint" data-tip="List the keyboard shortcuts"><span data-icon="help"></span>Show shortcuts</button></div>
+              </div>
+            </div>
             <div class="settings-card shell-only" hidden>
               <h3 class="settings-card__title">Desktop app</h3>
               <div class="setting-row">
@@ -688,6 +718,10 @@
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="d-auto_update">Check and download updates automatically</label><p class="setting-row__hint" id="d-auto_update-hint">Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="d-auto_update" aria-describedby="d-auto_update-hint" data-tip="Download new versions of µSwarm by itself"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="d-desktop_notifications">Notifications</label><p class="setting-row__hint" id="d-desktop_notifications-hint">Tells you when a peer connects for the first time this session, a download finishes, serving peers stops for the content check, or someone joins one of your groups. A few at a time, at most one of each kind a minute.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="d-desktop_notifications" aria-describedby="d-desktop_notifications-hint" data-tip="Show desktop notifications for what the node does"></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><span class="setting-row__label">Version</span><p class="setting-row__hint" id="app-version"></p></div>
@@ -806,6 +840,10 @@
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT IP announcements, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-peer_images">Answer peers' requests that carry images</label><p class="setting-row__hint" id="s-peer_images-hint">Off by default. The built-in content check reads text only, so an image a stranger sends reaches your engine unchecked. Turn this on only with a safety model (Limits &amp; rates) that reads images too. Your own chats always carry images.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-peer_images" aria-describedby="s-peer_images-hint" data-tip="Serve peers' image requests, which the text-only content check cannot read"></div>
               </div>
             </div>
           </div>

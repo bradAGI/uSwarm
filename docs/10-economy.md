@@ -123,9 +123,9 @@ Turn `idle_seeding` off in Settings → Sharing & seeding to hold every public p
 
 ![Credit served and used over 30 days](screenshots/activity.png)
 
-The **Activity** view adds up what your node served and used over the last 7, 30 or 90 days: totals, a chart by UTC day, and a table by model, peer or day. Credit comes from the receipts both sides signed. Your ledger may hold a little more than the receipts show (a reply a peer left unsigned, or one older than the receipts kept); the view says how much.
+The **Activity** view adds up what your node served and used over the last 7, 30 or 90 days: totals, a chart by UTC day with a dashed running balance (Swarm Points shared less used since the period began), and a table by model, peer or day with the tokens read and written. A peer and a model choice above them narrow the chart, the totals and every table to one peer, one model or both; a peer or model in a row opens it in Peers or the Library. The **Requests** tab lists each request of the period, one per receipt, newest first (the newest 500; `GET /api/activity/requests`): time, peer, model, served or used, tokens read and written, and points. Credit comes from the receipts both sides signed. Your ledger may hold a little more than the receipts show (a reply a peer left unsigned, or one older than the receipts kept); the view says how much.
 
-**Export CSV** writes one row per day, peer and model: `day`, `peer_id`, `model_id`, `served_credits`, `used_credits` (credits, exact decimals).
+**Export CSV** writes one row per day, peer and model: `day`, `peer_id`, `model_id`, `served_credits`, `used_credits` (credits, exact decimals), and `prompt_tokens` and `reply_tokens` (the tokens those requests read and wrote, both ways together).
 
 ## What the network wants
 

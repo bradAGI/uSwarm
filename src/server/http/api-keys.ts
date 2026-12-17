@@ -77,7 +77,9 @@ function storedKey(v) {
     && (v.hash === null || (typeof v.hash === 'string' && /^[0-9a-f]{64}$/.test(v.hash)));
   if (!valid) return null;
   try {
-    return { id: v.id, name: v.name, prefix: v.prefix, created_at: v.created_at, hash: v.hash, limits: limitsOf(v.limits) };
+    // A key stored before its last use was recorded has none yet.
+    const lastUsed = Number.isSafeInteger(v.last_used_at) && v.last_used_at > 0 ? v.last_used_at : null;
+    return { id: v.id, name: v.name, prefix: v.prefix, created_at: v.created_at, last_used_at: lastUsed, hash: v.hash, limits: limitsOf(v.limits) };
   } catch (e) {
     if (e instanceof ApiKeyError) return null;
     throw e;
@@ -130,7 +132,7 @@ export class ApiKeys extends EventEmitter {
     const secret = `${KEY_PREFIX}${randomBytes(SECRET_BYTES).toString('base64url')}`;
     const key = {
       id: randomUUID(), name: name.trim(), prefix: `${secret.slice(0, KEY_PREFIX.length + SHOWN_CHARACTERS)}…`,
-      created_at: Date.now(), hash: hashOf(secret).toString('hex'), limits: checked,
+      created_at: Date.now(), last_used_at: null, hash: hashOf(secret).toString('hex'), limits: checked,
     };
     this.#keys.push(key);
     this.#usage.set(key.id, new Map());
@@ -164,12 +166,13 @@ export class ApiKeys extends EventEmitter {
   // Enforces only the per-minute request limit (used for lightweight read endpoints like GET /v1/models).
   admitRate(key, now = Date.now()) {
     const perMinute = key.limits.requests_per_minute;
-    if (perMinute === null) return;
+    if (perMinute === null) return this.#markUsed(key.id, now);
     const recent = (this.#recent.get(key.id) ?? []).filter(at => at > now - MINUTE_MS);
     if (recent.length >= perMinute) {
       throw new ApiKeyError(429, `This key may make ${perMinute} requests a minute`, Math.ceil((recent[recent.length - perMinute] + MINUTE_MS - now) / 1000));
     }
     this.#recent.set(key.id, [...recent, now]);
+    this.#markUsed(key.id, now);
   }
 
   // Lets a request through `key` in, within its requests a minute and its tokens a day, and counts
@@ -182,6 +185,7 @@ export class ApiKeys extends EventEmitter {
     }
     this.#assertDayLeft(key, now);
     if (perMinute !== null) this.#recent.set(key.id, [...recent, now]);
+    this.#markUsed(key.id, now);
     this.#count(key.id, now, { requests: 1 });
   }
 
@@ -255,10 +259,10 @@ export class ApiKeys extends EventEmitter {
   list(now = Date.now()) {
     const today = dayOf(now);
     const since = dayOf(now - (SHOWN_PERIOD_DAYS - 1) * DAY_MS);
-    return this.#keys.map(({ id, name, prefix, created_at, hash, limits }) => {
+    return this.#keys.map(({ id, name, prefix, created_at, last_used_at, hash, limits }) => {
       const days = this.#usage.get(id);
       return {
-        id, name, prefix, created_at, revoked: hash === null, limits,
+        id, name, prefix, created_at, last_used_at, revoked: hash === null, limits,
         today: { ...NO_USAGE, ...days.get(today) },
         last_30_days: sum([...days].filter(([day]) => day >= since && day <= today).map(([, used]) => used)),
       };
@@ -281,6 +285,14 @@ export class ApiKeys extends EventEmitter {
   #tokensOn(id, day) {
     const used = this.#usage.get(id)?.get(day) ?? NO_USAGE;
     return used.prompt_tokens + used.completion_tokens + (this.#reserved.get(`${id} ${day}`) ?? 0);
+  }
+
+  // Notes when a key last let a request in; kept with the next write.
+  #markUsed(id, now) {
+    const key = this.#keys.find(held => held.id === id);
+    if (!key) return;
+    key.last_used_at = now;
+    this.#timer ??= setTimeout(() => this.#write().catch(e => log.error(`[api keys] could not save ${this.#path}:`, e.message)), SAVE_DELAY_MS).unref();
   }
 
   #count(id, now, added) {

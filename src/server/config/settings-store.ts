@@ -177,6 +177,9 @@ export const DEFAULT_SETTINGS = {
   // Look for a new version at every launch.
   // Off by default until release builds are cryptographically signed.
   auto_update: false,
+  // Show desktop notifications for a peer's first connection this session, a finished download,
+  // serving stopped by the content check and a group joined, a few at a time (src/desktop/system/).
+  desktop_notifications: false,
   // The address, as host:port, of a second listener that serves the inference API alone, to
   // whoever holds one of the owner's API keys (src/server/http/api-keys.ts). Empty: none. It does not
   // encrypt: anything beyond this machine reaches it through TLS in front of it.
@@ -307,6 +310,7 @@ const RULES = {
   idle_minutes: [v => Number.isInteger(v) && v >= 0, 'Must be a whole number of minutes, zero or more'],
   share_on_ac_only: boolean,
   auto_update: boolean,
+  desktop_notifications: boolean,
   api_listen: [v => v === '' || listenAddressOf(v) !== null, 'Must be host:port, the host an address of this machine (127.0.0.1, [::1], 0.0.0.0 for every interface...) or localhost, and the port 1 to 65535; or empty for none'],
   own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   cluster_helper: boolean,

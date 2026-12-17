@@ -18,6 +18,9 @@ export const fetchState = () => api.getState();
 export const refresh = () => api.refreshEngines();
 export const toggleSharing = () => api.toggleSharing();
 export const putSettings = (patch: UpdateSettingsBody) => api.updateSettings(patch);
+// The node's recent log lines at `level` and worse, oldest first.
+export const fetchLogs = (level: string) => api.getLogs({ level: level as 'error' | 'warn' | 'info' | 'debug' });
+export const fetchDefaultSettings = () => api.getDefaultSettings() as Promise<Record<string, unknown>>;
 export const fetchEngines = () => api.detectEngines();
 export const installManagedEngine = () => api.installManagedEngine();
 export const startManagedEngine = (body: StartManagedEngineBody) => api.startManagedEngine(body);
@@ -61,6 +64,8 @@ export const revokeApiKey = (body: RevokeApiKeyBody) => api.revokeApiKey(body);
 // --- Activity ---
 // Where the activity of the last `days` days is offered as a CSV file to keep; a link, not a request.
 export const activityExportUrl = (days: number) => api.url('exportActivity', { days });
+// This node's own requests of the last `days` days, newest first (at most 500).
+export const fetchActivityRequests = (days: number) => api.listActivityRequests({ days: days as 7 | 30 | 90 });
 
 // --- The pipeline across the owner's machines ---
 export const startPipeline = (body: StartPipelineBody) => api.startPipeline(body);

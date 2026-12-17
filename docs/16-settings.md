@@ -6,10 +6,10 @@ The page puts them in these places:
 
 | Place | What is there |
 |---|---|
-| Settings → General | nickname, models folder, the page's design, license lookup, desktop start and updates |
+| Settings → General | nickname, models folder, the page's design, license lookup, export, import and reset of the settings, the node log and keyboard shortcuts, desktop start, updates and notifications |
 | Settings → Engines | engines, their keys and folders, the built-in engine, the GPU Pool backend |
 | Settings → Sharing & seeding | sharing switches, desktop sharing rules |
-| Settings → Privacy | relay-only mode, the prompt and output shield |
+| Settings → Privacy | relay-only mode, serving peers' image requests (`peer_images`), the prompt and output shield |
 | Settings → Limits & rates | limits, spot checks, rates and Swarm Points |
 | Settings → Discovery | Nostr relays, DHT entry points, relay servers |
 | Settings → API | the keyed listener and API keys |
@@ -18,6 +18,10 @@ The page puts them in these places:
 | GPU Pool | pool, lending and cluster settings (cluster under **Tuning**) |
 
 **The page's design.** Settings → General → **Design** picks how the window is laid out: **Classic**, a compact torrent-client layout with details under each list and a status bar, or **Studio**, roomier, with an icon rail and the view's panel beside it (folded away by the chevron at its top right, a choice kept in this browser under `uswarm_sidebar`), a section list, details on the right and a system card in place of the status bar. It applies at once, is kept in this browser or desktop window only (like the theme, under `uswarm_design` in `localStorage`), and is not a node setting: it is never saved in `settings.json` or sent to the API. Studio uses the Geist fonts, bundled with the page under the SIL Open Font License (`src/page/fonts/OFL.txt`); nothing is fetched from the web.
+
+**Search.** The box at the top of Settings shows only the settings whose label or help holds every word typed, with the sections they are in, and says when nothing matches. Escape clears it.
+
+**Settings file.** Settings → General → Settings file → **Export** saves the settings as JSON, without `engine_keys` or `own_machines`. **Import** reads such a file (or a bare object of settings), and **Reset** puts back the defaults (`GET /api/settings/defaults`); both first list every setting they would change and ask, then save through `PUT /api/settings`, which checks the change as it checks any other. Settings this node does not have, `engine_keys` and `own_machines` are left out. Your identity, ledger, groups and API keys are files of their own and are never touched.
 
 **Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). The defaults below are in stored units, with credits in parentheses.
 
@@ -95,6 +99,7 @@ The page puts them in these places:
 |---|---|---|
 | `start_at_login` | `false` | Start at login, in the menu bar or tray. Installed app on macOS and Windows only |
 | `auto_update` | `false` | Look for a new version at every launch. Off until release builds are signed |
+| `desktop_notifications` | `false` | Show desktop notifications for a peer's first connection this session, a finished download, serving stopped by the content check, and a group joined. Events close together are told as one, and each kind at most once a minute |
 
 ## Cluster
 

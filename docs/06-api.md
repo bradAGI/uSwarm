@@ -348,6 +348,7 @@ it. `GET /` and the files it loads serve the page.
 | Route | What it does |
 |---|---|
 | `PUT /api/settings` | Changes the settings named and returns the state. An unknown setting or a bad value is 400 (`invalid_settings`), nothing saved, with `errors` naming each setting at fault ([Settings](16-settings.md)). |
+| `GET /api/settings/defaults` | Every setting's default, as a new node starts with it, never `engine_keys`; changes nothing. |
 | `GET /api/engines` | Looks for inference servers at their default addresses on this machine, and their models. |
 | `POST /api/refresh` | Asks every engine again which models it serves, and returns the state. |
 | `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |
@@ -432,7 +433,9 @@ characters; a group lists at most 256 members.
 
 | Route | What it does |
 |---|---|
-| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits. |
+| `GET /api/activity/requests` | This node's own requests of the last `days` (7, 30 or 90), one per receipt, newest first, at most `limit` (500): peer, model, direction, tokens read and written, price and points in base units, with `total` and `truncated`. |
+| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits, `prompt_tokens` and `reply_tokens` both ways together. |
+| `GET /api/logs` | The newest lines the node logged (kept in memory, at most 1,000), oldest first, at `level` (`error`, `warn`, `info`, `debug`) or more severe, at most `limit`. |
 
 ### Desktop
 

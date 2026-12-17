@@ -118,10 +118,17 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
 ## Background and tray
 
 Closing the window keeps the node running in the menu bar (macOS) or tray (Windows, Linux). The tray
-menu shows the peer count and sharing status, and offers **Open µSwarm**, **Pause sharing** (or
-**Share now**, **Resume sharing**, **Follow the sharing rules again**), **Check for updates** and
-**Quit**. Linux desktops without a tray have the same items under the **Node** menu. On Windows and
-Linux a **Help** menu has the documentation and **About µSwarm** with the version.
+menu shows the peer count, the requests being served and the downloads under way, and the sharing
+status, and offers **Open µSwarm**, **Open Chat**, **Open Settings**, **Copy my peer ID**, **Pause
+sharing** (or **Share now**, **Resume sharing**, **Follow the sharing rules again**), **Check for
+updates** and **Quit**. Linux desktops without a tray have the same items under the **Node** menu. On
+Windows and Linux a **Help** menu has the documentation, **Keyboard shortcuts** and **About µSwarm**
+with the version.
+
+Settings → General → Desktop app → **Notifications** (`desktop_notifications`, off by default) shows a
+notification when a peer connects for the first time this session, a download finishes, serving peers
+stops for the content check, or someone joins one of your groups. Events close together are told as
+one, and each kind at most once a minute.
 
 Settings → Sharing & seeding holds two rules:
 

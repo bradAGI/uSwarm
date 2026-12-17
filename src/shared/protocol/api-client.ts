@@ -20,6 +20,48 @@ export type ModelId = string;
 // A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
 export type PeerId = string;
 
+// The recent lines the node logged.
+export type LogLines = {
+  /** The most lines the node keeps in memory. */
+  capacity: number;
+  /** The lines, oldest first. */
+  lines: {
+    /** When it was written, in milliseconds since the Unix epoch. */
+    time: number;
+    /** Its level. */
+    level: "error" | "warn" | "info" | "debug";
+    /** The line as written to stderr in the text format, with its fields (such as `request_id=`), without the level. */
+    text: string;
+  }[];
+};
+
+// This node's own requests of a period, one per receipt, newest first.
+export type ActivityRequests = {
+  /** The period asked for, in days. */
+  days: number;
+  /** How many requests the period holds in all. */
+  total: number;
+  /** Whether older requests were left out to keep within `limit`. */
+  truncated: boolean;
+  /** The requests, newest first. */
+  requests: {
+    /** When the receipt was made, in milliseconds since the Unix epoch. */
+    time: number;
+    peer_id: PeerId;
+    /** The model's id as the receipt names it (64 hexadecimal digits for every model this version serves). */
+    model_id: string;
+    /** `served`: this node answered the peer; `used`: the peer answered this node. */
+    direction: "served" | "used";
+    /** Tokens read, as billed. */
+    prompt_tokens: number;
+    /** Tokens written, as billed. */
+    reply_tokens: number;
+    credits: BaseUnits;
+    input_price: BaseUnits;
+    output_price: BaseUnits;
+  }[];
+};
+
 // Whole base units of credit (10,000 to a credit).
 export type BaseUnits = number;
 
@@ -840,6 +882,8 @@ export type SettingsUpdate = {
   start_at_login?: boolean;
   /** Desktop app only: look for a new version at every launch. */
   auto_update?: boolean;
+  /** Desktop app only: show notifications for a peer's first connection this session, a finished download, serving stopped by the content check and a group joined, coalesced and at most one of each kind a minute. */
+  desktop_notifications?: boolean;
   /** Lend this machine's memory to your other machines' llama.cpp RPC cluster. */
   cluster_helper?: boolean;
   /** The IP address of the one network interface a helper's tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. */
@@ -943,6 +987,9 @@ export type GetStateAnswer = State;
 // PUT /api/settings: Update settings
 export type UpdateSettingsBody = SettingsUpdate;
 export type UpdateSettingsAnswer = State;
+
+// GET /api/settings/defaults: Get every setting's default
+export type GetDefaultSettingsAnswer = { [key: string]: any };
 
 // GET /api/engines: Detect local engines
 export type DetectEnginesAnswer = { [key: string]: any }[];
@@ -1169,11 +1216,29 @@ export type RevokeApiKeyBody = {
 };
 export type RevokeApiKeyAnswer = State;
 
+// GET /api/activity/requests: List this node's own requests
+export interface ListActivityRequestsQuery {
+  /** The period in days, up to today: 7, 30 or 90. */
+  days: 7 | 30 | 90;
+  /** The most requests to list, newest first: 1 to 500. */
+  limit?: number;
+}
+export type ListActivityRequestsAnswer = ActivityRequests;
+
 // GET /api/activity/export: Export activity as CSV
 export interface ExportActivityQuery {
   /** The period in days, up to today: 7, 30 or 90. */
   days: 7 | 30 | 90;
 }
+
+// GET /api/logs: Read the recent log lines
+export interface GetLogsQuery {
+  /** The least severe level to include: error, warn, info or debug. */
+  level?: "error" | "warn" | "info" | "debug";
+  /** The most lines to answer with, newest kept: 1 to 1000. */
+  limit?: number;
+}
+export type GetLogsAnswer = LogLines;
 
 // POST /api/updates/check: Check for an update
 export type CheckForUpdatesAnswer = { [key: string]: any };
@@ -1223,6 +1288,7 @@ export const OPERATIONS = {
   getState: { method: 'GET', path: '/api/state' },
   streamState: { method: 'GET', path: '/api/events' },
   updateSettings: { method: 'PUT', path: '/api/settings' },
+  getDefaultSettings: { method: 'GET', path: '/api/settings/defaults' },
   detectEngines: { method: 'GET', path: '/api/engines' },
   refreshEngines: { method: 'POST', path: '/api/refresh' },
   toggleSharing: { method: 'POST', path: '/api/sharing/toggle' },
@@ -1260,7 +1326,9 @@ export const OPERATIONS = {
   shareWithGroup: { method: 'PUT', path: '/api/groups/models' },
   createApiKey: { method: 'POST', path: '/api/keys' },
   revokeApiKey: { method: 'POST', path: '/api/keys/revoke' },
+  listActivityRequests: { method: 'GET', path: '/api/activity/requests' },
   exportActivity: { method: 'GET', path: '/api/activity/export' },
+  getLogs: { method: 'GET', path: '/api/logs' },
   checkForUpdates: { method: 'POST', path: '/api/updates/check' },
   installUpdate: { method: 'POST', path: '/api/updates/install' },
   pickPath: { method: 'POST', path: '/api/dialog/pick' },
@@ -1403,6 +1471,11 @@ export class ApiClient {
   // PUT /api/settings: Update settings
   updateSettings(body: UpdateSettingsBody, options?: CallOptions): Promise<UpdateSettingsAnswer> {
     return this.#json('updateSettings', { body: body, ...options });
+  }
+
+  // GET /api/settings/defaults: Get every setting's default
+  getDefaultSettings(options?: CallOptions): Promise<GetDefaultSettingsAnswer> {
+    return this.#json('getDefaultSettings', { ...options });
   }
 
   // GET /api/engines: Detect local engines
@@ -1590,9 +1663,19 @@ export class ApiClient {
     return this.#json('revokeApiKey', { body: body, ...options });
   }
 
+  // GET /api/activity/requests: List this node's own requests
+  listActivityRequests(query: ListActivityRequestsQuery, options?: CallOptions): Promise<ListActivityRequestsAnswer> {
+    return this.#json('listActivityRequests', { query, ...options });
+  }
+
   // GET /api/activity/export: Export activity as CSV
   exportActivity(query: ExportActivityQuery, options?: CallOptions): Promise<Response> {
     return this.send('exportActivity', { query, ...options });
+  }
+
+  // GET /api/logs: Read the recent log lines
+  getLogs(query?: GetLogsQuery, options?: CallOptions): Promise<GetLogsAnswer> {
+    return this.#json('getLogs', { query, ...options });
   }
 
   // POST /api/updates/check: Check for an update
