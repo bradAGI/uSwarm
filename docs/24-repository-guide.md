@@ -750,6 +750,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/views/models/model-card.test.ts` | The Card tab: front matter left out, and which models carry a card |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
+| `tests/page/lib/format.test.ts` | Sizes, parameter counts, times, credits and prices as the page writes them, a unit boundary included |
+| `tests/page/node-api/events.test.ts` | How the page reads a streamed chat reply: pieces, who answered, a refusal for lack of credit |
+| `tests/page/store/selectors.test.ts` | What the Models list draws and what Chat can talk to, from the node's state |
+| `tests/page/store/store.test.ts` | Updates, listeners, and a node state stored with everything worked out from it |
+| `tests/page/views/models/model-entries.test.ts` | How a number and a price the owner types about a model are read |
 | `tests/page/lib/peer-notes.test.ts` | The Peers view's notes on peers turned away and seen before, the blocked list, and how many log entries show |
 | `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |
 

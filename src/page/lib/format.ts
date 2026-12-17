@@ -33,15 +33,23 @@ const COUNT_UNITS = ['', 'K', 'M', 'B', 'T'];
 // A model's parameter count as a model card writes it ("260K", "7.6B"); empty when not known.
 export function paramsText(count) {
   if (!(count > 0)) return '';
-  const unit = Math.min(COUNT_UNITS.length - 1, Math.floor(Math.log10(count) / 3));
-  const scaled = count / 10 ** (3 * unit);
-  return `${scaled >= 100 || !unit ? Math.round(scaled) : Number(scaled.toFixed(1))}${COUNT_UNITS[unit]}`;
+  const shown = unit => {
+    const scaled = count / 10 ** (3 * unit);
+    return scaled >= 100 || !unit ? Math.round(scaled) : Number(scaled.toFixed(1));
+  };
+  let unit = Math.min(COUNT_UNITS.length - 1, Math.floor(Math.log10(count) / 3));
+  // A count just under a thousand of one unit rounds to a thousand: it is written in the next.
+  if (shown(unit) >= 1000 && unit < COUNT_UNITS.length - 1) unit++;
+  return `${shown(unit)}${COUNT_UNITS[unit]}`;
 }
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 // Empty when the engine did not report a size.
 export function fmtSize(bytes) {
   if (!bytes) return '';
-  const unit = Math.min(SIZE_UNITS.length - 1, Math.floor(Math.log10(bytes) / 3));
-  return `${(bytes / 10 ** (3 * unit)).toFixed(unit ? 1 : 0)} ${SIZE_UNITS[unit]}`;
+  const shown = unit => (bytes / 10 ** (3 * unit)).toFixed(unit ? 1 : 0);
+  let unit = Math.min(SIZE_UNITS.length - 1, Math.floor(Math.log10(bytes) / 3));
+  // A size just under a thousand of one unit rounds to "1000.0": it is written in the next.
+  if (Number(shown(unit)) >= 1000 && unit < SIZE_UNITS.length - 1) unit++;
+  return `${shown(unit)} ${SIZE_UNITS[unit]}`;
 }
