@@ -2,14 +2,15 @@
 // real peers over a local relay, one of which answered a chat of its, drawn in a headless Chromium.
 // Its list shows one row per connected peer, the details pane the facts of the peer chosen, the
 // filter narrows the list and the leaderboard, and blocking a peer from its details lets it go and
-// keeps it in the node's `blocked_peers`.
+// keeps it in the node's `blocked_peers`, and unblocking it from the peers seen before lets it back in.
+// A peer added by the address its owner handed on, in the Add peer dialog, connects.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { chromium, type Page } from 'playwright';
 
 import { formatCredits } from '../../src/shared/economy/money.ts';
-import { chatRequest, idOf, llamaServerOrStandIn, MODEL_ID, pinned, sharing, startNode, startRelay, stateWhen } from '../support/helpers.ts';
+import { ALONE, chatRequest, idOf, llamaServerOrStandIn, MODEL_ID, pinned, sharing, startNode, startRelay, stateWhen } from '../support/helpers.ts';
 import { absent } from '../support/requirements.ts';
 
 const stateOf = async (node: { url: string }): Promise<any> => (await fetch(`${node.url}/api/state`)).json();
@@ -151,6 +152,63 @@ test('the Peers view lists each connected peer, shows its facts, filters the lis
   await seen.waitFor();
   assert.match(await seen.innerText(), /Blocked/);
   assert.equal(await seen.locator('[data-peer-unblock]').count(), 1);
+
+  // Unblocking it there takes it off the node's `blocked_peers`, and it is met again: it comes back
+  // among the connected peers, in the node's state and in the list, and leaves the peers seen before.
+  await seen.locator('[data-peer-unblock]').click();
+  await until(async () => {
+    const state = await stateOf(hub);
+    return state.settings.blocked_peers.length === 0 && state.peers.some(peer => peer.peer_id === idOf(carol))
+      ? null : `blocked_peers ${JSON.stringify(state.settings.blocked_peers)}, peers ${state.peers.map(peer => peer.nickname)}`;
+  }, 60_000);
+  await seen.waitFor({ state: 'detached' });
+  await page.locator('#peers-tab-list').click();
+  await page.locator(`#peers-tbody > tr[data-peer-id="${idOf(carol)}"]`).waitFor();
+  assert.deepEqual([...await listed(page)].sort(), [...nicknames.keys()].sort(), 'every peer is listed again');
+
+  assert.deepEqual(errors, [], 'no console errors');
+});
+
+test('a peer added by its address in the Add peer dialog connects and is listed, found by hand', { skip: await absent('chromium'), timeout: 120_000 }, async t => {
+  // Two nodes that discover nobody: the only way they meet is the address typed into the dialog.
+  const [here, there] = await Promise.all([startNode(t, { ...ALONE, nickname: 'Here' }), startNode(t, { ...ALONE, nickname: 'There' })]);
+  const address = there.facade.state().swarm_address;
+  assert.equal(typeof address, 'string');
+  assert.deepEqual((await stateOf(here)).peers, [], 'they have not met');
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
+  await page.route('**/api/engines', route => route.fulfill({ json: [] }));
+  await page.goto(here.url);
+  await page.locator('#sidebar [data-nav]').filter({ hasText: 'Peers' }).first().click();
+
+  await page.locator('#peers-tb-add').click();
+  const dialog = page.locator('#modal form.add-peer');
+  await dialog.waitFor();
+  // The dialog also shows this node's own address, to hand on.
+  assert.equal(await dialog.locator('.add-peer__own').innerText(), here.facade.state().swarm_address);
+  await dialog.locator('#add-peer-address').fill(address);
+  const added = page.waitForResponse(response => response.url().endsWith('/api/peers/add'));
+  await dialog.locator('button[type="submit"]').click();
+  assert.deepEqual(await (await added).json(), { connected: true, peer_id: idOf(there) });
+  const status = page.locator('#peers-add-status');
+  await status.filter({ hasText: 'Connected to' }).waitFor();
+  assert.equal((await status.innerText()).trim(), `Connected to ${idOf(there).slice(0, 16)}`);
+  assert.equal(await dialog.locator('#add-peer-address').inputValue(), '', 'the field is cleared');
+
+  // The node holds the connection, found by hand, and the list draws it once the dialog is closed.
+  const state = await stateWhen(here, s => s.peers.some(peer => peer.peer_id === idOf(there) && peer.nickname === 'There'));
+  assert.deepEqual(state.peers.map(peer => [peer.peer_id, peer.found_by]), [[idOf(there), 'manual']]);
+  await dialog.locator('[data-close]').click();
+  await page.locator(`#peers-tbody > tr[data-peer-id="${idOf(there)}"]`).waitFor();
+  assert.deepEqual(await listed(page), [idOf(there)]);
+  const name = (await page.locator(`#peers-tbody > tr[data-peer-id="${idOf(there)}"] > td`).first().innerText()).trim();
+  assert.ok(name.startsWith(labelOf('There', idOf(there))), `the row names it: ${name}`);
 
   assert.deepEqual(errors, [], 'no console errors');
 });

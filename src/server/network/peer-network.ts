@@ -72,6 +72,8 @@ export class PeerNetwork extends EventEmitter {
   // Optional Public Swarm GPU Pool capability advertised in catalog messages.
   gpuPoolAdvertisement: (peerId: string) => any = () => null;
   #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups, creditToSpend }
+  // Peers no longer admitted whose connection is kept open a moment for the roster that removed them.
+  #lettingGo = new Map<string, { link: { close(reason: string): void }; timer: ReturnType<typeof setTimeout> }>();
   #transferTimer = null;
   #memory; // how peers answered our requests for each model, and how far demand moved each model's price; kept across restarts
   #wanted;
@@ -248,6 +250,14 @@ export class PeerNetwork extends EventEmitter {
   // nothing more from this moment, is sent the roster that removed it, and, unless it is
   // still a peer of this node's in the public network, is let go.
   reconsider() {
+    // A peer let go a moment ago and admitted again (unblocked, or back in a group) is not left to
+    // its pending close: its old connection closes now, so that the rediscovery below dials it anew.
+    for (const [peerId, { link, timer }] of [...this.#lettingGo]) {
+      if (!this.#admits(peerId)) continue;
+      clearTimeout(timer);
+      this.#lettingGo.delete(peerId);
+      link.close('admitted again');
+    }
     this.#swarm?.rediscover();
     const held = this.#groups.groupsOf(this.#identity.peerId);
     for (const session of [...this.#sessions.values()]) {
@@ -263,7 +273,13 @@ export class PeerNetwork extends EventEmitter {
       // Forgotten at once, so it is neither served nor asked; the connection stays open a little
       // longer, for the roster that removed it to arrive. A member that reads it leaves first.
       this.#disconnected(session);
-      setTimeout(() => session.link.close('not admitted'), REMOVAL_NOTICE_MS).unref();
+      const peerId = session.remotePeerId;
+      const timer = setTimeout(() => {
+        this.#lettingGo.delete(peerId);
+        session.link.close('not admitted');
+      }, REMOVAL_NOTICE_MS);
+      timer.unref();
+      this.#lettingGo.set(peerId, { link: session.link, timer });
     }
     this.emit('changed');
   }
