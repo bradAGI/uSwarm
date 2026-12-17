@@ -37,7 +37,7 @@ async function load() {
 
 export function openNodeLogs() {
   const modal = openDialog({
-    title: 'Node log',
+    title: 'Server log',
     body: `<div class="node-logs">
         <div class="node-logs__bar">
           ${selectInput({ id: 'node-logs-level', ariaLabel: 'Show lines at this level and worse', options: LEVELS.map(([value, label]) => ({ value, label, selected: value === level })) })}

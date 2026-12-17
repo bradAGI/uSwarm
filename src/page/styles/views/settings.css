@@ -16,7 +16,7 @@
   .settings__search input:focus { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; }
   .settings__search-empty { padding: var(--space-8) 0; color: var(--text-muted); }
   #view-settings [data-search-miss] { display: none !important; }
-  /* The node log's dialog (views/settings/node-logs.ts): wider than a question, its lines in a scrolling block. */
+  /* The server log's dialog (views/settings/node-logs.ts): wider than a question, its lines in a scrolling block. */
   .modal:has(.node-logs) { width: min(960px, 100%); }
   .node-logs { display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; }
   .node-logs__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
