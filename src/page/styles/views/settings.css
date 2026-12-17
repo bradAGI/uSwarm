@@ -114,4 +114,6 @@
   .group-card .choices { border: 0; border-radius: 0; }
   .group-card .hint { padding: 6px 10px; }
   #managed-model-select { max-width: 340px; }
+  /* Whether a Hugging Face token is kept (views/settings/settings-form.ts). */
+  .hf-token__status { color: var(--text-muted); font-size: var(--text-12); white-space: nowrap; }
 }

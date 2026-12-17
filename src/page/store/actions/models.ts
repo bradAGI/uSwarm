@@ -28,7 +28,9 @@ export {
   findModels,
   discoverModels,
   fetchHfFiles,
+  fetchModelCard,
   pullHf,
+  revealModel,
   fetchLocalModels,
   fetchStarter,
   startStarter,
@@ -37,4 +39,4 @@ export {
 export { starterPullEvents } from '../../node-api/events.ts';
 
 // Commands that answer with the node's state, for a view to hand to sendCommand (./node.ts).
-export { cancelModelDownload, dismissModelDownload, downloadModel } from '../../node-api/client.ts';
+export { cancelModelDownload, dismissModelDownload, downloadModel, pauseModelDownload, resumeModelDownload } from '../../node-api/client.ts';

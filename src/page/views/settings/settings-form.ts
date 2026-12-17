@@ -40,6 +40,9 @@ const SETTING_FIELDS: Record<string, SettingField> = {
   price_cap_per_million: AS_SOME_CREDITS,
   spot_check_every: AS_NUMBER,
   spot_checks_per_minute: AS_NUMBER,
+  // The built-in llama-server's context window and GPU layers: empty for llama-server's own choice (0 and -1).
+  managed_ctx_size: { show: value => (value > 0 ? String(value) : ''), read: text => (text.trim() ? Number(text) : 0) },
+  managed_gpu_layers: { show: value => (value >= 0 ? String(value) : ''), read: text => (text.trim() ? Number(text) : -1) },
 };
 
 // The field that shows a setting, wherever it is on the page.
@@ -90,8 +93,31 @@ export function fillSettings() {
   $<HTMLInputElement>('s-peer-id').value = getState().node.peer_id;
   for (const key of INSTANT_SETTINGS) $<HTMLInputElement>(`s-${key}`).checked = getState().node.settings[key];
   renderSettingsPoolStatus();
+  renderHfToken();
   $('unsigned-limit').textContent = String(getState().node.unsigned_receipt_limit);
   clearRefusal($('settings-form'));
+}
+
+// Whether a Hugging Face token is kept; the token itself never comes back from the node.
+function renderHfToken() {
+  const set = Boolean(getState().node.has_hf_token);
+  $('hf-token-status').textContent = set ? 'A token is set' : 'No token';
+  $<HTMLButtonElement>('hf-token-remove').hidden = !set;
+  $<HTMLInputElement>('s-hf_token').placeholder = set ? 'Type a new token to replace it' : 'hf_…';
+}
+
+// Saves the token typed (or "" to forget the one kept), and clears the field either way.
+async function saveHfToken(token: string) {
+  const field = $<HTMLInputElement>('s-hf_token');
+  try {
+    await saveSettings({ hf_token: token });
+    field.value = '';
+    field.removeAttribute('aria-invalid');
+    renderHfToken();
+    showSettingsStatus(token ? 'Hugging Face token saved' : 'Hugging Face token removed', 'ok');
+  } catch (err) {
+    showSettingsStatus(explainRefusal(err), 'err');
+  }
 }
 
 export function showSettingsStatus(message, tone) {
@@ -170,6 +196,17 @@ export function mountSettingsForm() {
   $('settings-form').addEventListener('submit', e => {
     e.preventDefault();
     saveAllSettings();
+  });
+  $('hf-token-save').addEventListener('click', () => {
+    const token = $<HTMLInputElement>('s-hf_token').value.trim();
+    if (token) saveHfToken(token);
+  });
+  $('hf-token-remove').addEventListener('click', () => saveHfToken(''));
+  $('s-hf_token').addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const token = (e.target as HTMLInputElement).value.trim();
+    if (token) saveHfToken(token);
   });
   for (const key of INSTANT_SETTINGS) {
     $(`s-${key}`).addEventListener('change', async ({ target }) => {

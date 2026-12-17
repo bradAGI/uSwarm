@@ -8,9 +8,43 @@ import { selectedRow } from './model-pane.ts';
 import { openListings } from './model-table.ts';
 import { chatWith, renderModels, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
+import { chooseAll, chooseRow, clearChoice, deleteChosen, priceChosen, shareChosen } from './model-bulk.ts';
 
 // Wires the list's controls; mountModelsView calls it once.
 export function mountModelList() {
+  // Choosing rows: a row's box (Shift for a run of rows), or a Ctrl, Cmd or Shift click on the row.
+  $('models-tbody').addEventListener('mousedown', (e: MouseEvent & { target: HTMLElement }) => {
+    // A Shift click chooses rows; it should not also select the text between them.
+    if (e.shiftKey && e.target.closest('tr[data-key]')) e.preventDefault();
+  });
+  $('models-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const box = e.target.closest<HTMLInputElement>('input[data-select-row]');
+    const key = box?.dataset.selectRow ?? e.target.closest<HTMLElement>('tr[data-key]')?.dataset.key;
+    const onControl = e.target.closest('button, a, input, select, label, [data-share-model], [data-seed-model]');
+    if (box || (key && !onControl && (e.shiftKey || e.ctrlKey || e.metaKey))) {
+      if (chooseRow(key, { toggle: Boolean(box) || e.ctrlKey || e.metaKey, range: e.shiftKey })) {
+        e.stopImmediatePropagation();
+        renderModels();
+        $('models-tbody').querySelector<HTMLElement>(`[data-select-row="${CSS.escape(key)}"]`)?.focus();
+      }
+    }
+  }, { capture: true });
+  $('models-head').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
+    if (!e.target.matches('[data-select-all]')) return;
+    chooseAll(e.target.checked);
+    renderModels();
+    $('models-head').querySelector<HTMLElement>('[data-select-all]')?.focus();
+  });
+  $('models-bulk').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const share = e.target.closest<HTMLElement>('[data-bulk-share]')?.dataset.bulkShare;
+    if (share) return void shareChosen(share as 'off' | 'swarms' | 'public', { restrict: restrictSharing, save: saveSharing }).then(renderModels);
+    if (e.target.closest('[data-bulk-price]')) return priceChosen(renderModels);
+    if (e.target.closest('[data-bulk-delete]')) return void deleteChosen(renderModels);
+    if (e.target.closest('[data-bulk-clear]')) {
+      clearChoice();
+      renderModels();
+    }
+  });
   $('models-tbody').addEventListener('click', async (e: MouseEvent & { target: HTMLElement }) => {
     const seedBtn = e.target.closest<HTMLElement>('[data-seed-mode]');
     if (seedBtn) {

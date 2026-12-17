@@ -141,6 +141,7 @@ export class ModelDiscoveryService {
           license: hf?.license ?? sw.license,
           file_bytes: sw.file_bytes,
           last_modified: hf?.last_modified ?? null,
+          pipeline_tag: hf?.pipeline_tag ?? null,
           swarm_peers: sw.swarm_peers,
           swarm_downloadable: true,
           swarm_model_id: sw.swarm_model_id,

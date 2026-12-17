@@ -1,6 +1,6 @@
 // Download strip and progress bar, after the meter/progressbar role
 // (https://www.w3.org/TR/wai-aria-1.2/#progressbar, as the APG's patterns use it): a bar with
-// `role="progressbar"` and its value, the words of how far it got, and a Cancel button. The bar's
+// `role="progressbar"` and its value, the words of how far it got, Pause or Resume, and a Cancel button. The bar's
 // width is set through the CSSOM from `data-fill` (components/computed-styles.ts), never written as
 // a style attribute. Looks: styles/components/bars.css.
 import { esc } from '../shared/ui/escape-html.ts';
@@ -37,6 +37,13 @@ export interface DownloadStripOptions {
   detail: string;
 }
 
-// A running download: the bar (full while it is being verified), its words, and Cancel.
+// Pause for a download that is fetching, Resume for a paused one, and nothing while it is verified.
+export function pauseButton(modelId: string, status: string) {
+  if (status === 'downloading') return button({ tip: 'Pause this download and keep what arrived', label: 'Pause', small: true, data: { downloadPause: modelId } });
+  if (status === 'paused') return button({ tip: 'Go on from what already arrived', label: 'Resume', small: true, kind: 'primary', data: { downloadResume: modelId } });
+  return '';
+}
+
+// A running or paused download: the bar (full while it is being verified), its words, Pause or Resume, and Cancel.
 export const downloadStrip = ({ modelId, pct, status, detail }: DownloadStripOptions) =>
-  `${progressBar({ value: status === 'verifying' ? 100 : pct, name: detail, title: detail, className: 'download-bar' })}<span class="mono">${esc(detail)}</span>${button({ tip: 'Stop this download', label: 'Cancel', small: true, data: { downloadCancel: modelId } })}`;
+  `${progressBar({ value: status === 'verifying' ? 100 : pct, name: detail, title: detail, className: 'download-bar', tone: status === 'paused' ? 'warn' : undefined })}<span class="mono">${esc(detail)}</span>${pauseButton(modelId, status)}${button({ tip: 'Stop this download and delete what arrived', label: 'Cancel', small: true, data: { downloadCancel: modelId } })}`;
