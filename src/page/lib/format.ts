@@ -3,6 +3,12 @@ import { formatCredits, typedCredits, UNITS_PER_CREDIT } from '../shared/economy
 
 export const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
+// How many of a list's newest entries are shown, of how many are kept ("The newest 50 of 300 events").
+export function newestOfText(shown: number, total: number, noun: string): string {
+  if (!total) return `No ${noun}s yet`;
+  return shown < total ? `The newest ${shown} of ${plural(total, noun)}` : plural(total, noun);
+}
+
 export function fmtRelativeTime(timestamp) {
   if (!timestamp) return '—';
   const diffSec = Math.max(0, Math.round((Date.now() - timestamp) / 1000));

@@ -36,6 +36,7 @@
 <link rel="stylesheet" href="/styles/components/toast.css">
 <link rel="stylesheet" href="/styles/components/tooltip.css">
 <link rel="stylesheet" href="/styles/components/chart.css">
+<link rel="stylesheet" href="/styles/components/qr-figure.css">
 <link rel="stylesheet" href="/styles/views/chat.css">
 <link rel="stylesheet" href="/styles/views/models.css">
 <link rel="stylesheet" href="/styles/views/discover.css">
@@ -88,7 +89,9 @@
   <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
     <button type="button" role="tab" data-peers-view="list" aria-selected="true" aria-controls="peers-list-panel" id="peers-tab-list" data-tip="The peers you are connected to now">Connected peers</button>
     <button type="button" role="tab" data-peers-view="leaderboard" aria-selected="false" aria-controls="peers-leaderboard-panel" id="peers-tab-leaderboard" tabindex="-1" data-tip="Peers ranked by the service they gave you">Leaderboard</button>
+    <button type="button" role="tab" data-peers-view="seen" aria-selected="false" aria-controls="peers-seen-panel" id="peers-tab-seen" tabindex="-1" data-tip="Peers you met before that are not connected now">Seen before</button>
   </div>
+  <span class="toolbar-item" data-views="peers"><button type="button" class="btn" id="peers-tb-add" aria-label="Add peer" data-tip="Add a peer by the address its owner sends you, or share yours"><span data-icon="plus"></span><span class="btn__label">Add peer…</span></button></span>
   <span class="toolbar-item" data-views="peers"><button type="button" class="btn" id="peers-tb-connect" aria-label="Connect or join" data-tip="Pair one of your devices, or join a group with an invite"><span data-icon="link"></span><span class="btn__label">Connect or join</span></button></span>
   <span class="toolbar-item" data-views="pool"><button type="button" class="btn btn-primary" id="pool-add-btn" aria-label="Add model" data-tip="Add a model to run across the pooled GPUs"><span data-icon="plus"></span><span class="btn__label">Add model</span></button></span>
   <span class="toolbar-item" data-views="pool"><button type="button" class="btn" id="pipeline-start" aria-label="Start" data-tip="Run the selected model across the pool"><span data-icon="play"></span><span class="btn__label">Start</span></button></span>
@@ -345,6 +348,7 @@
         <span>Peer ID</span>
         <code id="g-own-id-short"></code>
         <button type="button" class="btn btn-sm" id="g-copy-id" data-tip="Copy your peer ID, for an invite">Copy</button>
+        <button type="button" class="btn btn-sm" id="g-qr-id" data-tip="Show your peer ID as a QR code, to scan on another device">QR code</button>
       </span>
       <button type="button" class="btn btn-sm" id="cluster-pair-close" data-tip="Close this">Done</button>
     </div>
@@ -423,6 +427,11 @@
           <span id="pipeline-engine-note"></span>
           <button type="button" class="btn btn-sm btn-primary" id="pool-restart-apply" hidden data-tip="Restart the pool so the new settings take effect">Restart to apply</button>
           <button type="button" class="btn btn-sm" id="pool-remove-model" hidden data-tip="Take this model out of the pool">Remove</button>
+        </div>
+        <div class="pool-pane-foot pool-cache-foot">
+          <span id="pool-cache-summary"></span>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" id="pool-clear-cache" data-tip="Delete the layer shards cached on this device that no running pool uses (asks first)">Clear shard cache now</button>
         </div>
       </div>
       <div class="scroll form" id="pool-memory-panel" hidden>
@@ -531,6 +540,11 @@
         </details>
       </div>
       <div class="scroll" id="pool-logger-panel" hidden>
+        <div class="strip pool-logger-strip">
+          <span class="muted" id="pool-logger-count"></span>
+          <span class="spacer"></span>
+          <a class="btn btn-sm" id="pool-logger-export" download data-tip="Save the pool's whole log (up to 1,000 events) as a text file"><span data-icon="download"></span>Export (.txt)</a>
+        </div>
         <table id="pool-logger-table">
           <thead><tr id="pool-logger-columns"></tr></thead>
           <tbody id="pool-logger-tbody"></tbody>
@@ -550,6 +564,7 @@
         <div class="context-menu" id="peer-column-menu" role="menu" aria-label="Peer columns to show" hidden></div>
         <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
         <p class="empty" id="moderation-note" hidden></p>
+        <p class="empty peers-refused" id="peers-refused-note" hidden></p>
         <div class="list-foot" id="peers-foot"></div>
       </div>
       <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" ></div>
@@ -573,6 +588,12 @@
           <tbody id="leaderboard-tbody"></tbody>
         </table>
         <p class="note" id="leaderboard-note"></p>
+      </div>
+    </div>
+    <div class="panel-box" id="peers-seen-panel" hidden>
+      <div class="scroll">
+        <div id="peers-seen"></div>
+        <p class="note" id="peers-seen-note">Peers your node remembers where to find, with when it last met them, and peers on your leaderboard. Remembered peers are dialed first at every start, and forgotten 30 days after they were last met.</p>
       </div>
     </div>
   </section>
@@ -636,7 +657,7 @@
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-peer-id">Peer ID</label><p class="setting-row__hint" id="s-peer-id-hint">Permanent for this device — kept across restarts and app updates.</p></div>
-                <div class="setting-row__control setting-row__control--wide"><input type="text" id="s-peer-id" readonly aria-describedby="s-peer-id-hint"><button type="button" class="btn" id="s-copy-id" data-tip="Copy your peer ID"><span data-icon="copy"></span>Copy</button></div>
+                <div class="setting-row__control setting-row__control--wide"><input type="text" id="s-peer-id" readonly aria-describedby="s-peer-id-hint"><button type="button" class="btn" id="s-copy-id" data-tip="Copy your peer ID"><span data-icon="copy"></span>Copy</button><button type="button" class="btn" id="s-qr-id" data-tip="Show your peer ID as a QR code, to scan on another device">QR code</button></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><span class="setting-row__label" id="s-models_dir-label">Downloaded models folder</span><p class="setting-row__hint">Where verified downloaded model files are saved. Leave default unless you want them on another drive.</p></div>
@@ -783,6 +804,10 @@
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT IP announcements, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
+              </div>
+              <div class="setting-row setting-row--stacked">
+                <div class="setting-row__text"><span class="setting-row__label" id="blocked-peers-label">Blocked peers</span><p class="setting-row__hint" id="blocked-peers-hint">Never admitted, served, asked or told of to other peers. Block a peer from its details in Peers.</p></div>
+                <div class="setting-row__control setting-row__control--wide" id="blocked-peers-list" role="group" aria-labelledby="blocked-peers-label" aria-describedby="blocked-peers-hint"></div>
               </div>
             </div>
           </div>

@@ -58,6 +58,19 @@ The desktop app bundles no PyTorch or MLX. The first time it needs them, or when
 
 Every setting is described in [Settings](16-settings.md#gpu-pool). The ones that shape speed: `pipeline_wire_dtype` compresses activations on the wire (`int8`, `int4`, `mxfp8`), `pipeline_draft_dir` names a draft model for speculative decoding, `pipeline_ram_offload` caches hot MoE experts in GPU VRAM (LRU) and streams cold experts from host RAM over PCIe when huge MoE models overflow VRAM (zero overhead when a model fits in VRAM), and `pipeline_max_shard_cache_gb` caps the disk used by downloaded shards (50 GB by default, oldest dropped first).
 
+## Watching a pool
+
+While a pool runs, its **General** tab shows how the work is split for payout (each machine's share by
+the layers it runs and how fast), how many replicas serve the model, how many helpers were replaced
+since it started (failovers), and what the tuner measured: the link speed, the share of draft tokens
+accepted, the draft length and the micro-batch depth.
+
+The **Logger** keeps the pool's latest 1,000 events; the page shows the newest 50, and **Export (.txt)**
+saves them all (`GET /api/pipeline/log`). **GPUs & layers › Clear shard cache now** deletes the layer
+shards cached in your models folder (`POST /api/pipeline/shards/clear`), except those of a model a
+pool runs, starts or that this machine helps with; the Hugging Face cache in your home folder is left
+alone.
+
 ## Measured benchmarks
 
 The maintainers measured these on one setup: an Apple M5 Max (MLX, 4-bit) and an NVIDIA L40S 48 GB (PyTorch, FP8) over a 43.1 ms internet link, with `Qwen/Qwen3-0.6B`, chosen to show protocol overhead rather than compute. No script in the repository reproduces them.

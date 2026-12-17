@@ -365,6 +365,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
+| `src/shared/ui/qr-code.ts` | QR codes (byte mode, level M, versions 1 to 40) for text another device reads, drawn as SVG |
 | `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
@@ -390,11 +391,13 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `src/page/lib/format.ts` | Pure text formatting of numbers, sizes, prices, credit and times |
+| `src/page/lib/peer-notes.ts` | What the Peers view says of peers turned away and seen before, and the blocked list after a change |
 | `src/page/node-api/client.ts` | The only code that asks the node over HTTP, through the typed API client |
 | `src/page/node-api/events.ts` | The streams the page reads: the pushed state, a starter download, a chat reply |
 | `src/page/store/actions/chat.ts` | Chat actions: re-exports the streamed chat reply |
 | `src/page/store/actions/gpu-pool-models.ts` | Adding models to and removing them from the GPU Pool list |
 | `src/page/store/actions/gpu-pool.ts` | Starting and stopping the pipeline, its runtime and the RPC cluster, and pairing machines |
+| `src/page/store/actions/peers.ts` | Peers reached by hand: adding one by address, blocking and unblocking |
 | `src/page/store/actions/groups.ts` | Private groups: making, joining, leaving, inviting, removing members and sharing models with them |
 | `src/page/store/actions/models.ts` | Finding, downloading, deleting and sharing models, model downloads, and the starter model |
 | `src/page/store/actions/node.ts` | Receiving the node's state and sending commands that answer with it |
@@ -425,6 +428,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/form-field.ts` | Labelled inputs with their hints |
 | `src/page/components/icon.ts` | The page's one set of line icons, as inline SVG hidden from assistive technology |
 | `src/page/components/splitter.ts` | The bar between a list and its detail pane, by drag or keyboard (Window splitter pattern) |
+| `src/page/components/qr-figure.ts` | A QR code of an invite, peer id or address, with its caption |
 | `src/page/components/state-chip.ts` | A status as a word with a colored dot that only repeats it |
 | `src/page/components/switch.ts` | On/off settings as switches, a switch after its words, and checkbox rows for a choice among several (Switch pattern) |
 | `src/page/components/tabs.ts` | Tab lists tied to their panels, horizontal or vertical, with arrow keys (Tabs pattern) |
@@ -512,6 +516,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/components/toolbar.css` | The toolbar and its search and select controls |
 | `src/page/styles/components/tooltip.css` | The tooltip bubble, in the theme's surface colours |
 | `src/page/styles/components/chart.css` | The bar chart hidden, for Classic; Studio's design stylesheets draw it |
+| `src/page/styles/components/qr-figure.css` | A QR code's size, its dark-on-light modules in both themes, and its caption |
 | `src/page/styles/components/update-banner.css` | The banner offering an app update |
 | `src/page/styles/components/utilities.css` | Small shared utilities (monospace numbers, muted text) |
 | `src/page/styles/views/activity.css` | The Activity view |
@@ -675,6 +680,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
+| `tests/shared/ui/qr-code.test.ts` | The QR encoder against the standard's vectors and a reference encoder's symbols |
 | `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
@@ -699,6 +705,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/form-field.test.ts` | Fields are named by their labels and described by their hints |
 | `tests/page/components/icon.test.ts` | Icons are decorative SVG from one set, in the text color |
 | `tests/page/components/splitter.test.ts` | Detail panes keep between their smallest height and room for the list |
+| `tests/page/components/qr-figure.test.ts` | A QR figure holds its text as a code, escaped, and is nothing when too long |
 | `tests/page/components/state-chip.test.ts` | A status is carried by its word |
 | `tests/page/components/switch.test.ts` | Switches are role=switch checkboxes inside their labels |
 | `tests/page/components/tabs.test.ts` | Tab lists move with the arrow keys and name their panels |
@@ -707,6 +714,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/chart.test.ts` | The bar chart: bar heights, a titled bar per figure, the figures in words, an empty run |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
+| `tests/page/lib/peer-notes.test.ts` | The Peers view's notes on peers turned away and seen before, the blocked list, and how many log entries show |
 | `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |
 
 ### tests/server

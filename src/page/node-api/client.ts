@@ -5,7 +5,7 @@
 // (the state the node pushes, a starter download, a chat reply) are in events.ts.
 import { ApiClient } from '../shared/protocol/api-client.ts';
 import type {
-  CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
+  AddPeerBody, CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
   DownloadModelBody, FindModelBody, InviteToGroupBody, JoinGroupBody,
   LeaveGroupBody, PairClusterMachineBody, PickPathBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
   StartManagedEngineBody, StartPipelineBody, UpdateSettingsBody,
@@ -54,6 +54,9 @@ export const removeGroupMember = (body: RemoveFromGroupBody) => api.removeFromGr
 export const leaveGroup = (body: LeaveGroupBody) => api.leaveGroup(body);
 export const putGroupModels = (body: ShareWithGroupBody) => api.shareWithGroup(body);
 
+// --- Peers ---
+export const addPeer = (body: AddPeerBody) => api.addPeer(body);
+
 // --- API keys for the keyed listener ---
 export const createApiKey = (body: CreateApiKeyBody) => api.createApiKey(body);
 export const revokeApiKey = (body: RevokeApiKeyBody) => api.revokeApiKey(body);
@@ -67,6 +70,8 @@ export const startPipeline = (body: StartPipelineBody) => api.startPipeline(body
 export const stopPipeline = () => api.stopPipeline();
 export const installPipelineEnv = () => api.installPipelineEnv();
 export const uninstallPipelineEnv = () => api.uninstallPipelineEnv();
+export const clearShardCache = () => api.clearShardCache();
+export const pipelineLogUrl = () => api.url('exportPipelineLog', {});
 
 // --- A cluster of the owner's own machines ---
 export const startClusterPairing = () => api.openClusterPairing();

@@ -152,6 +152,9 @@ export function renderPoolGpus(view: PoolSnapshot) {
     removeBtn.hidden = !selectedEntry || selRunning || selWaiting || (isSelActive && pipeline?.status === 'starting');
   }
 
+  const cached = Array.isArray(pipeline?.cached_models) ? pipeline.cached_models.length : 0;
+  $('pool-cache-summary').textContent = cached ? `Shard cache: ${cached === 1 ? '1 model' : `${cached} models`} warm on this device` : 'Shard cache: empty';
+
   if (engine) {
     $('pipeline-engine-state').dataset.tone = engine.tone;
     $('pipeline-engine-state').textContent = engine.label;

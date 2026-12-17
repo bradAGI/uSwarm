@@ -40,10 +40,10 @@ address: iroh here has no lookup from an id to where it is.
 
 ### Blocking a peer
 
-**Block** in a peer's details (or its row's menu) adds it to `blocked_peers`. Your node lets it go at
+**Block** in a peer's details, or in Peers › Seen before, adds it to `blocked_peers`. Your node lets it go at
 once, refuses it each time it connects again (counted as a peer turned away), never dials an address
 said to be its, never tells other peers of it nor it of them, and passes on no receipt that names it.
-Unblock it in Settings › Privacy.
+Unblock it in Seen before or Settings › Privacy.
 
 ### Peers seen before
 
