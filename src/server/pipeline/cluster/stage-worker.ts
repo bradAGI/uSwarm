@@ -160,7 +160,8 @@ export async function spawnStageWorker({
     ...(maxVramMb > 0 ? { USWARM_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
     USWARM_RAM_OFFLOAD: ramOffload ? '1' : '0',
   });
-  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
+  const useProcessGroup = process.platform !== 'win32' && Number(tpSize) > 1;
+  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env, ...(useProcessGroup ? { detached: true } : {}) });
 
   let stderrTail = '';
   child.stderr.on('data', chunk => {
@@ -233,18 +234,34 @@ export async function spawnStageWorker({
     },
   });
 
+  function signalTree(sig: NodeJS.Signals | undefined) {
+    if (useProcessGroup && child.pid) {
+      try {
+        process.kill(-child.pid, sig);
+        return;
+      } catch {
+        // Process group already exited (ESRCH) or not permitted; fall back to child.kill.
+      }
+    }
+    try { child.kill(sig); } catch {}
+  }
+
   async function cleanup() {
     client.close();
     if (child.exitCode === null && !child.killed) {
-      child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+      signalTree(process.platform === 'win32' ? undefined : 'SIGTERM');
       await new Promise<void>(r => {
         const t = setTimeout(() => {
-          if (child.exitCode === null) child.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
+          if (child.exitCode === null) signalTree(process.platform === 'win32' ? undefined : 'SIGKILL');
           r();
         }, 2500);
         t.unref();
         child.once('exit', () => { clearTimeout(t); r(); });
       });
+    }
+    if (useProcessGroup && child.pid) {
+      // Reap any straggling rank child that survived launcher exit while blocked in NCCL/RCCL.
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
     }
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }

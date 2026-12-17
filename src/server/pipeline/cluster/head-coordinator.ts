@@ -187,6 +187,7 @@ export class HeadCoordinator {
         // Remote Helpers' selective shard download + stage load so neither side waits idle!
         const headPrepPromise = useAllCloud ? Promise.resolve(null) : this.#prepareHead({
           headWorker,
+          headInfo,
           modelInfo,
           headSplit,
           tailSplit,
@@ -353,7 +354,7 @@ export class HeadCoordinator {
 
   // Downloads the head's (and tail's) shards when the model is shard-only, then loads those layers
   // into the head worker (respawning it if it stopped meanwhile). Resolves to { headWorker, openMeta }.
-  async #prepareHead({ headWorker, modelInfo, headSplit, tailSplit, draftDir, autoDraftRepo, effectiveQuantizeBits, eagle3Repo, eagle3TapLayers, shardOrigin, workerCmd, backend, headMaxVramMb, openedWorkers, attemptAbort, progress }) {
+  async #prepareHead({ headWorker, headInfo, modelInfo, headSplit, tailSplit, draftDir, autoDraftRepo, effectiveQuantizeBits, eagle3Repo, eagle3TapLayers, shardOrigin, workerCmd, backend, headMaxVramMb, openedWorkers, attemptAbort, progress }) {
     if (modelInfo.shardOnly && modelInfo.repo) {
       const tie = Boolean(modelInfo.config?.tie_word_embeddings);
       const maxCacheBytes = this.#maxShardCacheBytes();
@@ -391,10 +392,24 @@ export class HeadCoordinator {
     if (attemptAbort.signal.aborted) throw new Error('Start aborted');
     progress.setLocalLoading();
     progress.setPlannedStageStatus(s => s.role === 'local' || s.role === 'local-tail', 'loading');
-    if (headWorker.client.closed) {
-      this.#pushEvent('Local GPU worker restarted after download — reloading…');
+    const envTp = Math.max(0, Math.min(8, Math.floor(Number(process.env.USWARM_LOCAL_TP || 0) || 0)));
+    const gpuCount = Number(headInfo?.gpu_count || 1);
+    const isMistral5 = Boolean(modelInfo.config?.hybrid_layer_pattern && modelInfo.config?.residual?.wide_residual);
+    let desiredTp = envTp > 0 ? envTp : 1;
+    if (desiredTp === 1 && envTp === 0 && isMistral5 && backend !== 'mlx' && headInfo?.supports_tp && gpuCount >= 2 && !tailSplit) {
+      let pow2 = 1;
+      while (pow2 * 2 <= Math.min(gpuCount, 8)) pow2 *= 2;
+      desiredTp = pow2;
+    }
+    const curTp = Number(headWorker.info?.tp_size || 1);
+    if (headWorker.client.closed || (desiredTp > 1 && curTp !== desiredTp)) {
+      this.#pushEvent(
+        desiredTp > 1 && curTp !== desiredTp
+          ? `Enabling local Tensor Parallel TP=${desiredTp} across ${gpuCount} GPUs…`
+          : 'Local GPU worker restarted after download — reloading…',
+      );
       await headWorker.stop().catch(() => {});
-      headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload() });
+      headWorker = await spawnStageWorker({ command: workerCmd, backend, tpSize: desiredTp, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload() });
       openedWorkers.push(headWorker);
     }
     this.#pushEvent(`Loading Head layers [${headSplit.start_layer}..${headSplit.end_layer})${tailSplit ? ` + Tail [${tailSplit.start_layer}..${tailSplit.end_layer})` : ''} onto local GPU…`);

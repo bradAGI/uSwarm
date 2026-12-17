@@ -97,7 +97,7 @@ export async function eagleChainStep(ctx, g, toDecode) {
   const remainingAfterA = g.maxTokens - g.generatedIds.length - (1 + draftIds.length);
   const nextTreeCfg = !ctx.isMoe && remainingAfterA >= 2 ? ctx.tuner.chooseSpeculativeTree(Math.min(20, remainingAfterA + 1)) : null;
   const acceptSnap = ctx.tuner.snapshot().accept_rate ?? 0.5;
-  const moeK = acceptSnap < 0.45 ? 2 : (acceptSnap < 0.70 ? 3 : 4);
+  const moeK = acceptSnap < 0.25 ? 2 : (acceptSnap < 0.70 ? 3 : 4);
   const nextEagleK = Math.min(ctx.isMoe ? moeK : (ctx.tuner.chooseSpeculativeK(6) || 4), Math.max(1, g.maxTokens - g.generatedIds.length - 1));
   const tE0 = performance.now();
 

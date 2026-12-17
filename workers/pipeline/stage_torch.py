@@ -4243,6 +4243,7 @@ class TorchStageBackend:
             "prefix_cache_entries": len(self._prefix_cache),
             "prefix_cache_exact_only": not self.use_static_cache,
             "supports_tp": self.device.type == "cuda" and torch.cuda.device_count() > 1,
+            "gpu_count": torch.cuda.device_count() if self.device.type == "cuda" else 1,
             "supports_fp8": _cuda_supports_fp8(self.device),
             "cuda_graphs": bool(self._cuda_graphs is not None and self._cuda_graphs.eligible),
             "hybrid_mlp_graphs": self.hybrid_mlp_graphs,
