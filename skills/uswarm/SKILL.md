@@ -112,7 +112,8 @@ curl -s "${USWARM_URL}/v1/embeddings" \
 | `provider.quantizations` | Filter copies by precision: `["int4", "fp4", "fp8", "bf16", "fp16", ...]` |
 | `uswarm.min_bits_per_weight` | Minimum effective weight precision (e.g. `4` or `8`) |
 | `models` | Ordered fallback list of up to 8 model/listing IDs |
-| `reasoning_effort` | `"none"` disables thinking on reasoning models (Anthropic: `"thinking": {"type": "disabled"}`) |
+| `reasoning_effort` | `"none"` disables thinking on reasoning models (Anthropic: `"thinking": {"type": "disabled"}`); `uswarm.capabilities` in `/v1/models` includes `thinking` for a model known to reason |
+| `temperature`, `top_p`, `frequency_penalty`, `presence_penalty`, `seed`, `stop` | Passed to the engine; which ones a model's engine honors is `sampling` on its entry in `/api/state` (a GPU Pool model reads `temperature`, `top_p` and `seed`) |
 
 ## 5. Control a GPU Pool
 
@@ -154,6 +155,8 @@ its last chunk (OpenAI) or its `message_delta` event (Anthropic).
 | 502 with `code: insufficient_credit` | Every peer refused for lack of credit; `retry_max_tokens` is the longest reply that fits | Retry with `max_tokens` at most `retry_max_tokens`, or use a local model |
 | 502 | Any other engine or peer failure | Retry later |
 | 503 | Every peer was busy | Retry later |
+
+When something fails, `GET /api/logs?level=warn` returns the node's recent log lines (kept in memory, at most 1,000).
 
 A reply cut short after it began has `finish_reason` `"length"` and `uswarm.truncated` `true`.
 Details: [Errors](https://github.com/bradAGI/uswarm/blob/main/docs/06-api.md#errors).

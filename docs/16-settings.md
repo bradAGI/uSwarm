@@ -6,10 +6,10 @@ The page puts them in these places:
 
 | Place | What is there |
 |---|---|
-| Settings → General | nickname, models folder, the page's design, license lookup, export, import and reset of the settings, the node log and keyboard shortcuts, desktop start, updates and notifications |
+| Settings → General | nickname, models folder, the page's design, license lookup, export, import and reset of the settings, the server log and keyboard shortcuts, the Hugging Face token, desktop start, updates and notifications |
 | Settings → Engines | engines, their keys and folders, the built-in engine, the GPU Pool backend |
 | Settings → Sharing & seeding | sharing switches, desktop sharing rules |
-| Settings → Privacy | relay-only mode, serving peers' image requests (`peer_images`), the prompt and output shield |
+| Settings → Privacy | relay-only mode, serving peers' image requests (`peer_images`), blocked peers, the prompt and output shield |
 | Settings → Limits & rates | limits, spot checks, rates and Swarm Points |
 | Settings → Discovery | Nostr relays, DHT entry points, relay servers |
 | Settings → API | the keyed listener and API keys |

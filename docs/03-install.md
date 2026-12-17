@@ -129,7 +129,7 @@ with the version.
 
 Settings → General → Desktop app → **Notifications** (`desktop_notifications`, off by default) shows a
 notification when a peer connects for the first time this session, a download finishes, serving peers
-stops for the content check, or someone joins one of your groups. Events close together are told as
+stops for the content check, or you join a group or someone joins one of yours. Events close together are told as
 one, and each kind at most once a minute.
 
 Settings → Sharing & seeding holds two rules:

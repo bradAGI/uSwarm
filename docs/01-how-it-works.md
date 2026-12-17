@@ -240,8 +240,51 @@ a separate copy without prior peer approval. Recovery depends on available brows
 If recovery cannot finish saving, export the recovered copy before closing the page.
 A crash or forced quit can prevent the browser from recording pending edits.
 
+## Peers and Friends & Devices
+
+**Peers** has three tabs. **Connected peers** lists the peers connected now; a peer's details offer
+**Block this peer**, which lets it go at once and refuses it each time it comes back. **Leaderboard**
+ranks peers by standing. **Seen before** lists peers you met before and are not connected to now:
+those your node remembers (with when it last met them and the nickname they last announced) and
+those on your leaderboard, with **Unblock** for a blocked one. When connections were turned away
+since the node started, a note under the list says how many and why.
+
+**Add peer…** in the toolbar shows **My address**, this node's address as text and as a QR code, to
+send to another owner, and dials an address another owner sent you, waiting up to 15 seconds. The
+peer is kept only once it says who it is and is admitted ([Network](08-network.md#adding-a-peer-by-its-address)).
+
+In **Friends & Devices**, a group's members table has an **Online** column, and an invite shows a
+QR code beside its copy field, to scan on the invited device. **QR code** beside your peer ID (here
+and in Settings → General) shows it the same way.
+
+## Activity
+
+**Activity** totals what you served and used over 7, 30 or 90 days, with a chart by day and a dashed
+running balance, and narrows everything to one peer, one model or both. **By model**, **By peer** and
+**By day** show tokens read and written; **Requests** lists each request with its tokens and points
+([Economy](10-economy.md#activity)).
+
+## Settings and the window
+
+The box at the top of **Settings** shows only the settings whose label or help holds every word
+typed. Settings → General holds **Settings file** (export, import and reset) and **Help**:
+**Server log** → **View log** shows the node's last log lines (at most 1,000, kept in memory only)
+with a level filter, **Refresh**, **Copy** and **Download**, and **Keyboard shortcuts** lists every
+shortcut ([Settings](16-settings.md)). Each API key in Settings → API says when it was made and when a
+request last came through it. Settings → Privacy lists your blocked peers and holds **Answer peers'
+requests that carry images** (`peer_images`, off by default; the content check reads text only).
+
+Press **?** outside a text field for the keyboard shortcuts; **Ctrl+1** to **8** (**⌘1** to **8** on a
+Mac) switch to the sidebar's views, in order. The page also follows its address fragment: `#chat`,
+`#library`, `#peers`, `#settings`, `#settings/<section>`, `#shortcuts` or `#logs` opens that view,
+section or dialog, which is how the desktop app's tray opens Chat and Settings.
+
+The welcome screen's **Preferences & privacy** step has an **Appearance** row with the toolbar's
+theme button: each press moves between System, Light and Dark, at once. The desktop app's tray,
+menus and notifications are in [Install](03-install.md#background-and-tray).
+
 At 50 conversations, 200 messages per conversation or four million characters in total,
-further changes that exceed the limit stay in memory. Use **Export chats as JSON** in
+further changes that exceed the limit stay in memory. Use **Export** › **JSON** in
 Conversations before choosing **Trim oldest and save**. Trimming takes effect only after a successful save. If another tab changes the history
 after the warning, review the updated export before trying again. Chat sends at most
 the latest 200 nonempty user and assistant messages plus the system prompt.

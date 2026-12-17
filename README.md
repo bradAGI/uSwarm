@@ -48,6 +48,8 @@
 
 The page comes in two designs, picked in Settings → General → Design: **Classic**, a compact torrent-client layout, and **Studio**, roomier, with details on the right ([Settings](docs/16-settings.md)). Studio's Geist fonts are bundled with the page under the SIL Open Font License.
 
+Chat keeps a branch for each message you edit, per-chat sampling, images, saved system prompts and a Markdown export. Activity lists each request with its tokens and Swarm Points, Settings has a search box and a server log viewer, `?` lists the keyboard shortcuts, and the desktop app adds tray shortcuts and optional notifications ([How it works](docs/01-how-it-works.md)).
+
 For your first chat, download the suggested model during setup or add an existing engine in [Settings → Engines](docs/04-engines.md). To combine machines, pair them in **Friends & Devices** and open [GPU Pool](docs/15-pipeline-cluster.md).
 
 **Before sending**, check where Chat will run. A peer serving the whole model receives your prompt and prior turns. Sharing your own models is optional. Use **Swarms** for private groups and **Public** for public access.
