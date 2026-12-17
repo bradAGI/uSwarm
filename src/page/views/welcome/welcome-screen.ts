@@ -138,7 +138,7 @@ export function renderWelcomeEngine() {
 
 // The theme is the page's own preference, kept in this browser, so it changes at once rather than on
 // Continue. Its button is the toolbar's: each press moves system → light → dark, and both stay in step.
-const welcomeThemeRow = () => `<div class="welcome-toggle welcome-theme"><span><strong id="w-theme-title">Appearance</strong><small id="w-theme-hint">Light, dark, or follow your system. The same as the theme button in the toolbar.</small></span><button type="button" class="btn welcome-theme__button" id="w-theme" aria-describedby="w-theme-hint"></button></div>`;
+const welcomeThemeRow = () => `<div class="welcome-toggle welcome-theme"><span><strong id="w-theme-title">Appearance</strong><small id="w-theme-hint">Light, dark, or follow your system. The same as the theme button in the toolbar.</small></span><button type="button" class="btn welcome-theme__button" id="w-theme" aria-describedby="w-theme-hint" data-tip="Switch between light, dark and the system’s theme"></button></div>`;
 const fillWelcomeTheme = () => {
   const theme = currentTheme();
   const control = $('w-theme');
