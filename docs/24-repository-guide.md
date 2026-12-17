@@ -832,6 +832,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
+| `tests/desktop/chat-features.test.ts` | Chat's branches on edit, sampling options sent as set, search and pins, system prompt presets, and Markdown export, in the page |
 | `tests/desktop/chat-routing.test.ts` | Checks chat destination consent and request routing in a browser |
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
@@ -840,6 +841,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
+| `tests/regressions/get-models-flow.test.ts` | Get Models in the page against a local hub: search, open, download verified, see it in Library; a bad SHA-256 fails and leaves nothing |
+| `tests/regressions/gpu-pool-flow.test.ts` | A GPU Pool of a head and a paired helper started, chatted with and stopped from the page |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
