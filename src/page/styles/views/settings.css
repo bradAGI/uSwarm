@@ -16,6 +16,17 @@
   .settings__search input:focus { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; }
   .settings__search-empty { padding: var(--space-8) 0; color: var(--text-muted); }
   #view-settings [data-search-miss] { display: none !important; }
+  /* The node log's dialog (views/settings/node-logs.ts): wider than a question, its lines in a scrolling block. */
+  .modal:has(.node-logs) { width: min(960px, 100%); }
+  .node-logs { display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; }
+  .node-logs__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+  .node-logs__bar select { height: 30px; padding: 0 var(--space-4); border: 1px solid var(--border-active); border-radius: 4px; background: var(--bg-surface); color: inherit; }
+  .node-logs__count { flex: 1 1 auto; font-size: var(--text-12); }
+  .node-logs__lines { height: min(55vh, 520px); margin: 0; padding: var(--space-4); overflow: auto; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 4px; font: 400 var(--text-12)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .node-logs__lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .node-logs__line--error { color: var(--red); }
+  .node-logs__line--warn { color: var(--amber-text); }
+  .node-logs__line--debug { color: var(--text-muted); }
   /* While searching, every section that matches shows, one above the other, with room between them. */
   #view-settings[data-searching="true"] .settings__form { display: flex; flex-direction: column; gap: var(--space-10); }
   .settings__form { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-8) var(--space-10) var(--space-11); }

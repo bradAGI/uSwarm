@@ -42,6 +42,8 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['an update check outside the desktop app', 'POST', '/api/updates/check', {}],
   ['the activity export for a period it does not offer', 'GET', '/api/activity/export?days=3'],
   ['the requests of a period', 'GET', '/api/activity/requests?days=7'],
+  ['the recent log lines', 'GET', '/api/logs?level=info&limit=50'],
+  ['the log lines at a level that does not exist', 'GET', '/api/logs?level=loud'],
   ['the requests of a period it does not offer', 'GET', '/api/activity/requests?days=3'],
   ['a group invite with a body that is not JSON', 'POST', '/api/groups/invite', 'not json'],
   ['a state request from another site\'s page', 'GET', '/api/state', undefined, { 'sec-fetch-site': 'cross-site' }],

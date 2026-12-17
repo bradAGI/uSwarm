@@ -38,6 +38,8 @@ import type { NodeShell } from '../system/node-shell.ts';
 import type { PeerNetwork } from '../network/peer-network.ts';
 import type { PipelineCluster } from '../pipeline/pipeline-cluster.ts';
 import { DEFAULT_SETTINGS } from '../config/settings-store.ts';
+import { LOG_RING_SIZE } from '../core/logger.ts';
+import type { LogLevel, LogRing } from '../core/logger.ts';
 import type { SettingsStore } from '../config/settings-store.ts';
 import type { SharingGate } from '../network/sharing-gate.ts';
 import type { Starter } from '../engines/starter.ts';
@@ -69,6 +71,8 @@ interface NodeFacadeParts {
   managedEngine?: ManagedEngine | null;
   hubUrl?: string;
   shell?: NodeShell | null;
+  // The last lines the node logged (src/server/core/logger.ts).
+  logs?: LogRing | null;
 }
 
 // A request to answer (`infer`, `inferForKey`): the model asked for (an id, a name or `hf:<repo>`;
@@ -165,9 +169,11 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #starterService;
   #shellService;
   #stateAssembler;
+  #logs;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell = null }: NodeFacadeParts) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell = null, logs = null }: NodeFacadeParts) {
     super();
+    this.#logs = logs;
     this.#identity = identity;
     this.#registry = registry;
     this.#network = network;
@@ -350,6 +356,11 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
 
   updateSettings(patch: Record<string, unknown>): Promise<NodeState> {
     return this.#settingsService.update(patch);
+  }
+
+  // The newest `limit` lines the node logged at `level` or more severe, oldest first, with how many it keeps at most.
+  recentLogs({ level, limit }: { level?: LogLevel; limit?: number } = {}) {
+    return { capacity: LOG_RING_SIZE, lines: this.#logs?.recent({ level, limit }) ?? [] };
   }
 
   // Every setting's default, as a new node starts with it; never an engine key.

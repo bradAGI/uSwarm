@@ -38,7 +38,7 @@ import { NodeFacade } from './facade/node-facade.ts';
 import { SpotChecks } from './economy/spot-checks.ts';
 import { Starter } from './engines/starter.ts';
 import type { NodeShell } from './system/node-shell.ts';
-import { currentLogger, log, runWithLogger } from './core/logger.ts';
+import { LogRing, currentLogger, log, recordingLogger, runWithLogger } from './core/logger.ts';
 import type { Logger } from './core/logger.ts';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
@@ -86,15 +86,18 @@ export interface StartedApp {
   close(): Promise<void>;
 }
 
-export function startApp({ logger = currentLogger(), ...options }: StartAppOptions): Promise<StartedApp> {
-  // Everything the node starts logs through `logger`, its closing too, whoever asks for it.
+export function startApp({ logger: given = currentLogger(), ...options }: StartAppOptions): Promise<StartedApp> {
+  // Everything the node starts logs through `logger`, its closing too, whoever asks for it; the
+  // last lines are also kept in memory for the owner (`GET /api/logs`).
+  const logs = new LogRing();
+  const logger = recordingLogger(given, logs);
   return runWithLogger(logger, async () => {
-    const started = await start(options);
+    const started = await start({ ...options, logs });
     return { ...started, close: () => runWithLogger(logger, started.close) };
   });
 }
 
-async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: Omit<StartAppOptions, 'logger'>): Promise<StartedApp> {
+async function start({ logs, dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: Omit<StartAppOptions, 'logger'> & { logs: LogRing }): Promise<StartedApp> {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
@@ -168,7 +171,7 @@ async function start({ dataDir, port, host = '127.0.0.1', settings: initial = {}
   // The facade is made before its keyed server, which answers through it.
   let facade = null;
   const keyListener = new KeyListener(() => createKeyServer(facade));
-  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
+  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell, logs });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared; peers and the page are then told.

@@ -435,6 +435,7 @@ characters; a group lists at most 256 members.
 |---|---|
 | `GET /api/activity/requests` | This node's own requests of the last `days` (7, 30 or 90), one per receipt, newest first, at most `limit` (500): peer, model, direction, tokens read and written, price and points in base units, with `total` and `truncated`. |
 | `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits, `prompt_tokens` and `reply_tokens` both ways together. |
+| `GET /api/logs` | The newest lines the node logged (kept in memory, at most 1,000), oldest first, at `level` (`error`, `warn`, `info`, `debug`) or more severe, at most `limit`. |
 
 ### Desktop
 

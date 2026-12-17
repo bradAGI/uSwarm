@@ -18,6 +18,8 @@ export const fetchState = () => api.getState();
 export const refresh = () => api.refreshEngines();
 export const toggleSharing = () => api.toggleSharing();
 export const putSettings = (patch: UpdateSettingsBody) => api.updateSettings(patch);
+// The node's recent log lines at `level` and worse, oldest first.
+export const fetchLogs = (level: string) => api.getLogs({ level: level as 'error' | 'warn' | 'info' | 'debug' });
 export const fetchDefaultSettings = () => api.getDefaultSettings() as Promise<Record<string, unknown>>;
 export const fetchEngines = () => api.detectEngines();
 export const installManagedEngine = () => api.installManagedEngine();

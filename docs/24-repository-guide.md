@@ -136,6 +136,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/read-json.ts` | Reads a request body that must be a JSON object, which keeps other websites from posting to the node |
 | `src/server/http/read-page-file.ts` | Reads a page file, stripping a `.ts` file's types so the browser can run it |
 | `src/server/http/routes/activity-routes.ts` | Activity routes: CSV exports of the owner's records |
+| `src/server/http/routes/logs-routes.ts` | The Logs tag: `GET /api/logs`, the recent log lines kept in memory |
 | `src/server/http/routes/anthropic-routes.ts` | Anthropic route: `/v1/messages` |
 | `src/server/http/routes/api-keys-routes.ts` | API key routes: list, create (the only time a secret is shown) and revoke |
 | `src/server/http/routes/clusters-routes.ts` | Cluster routes: the llama.cpp RPC cluster and the GPU pipeline |
@@ -369,6 +370,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
 | `src/shared/ui/settings-file.ts` | A settings file: the settings as JSON without engine keys or paired machines, read back against the settings in force, the defaults a reset puts back, and what either would change |
 | `src/shared/ui/settings-search.ts` | What Settings' search box matches: every word typed in a setting's label or help text |
+| `src/shared/ui/page-route.ts` | The page's address fragment as a route (a view, a Settings section or a dialog), as the page and the desktop app's tray name them |
 
 ## src/page: the page
 
@@ -479,7 +481,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/settings/settings-form.ts` | Settings: sections, the form's fields and saving them |
 | `src/page/views/settings/settings-file.ts` | Settings › General › Settings file: export, import and reset to defaults, each asking first with every change |
 | `src/page/views/settings/settings-search.ts` | Settings' search box: hides settings, cards, sections and section-list entries that do not match |
+| `src/page/views/settings/node-logs.ts` | The node log dialog: the recent lines from `GET /api/logs`, a level filter, copy and download |
 | `src/page/views/shell/dialogs.ts` | The window's dialogs, one at a time, and links handed over from outside |
+| `src/page/views/shell/hash-route.ts` | Shows the view, Settings section or dialog the address fragment names, then clears it |
+| `src/page/views/shell/shortcuts.ts` | Keyboard shortcuts: Ctrl/Cmd+1 to 9 for the sidebar's views, and the list of every shortcut, opened with ? |
 | `src/page/views/shell/node-state.ts` | What is redrawn on every state push, and what shows while the node is gone |
 | `src/page/views/shell/page-tabs.ts` | Ties every tab list of the page to the panels it controls |
 | `src/page/views/shell/sidebar.ts` | The sidebar, switching views, the toolbar search and resizable panes |
@@ -684,6 +689,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
 | `tests/shared/ui/settings-file.test.ts` | The settings file: what it leaves out, reading it back, the changes and the reset |
 | `tests/shared/ui/settings-search.test.ts` | Settings' search: query words and matching |
+| `tests/shared/ui/page-route.test.ts` | The address fragment as a route |
 
 ### tests/page
 

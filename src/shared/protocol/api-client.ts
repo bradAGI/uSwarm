@@ -20,6 +20,21 @@ export type ModelId = string;
 // A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
 export type PeerId = string;
 
+// The recent lines the node logged.
+export type LogLines = {
+  /** The most lines the node keeps in memory. */
+  capacity: number;
+  /** The lines, oldest first. */
+  lines: {
+    /** When it was written, in milliseconds since the Unix epoch. */
+    time: number;
+    /** Its level. */
+    level: "error" | "warn" | "info" | "debug";
+    /** The line as written to stderr in the text format, with its fields (such as `request_id=`), without the level. */
+    text: string;
+  }[];
+};
+
 // This node's own requests of a period, one per receipt, newest first.
 export type ActivityRequests = {
   /** The period asked for, in days. */
@@ -1214,6 +1229,15 @@ export interface ExportActivityQuery {
   days: 7 | 30 | 90;
 }
 
+// GET /api/logs: Read the recent log lines
+export interface GetLogsQuery {
+  /** The least severe level to include: error, warn, info or debug. */
+  level?: "error" | "warn" | "info" | "debug";
+  /** The most lines to answer with, newest kept: 1 to 1000. */
+  limit?: number;
+}
+export type GetLogsAnswer = LogLines;
+
 // POST /api/updates/check: Check for an update
 export type CheckForUpdatesAnswer = { [key: string]: any };
 
@@ -1302,6 +1326,7 @@ export const OPERATIONS = {
   revokeApiKey: { method: 'POST', path: '/api/keys/revoke' },
   listActivityRequests: { method: 'GET', path: '/api/activity/requests' },
   exportActivity: { method: 'GET', path: '/api/activity/export' },
+  getLogs: { method: 'GET', path: '/api/logs' },
   checkForUpdates: { method: 'POST', path: '/api/updates/check' },
   installUpdate: { method: 'POST', path: '/api/updates/install' },
   pickPath: { method: 'POST', path: '/api/dialog/pick' },
@@ -1644,6 +1669,11 @@ export class ApiClient {
   // GET /api/activity/export: Export activity as CSV
   exportActivity(query: ExportActivityQuery, options?: CallOptions): Promise<Response> {
     return this.send('exportActivity', { query, ...options });
+  }
+
+  // GET /api/logs: Read the recent log lines
+  getLogs(query?: GetLogsQuery, options?: CallOptions): Promise<GetLogsAnswer> {
+    return this.#json('getLogs', { query, ...options });
   }
 
   // POST /api/updates/check: Check for an update

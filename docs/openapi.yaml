@@ -185,6 +185,14 @@ tags:
     description: |
       CSV exports of the credit served and used, for the owner's records, each offered as a file
       to keep, and the log of this node's own requests with their tokens.
+  - name: Logs
+    summary: Recent log lines
+    parent: node-api
+    kind: nav
+    description: |
+      The last lines the node logged (up to 1,000), kept in memory only, for the owner to read in
+      the page. The same lines the node writes to stderr: never a key, a token or the text the
+      content check judges.
   - name: Desktop
     summary: Desktop app
     parent: node-api
@@ -197,7 +205,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, API keys, Activity, Desktop]
+    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, API keys, Activity, Logs, Desktop]
 
 # The control listener needs no authentication from this machine (the control token from others);
 # the keyed listener needs one of the two schemes. Inference routes declare all three alternatives.
@@ -1518,6 +1526,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  # ════════════════════════════ Logs ════════════════════════════
+  /api/logs:
+    get:
+      operationId: getLogs
+      tags: [Logs]
+      summary: Read the recent log lines
+      description: |
+        Answers with the newest lines the node logged at `level` or more severe, oldest first, at
+        most `limit`. The node keeps the last 1,000 lines it wrote, in memory only, as the same text it
+        writes to stderr (which never holds a key, a token or the text the content check judges).
+        Answers 400 for an unknown level or a bad limit.
+      parameters:
+        - { name: level, in: query, required: false, description: 'The least severe level to include: error, warn, info or debug. Default debug (every line kept).', schema: { type: string, enum: [error, warn, info, debug] } }
+        - { name: limit, in: query, required: false, description: 'The most lines to answer with, newest kept: 1 to 1000. Default 1000.', schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        '200':
+          summary: The lines
+          description: The recent log lines, oldest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogLines' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ════════════════════════════ Desktop ════════════════════════════
   /api/updates/check:
     post:
@@ -1818,6 +1851,23 @@ components:
       type: string
       pattern: '^[0-9a-f]{32}$'
       description: A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
+    LogLines:
+      type: object
+      required: [capacity, lines]
+      description: The recent lines the node logged.
+      properties:
+        capacity: { type: integer, description: 'The most lines the node keeps in memory.' }
+        lines:
+          type: array
+          description: The lines, oldest first.
+          items:
+            type: object
+            required: [time, level, text]
+            description: One line as the node wrote it.
+            properties:
+              time: { type: integer, description: 'When it was written, in milliseconds since the Unix epoch.' }
+              level: { type: string, enum: [error, warn, info, debug], description: 'Its level.' }
+              text: { type: string, description: 'The line as written to stderr in the text format, with its fields (such as `request_id=`), without the level.' }
     ActivityRequests:
       type: object
       required: [days, requests, total, truncated]

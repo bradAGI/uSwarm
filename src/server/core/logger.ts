@@ -11,6 +11,9 @@
 //
 // Never log what a key, a token or a URL that can carry a key is, nor the text the content check
 // judges; errors from viem by their `shortMessage` only (AGENTS.md).
+//
+// `recordingLogger` also keeps the last lines a node wrote in memory (`LogRing`), for the owner to
+// read back through `GET /api/logs`: the same lines, as text, so nothing is kept that was not written.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { formatWithOptions } from 'node:util';
 
@@ -109,4 +112,53 @@ export const log: Logger = {
 // The logger used where no node set one: the command line's own before a node starts, a test's.
 export function setDefaultLogger(logger: Logger) {
   fallback = logger;
+}
+
+// A line as the ring keeps it: when it was written, its level, and its text with its fields.
+export interface LogEntry {
+  time: number;
+  level: LogLevel;
+  text: string;
+}
+
+// The most lines a node keeps in memory; the oldest goes as a new one comes.
+export const LOG_RING_SIZE = 1000;
+
+// The last lines a node wrote, oldest first, at most `size`.
+export class LogRing {
+  #size: number;
+  #lines: LogEntry[] = [];
+
+  constructor(size = LOG_RING_SIZE) {
+    this.#size = size;
+  }
+
+  push(entry: LogEntry) {
+    this.#lines.push(entry);
+    if (this.#lines.length > this.#size) this.#lines.splice(0, this.#lines.length - this.#size);
+  }
+
+  // The newest `limit` lines at `level` or more severe, oldest first.
+  recent({ level = 'debug', limit = this.#size }: { level?: LogLevel; limit?: number } = {}): LogEntry[] {
+    const most = LOG_LEVELS.indexOf(level);
+    const kept = this.#lines.filter(line => LOG_LEVELS.indexOf(line.level) <= most);
+    return kept.slice(Math.max(0, kept.length - limit));
+  }
+}
+
+// `logger`, also keeping each line it writes in `ring`, as text with its fields.
+export function recordingLogger(logger: Logger, ring: LogRing, fields: Record<string, unknown> = {}): Logger {
+  const most = LOG_LEVELS.indexOf(logger.level);
+  const at = (level: LogLevel) => (...parts: unknown[]) => {
+    if (LOG_LEVELS.indexOf(level) <= most) ring.push({ time: Date.now(), level, text: textLine(level, parts, fields).slice(level.length + 1, -1) });
+    (logger[level] as (...args: unknown[]) => void)(...parts);
+  };
+  return {
+    level: logger.level,
+    error: at('error'),
+    warn: at('warn'),
+    info: at('info'),
+    debug: at('debug'),
+    child: more => recordingLogger(logger.child(more), ring, { ...fields, ...more }),
+  };
 }

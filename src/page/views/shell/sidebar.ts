@@ -78,6 +78,10 @@ const NAV = [
 ];
 let peersTopTab = 'list';
 
+// The views Ctrl/Cmd+1 to 9 switch to (views/shell/shortcuts.ts), in the sidebar's order: each
+// top-level entry, not the filters under Library.
+export const SHORTCUT_VIEWS = NAV.filter(item => item.view && !item.sub).slice(0, 9).map(item => ({ view: item.view, filter: item.filter, label: item.label }));
+
 // The name of each view, for the page's one h1 (read by assistive technology) and the window title.
 const VIEW_TITLES = { chat: 'Chat', models: 'Library', discover: 'Get Models', pool: 'GPU Pool', swarms: 'Friends & Devices', peers: 'Peers', credits: 'Activity', settings: 'Settings' };
 
