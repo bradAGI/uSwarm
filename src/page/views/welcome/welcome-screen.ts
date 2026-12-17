@@ -7,14 +7,13 @@ import { installManagedEngine, saveSettings } from '../../store/actions/settings
 import { DISCLAIMER_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { icon } from '../../components/icon.ts';
-import { button } from '../../components/button.ts';
 import { $, into } from '../../components/dom.ts';
 import { trailingSwitch } from '../../components/switch.ts';
 import { renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { fillSettings } from '../settings/settings-form.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
-import { chooseTheme, isDarkShown, onThemeChange } from '../shell/theme.ts';
+import { advanceTheme, currentTheme, onThemeChange, themeIcon, themeName } from '../shell/theme.ts';
 
 // The model the second step offers: the file as its repository lists it (size read 2026-12-11).
 const FIRST_MODEL = {
@@ -137,13 +136,15 @@ export function renderWelcomeEngine() {
   }
 }
 
-// The theme is the page's own preference, kept in this browser, so it changes at once rather than on Continue.
-const THEME_CHOICES = [{ theme: 'light', label: 'Light', icon: 'sun' }, { theme: 'dark', label: 'Dark', icon: 'moon' }] as const;
-const welcomeThemeRow = () => `<div class="welcome-toggle welcome-theme" role="group" aria-labelledby="w-theme-title" aria-describedby="w-theme-hint"><span><strong id="w-theme-title">Appearance</strong><small id="w-theme-hint">Light or dark look. The toolbar’s theme button can also follow your system.</small></span><span class="segmented" id="w-theme">${
-  THEME_CHOICES.map(c => button({ kind: 'bare', label: c.label, html: icon(c.icon), tip: `Show the ${c.label.toLowerCase()} look`, pressed: false, data: { theme: c.theme } })).join('')}</span></div>`;
+// The theme is the page's own preference, kept in this browser, so it changes at once rather than on
+// Continue. Its button is the toolbar's: each press moves system → light → dark, and both stay in step.
+const welcomeThemeRow = () => `<div class="welcome-toggle welcome-theme"><span><strong id="w-theme-title">Appearance</strong><small id="w-theme-hint">Light, dark, or follow your system. The same as the theme button in the toolbar.</small></span><button type="button" class="btn welcome-theme__button" id="w-theme" aria-describedby="w-theme-hint"></button></div>`;
 const fillWelcomeTheme = () => {
-  const shown = isDarkShown() ? 'dark' : 'light';
-  for (const b of $('w-theme').querySelectorAll<HTMLElement>('button[data-theme]')) b.setAttribute('aria-pressed', String(b.dataset.theme === shown));
+  const theme = currentTheme();
+  const control = $('w-theme');
+  into(control).html = `${icon(themeIcon(theme))}<span class="btn__label">${esc(themeName(theme))}</span>`;
+  control.setAttribute('aria-label', `Theme: ${themeName(theme)}`);
+  control.dataset.tip = `Theme: ${themeName(theme)}. Switch between light, dark and the system’s theme`;
 };
 
 export function fillWelcomeToggles() {
@@ -249,10 +250,7 @@ export function mountWelcomeScreen() {
   $('welcome-model-name').textContent = FIRST_MODEL.name;
   into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
   into($('welcome-toggles')).html = welcomeThemeRow() + WELCOME_TOGGLES.map(t => trailingSwitch({ tip: t.tip, label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
-  $('w-theme').addEventListener('click', e => {
-    const choice = (e.target as HTMLElement).closest<HTMLElement>('button[data-theme]');
-    if (choice) chooseTheme(choice.dataset.theme);
-  });
+  $('w-theme').addEventListener('click', advanceTheme);
   fillWelcomeTheme();
   onThemeChange(fillWelcomeTheme);
 

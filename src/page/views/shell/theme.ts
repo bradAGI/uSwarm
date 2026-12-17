@@ -17,8 +17,10 @@ const deviceDark = matchMedia('(prefers-color-scheme: dark)');
 let chosenTheme = 'system';
 const themeListeners: Array<() => void> = [];
 
-// Whether the page shows its dark look now, whichever theme was chosen.
-export const isDarkShown = () => document.documentElement.dataset.theme === 'dark';
+// The theme chosen (`system`, `light` or `dark`), its name and its icon, for another control that shows it.
+export const currentTheme = () => chosenTheme;
+export const themeName = (theme: string) => THEMES[theme];
+export const themeIcon = (theme: string) => THEME_ICONS[theme];
 // Called after every change of the theme shown, so another control can follow it.
 export const onThemeChange = (listener: () => void) => { themeListeners.push(listener); };
 
@@ -56,8 +58,8 @@ const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const showRailTheme = () => { $('rail-theme').hidden = currentDesign() !== 'studio'; };
 const savedTheme = storage.read(THEME_KEY, 'system');
 
-// Saves and shows `theme` (`system`, `light` or `dark`), with the same cross-fade as the toolbar's button.
-export function chooseTheme(theme: string) {
+// Saves and shows `theme` (`system`, `light` or `dark`), with the cross-fade.
+function chooseTheme(theme: string) {
   if (!Object.hasOwn(THEMES, theme)) return;
   storage.write(THEME_KEY, theme);
   themeChange(() => applyTheme(theme), {
@@ -66,12 +68,15 @@ export function chooseTheme(theme: string) {
   });
 }
 
+// Moves to the next theme, system to light to dark and round again: what every theme button does.
+export function advanceTheme() {
+  const names = Object.keys(THEMES);
+  chooseTheme(names[(names.indexOf(chosenTheme) + 1) % names.length]);
+}
+
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountTheme() {
-  const advance = (e: Event) => {
-    const names = Object.keys(THEMES);
-    chooseTheme(names[(names.indexOf((e.currentTarget as HTMLElement).dataset.theme) + 1) % names.length]);
-  };
+  const advance = () => advanceTheme();
   $('theme-toggle').addEventListener('click', advance);
   // The device switched between light and dark: the page follows it, with the same cross-fade.
   deviceDark.addEventListener('change', () => {
