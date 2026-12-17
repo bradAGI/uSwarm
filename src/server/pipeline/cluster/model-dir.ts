@@ -7,14 +7,42 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ClusterError } from '../../cluster/cluster-error.ts';
 import { isRepoId } from '../../models/hf-snapshot.ts';
 
+// Maps each sublayer character of a Mistral 5 `hybrid_layer_pattern` (e.g. `M-M-M*EMEM...`)
+// to its decoder block index (each `M` or `*` starts a new block; `-` / `E` attach to it).
+export function blocksOfSublayers(pattern: string): number[] {
+  const blocks: number[] = [];
+  let block = -1;
+  for (const ch of pattern) {
+    if (ch === 'M' || ch === '*') block++;
+    blocks.push(block);
+  }
+  return blocks;
+}
+
+export function countHybridBlocks(pattern: string): number {
+  let blocks = 0;
+  for (const ch of pattern) if (ch === 'M' || ch === '*') blocks++;
+  return blocks;
+}
+
 // Extracts `{ repo, revision }` if `dirPath` is inside a standard Hugging Face cache snapshot
 // (`.../models--org--repo/snapshots/<rev>`), else derives a clean local repo id + dir name.
 export async function describeModelDir(dirPath) {
   const real = await realpath(dirPath);
-  const configPath = join(real, 'config.json');
-  const rawConfig = JSON.parse(await readFile(configPath, 'utf8'));
+  let rawConfig;
+  try {
+    rawConfig = JSON.parse(await readFile(join(real, 'config.json'), 'utf8'));
+  } catch (e) {
+    if (e?.code !== 'ENOENT') throw e;
+    rawConfig = JSON.parse(await readFile(join(real, 'params.json'), 'utf8'));
+  }
   const config = rawConfig.text_config && typeof rawConfig.text_config === 'object' ? rawConfig.text_config : rawConfig;
-  const numLayers = Number(config.num_hidden_layers ?? config.n_layer ?? config.num_layers);
+  const hybridBlocks = typeof config.hybrid_layer_pattern === 'string' && config.hybrid_layer_pattern.length > 0 && config.num_hidden_layers === undefined
+    ? countHybridBlocks(config.hybrid_layer_pattern)
+    : 0;
+  const numLayers = hybridBlocks > 0
+    ? hybridBlocks
+    : Number(config.num_hidden_layers ?? config.n_layer ?? config.num_layers ?? config.n_layers);
   if (!Number.isInteger(numLayers) || numLayers < 1) {
     throw new ClusterError(400, `Model config at ${dirPath} is missing a valid layer count (num_hidden_layers / n_layer)`);
   }
@@ -27,10 +55,15 @@ export async function describeModelDir(dirPath) {
     revision = parts[snapIdx + 1];
   }
   let totalBytes = 0;
-  try {
-    const idx = JSON.parse(await readFile(join(real, 'model.safetensors.index.json'), 'utf8'));
-    if (Number(idx?.metadata?.total_size) > 0) totalBytes = Number(idx.metadata.total_size);
-  } catch {}
+  for (const idxName of ['model.safetensors.index.json', 'consolidated.safetensors.index.json']) {
+    try {
+      const idx = JSON.parse(await readFile(join(real, idxName), 'utf8'));
+      if (Number(idx?.metadata?.total_size) > 0) {
+        totalBytes = Number(idx.metadata.total_size);
+        break;
+      }
+    } catch {}
+  }
   if (!totalBytes) {
     try {
       const files = await readdir(real);
@@ -48,18 +81,21 @@ export async function describeModelDir(dirPath) {
   const offloadedBytes = totalBytes > 0 && rawPleBytes > 0 ? Math.min(rawPleBytes, Math.floor(totalBytes * 0.6)) : 0;
   const gpuBytes = Math.max(0, totalBytes - offloadedBytes);
   const isMoe = isMoeModel({ config, rawConfig });
-  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, gpuBytes, offloadedBytes, onDiskBits, isMoe, config, rawConfig };
+  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size ?? config.dim) || 0, totalBytes, gpuBytes, offloadedBytes, onDiskBits, isMoe, config, rawConfig };
 }
 
 export function isMoeModel(modelInfo): boolean {
   const cfg = modelInfo?.config && typeof modelInfo.config === 'object' ? modelInfo.config : (modelInfo?.rawConfig || {});
-  const n = Number(cfg.num_experts ?? cfg.n_routed_experts ?? cfg.num_local_experts ?? 0);
+  const n = Number(cfg.num_experts ?? cfg.n_routed_experts ?? cfg.num_local_experts ?? cfg.moe?.num_experts ?? 0);
   return Number.isFinite(n) && n >= 8;
 }
 
 export function diskWeightBits(config, rawConfig) {
   const mlxBits = Number(rawConfig?.quantization?.bits || config?.quantization?.bits);
   if (mlxBits > 0 && mlxBits <= 8) return mlxBits;
+  if (rawConfig?.converted?.PackMxfp4RoutedExperts === true || rawConfig?.moe?.experts_fake_quant === 'mxfp4' || config?.moe?.experts_fake_quant === 'mxfp4') {
+    return 4;
+  }
   const qcfg = rawConfig?.quantization_config || config?.quantization_config;
   if (qcfg && typeof qcfg === 'object') {
     const method = String(qcfg.quant_method || '').toLowerCase();

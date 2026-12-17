@@ -1,7 +1,7 @@
 // Splits a reasoning model's streamed text into its reasoning and its answer.
 
-const THINK_OPEN_TAGS = ['<think>', '<|thought|>'];
-const THINK_CLOSE_TAGS = ['</think>', '</|thought|>'];
+const THINK_OPEN_TAGS = ['<think>', '<|thought|>', '[THINK]'];
+const THINK_CLOSE_TAGS = ['</think>', '</|thought|>', '[/THINK]'];
 
 function partialTagSuffixLength(text: string, tags: string[]): number {
   let hold = 0;

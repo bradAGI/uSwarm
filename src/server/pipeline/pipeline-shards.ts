@@ -9,6 +9,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { isRepoId } from '../models/hf-snapshot.ts';
+import { blocksOfSublayers } from './cluster/model-dir.ts';
 import { gitBlobSha1File, isSafeBundleFileName, sha256File } from '../transfer/file-safety.ts';
 import { USER_AGENT } from '../system/user-agent.ts';
 
@@ -25,6 +26,7 @@ const TOKENIZER_FILES = [
   'merges.txt',
   'tokenizer.model',
   'tiktoken.model',
+  'tekken.json',
   'chat_template.jinja',
   'generation_config.json',
 ];
@@ -39,48 +41,76 @@ function parseLayerIndex(tensorKey) {
   return m ? Number(m[1]) : null;
 }
 
-// Pure function: given `weight_map` from `model.safetensors.index.json`, returns ONLY the shard
-// filenames required by a stage owning layers `[startLayer, endLayer)`.
-export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers, tieWordEmbeddings = false }) {
+// Pure helper: whether tensor key `key` is needed by a stage owning decoder blocks `[startLayer, endLayer)`.
+export function tensorNeededForStage(key: string, { startLayer, endLayer, numLayers, tieWordEmbeddings = false, hasMtp = false, sublayerBlocks = null }: { startLayer: number; endLayer: number; numLayers: number; tieWordEmbeddings?: boolean; hasMtp?: boolean; sublayerBlocks?: number[] | null }) {
+  const isFirst = startLayer === 0;
+  const isLast = endLayer >= numLayers;
+  const needEmbed = isFirst || (isLast && (tieWordEmbeddings || hasMtp));
+  const low = key.toLowerCase();
+  // Skip vision-only tower shards on text-only pipeline splits (e.g. Kimi K2.5, Qwen4 Vision, Mistral 5 Pixtral).
+  if (
+    low.startsWith('vision_tower.')
+    || low.startsWith('visual.')
+    || low.startsWith('model.visual.')
+    || low.startsWith('vision_model.')
+    || low.startsWith('vision_encoder.')
+    || low.startsWith('patch_merger.')
+    || low.startsWith('pre_mm_projector_norm.')
+    || low.startsWith('mm_embeddings.vision_encoder.')
+    || low.startsWith('mm_embeddings.patch_merger.')
+    || low.startsWith('mm_embeddings.pre_mm_projector_norm.')
+    || low.startsWith('mm_embeddings.vision_language_projection.')
+    || low.includes('.image_tokens_fake_quantizer')
+  ) {
+    return false;
+  }
+  // Mistral 5 native MTP sublayers (`mtp_layers.*`, `mtp_linear.*`) are skipped in text-only pipeline splits.
+  if (low.startsWith('mtp_') || low.startsWith('mtp_layers.')) return false;
+  // Qwen3.5/Qwen4/GLM-4.5+ native MTP head weights (`mtp.*`) belong exclusively on the last stage.
+  if (low.startsWith('mtp.')) return isLast;
+  const rawIdx = parseLayerIndex(key);
+  if (rawIdx !== null) {
+    const layerIdx = sublayerBlocks && rawIdx < sublayerBlocks.length ? sublayerBlocks[rawIdx] : rawIdx;
+    return layerIdx >= startLayer && layerIdx < endLayer;
+  }
+  if (low.includes('embed_tokens') || low.includes('wte') || low === 'tok_embeddings.weight' || low === 'mm_embeddings.tok_embeddings.weight') {
+    return needEmbed;
+  }
+  if (
+    low.includes('lm_head')
+    || low === 'output.weight'
+    || low === 'norm.weight'
+    || low === 'wide_residual_readout.read_logit'
+    || low.endsWith('.norm.weight')
+    || low.endsWith('.norm.bias')
+    || low.includes('hyper_connection_mixer')
+    || low.includes('ln_f')
+  ) {
+    return isLast;
+  }
+  // Small global metadata / rotary tensors: include on first/last stage if present.
+  return isFirst || isLast;
+}
+
+// Pure function: given `weight_map` from `model.safetensors.index.json` (or Mistral's
+// `consolidated.safetensors.index.json`), returns ONLY the shard filenames required by a stage
+// owning layers `[startLayer, endLayer)`.
+export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers, tieWordEmbeddings = false, hybridLayerPattern = null }) {
   const weightMap = indexData?.weight_map;
   if (!weightMap || typeof weightMap !== 'object') {
     return { shards: ['model.safetensors'], totalShards: 1, savedRatio: 0 };
   }
-  const isFirst = startLayer === 0;
-  const isLast = endLayer >= numLayers;
   const hasMtp = Object.keys(weightMap).some(k => k.toLowerCase().startsWith('mtp.'));
-  const needEmbed = isFirst || (isLast && (tieWordEmbeddings || hasMtp));
+  const sublayerBlocks = typeof hybridLayerPattern === 'string' && hybridLayerPattern.length > 0 ? blocksOfSublayers(hybridLayerPattern) : null;
   const allShards = new Set<string>();
   const needed = new Set<string>();
 
   for (const [key, shard] of Object.entries(weightMap as Record<string, string>)) {
     if (!isSafeFilename(shard)) continue;
     allShards.add(shard);
-    const low = key.toLowerCase();
-    // Skip vision-only tower shards on text-only pipeline splits (e.g. Kimi K2.5 MoonViT, Qwen4 Vision).
-    if (low.startsWith('vision_tower.') || low.startsWith('visual.') || low.startsWith('model.visual.') || low.startsWith('vision_model.')) {
-      continue;
+    if (tensorNeededForStage(key, { startLayer, endLayer, numLayers, tieWordEmbeddings, hasMtp, sublayerBlocks })) {
+      needed.add(shard);
     }
-    // Native MTP head weights (Qwen3.5/Qwen4/GLM-4.5+) belong exclusively on the last stage.
-    if (low.startsWith('mtp.')) {
-      if (isLast) needed.add(shard);
-      continue;
-    }
-    const layerIdx = parseLayerIndex(key);
-    if (layerIdx !== null) {
-      if (layerIdx >= startLayer && layerIdx < endLayer) needed.add(shard);
-      continue;
-    }
-    if (low.includes('embed_tokens') || low.includes('wte')) {
-      if (needEmbed) needed.add(shard);
-      continue;
-    }
-    if (low.includes('lm_head') || low.endsWith('.norm.weight') || low.endsWith('.norm.bias') || low.includes('hyper_connection_mixer') || low.includes('ln_f')) {
-      if (isLast) needed.add(shard);
-      continue;
-    }
-    // Small global metadata / rotary tensors: include on first/last stage if present.
-    if (isFirst || isLast) needed.add(shard);
   }
 
   const totalShards = Math.max(1, allShards.size);
@@ -98,15 +128,32 @@ async function existsNonEmpty(path) {
   }
 }
 
+async function readHybridPattern(dir: string): Promise<string | null> {
+  for (const name of ['config.json', 'params.json']) {
+    try {
+      const cfg = JSON.parse(await readFile(join(dir, name), 'utf8'));
+      const pat = cfg?.hybrid_layer_pattern ?? cfg?.text_config?.hybrid_layer_pattern;
+      if (typeof pat === 'string' && pat.length > 0) return pat;
+    } catch {}
+  }
+  return null;
+}
+
 // Fast local-only check: returns true if `dir` already contains every `.safetensors` shard
-// needed for `[startLayer, endLayer)` (or has no sharded index, e.g. single-file/fixture model).
+// needed for `[startLayer, endLayer)` (or a local Range-sliced stage bundle, or single-file model).
 export async function hasAllStageShards({ dir, startLayer, endLayer, numLayers, tieWordEmbeddings = false }) {
   if (!dir) return false;
-  const idxPath = join(dir, 'model.safetensors.index.json');
-  if (!(await existsNonEmpty(idxPath))) return true;
+  const slicedFile = join(dir, `stage-${startLayer}-${endLayer}.safetensors`);
+  if (await existsNonEmpty(slicedFile)) return true;
+  let idxPath = join(dir, 'model.safetensors.index.json');
+  if (!(await existsNonEmpty(idxPath))) {
+    idxPath = join(dir, 'consolidated.safetensors.index.json');
+    if (!(await existsNonEmpty(idxPath))) return true;
+  }
   try {
     const indexData = JSON.parse(await readFile(idxPath, 'utf8'));
-    const { shards } = shardsForLayerRange(indexData, { startLayer, endLayer, numLayers, tieWordEmbeddings });
+    const hybridLayerPattern = await readHybridPattern(dir);
+    const { shards } = shardsForLayerRange(indexData, { startLayer, endLayer, numLayers, tieWordEmbeddings, hybridLayerPattern });
     if (!shards.length) return true;
     const checks = await Promise.all(shards.map(f => existsNonEmpty(join(dir, f))));
     return checks.every(Boolean);
@@ -349,15 +396,27 @@ export async function ensureModelMetadata({
   const checked = async (path: string) => ({ verify: verifierFor(await digests(), path) });
 
   const cfgPath = join(dir, 'config.json');
-  if (!(await existsNonEmpty(cfgPath))) {
-    const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token, ...await checked('config.json') });
-    if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
+  const paramsPath = join(dir, 'params.json');
+  if (!(await existsNonEmpty(cfgPath)) && !(await existsNonEmpty(paramsPath))) {
+    const map = await digests();
+    if (map.has('config.json')) {
+      const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token, verify: verifierFor(map, 'config.json') });
+      if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
+    } else if (map.has('params.json')) {
+      const ok = await downloadFileResumable(`${baseUrl}/params.json`, paramsPath, { fetchFn, signal, token, verify: verifierFor(map, 'params.json') });
+      if (!ok) throw new Error(`Missing params.json in ${repo}@${revision}`);
+    } else {
+      throw new Error(`Missing config.json or params.json in ${repo}@${revision}`);
+    }
   }
   const idxPath = join(dir, 'model.safetensors.index.json');
-  if (!(await existsNonEmpty(idxPath))) {
+  const consolidatedIdxPath = join(dir, 'consolidated.safetensors.index.json');
+  if (!(await existsNonEmpty(idxPath)) && !(await existsNonEmpty(consolidatedIdxPath))) {
     const map = await digests();
     if (map.has('model.safetensors.index.json')) {
       await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token, verify: verifierFor(map, 'model.safetensors.index.json') });
+    } else if (map.has('consolidated.safetensors.index.json')) {
+      await downloadFileResumable(`${baseUrl}/consolidated.safetensors.index.json`, consolidatedIdxPath, { fetchFn, signal, token, verify: verifierFor(map, 'consolidated.safetensors.index.json') });
     }
   }
   return { dir, repo, revision };
@@ -407,33 +466,51 @@ export async function ensureStageShards({
   const downloaded = [];
   let skipped = 0;
 
-  // 1. Ensure config.json
+  // 1. Ensure config.json or Mistral's params.json
   const cfgPath = join(dir, 'config.json');
-  if (!(await existsNonEmpty(cfgPath))) {
-    const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token, ...await checked('config.json') });
-    if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
-    downloaded.push('config.json');
+  const paramsPath = join(dir, 'params.json');
+  if (!(await existsNonEmpty(cfgPath)) && !(await existsNonEmpty(paramsPath))) {
+    const map = await digests();
+    if (map.has('config.json')) {
+      const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token, verify: verifierFor(map, 'config.json') });
+      if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
+      downloaded.push('config.json');
+    } else if (map.has('params.json')) {
+      const ok = await downloadFileResumable(`${baseUrl}/params.json`, paramsPath, { fetchFn, signal, token, verify: verifierFor(map, 'params.json') });
+      if (!ok) throw new Error(`Missing params.json in ${repo}@${revision}`);
+      downloaded.push('params.json');
+    } else {
+      throw new Error(`Missing config.json or params.json in ${repo}@${revision}`);
+    }
   } else {
     skipped++;
   }
+  const hybridLayerPattern = await readHybridPattern(dir);
 
-  // 2. Determine minimal shard list from model.safetensors.index.json (if sharded)
+  // 2. Determine minimal shard list from model.safetensors.index.json or consolidated.safetensors.index.json
   let resolvedIndex = indexData;
   const idxPath = join(dir, 'model.safetensors.index.json');
+  const consolidatedIdxPath = join(dir, 'consolidated.safetensors.index.json');
   if (!resolvedIndex) {
-    if (!(await existsNonEmpty(idxPath))) {
-      const ok = await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token, ...await checked('model.safetensors.index.json') });
-      if (ok) downloaded.push('model.safetensors.index.json');
+    if (!(await existsNonEmpty(idxPath)) && !(await existsNonEmpty(consolidatedIdxPath))) {
+      const map = await digests();
+      if (map.has('model.safetensors.index.json')) {
+        const ok = await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token, verify: verifierFor(map, 'model.safetensors.index.json') });
+        if (ok) downloaded.push('model.safetensors.index.json');
+      } else if (map.has('consolidated.safetensors.index.json')) {
+        const ok = await downloadFileResumable(`${baseUrl}/consolidated.safetensors.index.json`, consolidatedIdxPath, { fetchFn, signal, token, verify: verifierFor(map, 'consolidated.safetensors.index.json') });
+        if (ok) downloaded.push('consolidated.safetensors.index.json');
+      }
     } else {
       skipped++;
     }
-    if (await existsNonEmpty(idxPath)) {
-      const { readFile } = await import('node:fs/promises');
-      resolvedIndex = JSON.parse(await readFile(idxPath, 'utf8'));
+    const activeIdx = (await existsNonEmpty(idxPath)) ? idxPath : (await existsNonEmpty(consolidatedIdxPath)) ? consolidatedIdxPath : null;
+    if (activeIdx) {
+      resolvedIndex = JSON.parse(await readFile(activeIdx, 'utf8'));
     }
   }
 
-  const plan = shardsForLayerRange(resolvedIndex, { startLayer, endLayer, numLayers, tieWordEmbeddings });
+  const plan = shardsForLayerRange(resolvedIndex, { startLayer, endLayer, numLayers, tieWordEmbeddings, hybridLayerPattern });
   const mergedShards = new Set(plan.shards.filter(isSafeFilename));
   for (const extra of Array.isArray(extraRanges) ? extraRanges : []) {
     if (!extra || typeof extra !== 'object') continue;
@@ -442,10 +519,51 @@ export async function ensureStageShards({
       endLayer: Number(extra.end_layer ?? extra.endLayer ?? 0),
       numLayers,
       tieWordEmbeddings,
+      hybridLayerPattern,
     });
     for (const s of ep.shards) if (isSafeFilename(s)) mergedShards.add(s);
   }
   const safePlanShards = [...mergedShards].sort();
+
+  // 3a. For scattered multi-shard checkpoints (e.g. Mistral 5 lexicographically sorted shards where a
+  // 4-block stage would otherwise pull 10/13 = 200 GB of shards for only ~20 GB of weights), fetch ONLY
+  // each shard's tiny header + exact tensor byte ranges via HTTP Range and write `stage-{s}-{e}.safetensors`.
+  const slicedName = `stage-${startLayer}-${endLayer}.safetensors`;
+  const slicedDest = join(dir, slicedName);
+  const canRangeSlice = Boolean(
+    hybridLayerPattern
+    && resolvedIndex?.weight_map
+    && (!Array.isArray(extraRanges) || extraRanges.length === 0)
+    && safePlanShards.length >= 3
+  );
+  if (canRangeSlice && (await existsNonEmpty(slicedDest))) {
+    skipped += safePlanShards.length;
+    return finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked });
+  }
+  if (canRangeSlice) {
+    const sliced = await tryRangeSlicedStage({
+      dir,
+      slicedDest,
+      slicedName,
+      baseUrl,
+      resolvedIndex,
+      startLayer,
+      endLayer,
+      numLayers,
+      tieWordEmbeddings,
+      hybridLayerPattern,
+      safePlanShards,
+      digests,
+      fetchFn,
+      signal,
+      token,
+      onProgress,
+    });
+    if (sliced) {
+      downloaded.push(slicedName);
+      return finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked });
+    }
+  }
 
   // 3. Download ONLY missing shards for this stage's layer slice(s) with upfront exact size & ETA!
   const missingShards = [];
@@ -585,6 +703,10 @@ export async function ensureStageShards({
     }));
   }
 
+  return finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked });
+}
+
+async function finishStageDownload({ dir, plan, downloaded, skipped, includeTokenizer, baseUrl, fetchFn, signal, token, checked }) {
   // 4. Optional tokenizer files on Stage 0 in parallel (skip any 404s since models use different formats).
   if (includeTokenizer) {
     await Promise.all(TOKENIZER_FILES.map(async tf => {
@@ -609,6 +731,234 @@ export async function ensureStageShards({
     downloaded,
     skipped,
   };
+}
+
+const MAX_REMOTE_SAFETENSORS_HEADER = 32 * 1024 * 1024;
+const RANGE_MERGE_GAP_BYTES = 64 * 1024;
+const RANGE_CHUNK_BYTES = 32 * 1024 * 1024;
+
+async function fetchRangeBytes(url: string, start: number, endInclusive: number, expectedTotalSize: number, { fetchFn, signal, token }) {
+  const headers: Record<string, string> = { 'user-agent': USER_AGENT, range: `bytes=${start}-${endInclusive}` };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetchFn(url, { headers, redirect: 'follow', signal });
+  if (res.status !== 206) {
+    await res.body?.cancel?.().catch?.(() => {});
+    return null;
+  }
+  if (expectedTotalSize > 0) {
+    const cr = res.headers?.get?.('content-range') || '';
+    const m = /\/(\d+)$/.exec(cr);
+    if (!m || Number(m[1]) !== expectedTotalSize) {
+      await res.body?.cancel?.().catch?.(() => {});
+      throw new Error(`Content-Range total size mismatch for ${basename(url)} (expected ${expectedTotalSize}, got ${cr})`);
+    }
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length !== endInclusive - start + 1) {
+    throw new Error(`Short Range response for ${basename(url)}: got ${buf.length}, expected ${endInclusive - start + 1}`);
+  }
+  return buf;
+}
+
+async function fetchRemoteSafetensorsHeader(url: string, expectedTotalSize: number, opts) {
+  const probeEnd = expectedTotalSize > 0 ? Math.min(expectedTotalSize - 1, 131_071) : 131_071;
+  const first = await fetchRangeBytes(url, 0, probeEnd, expectedTotalSize, opts);
+  if (!first || first.length < 8) return null;
+  const headerLen = Number(first.readBigUInt64LE(0));
+  if (!Number.isSafeInteger(headerLen) || headerLen <= 1 || headerLen > MAX_REMOTE_SAFETENSORS_HEADER) return null;
+  const dataOffset = 8 + headerLen;
+  let headerBuf: Buffer;
+  if (first.length >= dataOffset) {
+    headerBuf = first.subarray(8, dataOffset);
+  } else {
+    const rest = await fetchRangeBytes(url, first.length, dataOffset - 1, expectedTotalSize, opts);
+    if (!rest) return null;
+    headerBuf = Buffer.concat([first.subarray(8), rest]);
+  }
+  const parsed = JSON.parse(headerBuf.toString('utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return { dataOffset, tensors: parsed as Record<string, any> };
+}
+
+// Downloads ONLY the needed tensors of `[startLayer, endLayer)` via HTTP Range from scattered
+// remote safetensors shards and writes a valid local `stage-{start}-{end}.safetensors` bundle.
+// Returns true when range-slicing succeeded, or false to fall back to standard full-shard download.
+async function tryRangeSlicedStage({
+  dir,
+  slicedDest,
+  slicedName,
+  baseUrl,
+  resolvedIndex,
+  startLayer,
+  endLayer,
+  numLayers,
+  tieWordEmbeddings,
+  hybridLayerPattern,
+  safePlanShards,
+  digests,
+  fetchFn,
+  signal,
+  token,
+  onProgress,
+}) {
+  // If all full shards are already local on disk, skip remote slicing entirely.
+  const localChecks = await Promise.all(safePlanShards.map(s => existsNonEmpty(join(dir, s))));
+  if (localChecks.every(Boolean)) return false;
+
+  const weightMap = resolvedIndex.weight_map as Record<string, string>;
+  const hasMtp = Object.keys(weightMap).some(k => k.toLowerCase().startsWith('mtp.'));
+  const sublayerBlocks = blocksOfSublayers(hybridLayerPattern);
+  const keysByShard = new Map<string, string[]>();
+  for (const [key, shard] of Object.entries(weightMap)) {
+    if (!isSafeFilename(shard)) continue;
+    if (!tensorNeededForStage(key, { startLayer, endLayer, numLayers, tieWordEmbeddings, hasMtp, sublayerBlocks })) continue;
+    if (!keysByShard.has(shard)) keysByShard.set(shard, []);
+    keysByShard.get(shard)!.push(key);
+  }
+  if (keysByShard.size < 3) return false;
+
+  const digestMap = await digests();
+  const opts = { fetchFn, signal, token };
+  let totalShardBytes = 0;
+  let totalNeededBytes = 0;
+  const planEntries: { shard: string; url: string; shardSize: number; dataOffset: number; tensors: { name: string; dtype: string; shape: number[]; begin: number; end: number }[] }[] = [];
+
+  for (const [shard, keys] of [...keysByShard.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const listed = digestMap.get(shard);
+    const shardSize = listed?.size ?? 0;
+    if (!listed?.sha256 || shardSize <= 0) return false;
+    totalShardBytes += shardSize;
+    const url = `${baseUrl}/${shard}`;
+    const hdr = await fetchRemoteSafetensorsHeader(url, shardSize, opts);
+    if (!hdr) return false;
+    const shardTensors = [];
+    for (const name of keys) {
+      const meta = hdr.tensors[name];
+      if (!meta || !Array.isArray(meta.data_offsets) || meta.data_offsets.length !== 2) return false;
+      const [begin, end] = meta.data_offsets;
+      if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || end < begin) return false;
+      totalNeededBytes += end - begin;
+      shardTensors.push({ name, dtype: meta.dtype, shape: meta.shape, begin, end });
+    }
+    shardTensors.sort((a, b) => a.begin - b.begin);
+    planEntries.push({ shard, url, shardSize, dataOffset: hdr.dataOffset, tensors: shardTensors });
+  }
+
+  // Only slice if we save at least 35% vs downloading the full shards.
+  if (totalNeededBytes <= 0 || totalShardBytes <= 0 || totalNeededBytes >= totalShardBytes * 0.65) return false;
+
+  // Check free disk space against the sliced output size.
+  const fsInfo = await statfs(dir).catch(() => null);
+  if (fsInfo) {
+    const availBytes = Number(fsInfo.bavail) * Number(fsInfo.bsize);
+    if (Number.isFinite(availBytes) && availBytes > 0 && totalNeededBytes + 64 * 1024 * 1024 > availBytes) {
+      throw new Error(`Not enough free disk space for sliced stage (need ${(totalNeededBytes / (1024 ** 3)).toFixed(1)} GB, ${(availBytes / (1024 ** 3)).toFixed(1)} GB free)`);
+    }
+  }
+
+  // Build deterministic output safetensors header in the exact order tensors will be written.
+  const outHeader: Record<string, any> = { __metadata__: { format: 'pt', uswarm_stage: `${startLayer}-${endLayer}` } };
+  let outOffset = 0;
+  for (const entry of planEntries) {
+    for (const t of entry.tensors) {
+      const len = t.end - t.begin;
+      outHeader[t.name] = { dtype: t.dtype, shape: t.shape, data_offsets: [outOffset, outOffset + len] };
+      outOffset += len;
+    }
+  }
+  const headerJson = Buffer.from(JSON.stringify(outHeader), 'utf8');
+  const lenPrefix = Buffer.alloc(8);
+  lenPrefix.writeBigUInt64LE(BigInt(headerJson.length), 0);
+
+  const partPath = `${slicedDest}.part`;
+  const out = createWriteStream(partPath);
+  let streamErr: Error | null = null;
+  out.on('error', err => { streamErr = err; });
+  const writeBuf = (buf: Buffer) => {
+    if (streamErr) return Promise.reject(streamErr);
+    if (out.write(buf)) return Promise.resolve();
+    return new Promise<void>((res, rej) => {
+      const onDrain = () => { out.off('error', onErr); res(); };
+      const onErr = (err: Error) => { out.off('drain', onDrain); rej(err); };
+      out.once('drain', onDrain);
+      out.once('error', onErr);
+    });
+  };
+
+  const startedAt = Date.now();
+  let bytesDone = 0;
+  let lastEmit = 0;
+  const emit = (currentFile: string, force = false) => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastEmit < 250) return;
+    lastEmit = now;
+    const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
+    onProgress({
+      done_files: 0,
+      total_files: 1,
+      bytes_done: bytesDone,
+      bytes_total: totalNeededBytes,
+      bps: Math.round(bytesDone / elapsedSec),
+      current_file: `${slicedName} ← ${currentFile}`,
+    });
+  };
+
+  try {
+    await writeBuf(lenPrefix);
+    await writeBuf(headerJson);
+    emit(planEntries[0].shard, true);
+
+    for (const entry of planEntries) {
+      // Group sorted tensors into bounded contiguous Range spans (<= RANGE_CHUNK_BYTES each).
+      const groups: { spanStart: number; spanEnd: number; items: typeof entry.tensors }[] = [];
+      for (const t of entry.tensors) {
+        if (t.end === t.begin) continue;
+        const last = groups[groups.length - 1];
+        if (last && t.begin - last.spanEnd <= RANGE_MERGE_GAP_BYTES && t.end - last.spanStart <= RANGE_CHUNK_BYTES) {
+          last.spanEnd = Math.max(last.spanEnd, t.end);
+          last.items.push(t);
+        } else {
+          groups.push({ spanStart: t.begin, spanEnd: t.end, items: [t] });
+        }
+      }
+      for (const grp of groups) {
+        const spanLen = grp.spanEnd - grp.spanStart;
+        if (spanLen <= RANGE_CHUNK_BYTES) {
+          const buf = await fetchRangeBytes(entry.url, entry.dataOffset + grp.spanStart, entry.dataOffset + grp.spanEnd - 1, entry.shardSize, opts);
+          if (!buf) throw new Error(`Remote shard ${entry.shard} rejected Range request`);
+          for (const t of grp.items) {
+            await writeBuf(buf.subarray(t.begin - grp.spanStart, t.end - grp.spanStart));
+            bytesDone += t.end - t.begin;
+          }
+          emit(entry.shard, false);
+        } else {
+          // Single giant tensor (> 32 MiB, e.g. tok_embeddings): stream in RANGE_CHUNK_BYTES slices.
+          for (const t of grp.items) {
+            for (let pos = t.begin; pos < t.end; pos += RANGE_CHUNK_BYTES) {
+              const endPos = Math.min(t.end, pos + RANGE_CHUNK_BYTES);
+              const buf = await fetchRangeBytes(entry.url, entry.dataOffset + pos, entry.dataOffset + endPos - 1, entry.shardSize, opts);
+              if (!buf) throw new Error(`Remote shard ${entry.shard} rejected Range request`);
+              await writeBuf(buf);
+              bytesDone += endPos - pos;
+              emit(entry.shard, false);
+            }
+          }
+        }
+      }
+    }
+    await new Promise<void>((res, rej) => {
+      out.end(() => res());
+      out.once('error', rej);
+    });
+    emit(slicedName, true);
+    await rename(partPath, slicedDest);
+    return true;
+  } catch (e) {
+    out.destroy();
+    await rm(partPath, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 
 async function folderStats(dirPath) {

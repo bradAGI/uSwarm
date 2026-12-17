@@ -23,6 +23,7 @@ import { runPrefill } from './prefill.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
 import { StageForwarder } from './stage-forwarder.ts';
 import { ThinkingStreamParser } from './thinking-stream-parser.ts';
+import { isMoeModel } from './model-dir.ts';
 
 export class PipelineReplica {
   #headWorker;
@@ -76,7 +77,7 @@ export class PipelineReplica {
     this.#allCloud = Boolean(allCloud);
     this.#privacyShield = privacyShieldProfile(privacyShield).mode;
     this.#modelInfo = modelInfo;
-    const isMoe = Number(modelInfo?.config?.num_experts ?? modelInfo?.config?.n_routed_experts ?? modelInfo?.config?.num_local_experts ?? 0) >= 16;
+    const isMoe = isMoeModel(modelInfo);
     this.#wireDtype = wireDtype;
     this.#speculativeMode = speculativeMode;
     this.#eosIds = new Set(eosIds);

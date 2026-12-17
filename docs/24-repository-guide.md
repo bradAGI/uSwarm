@@ -588,6 +588,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `workers/pipeline/draft_discovery.py` | Finds a small draft model that matches the served one, for speculative decoding |
 | `workers/pipeline/eagle3.py` | EAGLE-3 and native MTP draft heads for speculative decoding |
 | `workers/pipeline/fused_quant.py` | FP8 and INT4 matrix kernels for the PyTorch worker |
+| `workers/pipeline/mistral5_stage.py` | Portable PyTorch pipeline-parallel stage backend and Tekken tokenizer adapter for Mistral 5 (NemoChonk Nano & Flash, MXFP4 + RAM offload) |
 | `workers/pipeline/speculative.py` | N-gram, tree and draft-head speculation helpers |
 | `workers/pipeline/stage_mlx.py` | Runs a slice of a model's layers with MLX (Apple Silicon, NVIDIA with mlx-cuda) |
 | `workers/pipeline/stage_server.py` | The stage worker server the node starts: listens on a Unix socket, speaks the pipeline wire format, and handles chat templates on the first stage |

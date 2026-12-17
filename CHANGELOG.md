@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 - **Mistral `params.json` + MXFP4 checkpoint & Mistral 5 license support:** `ModelFacts`, local model discovery, Hugging Face downloads, and P2P safetensors transfers now recognize Mistral's native `params.json` alongside `config.json`, detect MXFP4 quantization and unpack MXFP4 `U8` expert weights when counting parameters, and recognize `mistral-5-ecosystem-open-weight-license` (`paid_serving: 'forbidden'`, `sharing: 'unknown'` — allowed in private groups, never auto-shared publicly).
+- **GPU Pool support for Mistral 5 (`NemoChonk-Nano` & `NemoChonk-Flash`):** added portable PyTorch pipeline stage backend ([mistral5_stage.py](workers/pipeline/mistral5_stage.py)) with wide-residual wire handoff, Gated Delta Product linear attention (with speculative rollback checkpoints), Sparse MQA + DSA indexer, packed 4-bit MXFP4 routed MoE experts (with automatic pinned CPU RAM offload for running Flash 422B across mixed AMD/NVIDIA/Apple peers), Tekken tokenizer adapter, and HTTP Range safetensors slicing in `pipeline-shards.ts` so helpers only download their own layer tensors instead of 200 GB of lexicographically scattered shards.
 
 ### Fixed
 - **Thinking-off compatibility with Mistral vLLM tokenizers:** `Engine.infer` now steps down cleanly (caching the accepted form per model) when an engine returns HTTP 400 rejecting `chat_template_kwargs` or `reasoning_effort: "none"` instead of ignoring them.

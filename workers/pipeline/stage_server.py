@@ -130,25 +130,31 @@ class StageServer:
         return self._gpu_exec.submit(fn).result()
 
     def _load_tokenizer(self, model_dir: str) -> None:
-        from transformers import AutoTokenizer, PreTrainedTokenizerFast
+        tekken_path = Path(model_dir) / "tekken.json"
+        if tekken_path.is_file() and not (Path(model_dir) / "tokenizer.json").is_file():
+            from mistral5_stage import TekkenTokenizerAdapter
 
-        try:
-            tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
-        except ValueError:
-            # Brand-new model types (e.g. `qwen4_moe` on stock transformers) can fail AutoTokenizer's
-            # architecture lookup or ask for `trust_remote_code`; load the fast tokenizer directly instead.
-            tok = PreTrainedTokenizerFast.from_pretrained(model_dir, local_files_only=True)
-        if not getattr(tok, "chat_template", None):
-            for rel in ("chat_template.jinja", "tokenizer-compat/chat_template.jinja"):
-                tpl_path = Path(model_dir) / rel
-                if tpl_path.is_file():
-                    try:
-                        tpl = tpl_path.read_text(encoding="utf-8")
-                        if tpl.strip():
-                            tok.chat_template = tpl
-                            break
-                    except Exception:
-                        pass
+            tok: Any = TekkenTokenizerAdapter(model_dir)
+        else:
+            from transformers import AutoTokenizer, PreTrainedTokenizerFast
+
+            try:
+                tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+            except ValueError:
+                # Brand-new model types (e.g. `qwen4_moe` on stock transformers) can fail AutoTokenizer's
+                # architecture lookup or ask for `trust_remote_code`; load the fast tokenizer directly instead.
+                tok = PreTrainedTokenizerFast.from_pretrained(model_dir, local_files_only=True)
+            if not getattr(tok, "chat_template", None):
+                for rel in ("chat_template.jinja", "tokenizer-compat/chat_template.jinja"):
+                    tpl_path = Path(model_dir) / rel
+                    if tpl_path.is_file():
+                        try:
+                            tpl = tpl_path.read_text(encoding="utf-8")
+                            if tpl.strip():
+                                tok.chat_template = tpl
+                                break
+                        except Exception:
+                            pass
         self.tokenizer = tok
         eos = set()
         if tok.eos_token_id is not None:
@@ -165,12 +171,12 @@ class StageServer:
             elif ceos is not None:
                 eos.add(int(ceos))
         self.eos_token_ids = eos
-        # Track special thinking boundary token IDs (e.g. Qwen3/Qwen4/DeepSeek-R1 <think> / </think>)
-        # so skip_special_tokens=True does not silently strip </think> and merge reasoning into the answer.
+        # Track special thinking boundary token IDs (e.g. Qwen3/Qwen4/DeepSeek-R1 <think> / </think>,
+        # Mistral 5 [THINK] / [/THINK]) so skip_special_tokens=True preserves reasoning boundaries.
         unk_id = getattr(tok, "unk_token_id", None)
         open_ids: set[int] = set()
         close_ids: set[int] = set()
-        for open_tok, close_tok in (("<think>", "</think>"), ("<|thought|>", "</|thought|>")):
+        for open_tok, close_tok in (("<think>", "</think>"), ("<|thought|>", "</|thought|>"), ("[THINK]", "[/THINK]")):
             try:
                 oid = tok.convert_tokens_to_ids(open_tok)
                 if isinstance(oid, int) and oid >= 0 and oid != unk_id:
@@ -417,9 +423,14 @@ class StageServer:
                 self.direct_next.close()
                 self.direct_next = None
             self.tail_backend = None
+            from mistral5_stage import Mistral5StageBackend, is_mistral5_checkpoint
+
+            use_mistral5 = is_mistral5_checkpoint(model_dir)
+            if use_mistral5:
+                self.backend = Mistral5StageBackend(device=self.device)
             # Auto-upgrade Linux NVIDIA workers to native `mlx-cuda` when opening pre-quantized MLX checkpoints
             # (e.g. `mlx-community/Qwen3.5-35B-A3B-4bit`) — delivers ~3x faster GPU decode & cross-vendor Mac<->CUDA pooling!
-            if (
+            elif (
                 self.requested_backend == "auto"
                 and self.backend.backend_name == "torch"
                 and _is_mlx_quantized_checkpoint(model_dir)
@@ -513,7 +524,11 @@ class StageServer:
                 if meta.get("tail_start_layer") is not None and meta.get("tail_end_layer") is not None:
                     t_start = int(meta["tail_start_layer"])
                     t_end = int(meta["tail_end_layer"])
-                    self.tail_backend = _create_backend(self.backend.backend_name, device=self.device)
+                    self.tail_backend = (
+                        Mistral5StageBackend(device=self.device)
+                        if use_mistral5
+                        else _create_backend(self.backend.backend_name, device=self.device)
+                    )
                     t_extra = dict(extra)
                     tail_info = self.tail_backend.open(model_dir, t_start, t_end, **t_extra)
                     info["tail_info"] = tail_info
