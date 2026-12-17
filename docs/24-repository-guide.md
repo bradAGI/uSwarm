@@ -364,6 +364,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/conversations.ts` | The chat's conversations in `localStorage`: shape, limits, and the messages sent to a model |
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
+| `src/shared/ui/memory-fit.ts` | Whether a model file fits this device's memory (fits, tight, too large), for Get Models |
+| `src/shared/ui/row-selection.ts` | Choosing several rows with clicks, Ctrl clicks and Shift clicks |
+| `src/shared/ui/disk-usage.ts` | What the models on this device take on disk, each counted once |
+| `src/shared/ui/download-eta.ts` | A download's share done and time left at its present speed |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
 | `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
@@ -460,6 +464,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/models/model-facts.ts` | Models: what is said about a model (where it runs, size, format, license, source, price) |
 | `src/page/views/models/model-list-controls.ts` | Models: the list's controls (selection, row menu, keyboard, sharing and seeding switches) |
 | `src/page/views/models/model-entries.ts` | Models: what the owner states about a model in its details pane (size, source, quantization, price), saved per model |
+| `src/page/views/models/model-bulk.ts` | Models: choosing several models and the bar that shares, prices or deletes them at once |
+| `src/page/views/models/model-card.ts` | Models: the Card tab, a model's README drawn as escaped Markdown |
+| `src/page/views/models/model-loading.ts` | Models: loading a model into the built-in llama-server and unloading it, and showing its files |
 | `src/page/views/models/model-pane-controls.ts` | Models: the details pane's tabs and controls |
 | `src/page/views/models/model-pane.ts` | Models: the side pane of a selected model (providers, downloads, API snippet) |
 | `src/page/views/models/model-table.ts` | Models: `MODEL_COLUMNS`, sorting, the column menu and sharing cells |
@@ -674,6 +681,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits |
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
+| `tests/shared/ui/memory-fit.test.ts` | The memory a model can run from and whether a file fits it |
+| `tests/shared/ui/row-selection.test.ts` | Choosing rows with clicks, Ctrl clicks and Shift clicks |
+| `tests/shared/ui/disk-usage.test.ts` | Models counted once by their file, folder or id |
+| `tests/shared/ui/download-eta.test.ts` | A download's time left, and how it reads |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
 | `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
@@ -705,6 +716,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/toast.test.ts` | Status lines write text, never markup |
 | `tests/page/components/tooltip.test.ts` | Tooltips: placement inside the window, hover delay, focus, Escape and blur, and every control in the page's markup having one |
 | `tests/page/components/chart.test.ts` | The bar chart: bar heights, a titled bar per figure, the figures in words, an empty run |
+| `tests/page/views/models/model-card.test.ts` | The Card tab: front matter left out, and which models carry a card |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
 | `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |

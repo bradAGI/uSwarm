@@ -7,6 +7,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Library: load and unload from the row:** a GGUF in the models folder can be loaded into the built-in llama-server (and unloaded) from its row menu or its General tab, with a context window and GPU layers for that load; engines the node does not manage are never offered it.
+- **Built-in engine context window and GPU layers:** `managed_ctx_size` (`-c`) and `managed_gpu_layers` (`-ngl`) in Settings › Engines, defaulting to llama-server's own choice as before; `POST /api/managed-engine/start` also takes `ctx_size` and `gpu_layers` for one run.
+- **Library: disk usage:** the line under the list says what the models on this device take and how much the models folder's disk has free (`state.models_disk`, read with `statfs`).
+- **Library: Open containing folder (desktop app):** shows a model's own file or folder in the file manager through `NodeShell.revealPath` and `POST /api/models/reveal`, which takes a model id and never a path (`state.shell.can_reveal_path`).
+- **Library: Card tab:** the model card (`README.md`) kept in a model's folder, drawn as escaped Markdown (`GET /api/models/card`).
+- **Library: several models at once:** a box per row, Shift and Ctrl clicks, and a bar that shares the chosen models (Off, Swarms, Public; Public skips models whose license is unclear or that are kept to groups), sets one price on them, or deletes their files after one question naming the count, saying what it could not do.
+- **Get Models: fits in memory, quantization, task and date:** each file says whether it fits this device's memory, is tight or too large (the file plus a fifth, against the larger of GPU and system memory), GGUF files show the quantization their name states (marked as a guess), and the details name the repository's task and when it was updated.
+- **Downloads: speed, time left, pause and resume:** download rows and Get Models show speed and time left; `POST /api/models/download/pause` and `/resume` keep a download's partial files and go on from them (Hugging Face by HTTP Range from the `.part` size, peers from saved pieces), each still checked whole by SHA-256. A node that closes pauses its downloads instead of deleting what arrived.
+- **Hugging Face token for gated repositories:** `hf_token` (Settings › General, or `USWARM_HF_TOKEN`) lists and downloads gated repositories, goes to the hub at huggingface.co only (never to a CDN redirect, never to the license lookup), is sealed like engine keys, and is never shown back (`state.has_hf_token`).
 - **Per-chat server-enforced trust lock (`uswarm.trust_scope`):** lock any conversation or API request to `local` (this device only), `own` (paired devices and configured LAN engines), `groups` (paired devices and private groups), or `public` (any peer). Enforced by the node across local engines, GPU Pools, whole-model peers, and failover — refused with 404 rather than widened.
 - **Local secret & PII redaction in Chat:** scans outgoing messages locally before sending off-device for API keys, tokens, private keys, database URLs, passwords, emails, phone numbers, SSNs, and Luhn-valid card numbers, with one-click reversible placeholder redaction restored locally in the reply.
 - **AMD ROCm Radiance stack & GPU Pool speedups:** added `radiance` (`stilldeadcode/radiance:2.9.0`) to `docker-compose.gpu.yml` and auto-detection on `http://127.0.0.1:8001/v1`, defaulted ROCm stage workers to `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE` and `HSA_ENABLE_IPC_MODE_LEGACY=0`, and accelerated `Qwen4Exp` short-context QSA indexing and ROCm MoE/linear-attention execution.
@@ -20,6 +29,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - Separated pure MIT `LICENSE` from `TERMS.md`, generated and bundled `THIRD_PARTY_NOTICES.txt` (`scripts/generate-notices.ts`), updated `PRIVACY.md`, `SECURITY.md`, `README.md`, and operator docs, and refined UI copy (SHA-512 update verification wording, subtle Chat AI accuracy note, honest Split processing disclosures).
 - **Settings → Engines clarity:** surfaces live GPU Pool status at the top of Settings → Engines, adds `+ Radiance (:8001)` to the external engine quick-add chips, switches stopped `llama-server` from a green installed dot to a muted `Stopped · Installed` chip, and collapses it to a quiet optional row when GPU Pool or another engine is already active.
 - **Honest GPU Pool split processing:** removed the `Enhanced` and `Maximum` activation-noise / depth tiers (`pipeline_privacy_shield`) after empirical activation-inversion testing showed 94–100% prompt recovery alongside 9–14% model accuracy loss. Simplified GPU Pool to Split (Head + Tail) vs All Cloud with honest privacy disclosures across UI and docs, made Head-and-Tail split planning fail closed, and redacted `token_ids` from slow-forward helper logs.
+
+### Fixed
+- **Hugging Face downloads longer than 30 seconds:** the connect timeout no longer cuts off a file that is still arriving.
 
 ## [4.0.0] - 2026-12-15
 

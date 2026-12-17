@@ -110,8 +110,10 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
    starts Ollama if it is installed and pulls a small model under a permissive license.
 2. **A model.** **Get Models** searches connected peers and Hugging Face, filtered by source
    and format. A download comes from peers over encrypted iroh QUIC or from Hugging Face over
-   HTTPS, and is saved to `models_dir` (`<data folder>/models` by default). What is checked on the
-   way is in [Safety and licenses](11-safety-and-licenses.md).
+   HTTPS, and is saved to `models_dir` (`<data folder>/models` by default); it can be paused and
+   resumed. A gated repository needs its terms accepted on Hugging Face and a token in Settings →
+   General (`hf_token`, or `USWARM_HF_TOKEN`). What is checked on the way is in
+   [Safety and licenses](11-safety-and-licenses.md).
 3. **Sharing.** Every model starts private. Tick **Sharing** on its row to offer it to peers
    ([How it works](01-how-it-works.md#sharing-and-credit)).
 

@@ -137,17 +137,40 @@ License can be added; the choice is kept in this browser. **⚠ Needs attention*
 All, lists shared models whose license does not clearly allow public sharing, shared models that
 cannot be shared, and engines that cannot be reached.
 
-The details pane under the list has four tabs: **General** (names, source repository, format,
+The details pane under the list has five tabs: **General** (names, source repository, format,
 size, license, fingerprint; for a listing, its copies and its `hf:` id), **Price** (your prices
 for reading and writing, the suggested and typical prices), **Providers** (each provider of each
 copy, with its price, speed, reliability and spot checks; **Minimum quality** leaves out copies
-below a bits-per-weight floor) and **API** (a snippet for the model). The row menu also offers
-**Download P2P**, P2P file seeding controls, and deleting a downloaded model's files.
+below a bits-per-weight floor), **API** (a snippet for the model) and **Card** (the `README.md`
+kept in the model's folder, drawn as escaped Markdown). The row menu also offers **Download P2P**,
+P2P file seeding controls, and deleting a downloaded model's files. A GGUF in the models folder can
+be **loaded in the built-in engine** (and unloaded) from its row menu or its General tab, which also
+takes a context window and GPU layers for that load; models of engines the node does not manage
+are never offered it. In the desktop app, **Open containing folder** shows a model's own file or
+folder in the file manager.
+
+Each model of this device has a box in the list's first column: Shift chooses a run of rows and
+Ctrl (Cmd on a Mac) one more. The bar over the list then shares the chosen models (**Off**,
+**Swarms** or **Public**: Public skips those whose license is unclear or that are kept to groups,
+and says so), sets one price on them all, or deletes their files after one question naming how
+many. Under the list, the line says what the models on this device take on disk and how much the
+disk holding the models folder has free.
 
 **On the network** filters by capability, quantization, price, size, license, verified copies and
 provider count, and sorts by **Popular** (answers on the receipts your node holds), **Cheapest** or
 **Fastest** (as measured by your node). **Get Models** searches connected peers and Hugging
 Face for models to download ([Install](03-install.md#first-engine-and-model)).
+
+In Get Models, a repository's files table names each GGUF file's quantization as its name states
+it (marked **guess**, since the file itself is not read until it is downloaded) and, where the
+node knows the machine's memory, whether the file **Fits**, is **Tight** or is **Too large**: a
+model needs about a fifth more than its file for its context and runtime, and runs from whichever
+is larger, the GPU's memory or system memory (three quarters of it on Apple Silicon's unified
+memory). It fits within 80% of that, is tight within all of it, and is too large beyond. A
+download shows its speed and time left, and can be **paused** and **resumed**: a Hugging Face file
+goes on from the bytes it holds with an HTTP Range request, a peer download from its saved pieces,
+and either is still checked whole by SHA-256. A gated repository downloads with the Hugging Face
+token set in Settings → General, which goes to huggingface.co only.
 
 ## The chat
 
