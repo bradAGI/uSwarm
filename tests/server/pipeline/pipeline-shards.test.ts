@@ -4,11 +4,11 @@
 // short is never promoted to the shard's name, so a later start resumes it instead of loading half a
 // shard. (Which shards a layer range needs, and resuming, are in tests/server/pipeline/pipeline.test.ts.)
 import assert from 'node:assert/strict';
-import { readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ensureStageShards } from '../../../src/server/pipeline/pipeline-shards.ts';
+import { POOL_SHARDS_MARKER, clearShardCache, enforceShardDiskCap, ensureStageShards } from '../../../src/server/pipeline/pipeline-shards.ts';
 import { scratchDir } from '../../support/helpers.ts';
 import { hubTree } from '../../support/hub-tree.ts';
 
@@ -135,4 +135,87 @@ test('when Hugging Face does not list the files, nothing is downloaded', async (
   );
   assert.deepEqual(asked, ['(tree)']);
   assert.deepEqual(await readdir(dir), []);
+});
+
+// Clearing the shard cache deletes the layer shards pools downloaded into the models folder:
+// everything under `pipeline-shards/`, and the `models--<org>--<name>` folders a shard download made
+// (marked with POOL_SHARDS_MARKER), except those of a pool in use. What else the models folder holds
+// is the owner's and stays: a Hugging Face cache's own `models--` folders, a model file, a Library
+// download (named `<org>-<name>-<commit>`), any other folder.
+async function placed(modelsDir: string, files: Record<string, number>) {
+  for (const [path, bytes] of Object.entries(files)) {
+    await mkdir(join(modelsDir, path, '..'), { recursive: true });
+    await writeFile(join(modelsDir, path), Buffer.alloc(bytes, 1));
+  }
+}
+const filesLeft = async (dir: string) => (await readdir(dir, { recursive: true })).map(path => path.replaceAll('\\', '/')).filter(path => /\.\w+$/.test(path) && !path.endsWith(POOL_SHARDS_MARKER)).sort();
+
+test('clearing the shard cache removes only pool shards no pool uses, never a Hugging Face cache\'s own folders, and says exactly what it freed', async () => {
+  const modelsDir = await scratchDir();
+  await placed(modelsDir, {
+    'pipeline-shards/org--staged/model-00001-of-00002.safetensors': 100,
+    'models--org--old/snapshots/abc/model-00001-of-00002.safetensors': 200,
+    'models--org--old/snapshots/abc/config.json': 5,
+    [`models--org--old/${POOL_SHARDS_MARKER}`]: 0,
+    'models--Org--InUse/snapshots/def/model-00001-of-00001.safetensors': 300,
+    [`models--Org--InUse/${POOL_SHARDS_MARKER}`]: 0,
+    // Downloaded by the owner's other tools into the same Hugging Face cache: no marker.
+    'models--meta-llama--Llama-3.2-1B/snapshots/ghi/model.safetensors': 400,
+    'standalone.gguf': 40,
+    'Qwen-Qwen3-4B-GGUF-1a2b3c4d/Qwen3-4B-Q4_K_M.gguf': 50,
+    'notes/readme.txt': 7,
+  });
+
+  const cleared = await clearShardCache({ modelsDir, keepRepos: ['org/inuse'] });
+  assert.deepEqual({ ...cleared, removed: [...cleared.removed].sort() }, { removed: ['org/old', 'org/staged'], kept: ['Org/InUse'], freed_bytes: 305 });
+  assert.deepEqual(await filesLeft(modelsDir), [
+    'Qwen-Qwen3-4B-GGUF-1a2b3c4d/Qwen3-4B-Q4_K_M.gguf',
+    'models--Org--InUse/snapshots/def/model-00001-of-00001.safetensors',
+    'models--meta-llama--Llama-3.2-1B/snapshots/ghi/model.safetensors',
+    'notes/readme.txt',
+    'standalone.gguf',
+  ]);
+  // Nothing to clear is nothing freed, and no models folder clears nothing.
+  assert.deepEqual(await clearShardCache({ modelsDir, keepRepos: ['org/inuse'] }), { removed: [], kept: ['Org/InUse'], freed_bytes: 0 });
+  assert.deepEqual(await clearShardCache({ modelsDir: '' }), { removed: [], kept: [], freed_bytes: 0 });
+});
+
+test('the disk cap evicts the oldest pool shards first and never a Hugging Face cache\'s own folder, however old', async () => {
+  const modelsDir = await scratchDir();
+  await placed(modelsDir, {
+    'models--someone--theirs/snapshots/a/model.safetensors': 500,
+    'models--org--older/snapshots/b/model.safetensors': 300,
+    [`models--org--older/${POOL_SHARDS_MARKER}`]: 0,
+    'models--org--newer/snapshots/c/model.safetensors': 300,
+    [`models--org--newer/${POOL_SHARDS_MARKER}`]: 0,
+  });
+  // The owner's folder is the oldest of all; the pools' "older" is older than "newer".
+  const age = async (path: string, secondsAgo: number) => {
+    const when = new Date(Date.now() - secondsAgo * 1000);
+    await utimes(join(modelsDir, path), when, when);
+  };
+  await age('models--someone--theirs/snapshots/a/model.safetensors', 3000);
+  await age('models--org--older/snapshots/b/model.safetensors', 2000);
+  await age('models--org--newer/snapshots/c/model.safetensors', 1000);
+  // The pools' shards hold 600 bytes; a cap of 400 evicts the older and keeps the newer.
+  const { evicted, totalBytes } = await enforceShardDiskCap({ modelsDir, maxBytes: 400 });
+  assert.deepEqual([evicted, totalBytes], [['models--org--older'], 300]);
+  assert.deepEqual(await filesLeft(modelsDir), ['models--org--newer/snapshots/c/model.safetensors', 'models--someone--theirs/snapshots/a/model.safetensors']);
+});
+
+test('a shard download marks the models-- folder it makes as the pools\', and never one that was there before', async () => {
+  const modelsDir = await scratchDir();
+  const index = { weight_map: { 'model.layers.0.mlp.weight': 'model-00001-of-00001.safetensors' } };
+  const files = { 'config.json': CONFIG, 'model.safetensors.index.json': Buffer.from(JSON.stringify(index)), 'model-00001-of-00001.safetensors': Buffer.alloc(10, 1) };
+  const download = (repo: string) => ensureStageShards({
+    repo, targetDir: join(modelsDir, `models--${repo.replace('/', '--')}`, 'snapshots', 'main'), startLayer: 0, endLayer: 1, numLayers: 1, fetchFn: repository(files).fetchFn,
+  });
+  await download('TestOrg/Fresh');
+  assert.equal((await stat(join(modelsDir, 'models--TestOrg--Fresh', POOL_SHARDS_MARKER))).isFile(), true);
+  // A folder the owner's own cache already had is topped up with shards, and stays the owner's.
+  await mkdir(join(modelsDir, 'models--TestOrg--Theirs', 'snapshots', 'main'), { recursive: true });
+  await download('TestOrg/Theirs');
+  await assert.rejects(stat(join(modelsDir, 'models--TestOrg--Theirs', POOL_SHARDS_MARKER)), { code: 'ENOENT' });
+  assert.deepEqual((await clearShardCache({ modelsDir })).removed, ['TestOrg/Fresh']);
+  assert.equal((await stat(join(modelsDir, 'models--TestOrg--Theirs', 'snapshots', 'main', 'model-00001-of-00001.safetensors'))).isFile(), true);
 });

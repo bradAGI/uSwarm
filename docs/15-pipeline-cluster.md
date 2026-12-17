@@ -68,8 +68,10 @@ accepted, the draft length and the micro-batch depth.
 The **Logger** keeps the pool's latest 1,000 events; the page shows the newest 50, and **Export (.txt)**
 saves them all (`GET /api/pipeline/log`). **GPUs & layers › Clear shard cache now** deletes the layer
 shards cached in your models folder (`POST /api/pipeline/shards/clear`), except those of a model a
-pool runs, starts or that this machine helps with; the Hugging Face cache in your home folder is left
-alone.
+pool runs, starts or that this machine helps with. Only folders a pool's shard download made are
+deleted, by it or by the disk cap (`pipeline_max_shard_cache_gb`): such a folder carries a
+`.uswarm-pool-shards` file. A Hugging Face cache's own folders are never deleted, even when your
+models folder is that cache, and neither are model files or Library downloads.
 
 ## Measured benchmarks
 

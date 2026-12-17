@@ -3,7 +3,7 @@
 // its assigned layer slice [startLayer, endLayer), cutting disk & download size by 50–75%.
 
 import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -267,6 +267,25 @@ function verifierFor(digests: Map<string, { sha256: string | null; gitOid: strin
   };
 }
 
+// A `models--<org>--<name>` folder in the models folder is the pools' own cache only when it holds
+// this file, written when a shard download made the folder. The models folder may be (or hold) a
+// Hugging Face cache, whose folders have the same names: those are the owner's, and neither the
+// disk cap nor clearing the shard cache may delete them. (`pipeline-shards/` is always the pools'.)
+export const POOL_SHARDS_MARKER = '.uswarm-pool-shards';
+
+// Makes `dir`, a snapshot folder shards are downloaded into, and marks the `models--` folder that
+// holds it as the pools' when this download is what made it.
+async function makeShardDir(dir: string) {
+  const snapshot = /[\\/](models--[^\\/]+)[\\/]snapshots[\\/][^\\/]+$/.exec(dir);
+  const repoDir = snapshot ? dir.slice(0, snapshot.index + 1 + snapshot[1].length) : null;
+  const madeHere = repoDir !== null && !(await stat(repoDir).then(() => true, () => false));
+  await mkdir(dir, { recursive: true });
+  if (madeHere) await writeFile(join(repoDir, POOL_SHARDS_MARKER), 'Layer shards a µSwarm GPU Pool downloaded; cleared with its shard cache.\n');
+}
+
+// Whether a `models--` folder holds the pools' marker.
+const markedForPools = (folder: string) => stat(join(folder, POOL_SHARDS_MARKER)).then(info => info.isFile(), () => false);
+
 // Downloads ONLY `config.json` + `model.safetensors.index.json` (~50 KB) into `targetDir` so Head
 // can inspect layer count & total model size and plan VRAM-safe splits BEFORE downloading any shards!
 export async function ensureModelMetadata({
@@ -282,7 +301,7 @@ export async function ensureModelMetadata({
     throw new Error(`Invalid Hugging Face repository id: ${repo}`);
   }
   const dir = resolve(targetDir);
-  await mkdir(dir, { recursive: true });
+  await makeShardDir(dir);
   // Remove stale `.part-*` fragments left behind by killed processes (>10 min old).
   try {
     const now = Date.now();
@@ -331,7 +350,7 @@ export async function ensureStageShards({
     throw new Error(`Invalid Hugging Face repository id: ${repo}`);
   }
   const dir = resolve(targetDir);
-  await mkdir(dir, { recursive: true });
+  await makeShardDir(dir);
   // Remove ONLY legacy random `.part-<timestamp>-*` fragments; KEEP deterministic `.part` files for instant resume!
   try {
     const now = Date.now();
@@ -610,8 +629,9 @@ export async function listCachedShardRepos(dirs, limit = 16) {
 }
 
 // Automatically enforces an LRU disk cap on µSwarm's own auto-downloaded layer shard cache
-// (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`) without ever touching the user's
-// `~/.cache/huggingface` or standalone `.gguf` files.
+// (`<modelsDir>/pipeline-shards/*`, and the `<modelsDir>/models--*` folders a shard download made,
+// marked with POOL_SHARDS_MARKER) without ever touching a Hugging Face cache's own folders or
+// standalone `.gguf` files.
 export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = null }) {
   if (!modelsDir || !Number.isFinite(maxBytes) || maxBytes <= 0) {
     return { totalBytes: 0, evicted: [] };
@@ -629,6 +649,7 @@ export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = n
       if (!ent.isDirectory()) continue;
       if (prefixOnly && !ent.name.startsWith('models--')) continue;
       const full = resolve(join(rootDir, ent.name));
+      if (prefixOnly && !(await markedForPools(full))) continue;
       const st = await folderStats(full);
       const preserved = Boolean(keepResolved && (keepResolved === full || keepResolved.startsWith(full + '/') || keepResolved.startsWith(full + '\\')));
       buckets.push({ path: full, name: ent.name, bytes: st.bytes, mtime: st.newestMtime, preserved });
@@ -652,8 +673,8 @@ export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = n
   return { totalBytes, evicted };
 }
 
-// Deletes µSwarm's own cached layer shards (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`,
-// the folders `enforceShardDiskCap` evicts from) except those of `keepRepos`, the repositories a
+// Deletes µSwarm's own cached layer shards (`<modelsDir>/pipeline-shards/*` and the marked
+// `<modelsDir>/models--*` folders, the folders `enforceShardDiskCap` evicts from) except those of `keepRepos`, the repositories a
 // running pool uses; never `~/.cache/huggingface` or standalone files. Resolves to the folders
 // removed, the repositories kept, and the bytes freed.
 export async function clearShardCache({ modelsDir, keepRepos = [] }: { modelsDir: string; keepRepos?: string[] }) {
@@ -672,6 +693,7 @@ export async function clearShardCache({ modelsDir, keepRepos = [] }: { modelsDir
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
       if (prefixOnly && !ent.name.startsWith('models--')) continue;
+      if (prefixOnly && !(await markedForPools(join(rootDir, ent.name)))) continue;
       const repo = repoFromSlug(ent.name);
       if (repo && keep.has(repo.toLowerCase())) {
         kept.push(repo);
