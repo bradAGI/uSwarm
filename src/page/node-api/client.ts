@@ -61,6 +61,8 @@ export const revokeApiKey = (body: RevokeApiKeyBody) => api.revokeApiKey(body);
 // --- Activity ---
 // Where the activity of the last `days` days is offered as a CSV file to keep; a link, not a request.
 export const activityExportUrl = (days: number) => api.url('exportActivity', { days });
+// This node's own requests of the last `days` days, newest first (at most 500).
+export const fetchActivityRequests = (days: number) => api.listActivityRequests({ days: days as 7 | 30 | 90 });
 
 // --- The pipeline across the owner's machines ---
 export const startPipeline = (body: StartPipelineBody) => api.startPipeline(body);

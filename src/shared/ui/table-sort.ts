@@ -141,4 +141,17 @@ export const ACTIVITY_COLUMNS = [
   { key: 'label', label: 'Item', sort: row => row.label.toLowerCase() },
   { key: 'served', label: 'Shared (points)', head: 'fit num', sort: row => row.served },
   { key: 'used', label: 'Used (points)', head: 'fit num', sort: row => row.used },
+  { key: 'prompt_tokens', label: 'Read (tokens)', head: 'fit num wide', title: 'Tokens read by these requests, both ways together', sort: row => row.prompt_tokens ?? 0 },
+  { key: 'reply_tokens', label: 'Written (tokens)', head: 'fit num wide', title: 'Tokens written by these requests, both ways together', sort: row => row.reply_tokens ?? 0 },
+];
+
+// The Activity view's log of requests, one per receipt this node is a party to.
+export const ACTIVITY_REQUEST_COLUMNS = [
+  { key: 'time', label: 'Time', head: 'fit', sort: row => row.time },
+  { key: 'peer', label: 'Peer', sort: row => row.peerLabel.toLowerCase() },
+  { key: 'model', label: 'Model', sort: row => row.modelLabel.toLowerCase() },
+  { key: 'direction', label: 'Direction', head: 'fit', title: 'Served: you answered the peer. Used: the peer answered you', sort: row => row.direction },
+  { key: 'prompt_tokens', label: 'Read', head: 'fit num', title: 'Tokens read', sort: row => row.prompt_tokens },
+  { key: 'reply_tokens', label: 'Written', head: 'fit num', title: 'Tokens written', sort: row => row.reply_tokens },
+  { key: 'credits', label: 'Points', head: 'fit num', title: 'Swarm Points the request cost', sort: row => row.credits },
 ];

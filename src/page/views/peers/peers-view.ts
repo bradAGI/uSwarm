@@ -189,6 +189,10 @@ export function hidePeerColumnMenu(restoreFocus = false) {
 }
 
 const selectedPeer = () => getState().node?.peers.find(peer => peer.peer_id === selectedPeerId) ?? null;
+// Selects a peer for the next draw of Peers, from elsewhere on the page (Activity's rows).
+export function selectPeer(peerId: string) {
+  selectedPeerId = peerId;
+}
 const NO_PEER_SELECTION = emptyState('Select a peer to inspect its models, connection, spot checks and exchanges.');
 
 const PEER_TABS = {

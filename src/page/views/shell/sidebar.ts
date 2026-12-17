@@ -3,7 +3,7 @@
 import { formatCredits } from '../../shared/economy/money.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { plural } from '../../lib/format.ts';
-import { copiesOf, modelRows } from '../../store/selectors.ts';
+import { copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { DISCOVER_PANE_KEY, MODELS_PANE_KEY, PANEL_WIDTH_KEY, PEERS_PANE_KEY, SIDEBAR_KEY, storage } from '../../store/storage.ts';
 import { currentDesign, onDesignChange } from './design.ts';
@@ -23,7 +23,7 @@ import { isActiveDownload } from '../models/model-pane.ts';
 import { renderModels } from '../models/models-view.ts';
 import { loadStarter, needsStarter } from '../models/starter.ts';
 import { changeExploreFilters } from '../models/network-filters.ts';
-import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers-view.ts';
+import { renderLeaderboard, renderModeration, renderPeers, selectPeer } from '../peers/peers-view.ts';
 import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from '../settings/engines.ts';
@@ -245,6 +245,27 @@ export function switchView(view, filter = getState().modelFilter) {
     renderDiscover();
     if (!getState().discoverLoaded && !getState().discoverLoading) loadDiscover();
   }
+}
+
+// Opens Peers on its list with `peerId` selected, and its filter cleared so that the peer shows.
+export function openPeerInPeers(peerId: string) {
+  update({ peersQuery: '' });
+  selectPeer(peerId);
+  showPeersTopTab('list');
+  switchView('peers');
+  $('peers-tbody').querySelector<HTMLElement>(`tr[data-peer-id="${CSS.escape(peerId)}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+// Opens the Library with the row that holds the exact model `modelId` selected, its filter cleared.
+// Returns whether the Library lists it.
+export function openModelInLibrary(modelId: string) {
+  update({ modelsQuery: '' });
+  const row = modelRows().find(candidate => copiesOf(candidate).some(copy => copy.model_id === modelId));
+  if (!row) return false;
+  update({ selectedKey: rowKey(row) });
+  switchView('models', 'all');
+  $('models-tbody').querySelector<HTMLElement>(`tr[data-key="${CSS.escape(rowKey(row))}"]`)?.scrollIntoView({ block: 'nearest' });
+  return true;
 }
 
 export const modelsPaneControl = wirePaneSplitter('models-splitter', 'models-pane', 'models-pane-toggle', MODELS_PANE_KEY);

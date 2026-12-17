@@ -15,6 +15,9 @@
   .chart polyline { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
   .chart polyline.served { stroke: var(--accent); }
   .chart polyline.used { stroke: var(--amber); }
+  /* The running balance: dashed, so it reads as a different kind of line from the two per day. */
+  .chart polyline.balance { stroke: var(--green); stroke-dasharray: 4 3; }
+  .chart .grid--zero { stroke: var(--text-muted); stroke-dasharray: none; }
   .chart .grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
   .chart .hit { fill: transparent; }
   .chart .hit:hover { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -24,6 +27,16 @@
   .key.served { color: var(--accent); }
   .key.used { color: var(--amber-text); }
   .key span { color: var(--text-muted); }
+  .key.balance { color: var(--green); }
+  /* A line's key is a short dash, not a swatch. */
+  .key--line::before { height: 0; border-radius: 0; border-top: 2px dashed currentColor; background: none; vertical-align: middle; }
+  /* The peer and model the view is narrowed to. */
+  .activity-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); min-width: 0; }
+  .activity-filters select { max-width: 220px; height: 26px; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: var(--text-12) var(--sans); }
+  .activity-filters select:focus-visible { border-color: var(--accent); outline: none; }
+  /* A peer or a model in a row, which opens it in Peers or the Library. */
+  .activity-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .activity-open:hover, .activity-open:focus-visible { color: var(--accent); text-decoration: underline; }
   /* A period with no activity, in place of the chart. */
   #activity-chart > .hint { padding: var(--space-5) 0; }
   /* A phone: the totals share their row evenly, with labels no smaller than 12px. */
@@ -37,5 +50,7 @@
     #activity-periods { height: 36px; }
     #activity-periods button { height: 34px; padding: 0 var(--space-6); font-size: var(--text-13); }
     #activity-export { height: 36px; }
+    .activity-filters { flex: 1 1 100%; }
+    .activity-filters select { flex: 1 1 0; max-width: none; height: 36px; font-size: var(--text-13); }
   }
 }

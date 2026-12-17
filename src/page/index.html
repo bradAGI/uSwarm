@@ -586,6 +586,7 @@
     <div class="panel-box" id="credits-activity-panel">
       <div class="strip">
         <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
+        <div class="activity-filters" id="activity-filters" role="group" aria-label="Narrow the activity"></div>
         <span class="spacer"></span>
         <a class="btn" id="activity-export" download data-tip="Save this activity as a spreadsheet file"><span data-icon="download"></span>Export CSV</a>
       </div>
@@ -596,6 +597,7 @@
           <button type="button" role="tab" data-group="model" aria-controls="activity-table" data-tip="Group the activity by model">By model</button>
           <button type="button" role="tab" data-group="peer" aria-controls="activity-table" data-tip="Group the activity by peer">By peer</button>
           <button type="button" role="tab" data-group="day" aria-controls="activity-table" data-tip="Group the activity by day">By day</button>
+          <button type="button" role="tab" data-group="requests" aria-controls="activity-table" data-tip="List each request, with its tokens and points">Requests</button>
         </div>
         <table id="activity-table" role="tabpanel"></table>
         <p class="note" id="activity-note"></p>
