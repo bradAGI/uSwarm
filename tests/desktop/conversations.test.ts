@@ -25,6 +25,7 @@ async function openChat(t) {
 async function exportChats(page: Page) {
   const download = page.waitForEvent('download');
   await page.locator('#chat-export').click();
+  await page.locator('#chat-export-menu [data-export-as="json"]').click();
   return JSON.parse(await readFile(await (await download).path(), 'utf8'));
 }
 

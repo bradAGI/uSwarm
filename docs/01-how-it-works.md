@@ -179,20 +179,24 @@ token set in Settings → General, which goes to huggingface.co only.
 Each conversation keeps its own messages, model, route and system prompt. A reply can be stopped,
 which cancels it at the engine, and the last one regenerated. A thinking model's reasoning is folded
 above its answer and never sent back. **Options**, in the message box, holds **Thinking** and **Max tokens** (2048 by
-default); a reply that hit the limit while thinking offers a retry with twice the tokens or without
-thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
+default); **Thinking** shows only for a model known to reason (its chat template or Ollama says so,
+or its first words when asked were reasoning), and only then is it asked not to think. A reply
+that hit the limit while thinking offers a retry with twice the tokens or without thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
 before it deletes a conversation's messages.
 
 **Edit** works on any of your messages. Sending the edit starts a new branch of the conversation
 from that message and keeps the old one: a **‹ 1/2 ›** switcher under the message moves between
 them, and only the branch shown is sent to the model (each message keeps at most 10 versions).
-**Markdown**, above the conversation, saves it as a `.md` file, without notices or reasoning.
+**Export**, under the conversations, opens a menu: **JSON** saves every conversation, and
+**Markdown** saves the open one as a `.md` file, without notices or reasoning.
 
 **Options** also holds sampling for the conversation: **Temperature**, **Top P**, **Frequency
 penalty**, **Presence penalty**, **Seed** and **Stop sequences**. Empty uses the model's default,
-and only what you set is sent. A field shows only when the chosen model honors it: the node
-passes all of them to every engine and peer unchanged, while a GPU Pool model reads only
-temperature, Top P and seed.
+and only what you set is sent. A field shows only when the chosen model's engine is known to
+honor it: the node tells llama-server, vLLM, Ollama, LM Studio, MLX and radiance apart by what they
+say of themselves, each of which reads all six, while a GPU Pool model reads only temperature,
+Top P and seed. An engine of another kind, or a peer's model whose providers do not all say, shows
+none, and a listing shows what all its copies honor. When no field is shown, the Sampling group is hidden.
 
 **Image** attaches pictures (PNG, JPEG, GIF or WebP, at most 8 per message) and shows only for
 a model that showed it takes images (or, on the network, whose providers offer it). A large

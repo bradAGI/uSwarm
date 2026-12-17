@@ -24,6 +24,8 @@ export interface StateCapabilities {
   embeddings: boolean;
   tools: boolean;
   images: boolean;
+  // Whether its first words, when asked, were reasoning written apart from its answer.
+  thinking: boolean;
 }
 
 // A model an engine on this device serves, as the page shows it.
@@ -35,6 +37,12 @@ export interface LocalModelState {
   hashing: boolean;
   facts: Record<string, any>;
   capabilities: StateCapabilities | null;
+  // Whether it reasons apart from its answer, as its engine states it (`facts.thinking`) or as it
+  // showed when asked (`capabilities.thinking`); null while neither has said.
+  thinking: boolean | null;
+  // The sampling fields its engine honors (temperature, top_p, frequency_penalty, presence_penalty,
+  // seed, stop); empty when the engine's kind is not known.
+  sampling: string[];
   loaded: boolean | null;
   share_requested: boolean;
   shared: boolean;
@@ -102,6 +110,8 @@ export interface NetworkModelState {
   license_terms: Record<string, any>;
   answered: number;
   capabilities: string[];
+  // The sampling fields every provider says its engine honors.
+  sampling: string[];
   downloadable: boolean;
   peers: number;
   price: StatePrice;

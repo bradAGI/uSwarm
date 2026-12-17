@@ -39,7 +39,7 @@ const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 const SMOLLM_PARAMETERS = 134_515_008;
 // The card Qwen3.8-Flash-Next's radiance container was published with, as its owner keeps it beside the file.
 const RAD_CARD = join(ROOT, 'tests/fixtures/radiance-card/README.md');
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest', 'thinking'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -183,6 +183,7 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     repository: null,
     source_license: null,
     manifest_digest: null,
+    thinking: null,
   };
 
   // The first answer does not wait for the file to be read; it says the fingerprint is on its way.
@@ -353,7 +354,16 @@ test('each model of a llama-server router is fingerprinted from its own file', {
   const engine = { url: `http://127.0.0.1:${port}/v1` };
   const names = await namesOf(engine);
   assert.equal(names.length, 1);
-  assert.deepEqual((await whenFingerprinted(await openFacts(), engine, names)).get(names[0]).fingerprint, MODEL_FINGERPRINT);
+  const described = (await whenFingerprinted(await openFacts(), engine, names)).get(names[0]);
+  assert.deepEqual(described.fingerprint, MODEL_FINGERPRINT);
+  // A router's /props is none of its models': whether one reasons is left to asking it.
+  assert.equal(described.thinking, null);
+});
+
+test('llama-server states by its chat template whether the one model it loaded reasons', { timeout: TIMEOUT_MS, skip: await absent('llama-server') }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const described = (await (await openFacts() as any).describe(engine, [engine.model])).get(engine.model);
+  assert.equal(described.thinking, false);
 });
 
 test('a split model is fingerprinted from all of its parts', { timeout: TIMEOUT_MS, skip: await absent('llama-gguf-split', 'llama-server') }, async t => {
@@ -697,6 +707,7 @@ test('a radiance container gives the facts its header states, the license of the
     repository: null,
     source_license: null,
     manifest_digest: null,
+    thinking: null,
   };
   const ready = once(facts, 'changed');
   assert.deepEqual(await facts.ofRadFile(path), { ...known, fingerprint: null, hashing: true, size_stated: false, source_stated: false, quantization_stated: false });
@@ -787,12 +798,13 @@ test('what a fingerprinted model can do is remembered across restarts, can be fo
   const store = join(await scratchDir(), 'model-facts.json');
   const facts = await ModelFacts.open(store);
   const [chats, speaks, partial] = ['b', 'c', 'd'].map(fill => modelIdOf({ kind: 'sha256', value: fill.repeat(64) }));
-  const chatting = { chat: true, completions: true, embeddings: false, tools: true, images: false };
-  const silent = { chat: false, completions: false, embeddings: false, tools: false, images: false };
+  const chatting = { chat: true, completions: true, embeddings: false, tools: true, images: false, thinking: true };
+  const silent = { chat: false, completions: false, embeddings: false, tools: false, images: false, thinking: false };
   assert.equal(facts.capabilities(chats), null);
   await facts.rememberCapabilities(chats, chatting);
   await facts.rememberCapabilities(speaks, silent);
-  await facts.rememberCapabilities(partial, { chat: true });
+  // A record from before `thinking` was asked is a partial one too.
+  await facts.rememberCapabilities(partial, { chat: true, completions: true, embeddings: false, tools: true, images: false });
 
   const restarted = await ModelFacts.open(store);
   assert.deepEqual([restarted.capabilities(chats), restarted.capabilities(speaks), restarted.capabilities(partial)], [chatting, silent, null]);

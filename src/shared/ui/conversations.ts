@@ -44,21 +44,29 @@ const ALL_SAMPLING = Object.keys(SAMPLING_FIELDS) as SamplingField[];
 // and coop-access.ts): it samples by temperature, top_p and seed and drops the rest.
 const POOL_SAMPLING: SamplingField[] = ['temperature', 'top_p', 'seed'];
 
-// The sampling fields `target` (a chat target: a local or network model, or a listing) honors.
-// The node passes every one of them unchanged to an engine (Engine.infer spreads the request into
-// the engine's own body) and over the wire (the `request` carries them whole), so any engine
-// reached that way is sent them all; the node cannot tell which software an engine is, and one
-// that implements less ignores the rest, as OpenAI-compatible servers do. The one path known to
-// drop some is the GPU Pool (a local model whose engine is a `pipeline` or `pipeline-coop`
-// cluster). A listing may be answered by any of its copies, so it gets what all of them honor.
+// The sampling fields `target` (a chat target: a local or network model, or a listing) honors:
+// those the node says its engine reads (`sampling`, src/server/engines/engine-kind.ts), for a
+// network model those every provider's engine reads, and none where that is not known. A GPU Pool
+// model (a local model whose engine is a `pipeline` or `pipeline-coop` cluster) never more than
+// the pool reads. A listing may be answered by any of its copies, so it gets what all of them honor.
 export function acceptedSampling(target): SamplingField[] {
   if (!target) return [];
   if (target.listing) {
     const copies = Array.isArray(target.copies) ? target.copies : [];
-    return copies.reduce((left, copy) => left.filter(field => acceptedSampling(copy).includes(field)), ALL_SAMPLING);
+    return copies.length ? copies.reduce((left, copy) => left.filter(field => acceptedSampling(copy).includes(field)), ALL_SAMPLING) : [];
   }
-  if (target.local && ['pipeline', 'pipeline-coop'].includes(target.cluster?.mode)) return POOL_SAMPLING;
-  return ALL_SAMPLING;
+  const honored = Array.isArray(target.sampling) ? ALL_SAMPLING.filter(field => target.sampling.includes(field)) : [];
+  if (target.local && ['pipeline', 'pipeline-coop'].includes(target.cluster?.mode)) return honored.filter(field => POOL_SAMPLING.includes(field));
+  return honored;
+}
+
+// Whether `target` reasons apart from its answer, so that a chat can ask it not to: a local model
+// the node says does (`thinking`), a network model whose catalog entry says so, and a listing only
+// if every copy does, since any may answer. Unknown is no.
+export function acceptsThinking(target): boolean {
+  if (!target) return false;
+  if (target.listing) return Array.isArray(target.copies) && target.copies.length > 0 && target.copies.every(acceptsThinking);
+  return Array.isArray(target.capabilities) ? target.capabilities.includes('thinking') : target.thinking === true;
 }
 
 const validSamplingValue = (field, value) => {

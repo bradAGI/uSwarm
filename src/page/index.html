@@ -142,13 +142,13 @@
       <div class="chat-list-head"><h3>Conversations</h3><button type="button" class="btn" id="chat-new" data-tip="Start a new conversation"><span data-icon="plus"></span>New</button></div>
       <div class="chat-search"><span data-icon="search"></span><input type="search" id="chat-search" aria-label="Search conversations" aria-controls="conversations" placeholder="Search chats" autocomplete="off" data-tip="Find a conversation by its title or a message in it (Enter opens the first, Escape clears)"></div>
       <ul id="conversations"></ul>
-      <button type="button" class="btn" id="chat-export" data-tip="Save every conversation to a JSON file"><span data-icon="download"></span>Export chats as JSON</button>
+      <button type="button" class="btn" id="chat-export" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-export-menu" data-tip="Save your chats as a file: every conversation as JSON, or this one as Markdown"><span data-icon="download"></span>Export</button>
+      <div class="context-menu" id="chat-export-menu" role="menu" aria-label="Export as" hidden></div>
     </aside>
     <div class="chat-main">
       <div class="strip chat-strip">
         <button type="button" class="btn chat-list-toggle" id="chat-list-toggle" aria-expanded="false" aria-controls="chat-list" data-tip="Show or hide your conversations"><span data-icon="chat"></span>Chats</button>
         <span class="spacer"></span>
-        <button type="button" class="btn" id="chat-export-md" data-tip="Save this conversation to a Markdown file"><span data-icon="download"></span>Markdown</button>
         <button type="button" class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row" data-tip="Give the model standing instructions for this conversation"><span data-icon="edit"></span>System prompt</button>
       </div>
       <div class="chat-editing" role="alert" id="chat-save-issue" hidden>
@@ -734,8 +734,8 @@
             <div class="settings-card">
               <h3 class="settings-card__title">Help</h3>
               <div class="setting-row">
-                <div class="setting-row__text"><span class="setting-row__label">Node log</span><p class="setting-row__hint" id="settings-open-logs-hint">The last lines this node logged, with a level filter, copy and download. Kept in memory only.</p></div>
-                <div class="setting-row__control"><button type="button" class="btn" id="settings-open-logs" aria-describedby="settings-open-logs-hint" data-tip="Show the last lines this node logged"><span data-icon="info"></span>View log</button></div>
+                <div class="setting-row__text"><span class="setting-row__label">Server log</span><p class="setting-row__hint" id="settings-open-logs-hint">The server's most recent log lines, with a level filter, copy and download. Kept in memory only.</p></div>
+                <div class="setting-row__control"><button type="button" class="btn" id="settings-open-logs" aria-describedby="settings-open-logs-hint" data-tip="Show the server's most recent log lines"><span data-icon="info"></span>View log</button></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><span class="setting-row__label">Keyboard shortcuts</span><p class="setting-row__hint" id="settings-open-shortcuts-hint">Every shortcut the page answers to. Press ? anywhere outside a text field to see them.</p></div>

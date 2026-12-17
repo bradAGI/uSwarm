@@ -63,6 +63,9 @@
 //   hashing          true while a fingerprint is still being worked out
 //   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
 //                    template and parameters as well as the weights
+//   thinking         whether the model reasons apart from its answer, as its engine states it
+//                    (src/server/models/thinking-signs.ts): the chat template llama-server shows at
+//                    /props, or the capabilities Ollama lists; null where the engine does not say
 // Every field the model does not state is null.
 //
 // A model is its exact weights, so the fingerprint is the SHA-256 of the weights
@@ -92,13 +95,14 @@ import { CURRENT_REVISION, HubCards } from './hf-hub.ts';
 import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.ts';
 import { isSafeBundleFileName } from '../transfer/file-safety.ts';
 import { RadError, hasRadMagic, readRad } from './rad-header.ts';
+import { ollamaThinks, templateThinks } from './thinking-signs.ts';
 import { log } from '../core/logger.ts';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
 export const SOURCES = ['gguf-file', 'rad-file', 'safetensors-file', 'safetensors-dir', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest', 'thinking'];
 
 const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
 const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
@@ -737,6 +741,7 @@ export class ModelFacts extends EventEmitter {
         ...declaredInGguf(shown.model_info, 'ollama'),
         fingerprint: weights ? sha256Of(weights) : null,
         manifest_digest: SHA256_HEX.test(listed.digest ?? '') ? listed.digest : null,
+        thinking: ollamaThinks(shown),
       });
     };
   }
@@ -748,15 +753,17 @@ export class ModelFacts extends EventEmitter {
     const props = await ask(`${root}/props`, apiKey);
     if (!isObject(props)) return null;
     const entries = await listing(api, apiKey);
+    // /props describes the one model a llama-server loaded at start; a router answers it for none of its models.
+    const thinking = entries.size === 1 && ![...entries.values()][0].status ? templateThinks(props) : null;
     return async name => {
       const entry = entries.get(name);
       if (!entry) return NOTHING;
       const parameters = count(entry.meta?.n_params);
       const facts = await files(servedPath(entry, props, entries.size));
       // A file that counts differently from what the engine loaded has been replaced since.
-      if (facts.source && (!parameters || facts.parameters === parameters)) return facts;
+      if (facts.source && (!parameters || facts.parameters === parameters)) return { ...facts, thinking };
       const tensorBytes = count(entry.meta?.size);
-      return parameters ? record('engine', { parameters, bits_per_weight: bitsPerWeight(tensorBytes, parameters), file_bytes: tensorBytes }) : NOTHING;
+      return parameters ? record('engine', { parameters, bits_per_weight: bitsPerWeight(tensorBytes, parameters), file_bytes: tensorBytes, thinking }) : { ...NOTHING, thinking };
     };
   }
 

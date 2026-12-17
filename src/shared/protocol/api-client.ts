@@ -74,7 +74,7 @@ export type Price = {
 };
 
 // Something a model has shown it can do when its engine was asked: `chat`, legacy `completions`, `embeddings`, calling `tools`, or reading `images`.
-export type Capability = "chat" | "completions" | "embeddings" | "tools" | "images";
+export type Capability = "chat" | "completions" | "embeddings" | "tools" | "images" | "thinking";
 
 // µSwarm's and OpenRouter's routing fields.
 export type RoutingFields = {

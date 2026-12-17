@@ -3,7 +3,7 @@ import { TRUST_SCOPES, trustAllows, trustRank } from '../../shared/protocol/trus
 import type { TrustScope } from '../../shared/protocol/trust-scope.ts';
 import { isListingId } from '../../shared/models/listings.ts';
 import { engineHost, shareState } from '../../shared/models/model-status.ts';
-import { acceptedSampling, acceptsImages, conversationModel, revokeChatApproval, typedSampling } from '../../shared/ui/conversations.ts';
+import { acceptedSampling, acceptsImages, acceptsThinking, conversationModel, revokeChatApproval, typedSampling } from '../../shared/ui/conversations.ts';
 import type { SamplingField } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural, priceText } from '../../lib/format.ts';
@@ -159,6 +159,10 @@ export function renderModelPicker() {
   const images = acceptsImages(selected);
   $('chat-attach').hidden = !images;
   renderAttachments(images);
+  // The Thinking switch only for a model known to reason (acceptsThinking).
+  const thinks = acceptsThinking(selected);
+  $('chat-thinking').closest('label').hidden = !thinks;
+  $('chat-thinking-hint').hidden = !thinks;
   renderSampling();
 }
 
@@ -233,7 +237,7 @@ function showOptions(open, { focus = false } = {}) {
   if (!open) sanitizeMaxTokens();
   pop.hidden = !open;
   $('chat-options-btn').setAttribute('aria-expanded', String(open));
-  if (open && focus) $('chat-thinking').focus();
+  if (open && focus) $($('chat-thinking').closest('label').hidden ? 'chat-max-tokens' : 'chat-thinking').focus();
   if (!open && focus) $('chat-options-btn').focus();
 }
 

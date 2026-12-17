@@ -176,6 +176,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `src/server/engines/engine-detection.ts` | Finds engines already running on this machine so the owner picks from a list |
+| `src/server/engines/engine-kind.ts` | Which software an engine is, from what it says of itself, and the sampling fields each kind honors |
 | `src/server/engines/engine-paths.ts` | Maps a file path an engine in a container names to the folder on this machine, and refuses paths outside it |
 | `src/server/engines/engine-registry.ts` | The engines and their models: listing, capability probes, `modelIdOf` and which models are loaded |
 | `src/server/engines/engine.ts` | The client for one OpenAI-compatible engine: list models, probe capabilities, stream a reply |
@@ -200,6 +201,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/models/model-library.ts` | Scans `models_dir` so files no engine has loaded can still be verified and seeded |
 | `src/server/models/models-disk.ts` | `ModelsDisk`: the free and total space of the disk that holds `models_dir`, read with `statfs` now and then |
 | `src/server/models/rad-header.ts` | Reads a radiance `.rad` container's header, metadata and weight directory, never its weights |
+| `src/server/models/thinking-signs.ts` | Whether a model reasons, as its engine states it: llama-server's chat template, Ollama's capabilities |
 
 ### src/server/network: peers and the swarm
 
@@ -784,6 +786,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/economy/receipt-store.test.ts` | The receipt store: once per receipt, restarts, floods, nothing unverified |
 | `tests/server/economy/spot-checks.test.ts` | Spot checks on real nodes, and an impostor caught |
 | `tests/server/engines/engine-paths.test.ts` | Mapping engine paths to this machine with real folders and links |
+| `tests/server/engines/engine-kind.test.ts` | Telling engines apart by what they say of themselves, and the sampling table |
+| `tests/server/engines/engine.test.ts` | What a model shows it can do when asked, reasoning included |
 | `tests/server/engines/loaded.test.ts` | Whether a model is loaded, as real engines report it, and how askers use it |
 | `tests/server/engines/managed-engine.test.ts` | How the built-in llama-server is started: its context window and GPU layers settings |
 | `tests/server/engines/managed-privacy.test.ts` | The managed engine's release choice and install, and relay-only mode |
@@ -806,9 +810,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/models/local-models.test.ts` | The scan for local snapshots and GGUF files |
 | `tests/server/models/model-facts.test.ts` | Facts and fingerprints from real files, engines and the Hugging Face cache |
 | `tests/server/models/rad-header.test.ts` | The `.rad` reader against real, damaged and hostile containers |
+| `tests/server/models/thinking-signs.test.ts` | Reasoning read from real chat templates, a real llama-server and Ollama's capabilities |
 | `tests/server/network/groups.test.ts` | Private groups, alone and between real nodes |
 | `tests/server/network/network-memory.test.ts` | What a node remembers of peers and demand, bounded and saved |
 | `tests/server/network/dht.test.ts` | A node whose identity-derived DHT port cannot be bound takes another one |
+| `tests/server/network/network-catalog.test.ts` | What a network model says of reasoning and sampling across its providers |
 | `tests/server/network/peer-network.test.ts` | Peers blocked by hand, added by address, and seen before, between real nodes |
 | `tests/server/network/routes.test.ts` | Routes between real nodes: sorts, named peers, price limits, fallback models |
 | `tests/server/network/sharing-gate.test.ts` | The idle and power rules for serving peers |

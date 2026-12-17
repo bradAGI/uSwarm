@@ -58,7 +58,7 @@ sender's claim.
 |---|---|---|
 | `announce` | The sender's nickname | `nickname` |
 | `peers` | Peers the sender is connected to, for the receiver to dial | `peers[]`: `peer_id`, `address` |
-| `catalog` | The models the sender serves, at its posted prices, and its GPU Pool if it lends one | `models[]` (see `catalogModel`: `model_id`, `name`, `price`, `fingerprint`, the facts read from the weights, and claims such as `license`, `capabilities`, `loaded`, `ollama_tag`, `downloadable`, `source_stated`), `gpu_pool` (see `normalizeGpuPool`) |
+| `catalog` | The models the sender serves, at its posted prices, and its GPU Pool if it lends one | `models[]` (see `catalogModel`: `model_id`, `name`, `price`, `fingerprint`, the facts read from the weights, and claims such as `license`, `capabilities`, `sampling`, `loaded`, `ollama_tag`, `downloadable`, `source_stated`), `gpu_pool` (see `normalizeGpuPool`) |
 | `wanted` | Models the sender was asked for, or asked for itself, that nobody served; replaces its last list | `models[]`: `model_id`, `name`, `fingerprint`, `ollama_tag` |
 
 ### Inference
@@ -134,7 +134,12 @@ Fingerprints (`FINGERPRINT_KINDS`) name a model's exact weights in one of three 
 | `hf-revision` | A Hugging Face repository in lowercase, `@`, and the 40-hex commit it was downloaded at |
 
 A catalog's `capabilities` are drawn from `CAPABILITIES`: `chat`, `completions`, `embeddings`,
-`tools`, `images`.
+`tools`, `images`, `thinking` (the model reasons apart from its answer, so a chat may ask it not to;
+no request needs it). Its `sampling` lists the sampling fields the provider's engine honors, drawn
+from `SAMPLING_PARAMETERS`: `temperature`, `top_p`, `frequency_penalty`, `presence_penalty`, `seed`,
+`stop`. A receiver drops names it does not know, so an older node reads `thinking` as absent, and
+an entry without `sampling`, from an older node, honors none. The network model shows `thinking`
+when any provider claims it, like the other capabilities, and only the sampling every provider claims.
 
 ## Streams
 

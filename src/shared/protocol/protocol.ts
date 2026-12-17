@@ -8,7 +8,7 @@
 // message carries is read by inference-request.ts.
 import {
   InvalidRequestError, MAX_EMBEDDING_DIMENSIONS, MAX_EMBEDDING_INPUTS, MAX_NAME_LENGTH, MAX_TOOL_CALLS,
-  MAX_TOOL_CALL_ID_LENGTH, TOOL_NAME, bitsPerWeight, inferenceRequest, isKeyOf,
+  MAX_TOOL_CALL_ID_LENGTH, SAMPLING_PARAMETERS, TOOL_NAME, bitsPerWeight, inferenceRequest, isKeyOf,
 } from './inference-request.ts';
 import { normalizeQuantization } from '../models/quantization.ts';
 import { normalizeNonce, normalizeOffer, normalizeReceipt, normalizeReceiptIds, normalizeReceipts } from '../economy/receipts.ts';
@@ -32,7 +32,9 @@ export const CAPABILITY_REFUSAL = 'This node cannot do what the request needs wi
 export const IMAGES_REFUSAL = 'This node does not take images from peers';
 
 // What a request can ask of a model, and what a model has shown it can do when its engine was asked.
-export const CAPABILITIES = ['chat', 'completions', 'embeddings', 'tools', 'images'];
+// `thinking` is whether it reasons apart from its answer, which a chat may ask it not to; no request needs it.
+// A node drops a capability it does not know, so one added here reads as absent to older nodes.
+export const CAPABILITIES = ['chat', 'completions', 'embeddings', 'tools', 'images', 'thinking'];
 // How a generated reply ended, in OpenAI's words.
 export const FINISH_REASONS = ['stop', 'length', 'tool_calls'];
 
@@ -153,6 +155,8 @@ const FRAMES = {
 // the Hugging Face repository the sender says they are a copy of (src/shared/models/listings.ts), with
 // `source_stated` true when that is only its owner's word and nothing read from the weights, and
 // `repository`, for weights served straight from one, that repository as its engine writes it.
+// `sampling` lists the sampling fields its engine honors (SAMPLING_PARAMETERS); an entry from a
+// node too old to say has none, and unknown names are dropped.
 function catalogModel(m) {
   const model_id = isObject(m) ? id(m.model_id) : null;
   const posted = model_id && price(m.price);
@@ -181,6 +185,7 @@ function catalogModel(m) {
     loaded: typeof m.loaded === 'boolean' ? m.loaded : null,
     ollama_tag: ollamaTag(m.ollama_tag),
     capabilities: Array.isArray(m.capabilities) ? CAPABILITIES.filter(capability => m.capabilities.includes(capability)) : [],
+    sampling: Array.isArray(m.sampling) ? SAMPLING_PARAMETERS.filter(field => m.sampling.includes(field)) : [],
     downloadable: m.downloadable === true,
   };
 }

@@ -26,7 +26,7 @@ async function load() {
     part('node-logs-lines').html = lines.length
       ? lines.map(line => `<span class="node-logs__line node-logs__line--${esc(line.level)}">${esc(lineText(line))}</span>`).join('\n')
       : '<span class="muted">No lines at this level yet.</span>';
-    $('node-logs-count').textContent = `${plural(lines.length, 'line')}; the node keeps its last ${capacity}.`;
+    $('node-logs-count').textContent = `${plural(lines.length, 'line')} of the last ${capacity} kept.`;
     const view = $('node-logs-lines');
     view.scrollTop = view.scrollHeight;
   } catch (err) {
@@ -37,7 +37,7 @@ async function load() {
 
 export function openNodeLogs() {
   const modal = openDialog({
-    title: 'Node log',
+    title: 'Server log',
     body: `<div class="node-logs">
         <div class="node-logs__bar">
           ${selectInput({ id: 'node-logs-level', ariaLabel: 'Show lines at this level and worse', options: LEVELS.map(([value, label]) => ({ value, label, selected: value === level })) })}
@@ -47,7 +47,7 @@ export function openNodeLogs() {
           ${button({ tip: 'Save the lines shown as a text file', label: 'Download', html: icon('download'), data: { action: 'download' } })}
         </div>
         <pre class="node-logs__lines" id="node-logs-lines" tabindex="0" aria-label="Log lines, oldest first"></pre>
-        <p class="hint">The lines this node wrote to its error output, kept in memory only. They never hold a key, a token or what a content check read.</p>
+        <p class="hint">The lines the server wrote to its error output, kept in memory only. They never hold a key, a token or what a content check read.</p>
       </div>
       <div class="modal-actions">${button({ tip: 'Close the log', label: 'Close', attributes: { 'data-close': '' } })}</div>`,
     actions: {
