@@ -1,7 +1,7 @@
 // The owner's API keys (src/server/http/api-keys.ts): how they are kept, checked and limited, and what is counted against each.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { dayOf } from '../../../src/shared/economy/activity.ts';
@@ -150,4 +150,25 @@ test('the address the keyed API listens on is a host this machine has and a port
   for (const bad of ['8090', ':8090', '127.0.0.1', '127.0.0.1:0', '127.0.0.1:65536', 'example.com:8090', '::1:8090', 'http://127.0.0.1:8090', 7]) {
     await assert.rejects(settings.update({ api_listen: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'api_listen', String(bad));
   }
+});
+
+test('a key records when it was made and when it last let a request in, kept across a restart, and a key stored before that was recorded reads as never used', async () => {
+  const path = await keysFile();
+  const keys = await ApiKeys.open(path);
+  const made = await keys.create({ name: 'tracked' });
+  const before = keys.list(NOON).find(row => row.id === made.id);
+  assert.ok(Number.isSafeInteger(before.created_at) && before.created_at > 0);
+  assert.equal(before.last_used_at, null);
+  const held = keys.authenticate(made.key);
+  keys.admit(held, NOON - DAY_MS);
+  keys.admitRate(held, NOON);
+  await keys.close();
+  assert.equal((await ApiKeys.open(path)).list(NOON).find(row => row.id === made.id).last_used_at, NOON);
+
+  // A file written before last use was recorded: its keys still load.
+  const stored = JSON.parse(await readFile(path, 'utf8'));
+  for (const key of stored.keys) delete key.last_used_at;
+  await writeFile(path, JSON.stringify(stored));
+  const older = (await ApiKeys.open(path)).list(NOON).find(row => row.id === made.id);
+  assert.deepEqual([older.name, older.last_used_at], ['tracked', null]);
 });

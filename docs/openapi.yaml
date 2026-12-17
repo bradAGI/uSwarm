@@ -2762,7 +2762,7 @@ components:
               properties:
                 url: { type: [string, 'null'], description: 'The URL where the keyed API answers, or null when it does not listen.' }
                 error: { type: [string, 'null'], description: 'Why it does not listen where `api_listen` says, or null.' }
-            keys: { type: array, items: { type: object, additionalProperties: true }, description: 'Every key, newest first, with `id`, `name`, `prefix`, `created_at`, `revoked`, `limits`, and its use `today` and over the `last_30_days` (`requests`, `prompt_tokens`, `completion_tokens`, `credits` in base units).' }
+            keys: { type: array, items: { type: object, additionalProperties: true }, description: 'Every key, newest first, with `id`, `name`, `prefix`, `created_at` and `last_used_at` (milliseconds since the Unix epoch; `last_used_at` null until a request comes through it), `revoked`, `limits`, and its use `today` and over the `last_30_days` (`requests`, `prompt_tokens`, `completion_tokens`, `credits` in base units).' }
         version: { type: string, description: 'The version of µSwarm this node runs.' }
         shell:
           type: [object, 'null']
