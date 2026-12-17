@@ -64,13 +64,13 @@ test('where the node gave no speed or wait, the page works them out from the rep
 
 test('a refusal for lack of credit says how long a reply the credit holds; any other refusal does not', async t => {
   const short = await asking(t, 502, { error: { message: 'Not enough credit', code: 'insufficient_credit', retry_max_tokens: 120 } });
-  await assert.rejects(short.result, error => error.message === 'Not enough credit' && error.retryMaxTokens === 120);
+  await assert.rejects(short.result, (error: any) => error.message === 'Not enough credit' && error.retryMaxTokens === 120);
   t.mock.restoreAll();
   const none = await asking(t, 502, { error: { message: 'Not enough credit for any reply', code: 'insufficient_credit', retry_max_tokens: null } });
-  await assert.rejects(none.result, error => Object.hasOwn(error, 'retryMaxTokens') && error.retryMaxTokens === null);
+  await assert.rejects(none.result, (error: any) => Object.hasOwn(error, 'retryMaxTokens') && error.retryMaxTokens === null);
   t.mock.restoreAll();
   const other = await asking(t, 404, { error: { message: 'No engine or peer serves "x"' } });
-  await assert.rejects(other.result, error => error.message === 'No engine or peer serves "x"' && !Object.hasOwn(error, 'retryMaxTokens'));
+  await assert.rejects(other.result, (error: any) => error.message === 'No engine or peer serves "x"' && !Object.hasOwn(error, 'retryMaxTokens'));
 });
 
 test('a reply that ends without saying who answered is an error, not an anonymous answer', async t => {
