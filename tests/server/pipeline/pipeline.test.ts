@@ -41,6 +41,7 @@ import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, s
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../../src/server/pipeline/pipeline-env.ts';
 import { discoverRunningEngineCandidates } from '../../../src/server/engines/engine-detection.ts';
 import { ALONE, request, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
+import { hubTree, isTreeRequest } from '../../support/hub-tree.ts';
 import { absent, requirement } from '../../support/requirements.ts';
 
 // Starts a pool, as the owner would by pressing Start again: a helper listed as a peer can take a
@@ -376,6 +377,7 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
     'model-00004-of-00004.safetensors': minimalSafetensors,
   };
   const srv = createServer((req, res) => {
+    if (isTreeRequest(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(hubTree(files))); return; }
     const name = req.url.split('/').pop();
     fetched.push(name);
     if (!files[name]) { res.writeHead(404); res.end(); return; }
@@ -1111,6 +1113,7 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
   }
   const requestedFiles = [];
   const hfServer = createServer((req, res) => {
+    if (isTreeRequest(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(hubTree(files))); return; }
     const file = decodeURIComponent(req.url.split('/').pop());
     requestedFiles.push(file);
     if (!Object.hasOwn(files, file)) {
@@ -1636,6 +1639,9 @@ test('resumable shard downloads preserve .part on abort and resume via HTTP 206 
     const fetchFn = async (url, init: any = {}) => {
       const path = String(url);
       const method = (init.method || 'GET').toUpperCase();
+      if (isTreeRequest(path)) {
+        return Response.json(hubTree({ 'config.json': cfgBuf, 'model.safetensors.index.json': idxBuf, 'model-00001-of-00002.safetensors': fullShard }));
+      }
       if (path.endsWith('/config.json')) {
         return new Response(cfgBuf, { status: 200, headers: { 'content-length': String(cfgBuf.length) } });
       }

@@ -9,6 +9,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { isRepoId } from '../models/hf-snapshot.ts';
+import { gitBlobSha1File, sha256File } from '../transfer/file-safety.ts';
 import { USER_AGENT } from '../system/user-agent.ts';
 
 // A repository shards are fetched from: owner and name, each as Hugging Face allows it, so that no
@@ -114,7 +115,21 @@ export async function hasAllStageShards({ dir, startLayer, endLayer, numLayers, 
   }
 }
 
-async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = null, token = null, expectedBytes = 0, onBytes = null } = {}) {
+// Downloads `url` to `destPath` through `<destPath>.part`, resuming a partial file by HTTP Range.
+// The file takes its own name only once `verify(partPath)` resolves; a file that fails it is
+// deleted, so the next start downloads it again from the beginning rather than resuming bad bytes.
+async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = null, token = null, expectedBytes = 0, onBytes = null, verify = null }: { fetchFn?: typeof fetch; signal?: AbortSignal | null; token?: string | null; expectedBytes?: number; onBytes?: ((delta: number, total: number, resumed: boolean) => void) | null; verify?: ((partPath: string) => Promise<void>) | null } = {}) {
+  const promote = async (partPath: string) => {
+    if (verify) {
+      try {
+        await verify(partPath);
+      } catch (err) {
+        await rm(partPath, { force: true }).catch(() => {});
+        throw err;
+      }
+    }
+    await rename(partPath, destPath);
+  };
   const headers: Record<string, string> = { 'user-agent': USER_AGENT };
   if (token) headers.authorization = `Bearer ${token}`;
   // Deterministic `.part` path so closing/reopening the app resumes seamlessly via HTTP Range!
@@ -126,7 +141,7 @@ async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = 
   } catch {}
   // If we already have the exact full file on disk from a prior interrupted run, promote immediately!
   if (existingBytes > 0 && expectedBytes > 0 && existingBytes === expectedBytes) {
-    await rename(partPath, destPath);
+    await promote(partPath);
     if (onBytes) onBytes(existingBytes, expectedBytes, true);
     return true;
   }
@@ -144,7 +159,7 @@ async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = 
     const m = /\/(\d+)$/.exec(cr);
     const totalFrom416 = m ? Number(m[1]) : expectedBytes;
     if (totalFrom416 > 0 && existingBytes === totalFrom416) {
-      await rename(partPath, destPath);
+      await promote(partPath);
       if (onBytes) onBytes(existingBytes, totalFrom416, true);
       return true;
     }
@@ -191,8 +206,65 @@ async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = 
   if (totalBytes > 0 && written < totalBytes) {
     throw new Error(`Incomplete shard download for ${basename(destPath)} (${written}/${totalBytes} bytes)`);
   }
-  await rename(partPath, destPath);
+  await promote(partPath);
   return true;
+}
+
+// What Hugging Face says each file of `repo` at `revision` holds: the SHA-256 of a file kept in LFS
+// (every weights shard) and the git blob id of any file, by path. A helper downloads what a head
+// names, so nothing it downloads is taken on the head's word or the transfer's: every file is held
+// to this list, and when the hub does not give it, nothing is downloaded.
+const MAX_DIGEST_PAGES = 20;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const GIT_OID_HEX = /^[0-9a-f]{40}$/;
+
+async function listShardDigests({ origin, repo, revision, fetchFn, signal, token }) {
+  const headers: Record<string, string> = { 'user-agent': USER_AGENT };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const base = origin.replace(/\/$/, '');
+  const digests = new Map<string, { sha256: string | null; gitOid: string | null }>();
+  let url = `${base}/api/models/${repo}/tree/${encodeURIComponent(revision)}?recursive=true`;
+  for (let page = 0; url; page++) {
+    if (page >= MAX_DIGEST_PAGES) throw new Error(`The file list of ${repo} is longer than ${MAX_DIGEST_PAGES} pages`);
+    const res = await fetchFn(url, { headers, redirect: 'follow', signal });
+    if (!res.ok) {
+      await res.body?.cancel?.().catch?.(() => {});
+      throw new Error(`Hugging Face did not list the files of ${repo}@${revision} (HTTP ${res.status}), so no shard is downloaded unchecked`);
+    }
+    const entries = await res.json().catch(() => null);
+    if (!Array.isArray(entries)) throw new Error(`Hugging Face's file list of ${repo}@${revision} is not a list`);
+    for (const entry of entries) {
+      if (!entry || entry.type !== 'file' || typeof entry.path !== 'string') continue;
+      digests.set(entry.path, {
+        sha256: typeof entry.lfs?.oid === 'string' && SHA256_HEX.test(entry.lfs.oid) ? entry.lfs.oid : null,
+        gitOid: typeof entry.oid === 'string' && GIT_OID_HEX.test(entry.oid) ? entry.oid : null,
+      });
+    }
+    const next = res.headers?.get?.('link')?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
+    url = next ? new URL(next, base).href : null;
+  }
+  return digests;
+}
+
+// A check of a downloaded file against what the hub lists for `path`: its SHA-256 where it has one
+// (always so for weights), else its git blob id. A file the hub does not list, or weights with no
+// SHA-256, are refused.
+function verifierFor(digests: Map<string, { sha256: string | null; gitOid: string | null }>, path: string) {
+  return async (partPath: string) => {
+    const listed = digests.get(path);
+    if (listed?.sha256) {
+      const actual = await sha256File(partPath);
+      if (actual !== listed.sha256) throw new Error(`SHA-256 of ${path} does not match Hugging Face's (expected ${listed.sha256.slice(0, 12)}…, got ${actual.slice(0, 12)}…)`);
+      return;
+    }
+    if (path.endsWith('.safetensors')) throw new Error(`Hugging Face lists no SHA-256 for ${path}, so it is not used`);
+    if (listed?.gitOid) {
+      const actual = await gitBlobSha1File(partPath);
+      if (actual !== listed.gitOid) throw new Error(`${path} does not match Hugging Face's copy (git blob ${listed.gitOid.slice(0, 12)}…, got ${actual.slice(0, 12)}…)`);
+      return;
+    }
+    throw new Error(`Hugging Face does not list ${path}, so it is not used`);
+  };
 }
 
 // Downloads ONLY `config.json` + `model.safetensors.index.json` (~50 KB) into `targetDir` so Head
@@ -271,6 +343,10 @@ export async function ensureStageShards({
     }
   } catch {}
   const baseUrl = `${origin.replace(/\/$/, '')}/${repo}/resolve/${encodeURIComponent(revision)}`;
+  // Asked once, and only when something is to be downloaded.
+  let listed: Promise<Map<string, { sha256: string | null; gitOid: string | null }>> | null = null;
+  const digests = () => (listed ??= listShardDigests({ origin, repo, revision, fetchFn, signal, token }));
+  const checked = async (path: string) => ({ verify: verifierFor(await digests(), path) });
 
   const downloaded = [];
   let skipped = 0;
@@ -278,7 +354,7 @@ export async function ensureStageShards({
   // 1. Ensure config.json
   const cfgPath = join(dir, 'config.json');
   if (!(await existsNonEmpty(cfgPath))) {
-    const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token });
+    const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token, ...await checked('config.json') });
     if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
     downloaded.push('config.json');
   } else {
@@ -290,7 +366,7 @@ export async function ensureStageShards({
   const idxPath = join(dir, 'model.safetensors.index.json');
   if (!resolvedIndex) {
     if (!(await existsNonEmpty(idxPath))) {
-      const ok = await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token });
+      const ok = await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token, ...await checked('model.safetensors.index.json') });
       if (ok) downloaded.push('model.safetensors.index.json');
     } else {
       skipped++;
@@ -403,6 +479,7 @@ export async function ensureStageShards({
             signal,
             token,
             expectedBytes: knownSizes.get(shard) || 0,
+            ...await checked(shard),
             onBytes(delta, total, isResumedCredit) {
               if (isResumedCredit) {
                 resumedHandled = true;
@@ -442,9 +519,9 @@ export async function ensureStageShards({
         skipped++;
         return;
       }
-      let ok = await downloadFileResumable(`${baseUrl}/${tf}`, dest, { fetchFn, signal, token });
+      let ok = await downloadFileResumable(`${baseUrl}/${tf}`, dest, { fetchFn, signal, token, ...await checked(tf) });
       if (!ok && tf === 'chat_template.jinja') {
-        ok = await downloadFileResumable(`${baseUrl}/tokenizer-compat/${tf}`, dest, { fetchFn, signal, token });
+        ok = await downloadFileResumable(`${baseUrl}/tokenizer-compat/${tf}`, dest, { fetchFn, signal, token, ...await checked(`tokenizer-compat/${tf}`) });
       }
       if (ok) downloaded.push(tf);
     }));

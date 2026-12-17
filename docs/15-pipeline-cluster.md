@@ -1,6 +1,6 @@
 # GPU Pool
 
-A GPU Pool runs one Hugging Face safetensors model across several machines by pipeline parallelism: each machine holds a contiguous range of layers, and only activations cross the network between them. Machines can mix Apple Silicon (MLX), NVIDIA (CUDA), AMD (ROCm) and CPU. Each downloads only the shards its layers need.
+A GPU Pool runs one Hugging Face safetensors model across several machines by pipeline parallelism: each machine holds a contiguous range of layers, and only activations cross the network between them. Machines can mix Apple Silicon (MLX), NVIDIA (CUDA), AMD (ROCm) and CPU. Each downloads only the shards its layers need, from Hugging Face, and uses a shard only once it matches the SHA-256 Hugging Face lists for it (other files: their git blob id); when the hub does not list the repository's files, nothing is downloaded.
 
 ## GPU Pool or cluster
 

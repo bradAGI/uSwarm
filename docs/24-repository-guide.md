@@ -675,6 +675,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/relay.ts` | A local Nostr relay over a real WebSocket, for discovery tests |
 | `tests/support/memory-event-repository.ts` | An in-memory event store for the test relay, used when `better-sqlite3` has no build for this Node.js |
 | `tests/support/memory-stream.ts` | One side of an iroh stream held in memory, for tests that send exactly what a hostile peer would |
+| `tests/support/hub-tree.ts` | What Hugging Face's tree API lists for a repository's files, with their digests, for test servers that stand in for the hub |
 | `tests/support/requirements.ts` | Checks once per process which optional pieces the machine has, so a test that needs a missing one is skipped with its reason |
 | `tests/support/schema-check.ts` | Checks a value against a schema of the OpenAPI spec |
 | `tests/support/test-engines.ts` | Puts the llama.cpp build `npm run test:setup` downloaded first on PATH |
@@ -809,7 +810,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/network/wanted-list.test.ts` | The wanted list, alone and between real nodes |
 | `tests/server/pipeline/pipeline.test.ts` | Layer splits, the wire format, and pipelines across paired nodes with the stand-in worker |
 | `tests/server/pipeline/pipeline-wire.test.ts` | Pipeline frames round-trip, and a peer's oversized or malformed frame is refused from its header |
-| `tests/server/pipeline/pipeline-shards.test.ts` | Shard downloads never fetch an unsafe name from the index, never promote a cut-short file, and refuse a bad repository id |
+| `tests/server/pipeline/pipeline-shards.test.ts` | Shard downloads are held to the hub's digests, never fetch an unsafe name from the index, never promote a cut-short file, and refuse a bad repository id |
 | `tests/server/pipeline/cluster/coop-access.test.ts` | Co-op chat with a pooled model is answered only for contributors of a running pool, within a pooled reply's bounds |
 | `tests/server/pipeline/cluster/privacy-shield.test.ts` | Decoy padding hides a prompt's exact length, keeps its real tokens first and never pads with an end token |
 | `tests/server/safety/moderation.test.ts` | The content check, alone and with real engines |
