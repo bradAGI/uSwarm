@@ -34,7 +34,8 @@ test('a blocked peer is let go at once, refused when it comes back, and met agai
   await stateWhen(owner, state => state.refused_peers > 0);
   await stateWhen(again, state => peerRow(state, idOf(friend)));
   assert.ok(!peerRow(owner.facade.state(), pestId));
-  assert.ok(!peerRow(again.facade.state(), idOf(owner)));
+  // It may see the owner for the moment before the owner's closing reaches it.
+  await stateWhen(again, state => !peerRow(state, idOf(owner)));
   assert.ok(peerRow(owner.facade.state(), idOf(friend)), 'the friend stays');
   // A blocked peer is listed among those met before, never among those connected.
   assert.ok(owner.facade.state().seen_peers.some(peer => peer.peer_id === pestId));
