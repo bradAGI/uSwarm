@@ -7,12 +7,14 @@ import { installManagedEngine, saveSettings } from '../../store/actions/settings
 import { DISCLAIMER_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { icon } from '../../components/icon.ts';
+import { button } from '../../components/button.ts';
 import { $, into } from '../../components/dom.ts';
 import { trailingSwitch } from '../../components/switch.ts';
 import { renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { fillSettings } from '../settings/settings-form.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
+import { chooseTheme, isDarkShown, onThemeChange } from '../shell/theme.ts';
 
 // The model the second step offers: the file as its repository lists it (size read 2026-12-11).
 const FIRST_MODEL = {
@@ -135,7 +137,17 @@ export function renderWelcomeEngine() {
   }
 }
 
+// The theme is the page's own preference, kept in this browser, so it changes at once rather than on Continue.
+const THEME_CHOICES = [{ theme: 'light', label: 'Light', icon: 'sun' }, { theme: 'dark', label: 'Dark', icon: 'moon' }] as const;
+const welcomeThemeRow = () => `<div class="welcome-toggle welcome-theme" role="group" aria-labelledby="w-theme-title" aria-describedby="w-theme-hint"><span><strong id="w-theme-title">Appearance</strong><small id="w-theme-hint">Light or dark look. The toolbar’s theme button can also follow your system.</small></span><span class="segmented" id="w-theme">${
+  THEME_CHOICES.map(c => button({ kind: 'bare', label: c.label, html: icon(c.icon), tip: `Show the ${c.label.toLowerCase()} look`, pressed: false, data: { theme: c.theme } })).join('')}</span></div>`;
+const fillWelcomeTheme = () => {
+  const shown = isDarkShown() ? 'dark' : 'light';
+  for (const b of $('w-theme').querySelectorAll<HTMLElement>('button[data-theme]')) b.setAttribute('aria-pressed', String(b.dataset.theme === shown));
+};
+
 export function fillWelcomeToggles() {
+  fillWelcomeTheme();
   for (const t of WELCOME_TOGGLES) {
     $(t.id).closest<HTMLElement>('.welcome-toggle').hidden = !getState().node || !t.shown();
     $<HTMLInputElement>(t.id).checked = Boolean(getState().node?.settings[t.setting]);
@@ -236,7 +248,13 @@ export function mountWelcomeScreen() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;
   into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
-  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => trailingSwitch({ tip: t.tip, label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
+  into($('welcome-toggles')).html = welcomeThemeRow() + WELCOME_TOGGLES.map(t => trailingSwitch({ tip: t.tip, label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
+  $('w-theme').addEventListener('click', e => {
+    const choice = (e.target as HTMLElement).closest<HTMLElement>('button[data-theme]');
+    if (choice) chooseTheme(choice.dataset.theme);
+  });
+  fillWelcomeTheme();
+  onThemeChange(fillWelcomeTheme);
 
   $('disclaimer-accept-btn').addEventListener('click', () => {
     storage.write(DISCLAIMER_KEY, 1);

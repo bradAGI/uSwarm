@@ -15,6 +15,12 @@ const THEME_ICONS: Record<string, IconName> = { system: 'monitor', light: 'sun',
 
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
 let chosenTheme = 'system';
+const themeListeners: Array<() => void> = [];
+
+// Whether the page shows its dark look now, whichever theme was chosen.
+export const isDarkShown = () => document.documentElement.dataset.theme === 'dark';
+// Called after every change of the theme shown, so another control can follow it.
+export const onThemeChange = (listener: () => void) => { themeListeners.push(listener); };
 
 // The theme the root shows: the one chosen, or for `system` the device's.
 export const shownTheme = (theme: string, deviceIsDark: boolean) => (theme === 'system' ? (deviceIsDark ? 'dark' : 'light') : theme);
@@ -29,6 +35,7 @@ function applyTheme(theme) {
   rail.setAttribute('aria-label', `Theme: ${THEMES[theme]}`);
   rail.dataset.tip = `Theme: ${THEMES[theme]}. Switch between light, dark and the system’s theme`;
   part('rail-theme').html = icon(THEME_ICONS[theme]);
+  for (const listener of themeListeners) listener();
 }
 
 interface ThemeChanger {
@@ -49,16 +56,21 @@ const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const showRailTheme = () => { $('rail-theme').hidden = currentDesign() !== 'studio'; };
 const savedTheme = storage.read(THEME_KEY, 'system');
 
+// Saves and shows `theme` (`system`, `light` or `dark`), with the same cross-fade as the toolbar's button.
+export function chooseTheme(theme: string) {
+  if (!Object.hasOwn(THEMES, theme)) return;
+  storage.write(THEME_KEY, theme);
+  themeChange(() => applyTheme(theme), {
+    startViewTransition: document.startViewTransition?.bind(document),
+    lessMotion: lessMotion.matches,
+  });
+}
+
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountTheme() {
   const advance = (e: Event) => {
     const names = Object.keys(THEMES);
-    const next = names[(names.indexOf((e.currentTarget as HTMLElement).dataset.theme) + 1) % names.length];
-    storage.write(THEME_KEY, next);
-    themeChange(() => applyTheme(next), {
-      startViewTransition: document.startViewTransition?.bind(document),
-      lessMotion: lessMotion.matches,
-    });
+    chooseTheme(names[(names.indexOf((e.currentTarget as HTMLElement).dataset.theme) + 1) % names.length]);
   };
   $('theme-toggle').addEventListener('click', advance);
   // The device switched between light and dark: the page follows it, with the same cross-fade.

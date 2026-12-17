@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Dark mode switch in the welcome screen:** the Preferences & privacy step now has an Appearance row with a Light / Dark toggle that changes the theme at once and stays in step with the toolbar's theme button.
 - **Per-chat server-enforced trust lock (`uswarm.trust_scope`):** lock any conversation or API request to `local` (this device only), `own` (paired devices and configured LAN engines), `groups` (paired devices and private groups), or `public` (any peer). Enforced by the node across local engines, GPU Pools, whole-model peers, and failover — refused with 404 rather than widened.
 - **Local secret & PII redaction in Chat:** scans outgoing messages locally before sending off-device for API keys, tokens, private keys, database URLs, passwords, emails, phone numbers, SSNs, and Luhn-valid card numbers, with one-click reversible placeholder redaction restored locally in the reply.
 - **AMD ROCm Radiance stack & GPU Pool speedups:** added `radiance` (`stilldeadcode/radiance:2.9.0`) to `docker-compose.gpu.yml` and auto-detection on `http://127.0.0.1:8001/v1`, defaulted ROCm stage workers to `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE` and `HSA_ENABLE_IPC_MODE_LEGACY=0`, and accelerated `Qwen4Exp` short-context QSA indexing and ROCm MoE/linear-attention execution.
