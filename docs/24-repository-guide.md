@@ -806,6 +806,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/network/groups.test.ts` | Private groups, alone and between real nodes |
 | `tests/server/network/network-memory.test.ts` | What a node remembers of peers and demand, bounded and saved |
 | `tests/server/network/dht.test.ts` | A node whose identity-derived DHT port cannot be bound takes another one |
+| `tests/server/network/network-catalog.test.ts` | What a network model says of reasoning and sampling across its providers |
 | `tests/server/network/peer-network.test.ts` | Peers blocked by hand, added by address, and seen before, between real nodes |
 | `tests/server/network/routes.test.ts` | Routes between real nodes: sorts, named peers, price limits, fallback models |
 | `tests/server/network/sharing-gate.test.ts` | The idle and power rules for serving peers |

@@ -2094,10 +2094,12 @@ components:
         output: { $ref: '#/components/schemas/BaseUnits', description: 'Base units of credit per million tokens written (reply tokens).' }
     Capability:
       type: string
-      enum: [chat, completions, embeddings, tools, images]
+      enum: [chat, completions, embeddings, tools, images, thinking]
       description: |
         Something a model has shown it can do when its engine was asked: `chat`, legacy `completions`,
         `embeddings`, calling `tools`, or reading `images`. A request needs the capabilities its fields use.
+        `thinking` says the model reasons apart from its answer (its engine's chat template or Ollama says so,
+        or its first words when asked were reasoning), so a chat can ask it not to; no request needs it.
 
     # ──────────── Routing extensions (shared by every inference route) ────────────
     RoutingFields:
@@ -2978,9 +2980,14 @@ components:
             total_bytes: { type: integer, minimum: 0, description: 'The size of that disk in bytes.' }
         engines:
           type: array
-          description: Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.
+          description: |
+            Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.
+            Each model also has `thinking` (whether it reasons apart from its answer, as its engine states it or as
+            it showed when asked; null while neither has said) and `sampling` (the sampling fields its engine
+            honors, of `temperature`, `top_p`, `frequency_penalty`, `presence_penalty`, `seed` and `stop`; empty
+            when the engine's kind is not known).
           items: { type: object, additionalProperties: true }
-        network_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Each exact model peers serve, with its offers, lowest and typical price.' }
+        network_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Each exact model peers serve, with its offers, lowest and typical price, `capabilities` (what at least one provider says it does) and `sampling` (the sampling fields every provider says its engine honors).' }
         network_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'Copies of one model gathered by repository, with `listing_id`, `copies`, `price_range`.' }
         local_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'The models on this device, gathered into listings by repository like `network_listings`.' }
         peers: { type: array, items: { type: object, additionalProperties: true }, description: 'Connected peers with `standing`, `credit`, `connection`, `found_by`.' }

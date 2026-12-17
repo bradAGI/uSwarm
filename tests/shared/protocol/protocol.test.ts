@@ -28,7 +28,7 @@ const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
   parameters: 494_032_768, bits_per_weight: 6.44, quantization: { label: 'Q4_K_M', bits: 4, scheme: 'int' }, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', source_stated: false, repository: null, file_bytes: 397_821_952, active_bytes: 120_000_000, context_length: 32_768,
   declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b',
-  capabilities: ['chat', 'completions', 'tools'], downloadable: false,
+  capabilities: ['chat', 'completions', 'tools', 'thinking'], sampling: ['temperature', 'top_p', 'seed', 'stop'], downloadable: false,
 };
 const WANTED_ENTRY = { model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', fingerprint: FINGERPRINT, ollama_tag: 'hf.co/org/model:Q4_K_M' };
 const VALID_MESSAGES = [
@@ -36,7 +36,7 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, model_id: 'e'.repeat(64), fingerprint: null, verified: false, parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, model_id: 'e'.repeat(64), fingerprint: null, verified: false, parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [], sampling: [] },
     { ...CATALOG_ENTRY, model_id: 'd'.repeat(64), fingerprint: { kind: 'hf-revision', value: `huggingfacetb/smollm2-360m-instruct@${'c'.repeat(40)}` }, converted_from: null, source_stated: false, repository: 'HuggingFaceTB/SmolLM2-360M-Instruct' },
     // A radiance container whose weights are stored at several widths.
     { ...CATALOG_ENTRY, model_id: 'c'.repeat(64), format: 'rad', quantization: { label: 'Mixed 4+8-bit', bits: null, scheme: null }, context_length: 262_144 }] },
@@ -145,7 +145,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [], downloadable: false,
+    parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [], sampling: [], downloadable: false,
   }]);
   // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
   const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;
@@ -154,6 +154,14 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // Only capabilities this version knows are read from a catalog, each once.
   const claimed = parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, capabilities: ['tools', 'teleport', 'tools', 7, 'chat'] }] }));
   assert.deepEqual(claimed.models[0].capabilities, ['chat', 'tools']);
+  // Sampling fields likewise, in the order this version lists them; an entry from a node too old
+  // to send any (and so to know of `thinking`) reads as honoring none and not reasoning.
+  const honoring = sampling => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, sampling }] })).models[0].sampling;
+  assert.deepEqual(honoring(['stop', 'mirostat', 'temperature', 7, 'stop']), ['temperature', 'stop']);
+  assert.deepEqual([honoring('temperature'), honoring(null)], [[], []]);
+  const { sampling: _sampling, ...older } = CATALOG_ENTRY;
+  const fromOlder = parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...older, capabilities: ['chat', 'completions', 'tools'] }] })).models[0];
+  assert.deepEqual([fromOlder.sampling, fromOlder.capabilities], [[], ['chat', 'completions', 'tools']]);
   // A repository is named, in any case, only beside the revision fingerprint that names it: other words for it are dropped.
   const served = { kind: 'hf-revision', value: `qwen/qwen3-0.6b@${'c'.repeat(40)}` };
   const named = (fingerprint, repository) => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, fingerprint, repository }] })).models[0].repository;

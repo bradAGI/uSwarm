@@ -11,6 +11,7 @@ import { isUnseeded } from '../../models/is-unseeded.ts';
 import { mayShare } from '../../models/licenses.ts';
 import type { LocalModelState, NodeState } from '../../../shared/protocol/node-state.ts';
 import type { EngineModel } from '../../engines/engine-registry.ts';
+import { thinks } from '../../engines/engine-registry.ts';
 
 const APP_VERSION = JSON.parse(readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8')).version;
 
@@ -177,7 +178,9 @@ export class StateAssembler {
   // peers are offered the model: not when its license forbids sharing (`shareable`) or it
   // showed it can do nothing a peer could ask of it (`capabilities`, null until it was asked).
   // `shared_publicly` is whether strangers on the public network are, which also needs a license
-  // known to allow sharing or the owner's `public_override`.
+  // known to allow sharing or the owner's `public_override`. `thinking` is whether it reasons
+  // apart from its answer (`thinks`), null while nothing has said, and `sampling` the sampling
+  // fields its engine honors.
   #localModel({ former_id, ...model }: EngineModel, onNetwork): LocalModelState {
     const license = this.#licenses(model);
     const price = this.#network.price(model);
@@ -188,6 +191,7 @@ export class StateAssembler {
     const sourcePath = localPath || model.facts?.source?.path || null;
     return {
       ...model,
+      thinking: thinks(model),
       loaded: this.#loaded.of(model),
       share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),

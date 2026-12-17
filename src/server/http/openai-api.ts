@@ -175,9 +175,10 @@ export function embeddings(body) {
   return { ...route, request, whole };
 }
 
-// What a model listed here was found to do, by name; null for a local model not yet asked.
-const capabilityNames = capabilities =>
-  (Array.isArray(capabilities) ? capabilities : capabilities && CAPABILITIES.filter(capability => capabilities[capability]));
+// What a model listed here was found to do, by name; null for a local model not yet asked. A local
+// model reasons as the state says (`thinking`: its engine's word, else what it showed when asked).
+const capabilityNames = ({ capabilities, thinking }) =>
+  (Array.isArray(capabilities) ? capabilities : capabilities && CAPABILITIES.filter(capability => (capability === 'thinking' ? thinking === true : capabilities[capability])));
 
 // GET /v1/models, from the node's state.
 export function modelList({ engines, network_models: networkModels }) {
@@ -186,7 +187,7 @@ export function modelList({ engines, network_models: networkModels }) {
     object: 'model',
     created: 0,
     owned_by: owner,
-    uswarm: { model_id: model.model_id, verified: model.verified, capabilities: capabilityNames(model.capabilities) },
+    uswarm: { model_id: model.model_id, verified: model.verified, capabilities: capabilityNames(model) },
   });
   return {
     object: 'list',
