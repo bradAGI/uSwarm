@@ -6,6 +6,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
   && chown -R node:node /data \
   && chmod 700 /data
 # The node and its GPU pipeline workers: the desktop shell (src/desktop) and the tests stay out.
+COPY LICENSE TERMS.md PRIVACY.md THIRD_PARTY_NOTICES.txt ./
 COPY src/server src/server
 COPY src/shared src/shared
 COPY src/page src/page
