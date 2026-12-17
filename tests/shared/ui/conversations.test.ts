@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_BRANCHES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STOP_LENGTH, MAX_STOP_SEQUENCES, MAX_STORED_LENGTH, SAMPLING_FIELDS,
-  acceptedSampling, acceptsImages, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, markdownFileName, matchesSearch,
+  acceptedSampling, acceptsImages, acceptsThinking, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, markdownFileName, matchesSearch,
   needsChatApproval, mergeConversations, newConversation, requestMessages, requestRouting, requestSampling, requestTurns, restoreConversations,
   sortedConversations, switchBranch, trimConversations, typedSampling, validConversationStore, validImage, withImageParts,
 } from '../../../src/shared/ui/conversations.ts';
@@ -241,24 +241,46 @@ test('the chat\'s sampling ranges and image limits are the node\'s own', () => {
 });
 
 test('sampling is sent only where the owner set it and the target honors it', () => {
-  const engine = { model_id: 'a', local: true, cluster: null };
-  const pool = { model_id: 'b', local: true, cluster: { mode: 'pipeline' } };
-  const peer = { model_id: 'c', local: false };
   const every = Object.keys(SAMPLING_FIELDS);
+  const engine = { model_id: 'a', local: true, cluster: null, sampling: every };
+  const pool = { model_id: 'b', local: true, cluster: { mode: 'pipeline' }, sampling: ['temperature', 'top_p', 'seed'] };
+  const peer = { model_id: 'c', local: false, sampling: every };
   assert.deepEqual(acceptedSampling(engine), every);
   assert.deepEqual(acceptedSampling(peer), every);
   assert.deepEqual(acceptedSampling(pool), ['temperature', 'top_p', 'seed']);
-  assert.deepEqual(acceptedSampling({ ...pool, cluster: { mode: 'pipeline-coop' } }), ['temperature', 'top_p', 'seed']);
+  // A pool model is never offered more than the pool reads, whatever its engine is said to honor.
+  assert.deepEqual(acceptedSampling({ ...pool, sampling: every, cluster: { mode: 'pipeline-coop' } }), ['temperature', 'top_p', 'seed']);
   assert.deepEqual(acceptedSampling({ listing: true, copies: [engine, peer] }), every);
   assert.deepEqual(acceptedSampling({ listing: true, copies: [engine, pool] }), ['temperature', 'top_p', 'seed']);
   assert.deepEqual(acceptedSampling(undefined), []);
+  // Where it is not known what the engine honors, nothing is offered: an engine of an unknown kind,
+  // a model from a node too old to say, a listing with such a copy or with no copies.
+  assert.deepEqual(acceptedSampling({ model_id: 'd', local: true, cluster: null, sampling: [] }), []);
+  assert.deepEqual(acceptedSampling({ model_id: 'e', local: false }), []);
+  assert.deepEqual(acceptedSampling({ listing: true, copies: [engine, { model_id: 'e', local: false }] }), []);
+  assert.deepEqual(acceptedSampling({ listing: true, copies: [] }), []);
+  // Only the fields the page knows, in its own order.
+  assert.deepEqual(acceptedSampling({ local: false, sampling: ['stop', 'mirostat', 'seed'] }), ['seed', 'stop']);
 
   const conversation = { sampling: { temperature: 0.7, stop: ['END'], frequency_penalty: 1 } };
   assert.deepEqual(requestSampling(conversation, acceptedSampling(engine)), conversation.sampling);
   assert.deepEqual(requestSampling(conversation, acceptedSampling(pool)), { temperature: 0.7 });
+  assert.deepEqual(requestSampling(conversation, acceptedSampling({ local: false })), {});
   assert.deepEqual(requestSampling({}, every), {});
   // What is sent is a request the node takes.
   assert.doesNotThrow(() => chatRequest(requestSampling(conversation, every)));
+});
+
+test('the Thinking switch is for a target known to reason, and unknown is no', () => {
+  assert.ok(acceptsThinking({ local: true, thinking: true, capabilities: null }));
+  assert.ok(!acceptsThinking({ local: true, thinking: false, capabilities: { chat: true } }));
+  assert.ok(!acceptsThinking({ local: true, thinking: null, capabilities: null }));
+  assert.ok(acceptsThinking({ local: false, capabilities: ['chat', 'thinking'] }));
+  assert.ok(!acceptsThinking({ local: false, capabilities: ['chat'] }));
+  assert.ok(acceptsThinking({ listing: true, copies: [{ capabilities: ['thinking'] }, { local: true, thinking: true, capabilities: {} }] }));
+  assert.ok(!acceptsThinking({ listing: true, copies: [{ capabilities: ['thinking'] }, { capabilities: ['chat'] }] }));
+  assert.ok(!acceptsThinking({ listing: true, copies: [] }));
+  assert.ok(!acceptsThinking(undefined));
 });
 
 test('typed sampling is read within its range, and empty is unset', () => {
