@@ -282,7 +282,8 @@ test('a node in both the public network and a group serves its group-only model 
   await outsider.until(() => outsider.inbox.some(message => message.type === 'response'));
   assert.equal(outsider.inbox.find(message => message.type === 'response').error, 'Model not served here');
   assert.equal(await promptTokensRead(engine), before);
-  // The member is served, and is never introduced to the public peer.
+  // The member is served, once the owner's catalog has reached it, and is never introduced to the public peer.
+  await stateWhen(friend, now => now.network_models.some(model => model.model_id === MODEL_ID));
   assert.equal((await askPeers(friend)).status, 200);
   assert.ok(![...outsider.links].some((link: any) => link.remotePeerId === idOf(friend)));
 });

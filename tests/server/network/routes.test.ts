@@ -21,7 +21,8 @@ const TIMEOUT_MS = 300_000;
 // How long the engine that is slow to start waits before its first token, and how long the
 // slow writer waits between tokens: far apart from what llama-server takes for the fixture.
 const SLOW_START_MS = 1500;
-const SLOW_PIECE_MS = 200;
+// Far slower than llama-server writes even on a loaded machine, so throughput tells them apart.
+const SLOW_PIECE_MS = 500;
 // Where the fixture's weights come from: the repository its copies below say they were converted from, written
 // in a case of its own, which the hub takes as the same repository.
 const SOURCE_REPO = 'Karpathy/TinyLlamas';
