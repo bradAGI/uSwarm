@@ -205,7 +205,8 @@ test('the Markdown export downloads the conversation with its messages', { skip:
   const [, firstReply, , secondReply] = conversation.messages;
 
   const download = page.waitForEvent('download');
-  await page.locator('#chat-export-md').click();
+  await page.locator('#chat-export').click();
+  await page.locator('#chat-export-menu [data-export-as="markdown"]').click();
   const file = await download;
   assert.equal(file.suggestedFilename(), 'once-upon-a-time.md');
   const text = await readFile(await file.path(), 'utf8');
