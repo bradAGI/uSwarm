@@ -44,14 +44,16 @@ function commonest(values) {
 // each other, and everything expires. Emits `changed` when the list may look different.
 export class WantedList extends EventEmitter {
   #selfId;
+  #mayShare;
   #demand = new Map(); // model id -> { model, askers: Map(peer id -> last time), requests, last }
   #claims = new Map(); // peer id -> { at, models }
   #askHits = new Map(); // askerId -> timestamps of recent asked() calls
   #sessions = new Map(); // session -> { shared, at, timer }: what this node last told the peer and when
 
-  constructor(selfId) {
+  constructor(selfId, { mayShare = (_askerId: string, _targetPeerId: string): boolean => true }: { mayShare?: (askerId: string, targetPeerId: string) => boolean } = {}) {
     super();
     this.#selfId = selfId;
+    this.#mayShare = mayShare;
   }
 
   // Notes that `askerId` (this node's own id for its owner) asked for `model` and was not served.
@@ -98,9 +100,15 @@ export class WantedList extends EventEmitter {
   }
 
   // What this node tells peers: the models asked for here, latest first, as many as one message holds.
-  summary(now = Date.now()) {
+  // When `targetPeerId` is given, only demand from askers in the same circle is included so private-group
+  // demand never leaks to public peers.
+  summary(now = Date.now(), targetPeerId: string | null = null) {
     this.#expire(now);
-    return [...this.#demand.values()].reverse().slice(0, MAX_WANTED_MODELS).map(record => record.model);
+    const records = [...this.#demand.values()].reverse();
+    const visible = targetPeerId
+      ? records.filter(record => [...record.askers.keys()].some(askerId => this.#mayShare(askerId, targetPeerId)))
+      : records;
+    return visible.slice(0, MAX_WANTED_MODELS).map(record => record.model);
   }
 
   // Every model wanted, most wanted first: what is known of it, `peers` (distinct peers that
@@ -166,7 +174,7 @@ export class WantedList extends EventEmitter {
       }, wait);
       return;
     }
-    const models = this.summary();
+    const models = this.summary(Date.now(), session.remotePeerId);
     const shared = JSON.stringify(models);
     if (shared === sent.shared) return;
     Object.assign(sent, { shared, at: Date.now() });

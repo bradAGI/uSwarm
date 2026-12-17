@@ -11,6 +11,8 @@ import { log } from '../core/logger.ts';
 
 const HEX_MODEL_ID = /^[0-9a-f]{64}$/;
 const GENERIC_ENGINE_FAILURE = 'The inference server could not complete the request';
+const UNKNOWN_MODEL_WINDOW_MS = 10_000;
+const UNKNOWN_MODEL_MAX_PER_WINDOW = 10;
 
 // A peer request an engine here is working on.
 interface ServingJob {
@@ -49,6 +51,7 @@ export class PeerServer {
   #replyInactivityMs;
   #served;
   #serving = new Set<ServingJob>(); // { session, jobId, modelId, controller } per peer request an engine is working on
+  #unknownModelRate = new Map<string, { resetAt: number; count: number }>();
 
   constructor({
     settings, accounting, moderator, offers, wanted, knownAs, admits, sharesGroupWith, isLive, tellCredit, noteDemand, changed,
@@ -97,15 +100,32 @@ export class PeerServer {
   // Answers a peer from a local engine, within what this node allows.
   async serve(session: PeerSession, { job_id, model_id, price, nonce, request }) {
     const peerId = session.remotePeerId;
-    const refuse = reason => {
-      log.warn('[p2p] request not served:', reason);
+    const refuse = (reason, quiet = false) => {
+      if (!quiet) log.warn('[p2p] request not served:', reason);
       session.send({ type: 'response', job_id, error: reason });
     };
+    for (const active of this.#serving) {
+      if (active.session.remotePeerId === peerId && active.jobId === job_id) {
+        return refuse('Duplicate job id');
+      }
+    }
     if (this.#accounting.withholdsReceipts(peerId)) return refuse(COUNTERSIGN_REFUSAL);
     const local = this.#offers.findOffered(model_id, session);
     if (!local) {
-      if (HEX_MODEL_ID.test(model_id)) this.#wanted.asked(this.#knownAs(model_id), peerId);
-      return refuse('Model not served here');
+      const now = Date.now();
+      let bucket = this.#unknownModelRate.get(peerId);
+      if (!bucket || now >= bucket.resetAt) {
+        bucket = { resetAt: now + UNKNOWN_MODEL_WINDOW_MS, count: 0 };
+        this.#unknownModelRate.set(peerId, bucket);
+        if (this.#unknownModelRate.size > 512) {
+          const oldest = this.#unknownModelRate.keys().next().value;
+          if (oldest) this.#unknownModelRate.delete(oldest);
+        }
+      }
+      bucket.count++;
+      const withinLimit = bucket.count <= UNKNOWN_MODEL_MAX_PER_WINDOW;
+      if (withinLimit && HEX_MODEL_ID.test(model_id)) this.#wanted.asked(this.#knownAs(model_id), peerId);
+      return refuse('Model not served here', !withinLimit);
     }
     // A request this node does not take for the model is no demand for it, and moves no price.
     const offered = this.#offers.capabilitiesOffered(local.model);
@@ -121,10 +141,10 @@ export class PeerServer {
     const worstCase = cost(worstCaseTokens(asked), price);
     // Paired machines and Private Group members share freely with zero credit limits;
     // with BitTorrent-style idle seeding on (default), public seeders also serve
-    // any newcomer freely while idle (0 active requests), AND always unchoke peers who are
-    // actively sharing models or lending a public GPU so newcomers building ratio never get stuck.
+    // a peer up to a bounded idle allowance while idle (0 active requests), or while busy
+    // if the peer has verified contribution (served us or holds backed receipts reaching us).
     const trustedCoop = this.#settings.get('own_machines').includes(peerId) || this.#sharesGroupWith(peerId);
-    const peerIsContributing = (Array.isArray(session.models) && session.models.length > 0) || session.gpuPool?.public === true;
+    const peerIsContributing = this.#accounting.hasVerifiedContribution(peerId);
     const idleUnchoke = this.#settings.get('idle_seeding')
       && (this.#serving.size === 0 || peerIsContributing);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
@@ -132,9 +152,12 @@ export class PeerServer {
       if (trustedCoop || this.#accounting.creditLeft(peerId) >= worstCase) this.#noteDemand(local.model, true);
       return refuse(BUSY_REFUSAL);
     }
-    const release = trustedCoop
-      ? () => {}
-      : this.#accounting.reserve(peerId, worstCase) || (idleUnchoke ? () => {} : null);
+    let unchoked = false;
+    let release = trustedCoop ? () => {} : this.#accounting.reserve(peerId, worstCase);
+    if (!release && idleUnchoke) {
+      release = this.#accounting.reserveIdle(peerId, worstCase);
+      unchoked = Boolean(release);
+    }
     if (!release) {
       this.#tellCredit(session);
       return refuse(CREDIT_REFUSAL);
@@ -206,7 +229,7 @@ export class PeerServer {
     // Book and prepare the receipt offer BEFORE sending `response` so `response` and `receipt_offer`
     // go out back-to-back, and a peer cannot dodge receipt accountability by disconnecting in the gap.
     const offer = hasCost
-      ? await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed)
+      ? await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed, { unchoked })
       : null;
     // A peer that has gone cannot be told how its reply ended; it books what it received.
     if (this.#isLive(session)) {
@@ -220,6 +243,10 @@ export class PeerServer {
     if (offer && this.#isLive(session)) {
       session.send({ type: 'receipt_offer', job_id, offer });
       this.#tellCredit(session);
+    } else if (offer && failure) {
+      // The link dropped mid-reply before an offer could even be delivered; the consumer received
+      // at most a partial prefix, so don't penalize it for an undeliverable offer.
+      this.#accounting.cancelAwaited(peerId, job_id);
     }
     this.#noteDemand(local.model, false);
   }

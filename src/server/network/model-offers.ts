@@ -22,8 +22,9 @@ export class ModelOffers {
   #facts;
   #memory;
   #loaded;
+  #isRemoteBridge;
 
-  constructor({ settings, registry, licenses, groups, library, facts, memory, loaded }) {
+  constructor({ settings, registry, licenses, groups, library, facts, memory, loaded, isRemoteBridge = (_url: string) => false }) {
     this.#settings = settings;
     this.#registry = registry;
     this.#licenses = licenses;
@@ -32,6 +33,7 @@ export class ModelOffers {
     this.#facts = facts;
     this.#memory = memory;
     this.#loaded = loaded;
+    this.#isRemoteBridge = isRemoteBridge;
   }
 
   // Whether the owner offers a local model to anyone, publicly or in a group, and its license lets it go there. Models start private.
@@ -99,6 +101,7 @@ export class ModelOffers {
     const inGroups = new Set(this.#groups.groupsOf(session.remotePeerId).flatMap(groupId => this.#groups.sharedWith(groupId)));
     const byId = new Map();
     for (const entry of this.#registry.entries()) {
+      if (this.#isRemoteBridge(entry.url)) continue;
       const { model } = entry;
       const toThisPeer = this.#sharedPublicly(model) || inGroups.has(model.name);
       const serves = this.#servesSomething(model);

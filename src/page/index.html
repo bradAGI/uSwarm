@@ -845,8 +845,8 @@
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-share_new_models" aria-describedby="s-share_new_models-hint" data-tip="Offer each new model whose license allows it to peers"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-row__text"><label class="setting-row__label" for="s-idle_seeding">Serve peers past their points while idle</label><p class="setting-row__hint" id="s-idle_seeding-hint">While nothing else is being served, peers out of Swarm Points are still answered; peers that share models or lend a GPU always are. Each answer still counts toward the swarm ratio and point limits.</p></div>
-                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-idle_seeding" aria-describedby="s-idle_seeding-hint" data-tip="Seed model files only while the computer is idle"></div>
+                <div class="setting-row__text"><label class="setting-row__label" for="s-idle_seeding">Serve peers past their points while idle</label><p class="setting-row__hint" id="s-idle_seeding-hint">While nothing else is being served, peers out of Swarm Points can still draw up to a capped idle allowance; peers with verified contribution can while busy too. Each answer is still booked and receipted.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-idle_seeding" aria-describedby="s-idle_seeding-hint" data-tip="Answer peers up to a capped idle allowance while nothing else is running"></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-share_model_files">Let peers download shared model files</label><p class="setting-row__hint" id="s-share_model_files-hint">Connected peers can pull verified weights you share directly from your device.</p></div>

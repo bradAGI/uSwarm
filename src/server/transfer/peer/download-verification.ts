@@ -4,7 +4,7 @@
 import { open, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { sha256File } from '../file-safety.ts';
+import { gitBlobSha1File, sha256File } from '../file-safety.ts';
 import { OPEN_READ_FLAGS, assertInside } from './disk-access.ts';
 
 const MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024;
@@ -79,9 +79,10 @@ export async function dirMatchesManifest(destDir, manifest, signal) {
   }
 }
 
-// Verifies every file of a downloaded bundle in `partDir`. A file that fails its SHA-256 or size
-// removes `partDir` and the resume file at `metaPath` before throwing.
-export async function verifyBundleFiles(files, partDir, metaPath, signal) {
+// Verifies every file of a downloaded bundle in `partDir`. A file that fails its SHA-256,
+// Hugging Face git blob digest (when pulling a HF repository via peers), or size removes `partDir`
+// and the resume file at `metaPath` before throwing.
+export async function verifyBundleFiles(files, partDir, metaPath, signal, expectedHfDigests = null) {
   for (const entry of files) {
     const target = join(partDir, entry.name);
     assertInside(target, partDir);
@@ -90,6 +91,21 @@ export async function verifyBundleFiles(files, partDir, metaPath, signal) {
       await rm(partDir, { recursive: true, force: true }).catch(() => {});
       await unlink(metaPath).catch(() => {});
       throw new Error(`Downloaded snapshot file ${entry.name} failed SHA-256 verification`);
+    }
+    if (expectedHfDigests) {
+      const listed = expectedHfDigests.get(entry.name);
+      if (!listed || (listed.size !== null && info.size !== listed.size) || (listed.sha256 && entry.sha256 !== listed.sha256)) {
+        await rm(partDir, { recursive: true, force: true }).catch(() => {});
+        await unlink(metaPath).catch(() => {});
+        throw new Error(`Downloaded snapshot file ${entry.name} did not match Hugging Face digests`);
+      }
+      if (!listed.sha256) {
+        if (!listed.git_oid || (await gitBlobSha1File(target)) !== listed.git_oid) {
+          await rm(partDir, { recursive: true, force: true }).catch(() => {});
+          await unlink(metaPath).catch(() => {});
+          throw new Error(`Downloaded snapshot file ${entry.name} failed Hugging Face git blob verification`);
+        }
+      }
     }
     if (entry.name === 'config.json' || entry.name === 'adapter_config.json') {
       const parsed = JSON.parse(await readFile(target, 'utf8'));

@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { JSON_SCHEMA, load } from 'js-yaml';
+import { envOf } from '../../server/config/env.ts';
 import { isLoopbackAddress } from '../../server/system/is-loopback-address.ts';
 import { USER_AGENT } from '../../server/system/user-agent.ts';
 
@@ -27,9 +28,9 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
 const SAFE_ZIP_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.zip$/i;
 const BASE64_SHA512 = /^[A-Za-z0-9+/]{86}==$/;
 
-// Verifies an offline Ed25519 signature over `latest-mac.yml` bytes so even a compromised
-// GitHub account or release mirror cannot push tampered unsigned binaries when a pinned
+// Verifies an optional offline Ed25519 signature over `latest-mac.yml` bytes when a pinned
 // signing public key is configured (`publicKeyPem` or `USWARM_RELEASE_PUBLIC_KEY_PEM`).
+// Without a pinned key, update integrity relies on GitHub HTTPS and the manifest's SHA-512 only.
 export function verifyReleaseManifestSignature(manifestText, signatureBase64, publicKeyPem) {
   if (typeof manifestText !== 'string' || typeof signatureBase64 !== 'string' || typeof publicKeyPem !== 'string') {
     return false;
@@ -201,7 +202,7 @@ export async function checkAndDownloadMacUpdate({
   arch = process.arch,
   feedBase = GITHUB_RELEASE_BASE,
   cacheDir,
-  publicKeyPem = process.env.USWARM_RELEASE_PUBLIC_KEY_PEM || null,
+  publicKeyPem = envOf('RELEASE_PUBLIC_KEY_PEM') || null,
   onChecking,
   onDownloading,
   onProgress,
@@ -251,7 +252,7 @@ export async function checkAndDownloadMacUpdate({
       const hash = createHash('sha512');
       for await (const chunk of createReadStream(zipPath)) hash.update(chunk);
       if (hash.digest('base64') === feed.sha512) {
-        return { available: true, version: feed.version, zipPath, sha512: feed.sha512 };
+        return { available: true, version: feed.version, zipPath, sha512: feed.sha512, signatureVerified: Boolean(publicKeyPem) };
       }
     }
   } catch {
@@ -314,7 +315,7 @@ export async function checkAndDownloadMacUpdate({
     throw new Error('Update SHA-512 verification failed');
   }
   await rename(partPath, zipPath);
-  return { available: true, version: feed.version, zipPath, sha512: actualSha };
+  return { available: true, version: feed.version, zipPath, sha512: actualSha, signatureVerified: Boolean(publicKeyPem) };
 }
 
 // Detached Node script that waits for the parent Electron PID to exit, swaps the `.app` atomically,
@@ -360,8 +361,9 @@ const timer = setInterval(() => {
 }, 150);
 `;
 
-// Extracts a verified `.zip`, clears quarantine, and schedules an atomic bundle swap on exit.
-export async function applyMacUpdateAndRelaunch({ zipPath, appPath, pid = process.pid, relaunch = true }) {
+// Extracts a verified `.zip` and schedules an atomic bundle swap on exit.
+// Only clears `com.apple.quarantine` when `signatureVerified` is true (offline Ed25519 manifest verified).
+export async function applyMacUpdateAndRelaunch({ zipPath, appPath, pid = process.pid, relaunch = true, signatureVerified = false }) {
   const stageDir = join(dirname(zipPath), `stage-${Date.now()}`);
   await rm(stageDir, { recursive: true, force: true }).catch(() => {});
   await mkdir(stageDir, { recursive: true, mode: 0o700 });
@@ -373,8 +375,9 @@ export async function applyMacUpdateAndRelaunch({ zipPath, appPath, pid = proces
     const extractedApp = join(stageDir, appName);
     await access(join(extractedApp, 'Contents', 'Info.plist'), fsConstants.R_OK);
     await access(join(extractedApp, 'Contents', 'MacOS', basename(appPath, '.app')), fsConstants.X_OK);
-    // Clear com.apple.quarantine so the updated unsigned app launches smoothly.
-    await execFile('/usr/bin/xattr', ['-cr', extractedApp]).catch(() => {});
+    if (signatureVerified) {
+      await execFile('/usr/bin/xattr', ['-cr', extractedApp]).catch(() => {});
+    }
     const helper = spawn(process.execPath, ['-e', SWAP_SCRIPT, String(pid), appPath, extractedApp, stageDir, zipPath, relaunch ? '1' : '0'], {
       detached: true,
       stdio: 'ignore',

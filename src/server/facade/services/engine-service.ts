@@ -43,12 +43,17 @@ export class EngineService {
     );
     await this.#loaded.check();
     await this.#library?.scan();
+    // Exclude remote GPU Pool co-op bridges from auto-sharing and carry-over: those forward to a
+    // remote pool head and must never be re-shared as local models.
+    const ownModels = this.#registry.entries()
+      .filter(({ url }) => this.#pipeline?.engineAt(url)?.mode !== 'pipeline-coop')
+      .map(({ model }) => model);
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
-    await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
+    await this.#settings.carryOverSharing(ownModels.map(model => model.name));
     // A model whose own or base license is still being looked up is noted once all answers are in.
     const isLookingUp = license => license.provenance.status === LOOKING_UP
       || (license.base_check?.bases.some(base => base.provenance?.status === LOOKING_UP) ?? false);
-    const known = this.#registry.models().map(model => ({ model, license: this.#licenses(model) })).filter(({ license }) => !isLookingUp(license));
+    const known = ownModels.map(model => ({ model, license: this.#licenses(model) })).filter(({ license }) => !isLookingUp(license));
     await this.#settings.noteListed(known.map(({ model, license }) => ({ name: model.name, allowed: allowsSharing(license) })));
     this.modelsChanged();
   }

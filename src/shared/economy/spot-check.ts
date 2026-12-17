@@ -20,9 +20,9 @@ export const FAIL_LEVEL = 0.001;
 const RESTORE_LEVEL = 0.05;
 export const MIN_PROBES = 12;
 export const RECENT_PROBES = 50;
-// What a probe asks for: the first word is what is compared, and a small randomized budget
+// What a probe asks for: the first word is what is compared, and a varied realistic token budget
 // keeps providers from telling probes apart by their `max_tokens`.
-const PROBE_TOKEN_CHOICES = [4, 6, 8, 12, 16];
+const PROBE_TOKEN_CHOICES = [12, 16, 24, 32, 48, 64];
 
 // `recent` holds whether each recent probe agreed, oldest first; `failed` whether the provider is marked.
 export const NO_PROBES = Object.freeze({ recent: Object.freeze([]), failed: false });
@@ -55,15 +55,16 @@ export function firstWord(text) {
 
 export const sameAnswer = (a, b) => firstWord(a) === firstWord(b);
 
-// Short statements to continue, built afresh from parts at every probe. The parts are many
-// enough that the same prompt rarely comes twice, and they read like what people ask.
+// Varied, natural short prompts built afresh from parts at every probe so providers cannot
+// fingerprint probes by a fixed prefix or narrow template.
 const SUBJECTS = ['cat', 'king', 'river', 'robot', 'farmer', 'teacher', 'dog', 'bird', 'ship', 'girl', 'boy', 'queen', 'baker', 'doctor', 'pilot', 'fox', 'child', 'painter', 'sailor', 'owl'];
 const VERBS = ['saw', 'found', 'wanted', 'liked', 'made', 'took', 'heard', 'opened', 'lost', 'painted', 'carried', 'followed', 'built', 'forgot', 'washed'];
 const OBJECTS = ['door', 'letter', 'box', 'garden', 'song', 'boat', 'map', 'cake', 'window', 'key', 'lamp', 'bridge', 'hat', 'stone', 'book'];
 const PLACES = ['forest', 'city', 'kitchen', 'desert', 'library', 'harbor', 'village', 'castle', 'market', 'school'];
 const ADJECTIVES = ['hot', 'tall', 'fast', 'heavy', 'early', 'bright', 'empty', 'soft', 'narrow', 'loud', 'rough', 'brave', 'wet', 'sharp', 'simple'];
 const THINGS = ['a ripe banana', 'fresh snow', 'the night sky', 'a fire truck', 'grass in spring', 'a crow', 'the ocean', 'an orange', 'a lemon', 'rust'];
-const LEADS = ['Continue:', 'Finish the sentence:', 'Complete this:', 'Go on:'];
+const TOPICS = ['TCP congestion control', 'photosynthesis', 'hash tables', 'bread fermentation', 'solar eclipses', 'compiler lexers', 'mountain erosion', 'musical octaves', 'battery chemistry', 'bridge trusses'];
+const LANGUAGES = ['Python', 'JavaScript', 'Rust', 'Go', 'SQL', 'Bash', 'C'];
 
 const pick = list => list[crypto.getRandomValues(new Uint32Array(1))[0] % list.length];
 const randInt = (min, max) => min + (crypto.getRandomValues(new Uint32Array(1))[0] % (max - min + 1));
@@ -73,14 +74,16 @@ export const probeMaxTokens = () => pick(PROBE_TOKEN_CHOICES);
 const TIMES = ['morning', 'afternoon', 'evening', 'Tuesday', 'winter', 'autumn', 'spring', 'summer', 'midnight', 'dawn'];
 const NAMES = ['Alex', 'Clara', 'Hana', 'Tariq', 'Nora', 'Sam', 'Elena', 'Marco', 'Priya', 'Owen', 'Mei', 'Leo', 'Kofi', 'Sora', 'Mina', 'David'];
 
-const STATEMENTS = [
-  () => `On day ${randInt(1, 365)}, the ${pick(ADJECTIVES)} ${pick(SUBJECTS)} ${pick(VERBS)} the ${pick(OBJECTS)} in the ${pick(PLACES)} and`,
-  () => `In the ${pick(PLACES)} near mile ${randInt(2, 999)}, ${pick(NAMES)} and the ${pick(SUBJECTS)} ${pick(VERBS)} a`,
-  () => `During a ${pick(ADJECTIVES)} ${pick(TIMES)}, ${pick(NAMES)} asked the ${pick(SUBJECTS)} what the opposite of ${pick(ADJECTIVES)} is:`,
-  () => `At chapter ${randInt(1, 400)}, ${pick(NAMES)} told the ${pick(SUBJECTS)} that the color of ${pick(THINGS)} is`,
-  () => `After walking ${randInt(2, 500)} steps past the ${pick(PLACES)}, a ${pick(ADJECTIVES)} ${pick(SUBJECTS)}`,
-  () => `${pick(NAMES)} counted ${randInt(10, 9999)} ${pick(OBJECTS)}s on the ${pick(ADJECTIVES)} table, then the ${pick(SUBJECTS)}`,
+const PROMPTS = [
+  () => `In one sentence, explain ${pick(TOPICS)} to someone who has worked with ${pick(OBJECTS)}s for ${randInt(2, 20)} years.`,
+  () => `Write the next few words after: "On day ${randInt(1, 365)}, the ${pick(ADJECTIVES)} ${pick(SUBJECTS)} ${pick(VERBS)} the ${pick(OBJECTS)} in the ${pick(PLACES)} and"`,
+  () => `What is the usual color of ${pick(THINGS)}? Answer directly in one short phrase (note #${randInt(10, 999)}).`,
+  () => `Give a one-line ${pick(LANGUAGES)} tip for ${pick(NAMES)} working on item ${randInt(100, 9999)} on a ${pick(TIMES)}.`,
+  () => `What is the opposite of "${pick(ADJECTIVES)}"? Reply plainly for draft ${randInt(1, 500)}.`,
+  () => `Draft a short opening line for a story where ${pick(NAMES)} and a ${pick(ADJECTIVES)} ${pick(SUBJECTS)} visit a ${pick(PLACES)} at mile ${randInt(2, 999)}.`,
+  () => `Briefly summarize why ${pick(TOPICS)} matters when designing a ${pick(ADJECTIVES)} ${pick(OBJECTS)} (case ${randInt(1, 900)}).`,
+  () => `${pick(NAMES)} counted ${randInt(10, 9999)} ${pick(OBJECTS)}s on a ${pick(ADJECTIVES)} table in the ${pick(PLACES)}. What happens next?`,
 ];
 
 // A probe as the messages of a chat. Nothing of any conversation of the owner's is in it.
-export const probeMessages = () => [{ role: 'user', content: `${pick(LEADS)} ${pick(STATEMENTS)()}` }];
+export const probeMessages = () => [{ role: 'user', content: pick(PROMPTS)() }];

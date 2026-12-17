@@ -39,6 +39,7 @@ import { NodeFacade } from './facade/node-facade.ts';
 import { SpotChecks } from './economy/spot-checks.ts';
 import { Starter } from './engines/starter.ts';
 import type { NodeShell } from './system/node-shell.ts';
+import { envOf } from './config/env.ts';
 import { LogRing, currentLogger, log, recordingLogger, runWithLogger } from './core/logger.ts';
 import type { Logger } from './core/logger.ts';
 
@@ -161,6 +162,7 @@ async function start({ logs, dataDir, port, host = '127.0.0.1', settings: initia
       network.republish();
     }
   };
+  network.isRemoteBridge = url => pipeline.engineAt(url)?.mode === 'pipeline-coop';
   pipeline.on('changed', syncGpuPoolAd);
   sharing.on('changed', () => {
     if (!sharing.admits()) transfers.abortAll();
@@ -209,9 +211,12 @@ async function start({ logs, dataDir, port, host = '127.0.0.1', settings: initia
     network.republish();
     facade.emit('changed');
   };
-  // Beyond loopback, the page and the control API need the token kept in the data directory.
-  const controlToken = isLoopbackAddress(host) ? null : await loadOrCreateControlToken(join(dataDir, 'control-token'));
-  const server = createHttpServer(facade, { controlToken });
+  // Beyond loopback (or when USWARM_REQUIRE_CONTROL_TOKEN=1 is set), the page and the control API
+  // require the token kept in the data directory. Proxied loopback requests carrying Forwarded /
+  // X-Forwarded-For / Via are also refused unless authenticated with the control token.
+  const requireControlToken = ['1', 'true', 'yes'].includes(String(envOf('REQUIRE_CONTROL_TOKEN') ?? '').toLowerCase());
+  const controlToken = (!isLoopbackAddress(host) || requireControlToken) ? await loadOrCreateControlToken(join(dataDir, 'control-token')) : null;
+  const server = createHttpServer(facade, { controlToken, requireControlToken });
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);
@@ -236,7 +241,7 @@ async function start({ logs, dataDir, port, host = '127.0.0.1', settings: initia
     modelsDisk.start();
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     if (controlToken !== null) {
-      log.info(`[control] listening on ${host}:${(server.address() as AddressInfo).port}: authenticate using the token in ${join(dataDir, 'control-token')} (use TLS or an SSH tunnel beyond loopback)`);
+      log.info(`[control] listening on ${host}:${(server.address() as AddressInfo).port}: authenticate using the token in ${join(dataDir, 'control-token')} (never expose without TLS; keep the token secret and never strip proxy headers)`);
     }
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {

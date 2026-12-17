@@ -892,7 +892,7 @@ export type SettingsUpdate = {
   cluster_interface?: string;
   /** The owner's word that the network on `cluster_interface` is trusted, which helping needs. */
   cluster_network_trusted?: boolean;
-  /** While this node serves no request, serve any peer past its credit line; a peer that shares models or lends a public GPU is served past it even when busy (up to `max_concurrent`). */
+  /** While this node serves no request, serve any peer past its normal credit line up to a capped per-peer idle allowance; peers with verified contribution are served past it even when busy (up to `max_concurrent`). */
   idle_seeding?: boolean;
   /** Names or repositories of local models whose P2P file seeding the owner turned off one by one. */
   unseeded_models?: string[];

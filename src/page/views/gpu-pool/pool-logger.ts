@@ -34,7 +34,7 @@ export function renderPoolLogger(view: PoolSnapshot) {
     if (pipeline.status === 'starting' && sp && sp.total_files > 0) {
       const doneBytes = sp.bytes_done > 0 ? ` · ${fmtSize(sp.bytes_done)}` : '';
       const speed = sp.bps > 0 ? ` (${fmtSize(sp.bps)}/s)` : '';
-      logRows.push({ ts: Number.POSITIVE_INFINITY, text: `Downloading ${sp.label || 'shards'}`, html: `<tr><td class="fit mono muted">LIVE</td><td><span class="pool-log-dot" data-tone="info"></span>Downloading ${esc(sp.label || 'shards')} ${sp.done_files}/${sp.total_files}${esc(doneBytes)}${esc(speed)}${sp.current_file ? ` · ${esc(sp.current_file)}` : ''}</td></tr>` });
+      logRows.push({ ts: Number.POSITIVE_INFINITY, text: `Downloading ${sp.label || 'shards'}`, html: `<tr><td class="fit mono muted">LIVE</td><td><span class="pool-log-dot" data-tone="info"></span>Downloading ${esc(sp.label || 'shards')} ${esc(sp.done_files)}/${esc(sp.total_files)}${esc(doneBytes)}${esc(speed)}${sp.current_file ? ` · ${esc(sp.current_file)}` : ''}</td></tr>` });
     }
     const events = Array.isArray(pipeline.events) ? [...pipeline.events].reverse() : [];
     for (const ev of events) {

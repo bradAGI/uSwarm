@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { join, resolve, sep } from 'node:path';
 import test from 'node:test';
 
 import { verifyReleaseManifestSignature } from '../../src/desktop/updates/mac-updater.ts';
+import { Accounting, TRUST_DEBT_TTL_MS } from '../../src/server/economy/accounting.ts';
+import { Ledger } from '../../src/server/economy/ledger.ts';
+import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { ExternalLinkService } from '../../src/server/facade/services/external-link-service.ts';
+import { admitsControl } from '../../src/server/http/control-access.ts';
 import { createHttpServer } from '../../src/server/http/http-server.ts';
+import { groupChannel } from '../../src/server/network/groups.ts';
+import { WantedList } from '../../src/server/network/wanted-list.ts';
 import {
   bucketPromptWithDecoys,
   privacyShieldProfile,
@@ -16,9 +22,11 @@ import {
   validateRemoteShardPath,
 } from '../../src/server/pipeline/pipeline-cluster.ts';
 import { computeShieldedLayerSplits } from '../../src/server/pipeline/cluster/layer-plan.ts';
-import { isSafeBundleFileName } from '../../src/server/transfer/file-safety.ts';
+import { resolveHelperModelDir } from '../../src/server/pipeline/cluster/model-dir.ts';
+import { isSafeBundleFileName, isSafeGgufPartName } from '../../src/server/transfer/file-safety.ts';
 import { createSecretBox, ENC_PREFIX } from '../../src/server/config/secret-box.ts';
 import { DEFAULT_SETTINGS, SettingsStore } from '../../src/server/config/settings-store.ts';
+import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
 
 test('helper shard origin blocks SSRF and allows only huggingface.co in production', () => {
   assert.equal(validateRemoteShardOrigin(null), undefined);
@@ -231,4 +239,123 @@ test('POST /api/external-link holds a uswarm://model/ link, refuses magnet: and 
   } finally {
     await new Promise(r => server.close(r));
   }
+});
+
+test('M1: SettingsStore preserves unreadable sealed engine_keys and hf_token across saves, and secret-box rejects basic_text', async () => {
+  const basicBox = createSecretBox({
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'basic_text',
+    encryptString: s => Buffer.from(s),
+    decryptString: b => b.toString('utf8'),
+  });
+  assert.equal(basicBox.available(), false, 'Linux basic_text fallback is not treated as encrypted storage');
+
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-m1-'));
+  try {
+    const file = join(dir, 'settings.json');
+    const sealedEngine = `${ENC_PREFIX}locked-engine-secret`;
+    const sealedHf = `${ENC_PREFIX}locked-hf-secret`;
+    await writeFile(file, JSON.stringify({
+      engines: ['http://127.0.0.1:8080/v1'],
+      engine_keys: { 'http://127.0.0.1:8080/v1': sealedEngine },
+      hf_token: sealedHf,
+    }));
+    const store = await SettingsStore.open(file, { secretBox: createSecretBox(null) });
+    assert.deepEqual(store.get('engine_keys'), {});
+    assert.equal(store.get('hf_token'), '');
+    // Unrelated update must NOT erase sealed secrets on disk.
+    await store.update({ nickname: 'kept-secrets' });
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(saved.engine_keys['http://127.0.0.1:8080/v1'], sealedEngine);
+    assert.equal(saved.hf_token, sealedHf);
+    // Explicitly clearing hf_token drops it.
+    await store.update({ hf_token: '' });
+    const afterClear = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(afterClear.hf_token, '');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('M3: proxied loopback requests require control token and HTTPS Origin is accepted behind TLS', async () => {
+  const token = 't'.repeat(43);
+  const req = (remoteAddress, headers = {}) => ({ socket: { remoteAddress }, headers }) as any;
+  assert.equal(admitsControl(req('127.0.0.1'), null), true);
+  assert.equal(admitsControl(req('127.0.0.1', { 'x-forwarded-for': '203.0.113.9' }), null), false);
+  assert.equal(admitsControl(req('127.0.0.1', { forwarded: 'for=203.0.113.9' }), token), false);
+  assert.equal(admitsControl(req('127.0.0.1', { via: '1.1 nginx' }), token), false);
+  assert.equal(admitsControl(req('127.0.0.1', { 'x-forwarded-for': '203.0.113.9', authorization: `Bearer ${token}` }), token), true);
+  assert.equal(admitsControl(req('127.0.0.1'), token, { requireOnLoopback: true }), false);
+  assert.equal(admitsControl(req('127.0.0.1', { authorization: `Bearer ${token}` }), token, { requireOnLoopback: true }), true);
+
+  const server = createHttpServer({ on() {}, off() {}, state: () => ({ ok: true }), readiness: () => ({ ready: true, checks: {} }) });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const proxied = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'x-forwarded-for': '203.0.113.5' } });
+    assert.equal(proxied.status, 401);
+    const httpsOrigin = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { origin: `https://127.0.0.1:${port}` } });
+    assert.equal(httpsOrigin.status, 200);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});
+
+test('H1 + M7: idle unchoke is bounded per peer, excluded from owedOnTrust, and expired trust debt ages out', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-h1-m7-'));
+  try {
+    const makeId = async () => identityFrom(await generateKeyPair());
+    const [self, leecher, newcomer, stale] = await Promise.all([makeId(), makeId(), makeId(), makeId()]);
+    const settings = await SettingsStore.open(join(dir, 'settings.json'));
+    await settings.update({ newcomer_credit: 2000, newcomer_credit_budget: 4000 });
+    const ledger = await Ledger.open(join(dir, 'ledger.json'));
+    const receipts = await ReceiptStore.open(join(dir, 'receipts.jsonl'), self.peerId);
+    const accounting = new Accounting({ identity: self, ledger, receipts, settings });
+
+    assert.equal(accounting.hasVerifiedContribution(leecher.peerId), false);
+    const rel = accounting.reserveIdle(leecher.peerId, 5000);
+    assert.ok(rel, 'first idle reservation within cap succeeds');
+    assert.equal(accounting.reserveIdle(leecher.peerId, 20_000), null, 'cannot exceed per-peer idle cap');
+    rel();
+
+    // Unchoked debt stays out of owedOnTrust so other newcomers keep their allowance.
+    await ledger.record(leecher.peerId, { served: 9000, unchoked: 9000 });
+    assert.equal(accounting.creditLeft(newcomer.peerId), 2000);
+
+    // Stale trust debt older than TRUST_DEBT_TTL_MS ages out of owedOnTrust.
+    await ledger.record(stale.peerId, { served: 4000, now: Date.now() - TRUST_DEBT_TTL_MS - 10_000 });
+    assert.equal(accounting.creditLeft(newcomer.peerId), 2000);
+    await accounting.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('M4, model-dir traversal, Windows reserved names, and WantedList circle isolation', async () => {
+  const ch = groupChannel(Buffer.alloc(32, 9).toString('base64url'));
+  const t1 = ch.tags(0);
+  const t2 = ch.tags(60 * 60 * 1000);
+  assert.equal(t1.length, 2);
+  assert.notEqual(t1[0], t2[0], 'group discovery tag rotates across hour epochs');
+  assert.equal(t2[1], t1[0], 'previous epoch stays subscribed for clock skew');
+
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-dir-'));
+  try {
+    await assert.rejects(
+      resolveHelperModelDir({ repo: 'a/..', revision: 'main', configuredDir: '', modelsDir: dir, hfCacheDir: dir }),
+      /not found on this helper/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  for (const bad of ['CON.json', 'NUL.txt', 'PRN.safetensors', 'COM1.json', 'LPT9.txt']) {
+    assert.equal(isSafeBundleFileName(bad), false, `${bad} must be rejected`);
+  }
+  assert.equal(isSafeGgufPartName('CON.gguf'), false);
+
+  const wanted = new WantedList('self', { mayShare: (asker, target) => asker === 'group-peer' ? target === 'group-peer' : true });
+  wanted.asked({ model_id: 'm1', name: 'secret-group-model' }, 'group-peer');
+  assert.deepEqual(wanted.summary(Date.now(), 'stranger-peer'), [], 'group demand does not leak to strangers');
+  assert.equal(wanted.summary(Date.now(), 'group-peer').length, 1);
 });

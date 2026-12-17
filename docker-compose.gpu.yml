@@ -54,7 +54,10 @@ services:
       - FLASH_ATTENTION_TRITON_AMD_ENABLE=${FLASH_ATTENTION_TRITON_AMD_ENABLE:-TRUE}
       - HSA_ENABLE_IPC_MODE_LEGACY=${HSA_ENABLE_IPC_MODE_LEGACY:-0}
       - USWARM_ENGINES=${USWARM_ENGINES:-}
+    cap_drop:
+      - ALL
     security_opt:
+      - no-new-privileges:true
       - seccomp:unconfined
 
   # Radiance (https://codeberg.org/StillDeadcode/radiance, Apache 2.0): pure C++/HIP OpenAI-compatible
@@ -70,7 +73,10 @@ services:
     group_add:
       - "${AMD_VIDEO_GID:-video}"
       - "${AMD_RENDER_GID:-render}"
+    cap_drop:
+      - ALL
     security_opt:
+      - no-new-privileges:true
       - seccomp:${RADIANCE_SECCOMP:-unconfined}
     ulimits:
       memlock: -1

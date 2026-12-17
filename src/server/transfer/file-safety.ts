@@ -12,15 +12,19 @@ import { TransferError } from './transfer-error.ts';
 const SAFE_BUNDLE_EXT = /\.(?:safetensors|json|txt|model|tiktoken|spm|jinja)$/i;
 const SAFE_BUNDLE_DOC = /^(?:README(?:\.md)?|LICENSE(?:\.[A-Za-z0-9]+)?|NOTICE(?:\.[A-Za-z0-9]+)?|USE_POLICY(?:\.[A-Za-z0-9]+)?|ACCEPTABLE_USE(?:_POLICY)?(?:\.[A-Za-z0-9]+)?)$/i;
 const SAFE_FILENAME_CHARS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+// Windows reserved device names (even with an extension such as CON.json or NUL.txt).
+const WINDOWS_RESERVED_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
 export function isSafeBundleFileName(name) {
   if (typeof name !== 'string' || !SAFE_FILENAME_CHARS.test(name)) return false;
+  if (WINDOWS_RESERVED_NAME.test(name)) return false;
   if (name.includes('..') || name.includes('/') || name.includes('\\')) return false;
   return SAFE_BUNDLE_EXT.test(name) || SAFE_BUNDLE_DOC.test(name);
 }
 
 export function isSafeGgufPartName(name) {
   if (typeof name !== 'string' || !SAFE_FILENAME_CHARS.test(name)) return false;
+  if (WINDOWS_RESERVED_NAME.test(name)) return false;
   if (name.includes('..') || name.includes('/') || name.includes('\\')) return false;
   return /\.gguf$/i.test(name);
 }

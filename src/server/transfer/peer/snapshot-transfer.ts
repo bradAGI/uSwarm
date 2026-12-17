@@ -27,7 +27,7 @@ export async function runBundleDownload(record, getPeers, { modelsDir: baseDir, 
 
   const badPeers = new Set();
   const manifest = record.kind === 'dir'
-    ? await fetchDirManifest(record.modelId, record.revision, getPeers, badPeers, signal)
+    ? await fetchDirManifest(record.modelId, record.revision, getPeers, badPeers, signal, record.expectedHfDigests ?? null)
     : await fetchPartsManifest(record.modelId, record.sha256, getPeers, badPeers, signal);
   const bundleDigest = record.kind === 'dir' ? manifest.tree_sha256 : manifest.parts_sha256;
   record.totalBytes = manifest.total_size;
@@ -148,7 +148,7 @@ export async function runBundleDownload(record, getPeers, { modelsDir: baseDir, 
   record.bytesPerSecond = 0;
   emitChanged();
 
-  await verifyBundleFiles(manifest.files, partDir, metaPath, signal);
+  await verifyBundleFiles(manifest.files, partDir, metaPath, signal, record.expectedHfDigests ?? null);
 
   // Replace any stale directory at destDir atomically.
   await rm(destDir, { recursive: true, force: true }).catch(() => {});

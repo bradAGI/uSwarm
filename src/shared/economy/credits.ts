@@ -16,6 +16,8 @@ export const DEFAULT_NEWCOMER_CREDIT = 2000;
 export const DEFAULT_RECEIPT_CREDIT_CAP = 5 * DEFAULT_NEWCOMER_CREDIT;
 // The most all peers together may owe on trust: room for a crowd of newcomers to try the network.
 export const DEFAULT_NEWCOMER_CREDIT_BUDGET = 25 * DEFAULT_NEWCOMER_CREDIT;
+// The most unbacked debt one peer may run up under idle seeding before it must earn standing.
+export const DEFAULT_IDLE_UNCHOKE_CAP = 5 * DEFAULT_NEWCOMER_CREDIT;
 
 // Tokenizers differ between engines, so neither side can recount the other's
 // tokens. Both can count characters: ordinary text runs to about four visible

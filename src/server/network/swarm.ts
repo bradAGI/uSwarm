@@ -31,6 +31,11 @@ const WELCOME_TIMEOUT_MS = 5_000;
 // How long an inbound connection waits for a simultaneous outranking dial before adopting the live inbound link.
 const SIMULTANEOUS_DIAL_WAIT_MS = 2_000;
 const MAX_LINKS = 256;
+// Slots reserved inside MAX_LINKS for peers with standing, paired machines, or private group members.
+const RESERVED_TRUSTED_SLOTS = 32;
+// Per-IP cap on non-loopback links (authenticated and pending) to prevent single-host Sybil slot exhaustion.
+const MAX_LINKS_PER_IP = 8;
+const MAX_PENDING_PER_IP = 4;
 // Unauthenticated inbound links are capped separately so strangers cannot starve authenticated peers.
 const MAX_PENDING_INBOUND = 32;
 // Concurrent QUIC handshakes waiting for accept()/connect()/acceptBi().
@@ -86,8 +91,20 @@ async function deriver(identity) {
 }
 
 // The public channel keeps the announcement key it always had. Every other channel has a key
-// of its own, so nothing a node announces on one can be linked to what it announces on another.
-const announcementKeyPurpose = channel => (channel.tag === PUBLIC_CHANNEL.tag ? 'uswarm nostr key' : `uswarm nostr key ${channel.tag}`);
+// of its own (keyed by its stable `keyId`), so nothing a node announces on one can be linked to
+// what it announces on another, even as the group discovery `d` tag rotates hourly.
+const announcementKeyPurpose = channel => (channel.tag === PUBLIC_CHANNEL.tag ? 'uswarm nostr key' : `uswarm nostr key ${channel.keyId ?? channel.tag}`);
+
+function remoteIpOf(connection): string | null {
+  try {
+    const ipPath = connection.paths().find(p => p.isIp && p.remoteAddr);
+    if (!ipPath) return null;
+    const m = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(ipPath.remoteAddr);
+    return m ? (m[1] ?? m[2]).toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
 
 // The binding reports whatever iroh refuses or fails at (a bad address, the network,
 // the other end) with this code; anything else is a fault in this file.
@@ -125,13 +142,14 @@ class Link {
   #stream;
   #session;
   #relayOnly;
+  #peerRelayOnly;
   #writes = Promise.resolve();
   #queuedBytes = 0;
   #activeStreams = 0;
 
   // `foundBy` says how this node came to be connected to the peer, and `claimedPeerId`
   // who was said to answer at the address, when its source named anyone.
-  constructor(connection, stream, { identity, localEndpointId, foundBy, claimedPeerId, relayOnly = false, onReady, onMessage }) {
+  constructor(connection, stream, { identity, localEndpointId, foundBy, claimedPeerId, relayOnly = false, peerRelayOnly = false, onReady, onMessage }) {
     this.foundBy = foundBy;
     this.claimedPeerId = claimedPeerId;
     this.#connection = connection;
@@ -139,6 +157,7 @@ class Link {
     // Control frames always outrank bulk file or tensor data streams on the same QUIC connection.
     try { stream.send?.setPriority?.(10); } catch {}
     this.#relayOnly = relayOnly;
+    this.#peerRelayOnly = peerRelayOnly;
     this.#session = new WireSession({
       identity,
       localEndpointId,
@@ -149,6 +168,7 @@ class Link {
       // Not awaited: a long inference must not hold up the frames behind it.
       onMessage: message => this.#run(message.type, () => onMessage(this, message)),
       onInvalid: reason => this.close(reason),
+      logger: log,
     });
   }
 
@@ -166,10 +186,11 @@ class Link {
 
   // Where this connection reaches the peer right now, or null while it has no open path.
   // Built from the paths in use and nothing else, so an address that was only ever claimed is never kept or passed on.
+  // Strips direct IP addresses when either this node or the peer announced relay-only.
   address() {
     const paths = this.#connection.paths();
     const relay = paths.find(path => path.isRelay)?.remoteAddr ?? null;
-    const direct = this.#relayOnly ? [] : paths.filter(path => path.isIp).map(path => path.remoteAddr);
+    const direct = (this.#relayOnly || this.#peerRelayOnly) ? [] : paths.filter(path => path.isIp).map(path => path.remoteAddr);
     if (!relay && !direct.length) return null;
     return EndpointTicket.fromAddr(new EndpointAddr(this.#connection.remoteId(), relay, direct)).toString();
   }
@@ -181,8 +202,12 @@ class Link {
 
   // All live direct IP addresses (`ip:port` / `[ipv6]:port`) currently open on this link.
   directAddresses() {
-    if (this.#relayOnly) return [];
+    if (this.#relayOnly || this.#peerRelayOnly) return [];
     return this.#connection.paths().filter(path => path.isIp && path.remoteAddr).map(path => path.remoteAddr);
+  }
+
+  remoteIp() {
+    return remoteIpOf(this.#connection);
   }
 
   // Resolves once the message is written.
@@ -307,7 +332,7 @@ class Link {
 // Resolves to `{ leave(), rediscover() }`.
 export async function joinSwarm({
   identity, nostrRelays, dhtBootstrap, irohRelays, remembered, relayOnly = false, onPeer, onMessage, onStream = null, onPathChanged, onPeerGone,
-  channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true, refuses = () => false,
+  channels = () => [PUBLIC_CHANNEL], admits = () => true, prioritizes = () => false, mayIntroduce = () => true, refuses = () => false,
   seedModels = () => [], onSeedListing = null,
 }: {
   identity: any;
@@ -323,6 +348,7 @@ export async function joinSwarm({
   onPeerGone?: (link: Link) => void;
   channels?: () => any[];
   admits?: (peerId: string) => boolean;
+  prioritizes?: (peerId: string) => boolean;
   mayIntroduce?: (peerId: string, otherPeerId: string) => boolean;
   refuses?: (peerId: string) => boolean;
   seedModels?: () => any[];
@@ -387,7 +413,7 @@ export async function joinSwarm({
   function remember(link) {
     const address = peers.has(link) && link.address();
     if (!address) return;
-    saving = remembered.record(link.endpointId, { address, peer_id: link.remotePeerId })
+    saving = remembered.record(link.endpointId, { address, peer_id: link.remotePeerId }, { protect: prioritizes })
       .catch(e => log.error('[p2p] could not save the remembered peers:', e));
   }
 
@@ -396,14 +422,27 @@ export async function joinSwarm({
     if (introductions.length) link.send({ type: 'peers', peers: introductions });
   }
 
+  function countForIp(set: Set<any>, ip: string): number {
+    let n = 0;
+    for (const item of set) if (item.remoteIp?.() === ip) n++;
+    return n;
+  }
+
   function authenticated(link) {
     clearHandshakeTimer(link);
     pendingInbound.delete(link);
     // The peer's hello can be read after the connection closed, as when the other end let it go
     // once it had read ours. Its closing has been handled already, so this link must not become a peer.
     if (link.closed) return;
-    if (peers.size >= MAX_LINKS) {
+    const isPriority = prioritizes(link.remotePeerId);
+    const slotCap = isPriority ? MAX_LINKS : (MAX_LINKS - RESERVED_TRUSTED_SLOTS);
+    if (peers.size >= slotCap) {
       link.close('busy');
+      return;
+    }
+    const ip = link.remoteIp();
+    if (!isPriority && ip && !isLoopbackAddress(ip) && countForIp(peers, ip) >= MAX_LINKS_PER_IP) {
+      link.close('too many links from address');
       return;
     }
     // Whoever passed this address on named another peer, so nothing it said is acted on.
@@ -452,9 +491,16 @@ export async function joinSwarm({
   function adopt(connection, stream, attempt) {
     const remoteId = connection.remoteId().toString();
     const current = links.get(remoteId);
-    if (!current && attempt === null && pendingInbound.size >= MAX_PENDING_INBOUND) {
-      connection.close(0n, bytes('busy'));
-      return;
+    if (!current && attempt === null) {
+      if (pendingInbound.size >= MAX_PENDING_INBOUND) {
+        connection.close(0n, bytes('busy'));
+        return;
+      }
+      const ip = remoteIpOf(connection);
+      if (ip && !isLoopbackAddress(ip) && countForIp(pendingInbound, ip) >= MAX_PENDING_PER_IP) {
+        connection.close(0n, bytes('busy'));
+        return;
+      }
     }
     if (!current && peers.size >= MAX_LINKS) {
       connection.close(0n, bytes('busy'));
@@ -465,7 +511,7 @@ export async function joinSwarm({
       return;
     }
     const link = new Link(connection, stream, {
-      identity, localEndpointId: selfId, foundBy: attempt?.foundBy ?? 'inbound', claimedPeerId: attempt?.claimedPeerId, relayOnly, onReady: authenticated, onMessage: received,
+      identity, localEndpointId: selfId, foundBy: attempt?.foundBy ?? 'inbound', claimedPeerId: attempt?.claimedPeerId, relayOnly, peerRelayOnly: Boolean(attempt?.peerRelayOnly), onReady: authenticated, onMessage: received,
     });
     links.set(remoteId, link);
     if (attempt === null) pendingInbound.add(link);
@@ -542,9 +588,11 @@ export async function joinSwarm({
   // Dials the address in `ticket` unless its endpoint is connected or being dialed already.
   // `foundBy` names where the address came from. Returns whether a dial was started.
   function dial(ticket, foundBy: string, claimedPeerId?: string | null) {
+    let rawAddr;
     let address;
     try {
-      address = sanitizeAddress(EndpointTicket.fromString(ticket).endpointAddr(), foundBy);
+      rawAddr = EndpointTicket.fromString(ticket).endpointAddr();
+      address = sanitizeAddress(rawAddr, foundBy);
     } catch (e) {
       return ifIrohFailure(e, () => {
         log.warn(`[p2p] ignored something that is not an address (${foundBy})`);
@@ -552,17 +600,18 @@ export async function joinSwarm({
       });
     }
     if (!address) return false;
+    const peerRelayOnly = rawAddr.directAddresses().length === 0 && Boolean(rawAddr.relayUrl());
     const remoteId = address.id().toString();
     // A connection already closing (a peer let go and admitted again) does not stand in the way of a new one.
     if (left || remoteId === selfId || (links.has(remoteId) && !links.get(remoteId).closed)) return false;
     const inFlight = dialing.get(remoteId);
     if (inFlight) {
       // A node's first address may not be reachable from here; the next one is tried when this attempt gives up.
-      if (!inFlight.address.equal(address)) inFlight.newer = { address, foundBy, claimedPeerId };
+      if (!inFlight.address.equal(address)) inFlight.newer = { address, foundBy, claimedPeerId, peerRelayOnly };
       return false;
     }
     if (dialing.size >= MAX_DIALING) return false;
-    const attempt: { address: any; newer: any; foundBy: string; claimedPeerId?: string | null; done?: Promise<void> } = { address, newer: null, foundBy, claimedPeerId };
+    const attempt: { address: any; newer: any; foundBy: string; claimedPeerId?: string | null; peerRelayOnly?: boolean; done?: Promise<void> } = { address, newer: null, foundBy, claimedPeerId, peerRelayOnly };
     attempt.done = reach(remoteId, attempt)
       .catch(e => log.error('[p2p] dial failed:', e))
       .finally(() => dialing.delete(remoteId));
@@ -618,13 +667,14 @@ export async function joinSwarm({
     const addr = relayOnly ? (stripDirectFromAddr(raw) ?? new EndpointAddr(raw.id(), null, [])) : raw;
     return EndpointTicket.fromAddr(addr).toString();
   };
-  const known = new Map(); // channel tag -> place
+  const known = new Map(); // channel keyId -> place
   const placeOn = channel => {
-    if (!known.has(channel.tag)) {
+    const channelKey = channel.keyId ?? channel.tag;
+    if (!known.has(channelKey)) {
       const key = derived.key(announcementKeyPurpose(channel));
-      known.set(channel.tag, { channel, self: getPublicKey(key), announcement: announcer(key, channel, ownAddress) });
+      known.set(channelKey, { channel, self: getPublicKey(key), announcement: announcer(key, channel, ownAddress) });
     }
-    return known.get(channel.tag);
+    return known.get(channelKey);
   };
   let places = channels().map(placeOn);
   const publicKey = derived.key(announcementKeyPurpose(PUBLIC_CHANNEL));
@@ -643,20 +693,21 @@ export async function joinSwarm({
   let dhtService = null;
   let dhtSync = Promise.resolve();
   let addressWatch;
-  // Only join the Mainline DHT while at least one channel (public network or a private group) is
-  // active, so local-only mode sends zero outbound DHT packets.
+  // Only join the Mainline DHT for the public network — never announce private groups on the
+  // shared public DHT socket, where looking up a group topic would tie member IPs to their public identity.
+  const dhtPlaces = () => places.filter(p => p.channel.tag === PUBLIC_CHANNEL.tag);
   const syncDht = () => {
     const work = dhtSync.catch(() => {}).then(async () => {
-      const wantDht = !left && places.length > 0 && dhtBootstrap.length > 0 && !relayOnly;
+      const wantDht = !left && dhtPlaces().length > 0 && dhtBootstrap.length > 0 && !relayOnly;
       if (wantDht && !dhtService) {
         const started = await joinDht({
-          places: () => places,
+          places: dhtPlaces,
           bootstrap: dhtBootstrap,
           port: derived.port('uswarm dht port'),
           onAddress: address => dial(address, 'dht'),
           modelTopics,
         });
-        if (left || places.length === 0) {
+        if (left || dhtPlaces().length === 0) {
           await started.stop();
           return;
         }

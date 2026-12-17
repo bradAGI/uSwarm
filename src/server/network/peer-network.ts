@@ -71,6 +71,9 @@ export class PeerNetwork extends EventEmitter {
   refused = 0;
   // Optional Public Swarm GPU Pool capability advertised in catalog messages.
   gpuPoolAdvertisement: (peerId: string) => any = () => null;
+  // Returns true for local loopback bridges forwarding to a remote peer (e.g. GPU Pool co-op),
+  // which must never be offered to other peers as local models.
+  isRemoteBridge: (url: string) => boolean = () => false;
   #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups, creditToSpend }
   // Peers no longer admitted whose connection is kept open a moment for the roster that removed them.
   #lettingGo = new Map<string, { link: { close(reason: string): void }; timer: ReturnType<typeof setTimeout> }>();
@@ -99,7 +102,11 @@ export class PeerNetwork extends EventEmitter {
     this.#gossip = new ReceiptGossip({ receipts, learn: receipt => accounting.learn(receipt), shows: (session, receipt) => this.#shows(session, receipt) });
     accounting.on('changed', () => this.emit('changed'));
     this.#remembered = remembered;
-    this.#wanted = new WantedList(identity.peerId);
+    this.#wanted = new WantedList(identity.peerId, {
+      mayShare: (askerId, targetPeerId) => (askerId === identity.peerId
+        ? (this.#settings.get('public_network') || this.sharesGroupWith(targetPeerId))
+        : this.#acquainted(askerId, targetPeerId)),
+    });
     this.#wanted.on('changed', () => this.emit('changed'));
     this.#groups = groups;
     this.#spotChecks = spotChecks;
@@ -108,7 +115,10 @@ export class PeerNetwork extends EventEmitter {
     const changed = () => this.emit('changed');
     const isLive = session => this.#sessions.has(session.link);
     const syncTransferTimer = () => this.#syncTransferTimer();
-    this.#offers = new ModelOffers({ settings, registry, licenses, groups, library, facts, memory, loaded });
+    this.#offers = new ModelOffers({
+      settings, registry, licenses, groups, library, facts, memory, loaded,
+      isRemoteBridge: url => this.isRemoteBridge(url),
+    });
     this.#seeds = new SwarmSeeds({ swarm: () => this.#swarm, changed });
     this.#requests = new PeerRequests({ changed, syncTransferTimer, replyInactivityMs });
     this.#asker = new PeerAsker({
@@ -147,6 +157,9 @@ export class PeerNetwork extends EventEmitter {
         this.emit('changed');
         return false;
       },
+      prioritizes: peerId => this.#settings.get('own_machines').includes(peerId)
+        || this.sharesGroupWith(peerId)
+        || this.#accounting.hasVerifiedContribution(peerId),
       mayIntroduce: (peerId, otherPeerId) => this.#acquainted(peerId, otherPeerId),
       refuses: peerId => this.blocks(peerId),
       seedModels: () => this.#offers.publicSeedSummary(),

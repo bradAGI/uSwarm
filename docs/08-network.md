@@ -53,19 +53,19 @@ on your leaderboard, of which no time is kept.
 
 ### Relay-only mode
 
-With `privacy_relay_only` on, a node hides its IP address from peers:
+With `privacy_relay_only` on, a node minimizes IP exposure to peers on a best-effort basis:
 
-- its announcements and links carry no direct address, only its iroh relay;
+- its announcements, peer-exchange introductions, and dials carry no direct address, only its iroh relay;
 - it does not join the DHT;
-- it sends no nickname.
+- it sends no nickname and omits direct GPU Pool hints.
 
-It needs at least one entry in `iroh_relays`. All traffic then goes through a relay.
+It needs at least one entry in `iroh_relays`. Note that relay servers still see your IP address, and iroh's underlying transport may still attempt direct UDP hole-punching — use a VPN or Tor if you need strict IP anonymity.
 
 ## Private groups
 
 A node can also be in private groups (Friends & Devices in the page): invite-only networks of named peers, such as friends or a team, with no server of their own. A group is two things:
 
-- **A secret** of 32 random bytes. Where members announce themselves (a Nostr `d` tag and a DHT key) and the key that seals their announcements (AES-GCM) both follow from it, and each node announces under its own Nostr key per group. Without the secret, a group's announcements cannot be read or linked to anything else.
+- **A secret** of 32 random bytes. Where members announce themselves (an hourly rotating Nostr `d` tag derived from the secret) and the key that seals their announcements (AES-GCM) both follow from it, and each node announces under its own Nostr key per group. Private groups never announce on the public Mainline DHT, so their announcements cannot be read or tied to your public IP or identity.
 - **A roster**: the peer IDs of its members, signed by the node that created the group, its owner. A peer is a member only if its authenticated peer ID is on the newest roster your node holds. Knowing the secret lets nobody in.
 
 To invite someone, they send you their peer ID; you make an invite for it (Friends & Devices, Invite peer), which adds them to the roster, and send them the invite. It holds the group's name, its secret, the owner's public key and the roster, and no private key: whoever holds it cannot join as anyone else or change the roster. Only the owner changes the roster; members pass the newest one on when they meet. A removed member is served nothing more by your node at once, and by other members as soon as the new roster reaches them.

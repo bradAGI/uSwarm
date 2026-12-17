@@ -2,9 +2,10 @@
 // take at a given quantization, and where a helper finds the snapshot a head asked for.
 
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { ClusterError } from '../../cluster/cluster-error.ts';
+import { isRepoId } from '../../models/hf-snapshot.ts';
 
 // Extracts `{ repo, revision }` if `dirPath` is inside a standard Hugging Face cache snapshot
 // (`.../models--org--repo/snapshots/<rev>`), else derives a clean local repo id + dir name.
@@ -88,28 +89,42 @@ export function effectiveModelBytes(modelInfo, quantizeBits) {
 
 // Safely resolves a remote helper's local model directory for `{ repo, revision }`.
 // Never accepts arbitrary paths from a peer: checks only explicitly allowed local roots.
+function isInsideRoot(candidate: string, root: string): boolean {
+  const rel = relative(resolve(root), resolve(candidate));
+  return Boolean(rel && rel.split(sep)[0] !== '..' && !isAbsolute(rel));
+}
+
 export async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir, hfCacheDir }) {
   const candidates = [];
   if (configuredDir) candidates.push(configuredDir);
-  if (repo && revision && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) && /^[A-Za-z0-9._-]+$/.test(revision)) {
+  const safeRev = typeof revision === 'string' && /^[A-Za-z0-9._-]+$/.test(revision) && revision !== '.' && revision !== '..' ? revision : null;
+  const hasDotSegment = (s: string) => s.split('/').some(seg => seg === '.' || seg === '..');
+  if (typeof repo === 'string' && isRepoId(repo) && !hasDotSegment(repo) && safeRev) {
+    const pushInside = (root: string, ...parts: string[]) => {
+      const candidate = join(root, ...parts);
+      if (isInsideRoot(candidate, root)) candidates.push(candidate);
+    };
     const safeRepoDir = `models--${repo.replace('/', '--')}`;
     const flatRepo = repo.replace('/', '--');
     const resolveRef = async base => {
       try {
-        const ref = (await readFile(join(base, safeRepoDir, 'refs', revision), 'utf8')).trim();
-        if (/^[A-Za-z0-9._-]+$/.test(ref)) candidates.push(join(base, safeRepoDir, 'snapshots', ref));
+        const refPath = join(base, safeRepoDir, 'refs', safeRev);
+        if (!isInsideRoot(refPath, base)) return;
+        const ref = (await readFile(refPath, 'utf8')).trim();
+        if (/^[A-Za-z0-9._-]+$/.test(ref) && ref !== '.' && ref !== '..') pushInside(base, safeRepoDir, 'snapshots', ref);
       } catch {}
     };
     if (hfCacheDir) {
-      candidates.push(join(hfCacheDir, safeRepoDir, 'snapshots', revision));
+      pushInside(hfCacheDir, safeRepoDir, 'snapshots', safeRev);
       await resolveRef(hfCacheDir);
     }
     if (modelsDir) {
-      candidates.push(join(modelsDir, 'pipeline-shards', flatRepo, revision));
-      candidates.push(join(modelsDir, safeRepoDir, 'snapshots', revision));
+      pushInside(modelsDir, 'pipeline-shards', flatRepo, safeRev);
+      pushInside(modelsDir, safeRepoDir, 'snapshots', safeRev);
       await resolveRef(modelsDir);
-      candidates.push(join(modelsDir, flatRepo));
-      candidates.push(join(modelsDir, basename(repo)));
+      pushInside(modelsDir, flatRepo);
+      const leaf = basename(repo);
+      if (leaf && leaf !== '.' && leaf !== '..') pushInside(modelsDir, leaf);
     }
   }
   for (const cand of candidates) {

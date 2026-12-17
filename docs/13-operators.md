@@ -25,7 +25,7 @@ Each node honors work done for it or for a peer that served it, plus a small all
 
 Some peers are served past their credit:
 
-- **Idle seeding, on by default.** While your node serves nothing, any public peer is served whatever its credit; peers that share models or lend a public GPU are, even while you are busy. `max_concurrent` and the content check still apply. Turn it off with `idle_seeding`.
+- **Idle seeding, on by default.** While your node serves nothing, any public peer is served up to a capped idle allowance; peers with verified contribution (having served you or holding backed receipts reaching you) can draw on it while you are busy too. `max_concurrent` and the content check still apply. Turn it off with `idle_seeding`.
 - **Your groups and paired machines** have no credit limit.
 
 ## Serving strangers and content moderation
@@ -50,6 +50,8 @@ The built-in check is text-only, lowers risk, and guarantees nothing: the word f
 **Block** a peer (Peers, or `blocked_peers`) and your node lets it go at once, never serves, asks or dials it, and refuses it each time it returns. **Add peer** dials an address another owner sends you (`POST /api/peers/add`); the peer is kept only once it authenticates. **My address** holds your network addresses: send it only to people you would show your IP address.
 
 ## Logs, tokens and the built-in engine
+
+The local control API and UI on `127.0.0.1` have no authentication for direct loopback connections (set `USWARM_REQUIRE_CONTROL_TOKEN=1` on shared/multi-user hosts, and never put an unauthenticated reverse proxy in front of `127.0.0.1` — proxied loopback requests carrying `X-Forwarded-For`, `Forwarded`, or `Via` are rejected without the control token).
 
 The node keeps its last 1,000 log lines in memory (`GET /api/logs`, Settings → General → **View log**), behind the same guards as the rest of the API; they are what it wrote to stderr, never a key or what the content check read. `hf_token` reaches huggingface.co only, is sealed like engine keys, and is never shown back or exported with the settings. `managed_ctx_size` and `managed_gpu_layers` set the built-in llama-server's context and GPU layers; a longer context needs more memory.
 

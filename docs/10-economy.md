@@ -99,8 +99,8 @@ Some peers are served past their credit line. Their replies are still booked and
 | Who | When |
 |---|---|
 | Your own paired machines (`own_machines`) and members of any private group you share | Always, with no credit limit |
-| Any peer, with `idle_seeding` on (the default) | While your node is serving no other peer request |
-| A peer that shares at least one model, or lends a public GPU Pool | Even while you are busy, up to `max_concurrent` |
+| Any peer, with `idle_seeding` on (the default) | While your node is serving no other peer request, up to a capped per-peer idle allowance |
+| A peer with verified contribution (served you or holds backed receipts reaching you) | Even while you are busy, up to its idle allowance and `max_concurrent` |
 
 Turn `idle_seeding` off in Settings → Sharing & seeding to hold every public peer to its credit line.
 
@@ -117,7 +117,8 @@ Turn `idle_seeding` off in Settings → Sharing & seeding to hold every public p
 - An asker can take a reply and not sign. The provider keeps its ledger entry and has nothing to show others. A peer that leaves three offers in a row unsigned for 30 seconds each is refused until the provider restarts; one signature in between clears the count.
 - When the two sides bill a reply differently, which happens when the connection drops mid-reply, the asker does not sign and that request has no receipt.
 - A node keeps the newest 1,024 receipts per peer it dealt with, 50,000 of its own in total and 50,000 others, and asks a peer for at most 512 at once and 32 a second after that. Old service slowly stops counting with others.
-- Idle seeding and free service to groups and own machines (above) are outside the credit line by design.
+- Idle seeding (per-peer capped and excluded from `newcomer_credit_budget`) and free service to groups and own machines (above) are outside the normal credit line by design. Unbacked trust debt ages out of `newcomer_credit_budget` after 30 days of inactivity so abandoned identities cannot exhaust the budget permanently.
+- Because tokenizers vary across engines, billing caps token counts using a character bound (about 4 visible characters per token), which can under-count dense CJK text or compact code compared to an engine's tokenizer.
 
 ## Activity
 

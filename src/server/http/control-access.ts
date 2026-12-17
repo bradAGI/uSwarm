@@ -45,10 +45,21 @@ function cookieValue(request: IncomingMessage, name: string): string | undefined
   return undefined;
 }
 
-// Whether `request` may use the page and the control API. If `token` is null, the node listens
-// on loopback only and every request may.
-export function admitsControl(request: IncomingMessage, token: string | null): boolean {
-  if (token === null || isLoopbackAddress(request.socket.remoteAddress)) return true;
+// Whether a request passed through a reverse proxy (which connects from loopback but carries
+// traffic from another machine). Treat any such request as remote so a plain reverse proxy
+// in front of 127.0.0.1 can never bypass the control token.
+export function hasProxyHeaders(request: IncomingMessage): boolean {
+  return Boolean(request.headers['x-forwarded-for'] || request.headers.forwarded || request.headers.via);
+}
+
+// Whether `request` may use the page and the control API.
+// Proxied loopback requests (`X-Forwarded-For`, `Forwarded`, `Via`) are treated as remote even
+// when the socket peer is 127.0.0.1, and are refused when no token is configured.
+// When `requireOnLoopback` is true, even direct loopback requests must present the token.
+export function admitsControl(request: IncomingMessage, token: string | null, { requireOnLoopback = false } = {}): boolean {
+  const proxied = hasProxyHeaders(request);
+  if (token === null) return !proxied && !requireOnLoopback;
+  if (!requireOnLoopback && !proxied && isLoopbackAddress(request.socket.remoteAddress)) return true;
   const bearer = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
   const apiKey = request.headers['x-api-key'];
   return sameToken(bearer, token)
@@ -58,8 +69,8 @@ export function admitsControl(request: IncomingMessage, token: string | null): b
 
 // The cookie that keeps a browser signed in after it opens `/?token=<token>`. It is never sent
 // to another site, and the page's scripts cannot read it.
-export function controlCookie(token: string): string {
-  return `${CONTROL_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`;
+export function controlCookie(token: string, { secure = false } = {}): string {
+  return `${CONTROL_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure ? '; Secure' : ''}`;
 }
 
 export function isControlToken(presented: string | null, token: string | null): boolean {

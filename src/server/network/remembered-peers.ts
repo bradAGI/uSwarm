@@ -44,6 +44,8 @@ export class RememberedPeers {
   #path: string;
   #peers: Map<string, RememberedPeer>; // endpoint id -> where and when
   #saving: Promise<void> = Promise.resolve();
+  #nicknameSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastNicknameChange = new Map<string, number>();
 
   constructor(path: string, peers: Map<string, RememberedPeer>) {
     this.#path = path;
@@ -81,19 +83,34 @@ export class RememberedPeers {
   }
 
   // Call only for a peer that has authenticated on a connection to that endpoint.
-  record(endpointId: string, { address, peer_id }: PeerAddress): Promise<void> {
+  // When `protect` is provided, eviction prefers unprotected peers first so throwaway identities
+  // cannot push out peers with standing or private group members.
+  record(endpointId: string, { address, peer_id }: PeerAddress, { protect }: { protect?: (peerId: string) => boolean } = {}): Promise<void> {
     const nickname = this.#peers.get(endpointId)?.nickname;
     this.#peers.delete(endpointId);
     this.#peers.set(endpointId, { address, peer_id, seen: Date.now(), ...(nickname && { nickname }) });
     if (this.#peers.size > MAX_REMEMBERED_PEERS) {
-      const oldestId = this.#peers.keys().next().value;
-      if (oldestId !== undefined) this.#peers.delete(oldestId);
+      let evictId: string | undefined;
+      if (protect) {
+        for (const [id, entry] of this.#peers) {
+          if (!protect(entry.peer_id)) {
+            evictId = id;
+            break;
+          }
+        }
+      }
+      if (evictId === undefined) evictId = this.#peers.keys().next().value;
+      if (evictId !== undefined) this.#peers.delete(evictId);
     }
     return this.#save();
   }
 
   // Keeps the nickname a remembered peer announced, so that it is named while it is away.
+  // Per-peer throttling prevents alternating nicknames from forcing repeated fsync writes.
   noteNickname(peerId: string, nickname: string): Promise<void> {
+    const now = Date.now();
+    const last = this.#lastNicknameChange.get(peerId) ?? 0;
+    if (now - last < 5_000) return this.#saving;
     let changed = false;
     for (const peer of this.#peers.values()) {
       if (peer.peer_id !== peerId || (peer.nickname ?? '') === nickname) continue;
@@ -101,7 +118,20 @@ export class RememberedPeers {
       else delete peer.nickname;
       changed = true;
     }
-    return changed ? this.#save() : this.#saving;
+    if (!changed) return this.#saving;
+    this.#lastNicknameChange.set(peerId, now);
+    if (this.#lastNicknameChange.size > 512) {
+      const oldest = this.#lastNicknameChange.keys().next().value;
+      if (oldest !== undefined) this.#lastNicknameChange.delete(oldest);
+    }
+    if (!this.#nicknameSaveTimer) {
+      this.#nicknameSaveTimer = setTimeout(() => {
+        this.#nicknameSaveTimer = null;
+        this.#save().catch(() => {});
+      }, 250);
+      this.#nicknameSaveTimer.unref();
+    }
+    return this.#save();
   }
 
   #save(): Promise<void> {

@@ -22,6 +22,7 @@ export class WireSession {
   #localEndpointId;
   #remoteEndpointId;
   #strictOrder;
+  #logger;
   #localNonce = newNonce();
   #helloSent = false;
   #authSent = false;
@@ -32,7 +33,7 @@ export class WireSession {
   #inbound = Promise.resolve();
   #outbound = Promise.resolve();
 
-  constructor({ identity, write, onReady, onMessage, onInvalid = null, localEndpointId = '', remoteEndpointId = '', strictOrder = false }) {
+  constructor({ identity, write, onReady, onMessage, onInvalid = null, localEndpointId = '', remoteEndpointId = '', strictOrder = false, logger = null }) {
     this.#identity = identity;
     this.#write = write;
     this.#onReady = onReady;
@@ -41,6 +42,7 @@ export class WireSession {
     this.#localEndpointId = localEndpointId;
     this.#remoteEndpointId = remoteEndpointId;
     this.#strictOrder = strictOrder;
+    this.#logger = logger;
   }
 
   hello() {
@@ -52,7 +54,7 @@ export class WireSession {
   receive(json) {
     this.#inbound = this.#inbound
       .then(() => this.#accept(json))
-      .catch(e => console.error('[wire] inbound frame failed:', e));
+      .catch(e => this.#logger?.error?.('[wire] inbound frame failed:', e));
     return this.#inbound;
   }
 
@@ -61,7 +63,7 @@ export class WireSession {
     if (!this.#sign) return this.#outbound;
     this.#outbound = this.#outbound
       .then(async () => this.#write(JSON.stringify({ type: 'signed', ...(await this.#sign(JSON.stringify(message))) })))
-      .catch(e => console.error(`[wire] failed to send ${message.type}:`, e));
+      .catch(e => this.#logger?.error?.(`[wire] failed to send ${message.type}:`, e));
     return this.#outbound;
   }
 
@@ -71,7 +73,7 @@ export class WireSession {
     this.#authSent = true;
     this.#outbound = this.#outbound
       .then(async () => this.#write(JSON.stringify({ type: 'signed', ...(await this.#sign(AUTH_PAYLOAD)) })))
-      .catch(e => console.error('[wire] failed to send auth:', e));
+      .catch(e => this.#logger?.error?.('[wire] failed to send auth:', e));
   }
 
   async #accept(json) {
@@ -82,7 +84,7 @@ export class WireSession {
     }
     const payload = frame && this.#verify ? await this.#verify(frame) : null;
     if (payload === null) {
-      console.warn('[wire] dropped an invalid frame');
+      this.#logger?.warn?.('[wire] dropped an invalid frame');
       this.#onInvalid?.('invalid frame');
       return;
     }
@@ -95,7 +97,7 @@ export class WireSession {
     if (payload === AUTH_PAYLOAD) return;
     const message = parseMessage(payload);
     if (!message) {
-      console.warn('[wire] dropped an invalid message');
+      this.#logger?.warn?.('[wire] dropped an invalid message');
       return;
     }
     this.#onMessage(message);

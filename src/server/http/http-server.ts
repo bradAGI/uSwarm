@@ -12,7 +12,7 @@ import { isLoopbackAddress } from '../system/is-loopback-address.ts';
 import { speaksAnthropic } from './answer-inference.ts';
 import * as anthropic from './anthropic-api.ts';
 import { ApiKeyError } from './api-keys.ts';
-import { admitsControl, controlCookie, isControlToken } from './control-access.ts';
+import { admitsControl, controlCookie, hasProxyHeaders, isControlToken } from './control-access.ts';
 import { healthRoutes } from './health-routes.ts';
 import { HttpError } from './http-error.ts';
 import { metricsOf } from './node-metrics.ts';
@@ -63,9 +63,14 @@ function parseUrl(request: IncomingMessage) {
 // port of this machine is another origin and is refused like any website.
 // A program that is not a browser sends no Origin; it runs as the owner and needs no page to
 // reach the data directory, so it is let through.
+const MAX_HTTP_CONNECTIONS = 256;
+const MAX_KEY_IN_FLIGHT = 16;
+
 function assertOwnPage(request: IncomingMessage, pathname: string) {
   const { origin, host } = request.headers;
-  if (origin !== undefined && origin.toLowerCase() !== `http://${(host ?? '').toLowerCase()}`) {
+  const lowerHost = (host ?? '').toLowerCase();
+  const lowerOrigin = origin?.toLowerCase();
+  if (lowerOrigin !== undefined && lowerOrigin !== `http://${lowerHost}` && lowerOrigin !== `https://${lowerHost}`) {
     throw new HttpError(403, 'foreign_origin', 'This server takes requests only from its own page');
   }
   if (request.headers['sec-fetch-site'] === 'cross-site' && (pathname.startsWith('/api/') || pathname.startsWith('/v1/'))) {
@@ -118,7 +123,7 @@ function answering(handle: (request: IncomingMessage, response: ServerResponse) 
 // The local server: the page, the OpenAI-compatible API, and the page's own API.
 // `controlToken` is null when the node listens on loopback alone, else what a request from
 // another machine must carry (control-access.ts).
-export function createHttpServer(facade, { controlToken = null }: { controlToken?: string | null } = {}) {
+export function createHttpServer(facade, { controlToken = null, requireControlToken = false }: { controlToken?: string | null; requireControlToken?: boolean } = {}) {
   const events = createStateStream(facade);
   const health = healthRoutes(facade);
   const metrics = metricsOf(facade);
@@ -146,18 +151,21 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     // From this machine, the Host check stops a website that rebinds its name to 127.0.0.1. From
-    // another machine, the control token does that work, and the Host is whatever name it used.
-    const remote = controlToken !== null && !isLoopbackAddress(request.socket.remoteAddress);
+    // another machine (or through a reverse proxy carrying Forwarded / X-Forwarded-For / Via),
+    // the control token does that work, and the Host is whatever name it used.
+    const proxied = hasProxyHeaders(request);
+    const remote = controlToken !== null && (!isLoopbackAddress(request.socket.remoteAddress) || proxied || requireControlToken);
     if (!remote) assertLocalHost(request);
     const url = parseUrl(request);
     const { pathname } = url;
     // The health routes reveal nothing, and a supervisor on another machine holds no token.
     if (Object.hasOwn(health, `${request.method} ${pathname}`)) return runRoute(health, request, response, url);
     // Opening `/?token=<token>` from another machine signs that browser in, and drops the token from the address bar.
+    const secure = Boolean((request.socket as any).encrypted) || String(request.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase() === 'https';
     if (request.method === 'GET' && pathname === '/' && isControlToken(url.searchParams.get('token'), controlToken)) {
-      return response.writeHead(303, { Location: '/', 'Set-Cookie': controlCookie(controlToken), 'Cache-Control': 'no-store', ...SECURITY_HEADERS }).end();
+      return response.writeHead(303, { Location: '/', 'Set-Cookie': controlCookie(controlToken, { secure }), 'Cache-Control': 'no-store', ...SECURITY_HEADERS }).end();
     }
-    if (!admitsControl(request, controlToken)) {
+    if (!admitsControl(request, controlToken, { requireOnLoopback: requireControlToken })) {
       throw new HttpError(401, 'control_token_required', 'This node takes requests from other machines only with its control token: open /?token=<token> once, or send it as a bearer token');
     }
     assertOwnPage(request, pathname);
@@ -166,6 +174,7 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
   }
 
   const server = answering(handle, { listener: 'local', metrics, routeOf });
+  server.maxConnections = MAX_HTTP_CONNECTIONS;
   server.on('close', () => events.close());
   return server;
 }
@@ -184,6 +193,7 @@ function presentedKey({ headers }: IncomingMessage) {
 // OpenAI's or Anthropic's shape, since it serves nothing else.
 export function createKeyServer(facade) {
   const keyedRoutes = { ...openaiRoutes(() => null), ...anthropicRoutes(() => null), ...modelsRoutes(() => null) };
+  const inFlight = new Map<string, number>();
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const key = facade.apiKey(presentedKey(request));
     const url = parseUrl(request);
@@ -194,11 +204,24 @@ export function createKeyServer(facade) {
     const infer = asked => facade.inferForKey(key, asked);
     const routes = { ...openaiRoutes(infer), ...anthropicRoutes(infer) };
     if (!Object.hasOwn(routes, `${request.method} ${url.pathname}`)) throw new HttpError(404, 'not_found', 'Not found');
+    const active = inFlight.get(key.id) ?? 0;
+    if (active >= MAX_KEY_IN_FLIGHT) {
+      throw new HttpError(429, 'rate_limited', 'Too many concurrent requests for this API key');
+    }
     facade.admitKey(key);
-    return runRoute(routes, request, response, url);
+    inFlight.set(key.id, active + 1);
+    try {
+      return await runRoute(routes, request, response, url);
+    } finally {
+      const left = (inFlight.get(key.id) ?? 1) - 1;
+      if (left > 0) inFlight.set(key.id, left);
+      else inFlight.delete(key.id);
+    }
   }
 
-  return answering(handle, { listener: 'keyed', metrics: metricsOf(facade), routeOf: request => matched(keyedRoutes, request) ?? 'unmatched', problems: false });
+  const server = answering(handle, { listener: 'keyed', metrics: metricsOf(facade), routeOf: request => matched(keyedRoutes, request) ?? 'unmatched', problems: false });
+  server.maxConnections = MAX_HTTP_CONNECTIONS;
+  return server;
 }
 
 // The error a client may be shown, or null for one it may not (answered as `internal_error`).

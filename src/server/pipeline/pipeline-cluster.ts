@@ -174,8 +174,8 @@ export class PipelineCluster extends EventEmitter {
     const targetAttempt = typeof msg?.attempt_id === 'string' ? msg.attempt_id : '';
     for (const [keyPeer, entry] of this.#helping.entries()) {
       const matchesPeer = keyPeer === fromPeerId || entry.reportPeer === fromPeerId;
-      const matchesAttempt = Boolean(targetAttempt && entry.attemptId && entry.attemptId === targetAttempt);
-      if (matchesPeer || matchesAttempt) {
+      const matchesAttempt = !targetAttempt || (Boolean(entry.attemptId) && entry.attemptId === targetAttempt);
+      if (matchesPeer && matchesAttempt) {
         entry.abort?.abort(new Error('Canceled by pool head'));
       }
     }

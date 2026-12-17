@@ -2,11 +2,16 @@
 // sides sign over it, and how far a peer may draw on this node (its credit line).
 import { EventEmitter } from 'node:events';
 
+import { DEFAULT_IDLE_UNCHOKE_CAP } from '../../shared/economy/credits.ts';
 import { cost } from '../../shared/economy/pricing.ts';
 import { countersign, receiptBody, receiptId, signAsProvider } from '../../shared/economy/receipts.ts';
 import { creditLine, leaderboard, standing, unbacked } from '../../shared/economy/standing.ts';
 import type { Ledger } from './ledger.ts';
 import { log } from '../core/logger.ts';
+
+// Trust debt older than this ages out of `owedOnTrust` so throwaway identities cannot exhaust
+// `newcomer_credit_budget` permanently.
+export const TRUST_DEBT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // How long a consumer has to return a receipt offer with its signature.
 const COUNTERSIGN_TIMEOUT_MS = 30_000;
@@ -53,6 +58,8 @@ export class Accounting extends EventEmitter {
   // Standing is a maximum flow over the receipts, so it is worked out once per peer and
   // kept until a receipt or a booking changes what it rests on.
   #standings = new Map(); // "evaluator subject" -> the result of `standing`
+  #heldLines = new Map(); // "peerId" -> cached `#lineOf(peerId, true)` for `#heldLinesVersion`
+  #heldLinesVersion = -1;
   #owedOnTrust = null;
   #ranking = null;
   #awaited = new Map(); // "peer job" -> { id, timer }: an offer of ours the consumer has yet to sign
@@ -128,10 +135,28 @@ export class Accounting extends EventEmitter {
     return (this.#unsigned.get(peerId) ?? 0) >= MAX_UNSIGNED_IN_A_ROW;
   }
 
+  // Whether `peerId` has directly served this node (bilateral verified contribution in our own
+  // ledger) — never a self-claimed catalog, and never unconfirmed 2-hop receipts that must stay
+  // bounded by `receipt_credit_cap`.
+  hasVerifiedContribution(peerId) {
+    return this.#ledger.account(peerId).used > 0;
+  }
+
   // Sets `credits` aside for a request of the peer's before it is served. Returns the function
   // that frees them again, or null when the peer's credit line does not reach that far.
   reserve(peerId, credits) {
     return this.#ledger.reserve(peerId, credits, this.#lineOf(peerId, true));
+  }
+
+  // Reserves `credits` against an extended, per-peer capped allowance for idle seeding, so an
+  // idle-unchoked peer still has in-flight reservations and bounded debt rather than unlimited credit.
+  reserveIdle(peerId, credits) {
+    const idleCap = Math.max(this.#settings.get('newcomer_credit') * 4, DEFAULT_IDLE_UNCHOKE_CAP);
+    const usedIdle = this.#ledger.unchoked(peerId);
+    const idleLeft = Math.max(0, idleCap - usedIdle);
+    if (idleLeft <= 0) return null;
+    const extendedLine = Math.max(0, this.#lineOf(peerId, true)) + idleLeft;
+    return this.#ledger.reserve(peerId, credits, extendedLine);
   }
 
   // How many credits a peer could still set aside for a request: its line less what its requests
@@ -142,10 +167,10 @@ export class Accounting extends EventEmitter {
 
   // Books a request this node answered. Resolves to the receipt offer for the consumer to sign,
   // or to null when the amounts make no valid receipt.
-  async served({ peer, jobId, ...terms }: AccountedRequest, billed) {
+  async served({ peer, jobId, ...terms }: AccountedRequest, billed, { unchoked = false }: { unchoked?: boolean } = {}) {
     const credits = cost(billed, terms.price);
     // Booked before anything is awaited: in the turn the reservation is released, so the peer's line never looks longer than it is.
-    const booked = this.#book(peer.peerId, { served: credits });
+    const booked = this.#book(peer.peerId, unchoked ? { served: credits, unchoked: credits } : { served: credits });
     const body = this.#bodyOf(this.#identity, peer, terms, billed);
     await booked;
     if (!body) return null;
@@ -259,6 +284,8 @@ export class Accounting extends EventEmitter {
 
   #forget() {
     this.#standings.clear();
+    this.#heldLines.clear();
+    this.#heldLinesVersion = -1;
     this.#dealingsNow = null;
     this.#owedOnTrust = null;
     this.#ranking = null;
@@ -294,6 +321,19 @@ export class Accounting extends EventEmitter {
     return [...byPeer.values()];
   }
 
+  // Dealings adjusted for computing `owedOnTrust`: idle-unchoked debt and stale trust debt older
+  // than `TRUST_DEBT_TTL_MS` are excluded so neither idle seeding nor abandoned throwaway
+  // identities can permanently exhaust `newcomer_credit_budget` for honest newcomers.
+  #dealingsForTrust(accounts, now = Date.now()) {
+    return accounts.map(a => {
+      const unchoked = this.#ledger.unchoked(a.peer_id);
+      const trustServed = Math.max(0, a.served - unchoked);
+      const servedAt = this.#ledger.trustServedAt(a.peer_id);
+      const expired = servedAt > 0 && (now - servedAt) > TRUST_DEBT_TTL_MS;
+      return { ...a, served: expired ? 0 : trustServed };
+    });
+  }
+
   #limits() {
     return {
       unconfirmedCap: this.#settings.get('receipt_credit_cap'),
@@ -308,14 +348,22 @@ export class Accounting extends EventEmitter {
     let accountStanding;
     let owed;
     if (countOtherHeld && this.#ledger.hasOtherReservations(peerId)) {
+      const ver = this.#ledger.reservationVersion;
+      if (this.#heldLinesVersion !== ver) {
+        this.#heldLines.clear();
+        this.#heldLinesVersion = ver;
+      }
+      if (this.#heldLines.has(peerId)) return this.#heldLines.get(peerId);
       const dealings = this.#dealingsWithHeld(peerId);
       accountStanding = standing(this.#receipts.graph, this.#identity.peerId, peerId, dealings);
-      owed = unbacked(this.#receipts.graph, this.#identity.peerId, dealings);
-    } else {
-      this.#owedOnTrust ??= unbacked(this.#receipts.graph, this.#identity.peerId, this.#dealings());
-      accountStanding = this.#standing(this.#identity.peerId, peerId);
-      owed = this.#owedOnTrust;
+      owed = unbacked(this.#receipts.graph, this.#identity.peerId, this.#dealingsForTrust(dealings));
+      const line = creditLine(accountStanding, owed, this.#limits());
+      this.#heldLines.set(peerId, line);
+      return line;
     }
+    this.#owedOnTrust ??= unbacked(this.#receipts.graph, this.#identity.peerId, this.#dealingsForTrust(this.#dealings()));
+    accountStanding = this.#standing(this.#identity.peerId, peerId);
+    owed = this.#owedOnTrust;
     return creditLine(accountStanding, owed, this.#limits());
   }
 }

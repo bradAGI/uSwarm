@@ -617,6 +617,7 @@ async function startMockHfHub(t, repos: Record<string, any>) {
         type: 'file',
         path: name,
         size: info.body.length,
+        oid: createHash('sha1').update(`blob ${info.body.length}\0`).update(info.body).digest('hex'),
         ...(info.lfsSha ? { lfs: { oid: info.lfsSha, size: info.body.length } } : {}),
       }));
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(entries));

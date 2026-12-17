@@ -185,7 +185,8 @@ export async function announcedAddress(event, channel, self) {
   // Not every relay drops an event when it expires, so the reader checks too; reject far-future timestamps.
   const now = nowSeconds();
   const expiration = Number(tagOf(event, 'expiration'));
-  const current = tagOf(event, 'd') === channel.tag
+  const validTags = typeof channel.tags === 'function' ? channel.tags() : [channel.tag];
+  const current = validTags.includes(tagOf(event, 'd'))
     && event.created_at <= now + MAX_CLOCK_SKEW_S
     && expiration > now
     && expiration <= event.created_at + ANNOUNCEMENT_TTL_S + MAX_CLOCK_SKEW_S;
@@ -258,16 +259,23 @@ export function joinBulletin({ relays, places, onAddress, seedAnnouncement = nul
     if (!listening.length) return;
     const since = nowSeconds() - ANNOUNCEMENT_TTL_S;
     for (const place of listening) {
+      const channelKey = place.channel.keyId ?? place.channel.tag;
       const seen = new Set();
       const tried = new Set();
-      seenByChannel.set(place.channel.tag, seen);
-      triedByChannel.set(place.channel.tag, tried);
-      const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': [place.channel.tag], since };
+      seenByChannel.set(channelKey, seen);
+      triedByChannel.set(channelKey, tried);
+      const dTags = typeof place.channel.tags === 'function' ? place.channel.tags() : [place.channel.tag];
+      const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': dTags, since };
       subscriptions.push(pool.subscribe(relays, filter, {
         onevent: event => {
           const pubkey = event?.pubkey;
           if (!pubkey || pubkey === place.self || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
-          if (tried.has(pubkey) || tried.size >= MAX_INVALID_PER_CHANNEL) return;
+          if (tried.has(pubkey)) return;
+          if (tried.size >= MAX_INVALID_PER_CHANNEL) {
+            // Evict the oldest tried entry so a burst of junk events cannot permanently lock out valid peers.
+            const oldest = tried.values().next().value;
+            if (oldest !== undefined) tried.delete(oldest);
+          }
           tried.add(pubkey);
           announcedAddress(event, place.channel, place.self)
             .then(address => {

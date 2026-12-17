@@ -11,6 +11,7 @@ export interface SecretProvider {
   isEncryptionAvailable(): boolean;
   encryptString(plainText: string): Uint8Array;
   decryptString(encrypted: Buffer): string;
+  getSelectedStorageBackend?(): string;
 }
 
 export interface SecretBox {
@@ -24,7 +25,15 @@ export interface SecretBox {
 export function createSecretBox(provider: SecretProvider | null = null): SecretBox {
   const available = (): boolean => {
     try {
-      return Boolean(provider && typeof provider.isEncryptionAvailable === 'function' && provider.isEncryptionAvailable());
+      if (!provider || typeof provider.isEncryptionAvailable !== 'function' || !provider.isEncryptionAvailable()) {
+        return false;
+      }
+      // On Linux with no keyring, Electron's safeStorage falls back to `basic_text`, which uses a
+      // hard-coded key rather than a real keychain; refuse to claim encrypted storage for it.
+      if (typeof provider.getSelectedStorageBackend === 'function' && provider.getSelectedStorageBackend() === 'basic_text') {
+        return false;
+      }
+      return true;
     } catch {
       return false;
     }
@@ -66,6 +75,25 @@ export function sealMap<T>(map: T, secretBox: SecretBox | null | undefined): T |
     out[k] = typeof v === 'string' ? secretBox.seal(v) : v;
   }
   return out;
+}
+
+// Every string of `map` unsealed; entries whose OS-keychain ciphertext could not be opened are
+// returned separately in `locked` so a subsequent save preserves them untouched instead of erasing them.
+export function unsealMapPreserving(map: unknown, secretBox?: SecretBox | null): { plain: Record<string, string>; locked: Record<string, string> } {
+  const plain: Record<string, string> = {};
+  const locked: Record<string, string> = {};
+  if (!isMap(map)) return { plain, locked };
+  const box = secretBox ?? createSecretBox(null);
+  for (const [k, v] of Object.entries(map)) {
+    if (typeof v !== 'string') continue;
+    const opened = box.unseal(v);
+    if (opened !== '') {
+      plain[k] = opened;
+    } else if (v.startsWith(ENC_PREFIX)) {
+      locked[k] = v;
+    }
+  }
+  return { plain, locked };
 }
 
 // Every string of `map` unsealed; an entry that cannot be unsealed here is left out.

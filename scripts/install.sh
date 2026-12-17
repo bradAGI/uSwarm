@@ -662,7 +662,9 @@ run_install() {
     # The options file is readable by the account that runs the node, a moved one as a new one.
     if [ -f "$config_file" ]; then chgrp "$service_user" "$config_file"; fi
     mkdir -p "$data_dir"
-    chown -R "$service_user:$service_user" "$data_dir"
+    # Avoid following symlinks or multi-link hardlinks when setting ownership on a re-install.
+    chown -h "$service_user:$service_user" "$data_dir"
+    find "$data_dir" \( -type d -o \( -type f -links 1 \) \) -exec chown -h "$service_user:$service_user" {} +
     chmod 700 "$data_dir"
     if [ "$created_old_user" -eq 1 ] && id "$OLD_NAME" >/dev/null 2>&1; then
       if remove_service_user "$OLD_NAME"; then created_old_user=0; else say "Could not remove the account $OLD_NAME; --uninstall removes it"; fi

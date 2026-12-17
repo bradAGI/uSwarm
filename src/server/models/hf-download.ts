@@ -12,7 +12,8 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 
 import { HUB_URL } from './hf-hub.ts';
 import { isRepoId } from './hf-snapshot.ts';
-import { isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/file-safety.ts';
+import { isLoopbackAddress } from '../system/is-loopback-address.ts';
+import { gitBlobSha1File, isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/file-safety.ts';
 import { TransferError } from '../transfer/transfer-error.ts';
 import { USER_AGENT } from '../system/user-agent.ts';
 
@@ -33,8 +34,8 @@ const isPaused = signal => signal?.aborted && signal.reason === PAUSED;
 
 function isPrivateHost(host) {
   const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (!bare || bare === 'localhost' || bare === '::1' || bare === '::' || bare === '0.0.0.0' || bare.endsWith('.local')) return true;
-  if (bare.startsWith('127.') || bare.startsWith('10.') || bare.startsWith('169.254.') || bare.startsWith('0.')) return true;
+  if (!bare || isLoopbackAddress(bare) || bare === '::' || bare === '0.0.0.0' || bare.endsWith('.local')) return true;
+  if (bare.startsWith('10.') || bare.startsWith('169.254.') || bare.startsWith('0.')) return true;
   if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(bare)) return true;
   if (bare.startsWith('192.168.')) return true;
   if (/^(?:fc|fd|fe[89ab])[0-9a-f]{0,2}:/.test(bare)) return true;
@@ -258,11 +259,12 @@ export interface HfFileDigests {
 // any file (the git blob id, the SHA-1 of "blob <size>\0" and the content), and `size`. The
 // revision is resolved to its commit first, so the answer describes one fixed set of files.
 // Throws TransferError when the hub cannot answer; nothing is guessed.
-export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_URL, signal = null }: { revision?: string; hubUrl?: string; signal?: AbortSignal | null } = {}): Promise<HfFileDigests> {
+export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_URL, token = null, signal = null }: { revision?: string; hubUrl?: string; token?: string | null; signal?: AbortSignal | null } = {}): Promise<HfFileDigests> {
   if (!isRepoId(repo)) throw new TransferError(400, 'Invalid Hugging Face repository id (expected org/name)');
   const rev = validateRevision(revision);
   const base = hubUrl.replace(/\/+$/, '');
-  const fetchOptions = { baseOrigin: new URL(base).origin, allowLoopback: isPrivateHost(new URL(base).hostname), signal, timeoutMs: TREE_TIMEOUT_MS };
+  const baseOrigin = new URL(base).origin;
+  const fetchOptions = { baseOrigin, allowLoopback: isPrivateHost(new URL(base).hostname), token, signal, timeoutMs: TREE_TIMEOUT_MS };
   const commit = await resolveHfCommit(base, repo, rev, fetchOptions);
   if (!commit) throw new TransferError(502, `Hugging Face did not say which commit ${repo} at ${rev} is`);
 
@@ -294,7 +296,15 @@ export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_
       files.set(entry.path, { sha256, git_oid: gitOid, size });
       if (files.size > MAX_DIGEST_FILES) throw new TransferError(502, `${repo} lists more than ${MAX_DIGEST_FILES} files`);
     }
-    url = next ? new URL(next, base).href : null;
+    if (next) {
+      const resolvedNext = new URL(next, base);
+      if (resolvedNext.origin !== baseOrigin) {
+        throw new TransferError(502, 'Refused cross-origin file list page from Hugging Face');
+      }
+      url = resolvedNext.href;
+    } else {
+      url = null;
+    }
   }
   return { commit, files };
 }
@@ -336,7 +346,8 @@ export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_UR
     const size = Number.isSafeInteger(entry.lfs?.size) ? entry.lfs.size : (Number.isSafeInteger(entry.size) ? entry.size : 0);
     if (!/\.(?:safetensors|gguf|rad)$/i.test(entry.path) && size > MAX_METADATA_BYTES) continue;
     const lfsSha = typeof entry.lfs?.oid === 'string' && SHA256_HEX.test(entry.lfs.oid) ? entry.lfs.oid : null;
-    files.push({ name: entry.path, size, sha256: lfsSha });
+    const gitOid = typeof entry.oid === 'string' && GIT_OID_HEX.test(entry.oid) ? entry.oid : null;
+    files.push({ name: entry.path, size, sha256: lfsSha, git_oid: gitOid });
     if (files.length >= MAX_REPO_FILES) break;
   }
   files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -458,7 +469,7 @@ async function hashPrefix(hash, path, bytes, signal) {
 // Downloads `url` into `targetPath`. With `resume`, a partial file already there whose SHA-256 is
 // known is gone on from by an HTTP Range request (`onResumed` is told how many bytes it held); a
 // server that answers the whole file instead starts it over. The SHA-256 is of the whole file either way.
-async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, allowLoopback, signal, onBytes, onResumed = (_bytes: number) => {}, token = null, expectedSize = 0, resume = false }) {
+async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, allowLoopback, signal, onBytes, onResumed = (_bytes: number) => {}, token = null, expectedSize = 0, expectedGitOid = null, resume = false }) {
   let have = resume && expectedSha256 ? ((await stat(targetPath).catch(() => null))?.size ?? 0) : 0;
   if (expectedSize > 0 && have > expectedSize) have = 0;
   const hash = createHash('sha256');
@@ -476,6 +487,7 @@ async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, al
       await hashPrefix(hash, targetPath, have, signal);
       onResumed(have);
     }
+    let written = appending ? have : 0;
     const out = createWriteStream(targetPath, { mode: 0o644, flags: appending ? 'a' : 'w' });
     const reader = response.body.getReader();
     try {
@@ -484,6 +496,10 @@ async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, al
         const { done, value } = await reader.read();
         if (done) break;
         const chunk = Buffer.from(value);
+        written += chunk.length;
+        if (expectedSize > 0 && written > expectedSize) {
+          throw new Error(`Downloaded file exceeded expected size (${expectedSize} bytes)`);
+        }
         hash.update(chunk);
         if (!out.write(chunk)) {
           await new Promise<void>((resolve, reject) => {
@@ -506,6 +522,12 @@ async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, al
   const actualSha = hash.digest('hex');
   if (expectedSha256 && actualSha !== expectedSha256) {
     throw new Error(`SHA-256 verification failed (expected ${expectedSha256.slice(0, 12)}…, got ${actualSha.slice(0, 12)}…)`);
+  }
+  if (!expectedSha256 && expectedGitOid) {
+    const actualOid = await gitBlobSha1File(targetPath);
+    if (actualOid !== expectedGitOid) {
+      throw new Error(`Git blob verification failed (expected ${expectedGitOid.slice(0, 12)}…, got ${actualOid.slice(0, 12)}…)`);
+    }
   }
   return actualSha;
 }
@@ -533,7 +555,7 @@ export async function executeHfDownload({ repo, revision, selectedFile, listing:
 
     try {
       const fileUrl = `${base}/${repo}/resolve/${encodeURIComponent(revForUrl)}/${encodeURIComponent(entry.name)}`;
-      await downloadOneFile(fileUrl, partPath, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress, onResumed, token, expectedSize: entry.size, resume: true });
+      await downloadOneFile(fileUrl, partPath, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress, onResumed, token, expectedSize: entry.size, expectedGitOid: entry.git_oid ?? null, resume: true });
       onStage('verifying');
       await verifyDownloadedFile(partPath, entry);
       await rename(partPath, dest);
@@ -557,7 +579,7 @@ export async function executeHfDownload({ repo, revision, selectedFile, listing:
       const target = join(partDir, entry.name);
       assertInside(target, partDir);
       const fileUrl = `${base}/${repo}/resolve/${encodeURIComponent(revForUrl)}/${encodeURIComponent(entry.name)}`;
-      await downloadOneFile(fileUrl, target, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress, onResumed, token, expectedSize: entry.size, resume: true });
+      await downloadOneFile(fileUrl, target, entry.sha256, { baseOrigin, allowLoopback, signal, onBytes: onProgress, onResumed, token, expectedSize: entry.size, expectedGitOid: entry.git_oid ?? null, resume: true });
     }
     onStage('verifying');
     for (const entry of plan.files) {

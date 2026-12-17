@@ -9,12 +9,35 @@ import type { AddressInfo } from 'node:net';
 import { COOP_MAGIC, OP_ERROR, OP_FORWARD, OP_OK, readIrohFrame, writeIrohChunked, writeIrohFrame } from '../pipeline-wire.ts';
 import { MAX_HTTP_BODY_BYTES } from './openai-bridge.ts';
 
+const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+
 // Symmetric Co-op OpenAI bridge on a Helper node: whenever this peer contributes layers to a
 // pooled pipeline, it automatically exposes the full pooled model locally on loopback and forwards
 // chat completions over an authenticated "SP02" (COOP_MAGIC) iroh QUIC stream to the Head!
 export function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, network }) {
   const server = createServer(async (req, res) => {
     try {
+      const host = String(req.headers.host ?? '');
+      if (host && !LOCAL_HOST.test(host)) {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Forbidden host' } }));
+        return;
+      }
+      const origin = req.headers.origin;
+      if (origin !== undefined) {
+        const lowerOrigin = origin.toLowerCase();
+        const lowerHost = host.toLowerCase();
+        if (lowerOrigin !== `http://${lowerHost}` && lowerOrigin !== `https://${lowerHost}`) {
+          res.writeHead(403, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Forbidden origin' } }));
+          return;
+        }
+      }
+      if (req.headers['sec-fetch-site'] === 'cross-site') {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Cross-site request refused' } }));
+        return;
+      }
       const url = new URL(req.url, 'http://127.0.0.1');
       if (req.method === 'GET' && url.pathname === '/v1/models') {
         res.writeHead(200, { 'content-type': 'application/json' });

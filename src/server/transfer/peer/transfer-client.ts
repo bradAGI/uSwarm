@@ -45,13 +45,29 @@ export function fetchFileManifest(modelId, expectedSha256, expectedFileBytes, ge
   });
 }
 
-export function fetchDirManifest(modelId, expectedRevision, getPeers, badPeers, signal) {
+function manifestMatchesHfDigests(manifest, expectedHfDigests) {
+  if (!expectedHfDigests) return true;
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) return false;
+  for (const entry of manifest.files) {
+    const listed = expectedHfDigests.get(entry.name);
+    if (!listed) return false;
+    if (listed.size !== null && entry.size !== listed.size) return false;
+    if (listed.sha256) {
+      if (entry.sha256 !== listed.sha256) return false;
+    } else if (!listed.git_oid) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function fetchDirManifest(modelId, expectedRevision, getPeers, badPeers, signal, expectedHfDigests = null) {
   return fetchManifest({
     modelId,
     getPeers,
     badPeers,
     signal,
-    isValid: manifest => isValidDirManifest(manifest, expectedRevision),
+    isValid: manifest => isValidDirManifest(manifest, expectedRevision) && manifestMatchesHfDigests(manifest, expectedHfDigests),
     invalid: 'Peer sent an invalid snapshot manifest',
     none: 'No peer provided a valid snapshot manifest',
   });

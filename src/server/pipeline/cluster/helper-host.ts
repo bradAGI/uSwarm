@@ -17,7 +17,7 @@ import {
   writeIrohFrame,
 } from '../pipeline-wire.ts';
 import type { FrameMeta } from '../pipeline-wire.ts';
-import { enforceShardDiskCap, ensureStageShards, hasAllStageShards } from '../pipeline-shards.ts';
+import { enforceShardDiskCap, ensureStageShards, hasAllStageShards, resolveShardRevision } from '../pipeline-shards.ts';
 import { startCoopOpenAiBridge } from './coop-access.ts';
 import { extractHost, localDirectHosts } from './direct-hosts.ts';
 import { describeModelDir, resolveHelperModelDir } from './model-dir.ts';
@@ -407,8 +407,11 @@ export class HelperHost {
     }
     let coopBridge = session.ownCoopBridge ?? this.#helping.get(peerId)?.coopBridge ?? null;
     if (frame.meta.coop_access && !coopBridge) {
-      const coopHeadPeer = String(frame.meta.coop_head_peer || peerId);
-      const coopModelName = String(frame.meta.coop_model_name || modelInfo.modelName);
+      // Never let an untrusted public peer redirect this machine's co-op bridge to a third party;
+      // force `coop_head_peer` to the authenticated requesting peer unless it is a trusted own/group peer.
+      const trusted = this.#settings.get('own_machines').includes(peerId) || Boolean(this.#network.sharesGroupWith?.(peerId));
+      const coopHeadPeer = trusted && frame.meta.coop_head_peer ? String(frame.meta.coop_head_peer) : peerId;
+      const coopModelName = String(modelInfo.modelName || frame.meta.coop_model_name || 'pool-model');
       try {
         coopBridge = await startCoopOpenAiBridge({
           modelName: coopModelName,
@@ -520,11 +523,18 @@ export class HelperHost {
       }));
     if (needsDownload && frame.meta.auto_download && frame.meta.repo && Number(frame.meta.num_layers) > 0) {
       const targetBase = this.#modelsDir() || this.#hfCacheDir;
-      const { cleanRepo, cleanRev, targetDir } = validateRemoteShardPath(targetBase, frame.meta.repo, frame.meta.revision || 'main');
-      const destDir = resolvedInfo?.dir ?? targetDir;
       const safeOrigin = validateRemoteShardOrigin(frame.meta.shard_origin, {
         allowLocalTestOrigin: this.#allowLocalTestOrigin,
       });
+      const initialPath = validateRemoteShardPath(targetBase, frame.meta.repo, frame.meta.revision || 'main');
+      const pinnedRev = await resolveShardRevision({
+        origin: safeOrigin,
+        repo: initialPath.cleanRepo,
+        revision: initialPath.cleanRev,
+        signal: session.abort.signal,
+      });
+      const { cleanRepo, cleanRev, targetDir } = validateRemoteShardPath(targetBase, initialPath.cleanRepo, pinnedRev);
+      const destDir = resolvedInfo?.dir ?? targetDir;
       const maxCacheBytes = this.#maxShardCacheBytes();
       if (this.#modelsDir() && maxCacheBytes > 0) {
         await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});

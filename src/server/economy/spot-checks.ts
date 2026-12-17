@@ -93,8 +93,9 @@ export class SpotChecks extends EventEmitter {
     const messages = probeMessages();
     const maxTokens = probeMaxTokens();
     const answer = await this.#asked(target, modelId, messages, maxTokens);
-    if (answer === null) {
-      // Track repeated selective refusals of probes so a dishonest peer cannot dodge spot checks for free.
+    if (answer === null || !firstWord(answer)) {
+      // Track repeated selective refusals or punctuation-only/empty dodges so a dishonest peer
+      // cannot evade spot checks for free.
       const key = keyOf(target.peerId, modelId);
       const count = (this.#refusals.get(key) ?? 0) + 1;
       if (count >= REFUSALS_PER_STRIKE) {
@@ -106,7 +107,6 @@ export class SpotChecks extends EventEmitter {
       return;
     }
     this.#refusals.delete(keyOf(target.peerId, modelId));
-    if (!firstWord(answer)) return;
     if (own) {
       const truth = await own(messages, maxTokens);
       if (!firstWord(truth)) return;

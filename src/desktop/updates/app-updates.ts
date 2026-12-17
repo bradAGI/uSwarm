@@ -33,6 +33,7 @@ export class AppUpdates extends EventEmitter {
   #version = null;
   #progress = null;
   #macZipPath = null;
+  #macSignatureVerified = false;
   #timer = null;
   #notifiedVersion = null;
   #installing = false;
@@ -109,10 +110,12 @@ export class AppUpdates extends EventEmitter {
       });
       if (!result.available) {
         this.#macZipPath = null;
+        this.#macSignatureVerified = false;
         this.#set(UPDATES.IDLE);
         return;
       }
       this.#macZipPath = result.zipPath;
+      this.#macSignatureVerified = Boolean(result.signatureVerified);
       this.#set(UPDATES.READY, result.version);
       this.#notifyReady(result.version);
     } catch (e) {
@@ -147,7 +150,13 @@ export class AppUpdates extends EventEmitter {
       const appPath = bundlePathOf(process.execPath);
       if (this.#macZipPath && await isWritableAppBundle(appPath)) {
         try {
-          await applyMacUpdateAndRelaunch({ zipPath: this.#macZipPath, appPath, pid: process.pid, relaunch });
+          await applyMacUpdateAndRelaunch({
+            zipPath: this.#macZipPath,
+            appPath,
+            pid: process.pid,
+            relaunch,
+            signatureVerified: this.#macSignatureVerified,
+          });
           if (relaunch) app.quit();
           return;
         } catch (e) {

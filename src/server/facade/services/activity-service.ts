@@ -3,7 +3,12 @@
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart, requestLog } from '../../../shared/economy/activity.ts';
 import { CREDIT_DECIMALS, fromBaseUnits } from '../../../shared/economy/money.ts';
 
-const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const csvField = value => {
+  const raw = String(value);
+  const safe = FORMULA_PREFIX.test(raw) ? `'${raw}` : raw;
+  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+};
 
 // The activity rows, in the order the export writes them.
 // Credit served and used is in credits, as a person reads it in a spreadsheet (exact decimal text);

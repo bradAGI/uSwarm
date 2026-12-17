@@ -92,7 +92,7 @@ export class ModelTransfers extends EventEmitter {
 
   // Starts (or resumes) a verified multi-peer P2P download for `modelId` over iroh QUIC.
   // Accepts `fingerprint: { kind: 'sha256' | 'sha256-parts' | 'hf-revision', value }` or legacy `sha256`.
-  startDownload({ modelId, name, format, fingerprint = null, sha256 = null, fileBytes = null, getPeers }) {
+  startDownload({ modelId, name, format, fingerprint = null, sha256 = null, fileBytes = null, expectedHfDigests = null, getPeers }) {
     const fp = fingerprint ?? (sha256 ? { kind: 'sha256', value: sha256 } : null);
     let kind;
     let fileSha = null;
@@ -141,8 +141,9 @@ export class ModelTransfers extends EventEmitter {
       done: null,
       partPath: null,
       metaPath: null,
+      expectedHfDigests,
       // How to start it again after a pause: the peer download goes on from the pieces it saved.
-      restart: () => this.startDownload({ modelId, name, format, fingerprint, sha256, fileBytes, getPeers }),
+      restart: () => this.startDownload({ modelId, name, format, fingerprint, sha256, fileBytes, expectedHfDigests, getPeers }),
     };
     this.#downloads.set(modelId, record);
     this.emit('changed');

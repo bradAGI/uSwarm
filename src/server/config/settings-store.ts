@@ -3,7 +3,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 
-import { sealMap, unsealMap } from './secret-box.ts';
+import { sealMap, unsealMapPreserving } from './secret-box.ts';
 import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../../shared/economy/credits.ts';
@@ -428,14 +428,18 @@ export class SettingsStore {
   #legacyPrivate;
   #listed;
   #secretBox;
+  #lockedEngineKeys: Record<string, string>;
+  #lockedHfToken: string | null;
   #turn = Promise.resolve();
 
-  constructor(path, values, legacyPrivate, listed, secretBox = null) {
+  constructor(path, values, legacyPrivate, listed, secretBox = null, lockedEngineKeys: Record<string, string> = {}, lockedHfToken: string | null = null) {
     this.#path = path;
     this.#values = values;
     this.#legacyPrivate = legacyPrivate;
     this.#listed = listed;
     this.#secretBox = secretBox;
+    this.#lockedEngineKeys = { ...lockedEngineKeys };
+    this.#lockedHfToken = lockedHfToken;
   }
 
   #serialized(work) {
@@ -452,10 +456,18 @@ export class SettingsStore {
       if (e.code !== 'ENOENT') throw e;
     }
     const { [LEGACY_PRIVATE_MODELS]: legacyPrivate, [LISTED_MODELS]: listed = [], ...current } = stored;
+    let lockedEngineKeys: Record<string, string> = {};
+    let lockedHfToken: string | null = null;
     if (current.engine_keys && typeof current.engine_keys === 'object' && !Array.isArray(current.engine_keys)) {
-      current.engine_keys = unsealMap(current.engine_keys, secretBox);
+      const opened = unsealMapPreserving(current.engine_keys, secretBox);
+      current.engine_keys = opened.plain;
+      lockedEngineKeys = opened.locked;
     }
-    if (typeof current.hf_token === 'string') current.hf_token = unsealMap({ hf_token: current.hf_token }, secretBox).hf_token ?? '';
+    if (typeof current.hf_token === 'string') {
+      const opened = unsealMapPreserving({ hf_token: current.hf_token }, secretBox);
+      current.hf_token = opened.plain.hf_token ?? '';
+      lockedHfToken = opened.locked.hf_token ?? null;
+    }
     if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettingsError({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
     if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettingsError({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
     // A file written by another version may hold settings this one does not have. Those are
@@ -464,7 +476,7 @@ export class SettingsStore {
     const unknown = Object.keys(current).filter(key => !isKnown(key));
     if (unknown.length) log.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
     const values = applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(current).filter(([key]) => isKnown(key))));
-    return new SettingsStore(path, values, legacyPrivate ?? null, listed, secretBox);
+    return new SettingsStore(path, values, legacyPrivate ?? null, listed, secretBox, lockedEngineKeys, lockedHfToken);
   }
 
   get(key) {
@@ -481,7 +493,17 @@ export class SettingsStore {
   }
 
   update(patch) {
-    return this.#serialized(() => this.#save(applySettings(this.#values, patch), this.#listed, this.#legacyPrivate));
+    return this.#serialized(async () => {
+      const next = applySettings(this.#values, patch);
+      const nextLockedKeys = { ...this.#lockedEngineKeys };
+      for (const url of Object.keys(nextLockedKeys)) {
+        if (next.engine_keys[url] || (Object.hasOwn(patch, 'engines') && !next.engines.includes(url))) {
+          delete nextLockedKeys[url];
+        }
+      }
+      const nextLockedHf = Object.hasOwn(patch, 'hf_token') ? null : this.#lockedHfToken;
+      await this.#save(next, this.#listed, this.#legacyPrivate, nextLockedKeys, nextLockedHf);
+    });
   }
 
   // A file from before sharing was chosen model by model lists the models kept private,
@@ -517,12 +539,18 @@ export class SettingsStore {
     });
   }
 
-  async #save(next, nextListed, nextLegacyPrivate) {
+  async #save(next, nextListed, nextLegacyPrivate, nextLockedKeys = this.#lockedEngineKeys, nextLockedHf = this.#lockedHfToken) {
     // Until the old list has been carried over it stays in the file, so a node that stops first loses nothing.
+    // Preserved sealed secrets that could not be decrypted here stay untouched on disk.
+    const sealedKeys = sealMap(next.engine_keys, this.#secretBox) as Record<string, string>;
+    const mergedKeys = { ...nextLockedKeys, ...sealedKeys };
+    const sealedHf = next.hf_token
+      ? (sealMap({ hf_token: next.hf_token }, this.#secretBox) as Record<string, string>).hf_token
+      : (nextLockedHf ?? '');
     const stored = {
       ...next,
-      engine_keys: sealMap(next.engine_keys, this.#secretBox),
-      ...sealMap({ hf_token: next.hf_token }, this.#secretBox),
+      engine_keys: mergedKeys,
+      hf_token: sealedHf,
       ...(nextListed.length && { [LISTED_MODELS]: nextListed }),
       ...(nextLegacyPrivate && { [LEGACY_PRIVATE_MODELS]: nextLegacyPrivate }),
     };
@@ -532,5 +560,7 @@ export class SettingsStore {
     this.#values = next;
     this.#listed = nextListed;
     this.#legacyPrivate = nextLegacyPrivate;
+    this.#lockedEngineKeys = nextLockedKeys;
+    this.#lockedHfToken = nextLockedHf;
   }
 }

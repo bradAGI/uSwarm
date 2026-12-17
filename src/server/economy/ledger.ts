@@ -30,13 +30,23 @@ export interface LedgerAccount {
 export class Ledger {
   #path: string;
   #accounts: Map<string, StoredAccount>;
+  #unchoked: Map<string, number>;
+  #trustServedAt: Map<string, number>;
   #saving = Promise.resolve();
   // peer id -> credits held for requests in flight. A restart ends those requests, so this is never saved.
   #reserved = new Map<string, number>();
+  #reservationVersion = 0;
 
-  constructor(path: string, accounts: Map<string, StoredAccount>) {
+  constructor(
+    path: string,
+    accounts: Map<string, StoredAccount>,
+    unchoked: Map<string, number> = new Map(),
+    trustServedAt: Map<string, number> = new Map(),
+  ) {
     this.#path = path;
     this.#accounts = accounts;
+    this.#unchoked = unchoked;
+    this.#trustServedAt = trustServedAt;
   }
 
   static async open(path) {
@@ -47,7 +57,15 @@ export class Ledger {
       if (e.code === 'ENOENT') return new Ledger(path, new Map());
       throw e;
     }
-    if (stored.unit === LEDGER_UNIT) return new Ledger(path, new Map(Object.entries(stored.accounts as Record<string, StoredAccount>)));
+    if (stored.unit === LEDGER_UNIT) {
+      const unchoked = new Map<string, number>(
+        Object.entries((stored.unchoked ?? {}) as Record<string, number>).filter(([, v]) => typeof v === 'number' && v > 0),
+      );
+      const trustServedAt = new Map<string, number>(
+        Object.entries((stored.trust_served_at ?? {}) as Record<string, number>).filter(([, v]) => typeof v === 'number' && v > 0),
+      );
+      return new Ledger(path, new Map(Object.entries(stored.accounts as Record<string, StoredAccount>)), unchoked, trustServedAt);
+    }
     if (Object.hasOwn(stored, 'unit')) throw new Error(`${path} counts in ${stored.unit}, which this version does not know`);
     log.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again`);
     const ledger = new Ledger(path, new Map());
@@ -56,7 +74,16 @@ export class Ledger {
   }
 
   account(peerId: string): Omit<LedgerAccount, 'peer_id'> {
-    return { served: 0, used: 0, payable: 0, ...this.#accounts.get(peerId) };
+    const stored = this.#accounts.get(peerId);
+    return { served: stored?.served ?? 0, used: stored?.used ?? 0, payable: stored?.payable ?? 0 };
+  }
+
+  unchoked(peerId: string): number {
+    return this.#unchoked.get(peerId) ?? 0;
+  }
+
+  trustServedAt(peerId: string): number {
+    return this.#trustServedAt.get(peerId) ?? 0;
   }
 
   // Holds `credits` for a peer until the returned function is called. `line` is how many
@@ -67,11 +94,21 @@ export class Ledger {
     const held = this.#reserved.get(peerId) ?? 0;
     if (held + credits > line) return null;
     this.#reserved.set(peerId, held + credits);
+    this.#reservationVersion++;
+    let released = false;
     return () => {
-      const left = this.#reserved.get(peerId) - credits;
-      if (left) this.#reserved.set(peerId, left);
+      if (released) return;
+      released = true;
+      const left = (this.#reserved.get(peerId) ?? 0) - credits;
+      if (left > 0) this.#reserved.set(peerId, left);
       else this.#reserved.delete(peerId);
+      this.#reservationVersion++;
     };
+  }
+
+  // Monotonic counter bumped whenever any reservation is added or released, for caching.
+  get reservationVersion() {
+    return this.#reservationVersion;
   }
 
   // Credits held now for a peer's requests in flight.
@@ -102,18 +139,33 @@ export class Ledger {
   }
 
   // Adds to one side of a peer's account: record(peer, { served: n }) or record(peer, { used: n }).
-  // `payable` says how much of what was served is of a model that may be sold.
-  record(peerId, { served = 0, used = 0, payable = 0 }) {
-    const account = this.account(peerId);
-    const sold = account.payable + payable;
-    this.#accounts.set(peerId, { served: account.served + served, used: account.used + used, ...(sold && { payable: sold }) });
+  // `payable` says how much of what was served is of a model that may be sold;
+  // `unchoked` says how much of what was served was granted under idle seeding (excluded from newcomer trust budget).
+  record(peerId, { served = 0, used = 0, payable = 0, unchoked = 0, now = Date.now() }) {
+    const stored = this.#accounts.get(peerId);
+    const totalServed = (stored?.served ?? 0) + served;
+    const totalUsed = (stored?.used ?? 0) + used;
+    const sold = (stored?.payable ?? 0) + payable;
+    this.#accounts.set(peerId, {
+      served: totalServed,
+      used: totalUsed,
+      ...(sold && { payable: sold }),
+    });
+    const totalUnchoked = Math.min(totalServed, (this.#unchoked.get(peerId) ?? 0) + unchoked);
+    if (totalUnchoked > 0) this.#unchoked.set(peerId, totalUnchoked);
+    if (served > unchoked) this.#trustServedAt.set(peerId, now);
     return this.#save();
   }
 
   // Writes are chained and go through a rename so a crash never leaves half a file.
   #save() {
     this.#saving = this.#saving.catch(() => {}).then(async () => {
-      const snapshot = JSON.stringify({ unit: LEDGER_UNIT, accounts: Object.fromEntries(this.#accounts) }, null, 2);
+      const snapshot = JSON.stringify({
+        unit: LEDGER_UNIT,
+        accounts: Object.fromEntries(this.#accounts),
+        ...(this.#unchoked.size && { unchoked: Object.fromEntries(this.#unchoked) }),
+        ...(this.#trustServedAt.size && { trust_served_at: Object.fromEntries(this.#trustServedAt) }),
+      }, null, 2);
       await writeFile(`${this.#path}.tmp`, snapshot, { flush: true, mode: 0o600 });
       await rename(`${this.#path}.tmp`, this.#path);
     });

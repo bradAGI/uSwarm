@@ -11,6 +11,15 @@ const MAX_CACHED_MANIFESTS = 32;
 
 export class ManifestBuilder {
   #manifests = new Map(); // filePath or dirPath -> cached manifest
+  #inFlight = new Map<string, Promise<any>>(); // deduplicates concurrent manifest hashing
+
+  #dedup(key: string, build: () => Promise<any>) {
+    const existing = this.#inFlight.get(key);
+    if (existing) return existing;
+    const promise = build().finally(() => this.#inFlight.delete(key));
+    this.#inFlight.set(key, promise);
+    return promise;
+  }
 
   async fileManifestOf(filePath, expectedSha256) {
     const info = await stat(filePath);
@@ -19,14 +28,16 @@ export class ManifestBuilder {
     if (cached?.kind === 'file' && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.sha256 === expectedSha256) {
       return cached;
     }
-    const pieceSize = pieceSizeFor(info.size);
-    const totalPieces = Math.ceil(info.size / pieceSize);
-    if (totalPieces > MAX_PIECES) throw new Error('Model file exceeds maximum piece count');
-    const { sha256, pieces } = await hashFilePieces(filePath, info.size, pieceSize);
-    if (sha256 !== expectedSha256) throw new Error('Local model file no longer matches its fingerprint');
-    const manifest = { kind: 'file', size: info.size, mtimeMs: info.mtimeMs, sha256: expectedSha256, piece_size: pieceSize, pieces };
-    this.#cacheManifest(filePath, manifest);
-    return manifest;
+    return this.#dedup(`file:${filePath}:${info.size}:${info.mtimeMs}:${expectedSha256}`, async () => {
+      const pieceSize = pieceSizeFor(info.size);
+      const totalPieces = Math.ceil(info.size / pieceSize);
+      if (totalPieces > MAX_PIECES) throw new Error('Model file exceeds maximum piece count');
+      const { sha256, pieces } = await hashFilePieces(filePath, info.size, pieceSize);
+      if (sha256 !== expectedSha256) throw new Error('Local model file no longer matches its fingerprint');
+      const manifest = { kind: 'file', size: info.size, mtimeMs: info.mtimeMs, sha256: expectedSha256, piece_size: pieceSize, pieces };
+      this.#cacheManifest(filePath, manifest);
+      return manifest;
+    });
   }
 
   async dirManifestOf(dirPath, revision) {
@@ -58,32 +69,34 @@ export class ManifestBuilder {
       return cached;
     }
 
-    const totalSize = candidates.reduce((sum, c) => sum + c.size, 0);
-    const pieceSize = pieceSizeFor(totalSize);
-    const totalPieces = candidates.reduce((sum, c) => sum + (c.size === 0 ? 1 : Math.ceil(c.size / pieceSize)), 0);
-    if (totalPieces > MAX_PIECES) throw new Error('Snapshot exceeds maximum piece count');
+    return this.#dedup(`dir:${dirPath}:${revision}:${signature}`, async () => {
+      const totalSize = candidates.reduce((sum, c) => sum + c.size, 0);
+      const pieceSize = pieceSizeFor(totalSize);
+      const totalPieces = candidates.reduce((sum, c) => sum + (c.size === 0 ? 1 : Math.ceil(c.size / pieceSize)), 0);
+      if (totalPieces > MAX_PIECES) throw new Error('Snapshot exceeds maximum file count');
 
-    const files = [];
-    const byName = new Map();
-    for (const c of candidates) {
-      const { sha256, pieces } = await hashFilePieces(c.target, c.size, pieceSize);
-      const item = { name: c.name, size: c.size, sha256, pieces };
-      files.push(item);
-      byName.set(c.name, item);
-    }
+      const files = [];
+      const byName = new Map();
+      for (const c of candidates) {
+        const { sha256, pieces } = await hashFilePieces(c.target, c.size, pieceSize);
+        const item = { name: c.name, size: c.size, sha256, pieces };
+        files.push(item);
+        byName.set(c.name, item);
+      }
 
-    const manifest = {
-      kind: 'dir',
-      revision,
-      signature,
-      tree_sha256: treeHashOf(files),
-      total_size: totalSize,
-      piece_size: pieceSize,
-      files,
-      byName,
-    };
-    this.#cacheManifest(dirPath, manifest);
-    return manifest;
+      const manifest = {
+        kind: 'dir',
+        revision,
+        signature,
+        tree_sha256: treeHashOf(files),
+        total_size: totalSize,
+        piece_size: pieceSize,
+        files,
+        byName,
+      };
+      this.#cacheManifest(dirPath, manifest);
+      return manifest;
+    });
   }
 
   async partsManifestOf({ files: paths, format, partsSha256 }) {

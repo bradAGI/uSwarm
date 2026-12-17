@@ -267,9 +267,10 @@ export class ModelFacts extends EventEmitter {
     this.#hub = lookup && new HubCards({ ...lookup, records: lookups });
     this.#mayAsk = () => Boolean(lookup?.enabled());
     // A failure is worth showing as much as an answer.
-    this.#hub?.on('recorded', async () => {
-      await this.#save();
-      this.emit('changed');
+    this.#hub?.on('recorded', () => {
+      this.#save()
+        .then(() => this.emit('changed'))
+        .catch(e => log.error('[models] could not save license lookup cache:', e));
     });
   }
 

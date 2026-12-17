@@ -3,13 +3,13 @@
 // its assigned layer slice [startLayer, endLayer), cutting disk & download size by 50–75%.
 
 import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { isRepoId } from '../models/hf-snapshot.ts';
-import { gitBlobSha1File, sha256File } from '../transfer/file-safety.ts';
+import { gitBlobSha1File, isSafeBundleFileName, sha256File } from '../transfer/file-safety.ts';
 import { USER_AGENT } from '../system/user-agent.ts';
 
 // A repository shards are fetched from: owner and name, each as Hugging Face allows it, so that no
@@ -30,7 +30,7 @@ const TOKENIZER_FILES = [
 ];
 
 function isSafeFilename(name) {
-  return typeof name === 'string' && name.length > 0 && !name.includes('..') && !name.includes('/') && !name.includes('\\');
+  return typeof name === 'string' && isSafeBundleFileName(name);
 }
 
 function parseLayerIndex(tensorKey) {
@@ -218,11 +218,32 @@ const MAX_DIGEST_PAGES = 20;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const GIT_OID_HEX = /^[0-9a-f]{40}$/;
 
+// Resolves a floating revision like `main` to its exact 40-hex Hugging Face commit SHA so
+// cached snapshots never mix files from different commits. Falls back to `revision` when
+// already a 40-hex commit or if a mock hub does not expose `/revision/`.
+export async function resolveShardRevision({ origin = HF_ORIGIN, repo, revision = 'main', fetchFn = fetch, signal = null, token = null }) {
+  if (!isShardRepo(repo)) throw new Error(`Invalid Hugging Face repository id: ${repo}`);
+  if (GIT_OID_HEX.test(revision)) return revision;
+  const base = origin.replace(/\/$/, '');
+  const headers: Record<string, string> = { 'user-agent': USER_AGENT };
+  if (token) headers.authorization = `Bearer ${token}`;
+  try {
+    const res = await fetchFn(`${base}/api/models/${repo}/revision/${encodeURIComponent(revision)}`, { headers, redirect: 'follow', signal });
+    if (!res.ok) {
+      await res.body?.cancel?.().catch?.(() => {});
+      return revision;
+    }
+    const data = await res.json().catch(() => null);
+    if (typeof data?.sha === 'string' && GIT_OID_HEX.test(data.sha)) return data.sha;
+  } catch {}
+  return revision;
+}
+
 async function listShardDigests({ origin, repo, revision, fetchFn, signal, token }) {
   const headers: Record<string, string> = { 'user-agent': USER_AGENT };
   if (token) headers.authorization = `Bearer ${token}`;
   const base = origin.replace(/\/$/, '');
-  const digests = new Map<string, { sha256: string | null; gitOid: string | null }>();
+  const digests = new Map<string, { sha256: string | null; gitOid: string | null; size: number }>();
   let url = `${base}/api/models/${repo}/tree/${encodeURIComponent(revision)}?recursive=true`;
   for (let page = 0; url; page++) {
     if (page >= MAX_DIGEST_PAGES) throw new Error(`The file list of ${repo} is longer than ${MAX_DIGEST_PAGES} pages`);
@@ -235,9 +256,11 @@ async function listShardDigests({ origin, repo, revision, fetchFn, signal, token
     if (!Array.isArray(entries)) throw new Error(`Hugging Face's file list of ${repo}@${revision} is not a list`);
     for (const entry of entries) {
       if (!entry || entry.type !== 'file' || typeof entry.path !== 'string') continue;
+      const size = Number.isSafeInteger(entry.lfs?.size) ? entry.lfs.size : (Number.isSafeInteger(entry.size) ? entry.size : 0);
       digests.set(entry.path, {
         sha256: typeof entry.lfs?.oid === 'string' && SHA256_HEX.test(entry.lfs.oid) ? entry.lfs.oid : null,
         gitOid: typeof entry.oid === 'string' && GIT_OID_HEX.test(entry.oid) ? entry.oid : null,
+        size,
       });
     }
     const next = res.headers?.get?.('link')?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
@@ -321,15 +344,21 @@ export async function ensureModelMetadata({
     }
   } catch {}
   const baseUrl = `${origin.replace(/\/$/, '')}/${repo}/resolve/${encodeURIComponent(revision)}`;
+  let listed: Promise<Map<string, { sha256: string | null; gitOid: string | null; size: number }>> | null = null;
+  const digests = () => (listed ??= listShardDigests({ origin, repo, revision, fetchFn, signal, token }));
+  const checked = async (path: string) => ({ verify: verifierFor(await digests(), path) });
 
   const cfgPath = join(dir, 'config.json');
   if (!(await existsNonEmpty(cfgPath))) {
-    const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token });
+    const ok = await downloadFileResumable(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token, ...await checked('config.json') });
     if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
   }
   const idxPath = join(dir, 'model.safetensors.index.json');
   if (!(await existsNonEmpty(idxPath))) {
-    await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token });
+    const map = await digests();
+    if (map.has('model.safetensors.index.json')) {
+      await downloadFileResumable(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token, verify: verifierFor(map, 'model.safetensors.index.json') });
+    }
   }
   return { dir, repo, revision };
 }
@@ -371,7 +400,7 @@ export async function ensureStageShards({
   } catch {}
   const baseUrl = `${origin.replace(/\/$/, '')}/${repo}/resolve/${encodeURIComponent(revision)}`;
   // Asked once, and only when something is to be downloaded.
-  let listed: Promise<Map<string, { sha256: string | null; gitOid: string | null }>> | null = null;
+  let listed: Promise<Map<string, { sha256: string | null; gitOid: string | null; size: number }>> | null = null;
   const digests = () => (listed ??= listShardDigests({ origin, repo, revision, fetchFn, signal, token }));
   const checked = async (path: string) => ({ verify: verifierFor(await digests(), path) });
 
@@ -432,6 +461,24 @@ export async function ensureStageShards({
       }
     } catch {}
     missingShards.push(shard);
+  }
+
+  // Pre-download free disk space check against the planned missing shard bytes.
+  if (missingShards.length > 0) {
+    const digestMap = await digests();
+    let plannedBytes = 0;
+    for (const shard of missingShards) {
+      plannedBytes += digestMap.get(shard)?.size ?? 0;
+    }
+    if (plannedBytes > 0) {
+      const fsInfo = await statfs(dir).catch(() => null);
+      if (fsInfo) {
+        const availBytes = Number(fsInfo.bavail) * Number(fsInfo.bsize);
+        if (Number.isFinite(availBytes) && availBytes > 0 && plannedBytes > availBytes) {
+          throw new Error(`Not enough free disk space for ${repo} shards (need ${(plannedBytes / (1024 ** 3)).toFixed(1)} GB, ${(availBytes / (1024 ** 3)).toFixed(1)} GB free)`);
+        }
+      }
+    }
   }
 
   const totalFiles = safePlanShards.length;

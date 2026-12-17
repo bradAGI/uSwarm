@@ -179,7 +179,7 @@ test('the steps of a move come in a safe order', async () => {
   const body = name => script.match(new RegExp(`^${name}\\(\\) \\{\\n([\\s\\S]*?)\\n\\}$`, 'm'))[1];
   const install = body('run_install');
   // The new files are in place before the earlier install is touched, and the service is started last.
-  const order = ['find_previous', 'install_app', 'migrate_previous', 'move_data', 'chown -R', 'write_launcher', 'install_service', 'write_manifest'];
+  const order = ['find_previous', 'install_app', 'migrate_previous', 'move_data', 'chown -h', 'write_launcher', 'install_service', 'write_manifest'];
   const at = order.map(step => install.indexOf(step));
   assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), order.join(' < '));
   const migrate = body('migrate_previous');

@@ -3,7 +3,7 @@
 import { open, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { listHfRepoFiles, validateRevision } from '../../models/hf-download.ts';
+import { listHfFileDigests, listHfRepoFiles, validateRevision } from '../../models/hf-download.ts';
 import { isRepoId } from '../../models/hf-snapshot.ts';
 import { allowsSharing } from '../../models/licenses.ts';
 import { TransferError } from '../../transfer/model-transfers.ts';
@@ -137,31 +137,40 @@ export class ModelLibraryService {
     const cleanRev = validateRevision(revision);
     const cleanFile = typeof file === 'string' && file.trim() ? file.trim() : null;
 
-    // Try µSwarm P2P swarm first whenever pulling a full bundle (or exact hf-revision).
+    // Try µSwarm P2P swarm first whenever pulling a full bundle: always resolve the commit and
+    // authoritative file digests from Hugging Face first so a peer can never substitute files or
+    // claim `main` for a repository it forged.
     if (!cleanFile) {
       const lowerRepo = cleanRepo.toLowerCase();
-      const exactRev = cleanRev !== 'main' ? `${lowerRepo}@${cleanRev}` : null;
-      const matches = candidate => (exactRev
-        ? candidate.fingerprint?.kind === 'hf-revision' && candidate.fingerprint.value === exactRev
-        : candidate.repository?.toLowerCase() === lowerRepo);
-      const connectedMatch = this.#network.models().find(m => m.downloadable && matches(m));
-      const swarmMatch = connectedMatch ?? this.#network.swarmModels().find(matches);
-      if (swarmMatch) {
-        if (!this.#network.downloadPeers(swarmMatch.model_id).length) {
-          const { dialed, dht_queried: dhtQueried } = this.#network.dialSeedersFor(swarmMatch.model_id);
-          if (dialed > 0 || dhtQueried) await this.#waitForDownloadPeer(swarmMatch.model_id, 4_000);
-        }
-        if (this.#network.downloadPeers(swarmMatch.model_id).length && swarmMatch.fingerprint?.kind) {
-          if (autoStart) this.#autoStartDownloads.set(swarmMatch.model_id, { share: Boolean(autoShare) });
-          this.#transfers.startDownload({
-            modelId: swarmMatch.model_id,
-            name: swarmMatch.repository ?? swarmMatch.declared_name ?? cleanRepo,
-            format: swarmMatch.format,
-            fingerprint: swarmMatch.fingerprint,
-            fileBytes: swarmMatch.file_bytes,
-            getPeers: () => this.#network.downloadPeers(swarmMatch.model_id),
-          });
-          return { source: 'p2p', model_id: swarmMatch.model_id, state: this.#state() };
+      let hfDigests = null;
+      try {
+        hfDigests = await listHfFileDigests(cleanRepo, { revision: cleanRev, hubUrl: this.#hubUrl, token: this.#hfToken() });
+      } catch {
+        hfDigests = null;
+      }
+      if (hfDigests) {
+        const exactRev = `${lowerRepo}@${hfDigests.commit}`;
+        const matches = candidate => candidate.fingerprint?.kind === 'hf-revision' && candidate.fingerprint.value === exactRev;
+        const connectedMatch = this.#network.models().find(m => m.downloadable && matches(m));
+        const swarmMatch = connectedMatch ?? this.#network.swarmModels().find(matches);
+        if (swarmMatch) {
+          if (!this.#network.downloadPeers(swarmMatch.model_id).length) {
+            const { dialed, dht_queried: dhtQueried } = this.#network.dialSeedersFor(swarmMatch.model_id);
+            if (dialed > 0 || dhtQueried) await this.#waitForDownloadPeer(swarmMatch.model_id, 4_000);
+          }
+          if (this.#network.downloadPeers(swarmMatch.model_id).length && swarmMatch.fingerprint?.kind) {
+            if (autoStart) this.#autoStartDownloads.set(swarmMatch.model_id, { share: Boolean(autoShare) });
+            this.#transfers.startDownload({
+              modelId: swarmMatch.model_id,
+              name: swarmMatch.repository ?? swarmMatch.declared_name ?? cleanRepo,
+              format: swarmMatch.format,
+              fingerprint: swarmMatch.fingerprint,
+              fileBytes: swarmMatch.file_bytes,
+              expectedHfDigests: hfDigests.files,
+              getPeers: () => this.#network.downloadPeers(swarmMatch.model_id),
+            });
+            return { source: 'p2p', model_id: swarmMatch.model_id, state: this.#state() };
+          }
         }
       }
     }

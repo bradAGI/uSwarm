@@ -106,9 +106,10 @@ cases are served without that limit:
 
 - **Your own machines and members of your private groups** are served with no credit limit.
 - **Idle seeding** (`idle_seeding`, on by default): while your node serves no other peer request, it
-  answers any peer that has run out of credit, and it always does so for a peer that shares models
-  or lends a public GPU. The reply is still booked and receipted, so that peer's balance goes
-  further below zero.
+  answers any peer that has run out of credit up to a capped idle allowance per peer, and does so
+  even while busy for peers with verified contribution (that served you or hold backed receipts
+  reaching you). The reply is still booked and receipted, and idle-unchoke debt does not consume
+  the newcomer trust budget for other peers.
 - **Pausing** stops all of it: the tray's **Pause sharing**, or the rules "only while I am away" and
   "only on AC power" ([Install](03-install.md#background-and-tray)).
 

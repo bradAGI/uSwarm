@@ -1,6 +1,6 @@
 // Private groups: invite-only networks of named peers, each a shared secret and a roster signed
 // by its owner, kept in `groups.json`.
-import { createHash, hkdfSync, randomBytes } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
@@ -54,14 +54,31 @@ const fromSecret = secret => Buffer.from(secret, 'base64url');
 const groupIdOf = secret => createHash('sha256').update('uswarm group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
 const earlierGroupIdOf = secret => createHash('sha256').update('sidecar group id\n').update(fromSecret(secret)).digest('hex').slice(0, 32);
 
+// How long one rotating discovery tag epoch lasts (1 hour). Members subscribe to the current
+// and previous epoch so clock skew across the boundary never misses an announcement.
+const GROUP_TAG_EPOCH_MS = 60 * 60 * 1000;
+
 // Where a group's members announce themselves and how they seal what they announce, as a
 // discovery channel (src/server/network/discovery.ts). Sealing is AES-GCM under a key from the secret,
-// with a fresh nonce each time, so two announcements of one address do not match.
+// with a fresh nonce each time, so two announcements of one address do not match. The discovery
+// tag rotates every hour via HMAC(tagKey, epoch) so observers watching Nostr relays cannot track
+// group membership over time.
 export function groupChannel(secret) {
   const derive = (purpose, length) => Buffer.from(hkdfSync('sha256', fromSecret(secret), new Uint8Array(), purpose, length));
   const key = crypto.subtle.importKey('raw', derive('uswarm group announcement key', KEY_BYTES), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const tagKey = derive('uswarm group tag', KEY_BYTES);
+  const keyId = derive('uswarm group tag', TAG_BYTES).toString('hex');
+  const tagForEpoch = (epoch: number) => createHmac('sha256', tagKey).update(`epoch:${epoch}`).digest('hex').slice(0, TAG_BYTES * 2);
+  const currentEpoch = (now = Date.now()) => Math.floor(now / GROUP_TAG_EPOCH_MS);
   return {
-    tag: derive('uswarm group tag', TAG_BYTES).toString('hex'),
+    keyId,
+    get tag() {
+      return tagForEpoch(currentEpoch());
+    },
+    tags(now = Date.now()) {
+      const epoch = currentEpoch(now);
+      return [tagForEpoch(epoch), tagForEpoch(epoch - 1)];
+    },
     async seal(text) {
       const iv = randomBytes(IV_BYTES);
       return toBase64(Buffer.concat([iv, Buffer.from(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key, Buffer.from(text)))]));
