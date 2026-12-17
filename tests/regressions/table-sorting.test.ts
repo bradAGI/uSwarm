@@ -52,6 +52,9 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
     if (chosen === 'studio') localStorage.setItem('uswarm_design', JSON.stringify(chosen));
     localStorage.setItem('uswarm_pool_models_v2', JSON.stringify([{ repo: 'org/Small-7B', swarm: 'auto' }, { repo: 'org/large-70B', swarm: 'private' }]));
   }, design);
+  // The engines list adds whatever answers on this machine's well-known ports, and that answer can
+  // arrive between two reads of a table. The test is about sorting, so the scan finds nothing.
+  await page.route('**/api/engines', route => route.fulfill({ json: [] }));
   await page.goto(node.url);
   await open(page, 'Library');
   await page.locator('#models-tbody tr').nth(2).waitFor();

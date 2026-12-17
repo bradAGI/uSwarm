@@ -75,12 +75,13 @@ const windowsVisible = app => app.evaluate(({ BrowserWindow }) => BrowserWindow.
 const closeWindow = app => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
 const stateOf = async node => (await request(node, 'GET', '/api/state')).body;
 
-// Resolves once the node has answered the settings change that `action` sends.
-async function answered(page, action) {
-  await Promise.all([
-    page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/settings')),
-    action,
-  ]);
+// Resolves once the node has answered the settings change that `action` sends. `action` is a
+// function, called only once the wait is in place: a fast node can answer before a wait set up
+// after the action started would see it.
+async function answered(page, action: () => Promise<unknown>) {
+  const response = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'));
+  await action();
+  await response;
 }
 
 // Quits as the owner does from the tray, and resolves to how the process ended. Closing the node
@@ -110,22 +111,22 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator(`#engine-choices input[data-engine-url="${engine.url}"]:checked`).waitFor();
   // Fields across General and Network & sharing save immediately on change.
   await settingsSection(page, 'general');
-  await answered(page, page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
+  await answered(page, () => page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
   await settingsSection(page, 'limits');
-  await answered(page, page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
-  await answered(page, page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
-  await answered(page, page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
-  await answered(page, page.locator('#s-moderation_model').fill(engine.model).then(() => page.locator('#s-moderation_model').blur()));
-  await answered(page, page.locator('#s-max_price').fill('2.5').then(() => page.locator('#s-max_price').blur()));
+  await answered(page, () => page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
+  await answered(page, () => page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
+  await answered(page, () => page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
+  await answered(page, () => page.locator('#s-moderation_model').fill(engine.model).then(() => page.locator('#s-moderation_model').blur()));
+  await answered(page, () => page.locator('#s-max_price').fill('2.5').then(() => page.locator('#s-max_price').blur()));
   // Credit is typed in credits, thousands separators or k and M allowed, and stored in base units.
   const storedAllowance = (await stateOf(node)).settings.newcomer_credit;
   assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), storedAllowance);
-  await answered(page, page.locator('#s-newcomer_credit').fill('0.1').then(() => page.locator('#s-newcomer_credit').blur()));
-  await answered(page, page.locator('#s-receipt_credit_cap').fill('1,000').then(() => page.locator('#s-receipt_credit_cap').blur()));
-  await answered(page, page.locator('#s-newcomer_credit_budget').fill('1.5k').then(() => page.locator('#s-newcomer_credit_budget').blur()));
+  await answered(page, () => page.locator('#s-newcomer_credit').fill('0.1').then(() => page.locator('#s-newcomer_credit').blur()));
+  await answered(page, () => page.locator('#s-receipt_credit_cap').fill('1,000').then(() => page.locator('#s-receipt_credit_cap').blur()));
+  await answered(page, () => page.locator('#s-newcomer_credit_budget').fill('1.5k').then(() => page.locator('#s-newcomer_credit_budget').blur()));
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
   await settingsSection(page, 'discovery');
-  await answered(page, page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10').then(() => page.locator('#s-dht_bootstrap').blur()));
+  await answered(page, () => page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10').then(() => page.locator('#s-dht_bootstrap').blur()));
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
   assert.deepEqual([stored.newcomer_credit, stored.receipt_credit_cap, stored.newcomer_credit_budget], [1000, 10_000_000, 15_000_000]);
@@ -140,7 +141,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
   await settingsSection(page, 'general');
-  await answered(page, page.locator('#s-license_lookup').uncheck());
+  await answered(page, () => page.locator('#s-license_lookup').uncheck());
   assert.equal((await readJson(join(profile, 'settings.json'))).license_lookup, false);
 
   // The model the engine serves is listed in Library, with one 3-way Sharing switch per row.
@@ -150,12 +151,12 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const offered = state => state.engines[0]?.models[0]?.shared;
   const shareSeg = page.locator('#models-tbody [data-share-model]');
   assert.deepEqual([await shareSeg.locator('[data-share-mode="off"]').getAttribute('aria-pressed'), await sharedModels(), await choices(node)], ['true', [], [[false, false]]]);
-  await answered(page, shareSeg.locator('[data-share-mode="public"]').click());
+  await answered(page, () => shareSeg.locator('[data-share-mode="public"]').click());
   assert.deepEqual(await sharedModels(), [engine.model]);
   await pushedStateWhen(node, offered);
-  await answered(page, shareSeg.locator('[data-share-mode="off"]').click());
+  await answered(page, () => shareSeg.locator('[data-share-mode="off"]').click());
   assert.deepEqual([await sharedModels(), await choices(node)], [[], [[false, false]]]);
-  await answered(page, shareSeg.locator('[data-share-mode="public"]').click());
+  await answered(page, () => shareSeg.locator('[data-share-mode="public"]').click());
   await pushedStateWhen(node, offered);
   assert.equal(await shareSeg.locator('[data-share-mode="public"]').getAttribute('aria-pressed'), 'true');
   await page.locator('#models-tbody tr').dblclick();
@@ -198,22 +199,27 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'engines');
   // Unticked, the engine is dropped from the settings at once; its row stays, unticked, so it can be ticked again.
-  await answered(page, engineBox.uncheck());
+  await answered(page, () => engineBox.uncheck());
   assert.equal(await engineBox.isChecked(), false);
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, []);
-  await answered(page, engineBox.check());
+  await answered(page, () => engineBox.check());
   await engineBox.and(page.locator(':checked')).waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, [engine.url]);
 
   // A chosen theme is still in force after the page loads again.
-  const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? 'system');
+  // The theme chosen (system, light or dark) is the toggle's; the root always shows light or dark,
+  // and `system` shows the device's, so the root alone cannot tell a choice from the device.
+  const theme = () => page.locator('#theme-toggle').getAttribute('data-theme');
+  const drawnTheme = () => page.evaluate(() => document.documentElement.dataset.theme);
   const before = await theme();
   await page.locator('#theme-toggle').click();
   const chosen = await theme();
   assert.notEqual(chosen, before);
+  const drawnChosen = await drawnTheme();
   await page.reload();
   await page.locator('#theme-toggle[data-theme]').waitFor();
   assert.equal(await theme(), chosen);
+  assert.equal(await drawnTheme(), drawnChosen);
 
   // Bad settings are refused and leave the stored ones alone.
   const beforeRefusal = await readJson(join(profile, 'settings.json'));
@@ -277,7 +283,7 @@ test('the folder an engine in a container names is mapped to this device\'s in S
   await page.locator('#engine-folders-open').click();
   await page.locator('#engine-folder-from').fill('/models');
   await page.locator('#engine-folder-to').fill(folder);
-  await answered(page, page.locator('#engine-folder-add').click());
+  await answered(page, () => page.locator('#engine-folder-add').click());
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_paths, { [engine.url]: { '/models': folder } });
   const read = await facts();
   assert.deepEqual([read.format, read.converted_from, read.context_length], ['rad', 'Qwen/Qwen3.8-Flash-Next', MOE_RAD.metadata.n_ctx_train]);
@@ -285,12 +291,12 @@ test('the folder an engine in a container names is mapped to this device\'s in S
   // A folder that is no full path is refused, and saved nowhere.
   await page.locator('#engine-folder-from').fill('models');
   await page.locator('#engine-folder-to').fill(folder);
-  await answered(page, page.locator('#engine-folder-add').click());
+  await answered(page, () => page.locator('#engine-folder-add').click());
   await page.locator('#settings-status.err').waitFor();
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_paths, { [engine.url]: { '/models': folder } });
 
   // Removing the mapping stops the reading.
-  await answered(page, page.locator('#engine-folders [data-unmap-folder="/models"]').click());
+  await answered(page, () => page.locator('#engine-folders [data-unmap-folder="/models"]').click());
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_paths, {});
   assert.equal((await facts()).source, null);
 });
@@ -330,7 +336,7 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await settingsSection(page, 'engines');
   await page.locator('#engine-address').fill(engine.url);
   await page.locator('#engine-key').fill('tunnel-key');
-  await answered(page, page.locator('#engine-add').click());
+  await answered(page, () => page.locator('#engine-add').click());
   // The engine answered only because it was sent its key, which is stored and never sent back.
   const listed = await pushedStateWhen(node, state => state.engines[0]?.models.length === 1);
   assert.deepEqual([listed.engines[0].has_key, await engine.authorizations()], [true, ['Bearer tunnel-key']]);
@@ -344,7 +350,7 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await page.locator('#model-tabs [data-tab="pricing"]').click();
   assert.deepEqual((await stateOf(node)).engines[0].models[0].price, suggestedPrice(null));
   await page.locator('#model-size').fill('66');
-  await answered(page, page.locator('#model-pane [data-set-size]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-size]').click());
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_sizes, { 'remote-model': 66e9 });
   const sized = (await stateOf(node)).engines[0].models[0];
   assert.deepEqual([sized.facts.file_bytes, sized.facts.size_stated, sized.price], [66e9, true, suggestedPrice(66e9)]);
@@ -354,23 +360,23 @@ test('an engine behind a key is added with its key in the settings, and its mode
   const postedPrice = async () => (await stateOf(node)).engines[0].models[0].price;
   await page.locator('#model-price-input').fill('9');
   await page.locator('#model-price-output').fill('0.04k');
-  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual(await storedPrices(), { 'remote-model': { input: 90_000, output: 400_000 } });
   assert.deepEqual(await postedPrice(), { input: 90_000, output: 400_000 });
   assert.equal(typedCredits(await page.locator('#model-price-output').inputValue()), 400_000);
   // One left empty is the one the model's size suggests.
   await page.locator('#model-price-input').fill('');
-  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual(await storedPrices(), { 'remote-model': { output: 400_000 } });
   assert.deepEqual(await postedPrice(), { input: suggestedPrice(66e9).input, output: 400_000 });
   // Both empty goes back to the suggested price.
   await page.locator('#model-price-output').fill('');
-  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-price]').click());
   const [model] = (await stateOf(node)).engines[0].models;
   assert.deepEqual([await storedPrices(), model.price, model.suggested_price], [{}, suggestedPrice(66e9), suggestedPrice(66e9)]);
   // A price the node refuses, finer than a base unit, is saved nowhere.
   await page.locator('#model-price-output').fill('0.00001');
-  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual([await storedPrices(), await postedPrice()], [{}, suggestedPrice(66e9)]);
 
   // Where its weights came from is the owner's statement too, which puts the model in that repository's listing.
@@ -378,30 +384,30 @@ test('an engine behind a key is added with its key in the settings, and its mode
   const storedSources = async () => (await readJson(join(profile, 'settings.json'))).model_sources ?? {};
   const source = 'Qwen/Qwen3-0.6B';
   await page.locator('#model-source').fill(`https://huggingface.co/${source}`);
-  await answered(page, page.locator('#model-pane [data-set-source]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-source]').click());
   assert.deepEqual(await storedSources(), {}, 'only a repository id is taken');
   await page.locator('#model-source').fill(source);
-  await answered(page, page.locator('#model-pane [data-set-source]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-source]').click());
   assert.deepEqual(await storedSources(), { 'remote-model': source });
   const sourced = await pushedStateWhen(node, state => state.engines[0].models[0].facts.source_stated);
   assert.deepEqual([sourced.engines[0].models[0].facts.converted_from, sourced.local_listings[0].listing_id], [source, `hf:${source.toLowerCase()}`]);
   // Emptied, the statement is taken back.
   await page.locator('#model-source').fill('');
-  await answered(page, page.locator('#model-pane [data-set-source]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-source]').click());
   assert.deepEqual(await storedSources(), {});
   await pushedStateWhen(node, state => state.engines[0].models[0].facts.converted_from === null);
 
   // Nothing is read of how its weights are quantized either, so its owner states it, from the list the node takes.
   const storedQuantizations = async () => (await readJson(join(profile, 'settings.json'))).model_quantizations ?? {};
   await page.locator('#model-quantization').selectOption('Q4_K_M');
-  await answered(page, page.locator('#model-pane [data-set-quantization]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-quantization]').click());
   assert.deepEqual(await storedQuantizations(), { 'remote-model': 'Q4_K_M' });
   const quantized = await pushedStateWhen(node, state => state.engines[0].models[0].facts.quantization_stated);
   assert.deepEqual(quantized.engines[0].models[0].facts.quantization, { label: 'Q4_K_M', bits: 4, scheme: 'int' });
   // The page offers the statement back as it stands, and taking it back leaves nothing stated.
   assert.equal(await page.locator('#model-quantization').inputValue(), 'Q4_K_M');
   await page.locator('#model-quantization').selectOption('');
-  await answered(page, page.locator('#model-pane [data-set-quantization]').click());
+  await answered(page, () => page.locator('#model-pane [data-set-quantization]').click());
   assert.deepEqual(await storedQuantizations(), {});
   await pushedStateWhen(node, state => state.engines[0].models[0].facts.quantization === null);
 });
@@ -551,7 +557,8 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   assert.equal(regenerated[5].content, whole.slice(0, regenerated[5].content.length));
 
   // ...and the last message can be reworded, which replaces it and its reply.
-  await page.locator('#chat-messages [data-act="edit"]').click();
+  // Every message of the owner's can be reworded now; the last one is.
+  await page.locator('#chat-messages .chat-message.user [data-act="edit"]').last().click();
   assert.equal(await page.locator('#chat-prompt').inputValue(), 'Tell me a long story');
   const reworded = await say('Tell me a short story');
   assert.deepEqual(reworded.messages, [...long.messages.slice(0, -1), turn('user', 'Tell me a short story')]);
@@ -612,7 +619,7 @@ test('a first run walks from no engine to choosing what to share, and the models
   await settingsSection(page, 'engines');
   for (const engine of [silent, open]) {
     await page.locator('#engine-address').fill(engine.url);
-    await answered(page, page.locator('#engine-add').click());
+    await answered(page, () => page.locator('#engine-add').click());
   }
   await pushedStateWhen(node, state => state.engines.flatMap(engine => engine.models).length === 2);
 
@@ -621,20 +628,20 @@ test('a first run walks from no engine to choosing what to share, and the models
   await page.locator('.sample-prompt').first().waitFor();
   assert.deepEqual((await stored()).shared_models, []);
   await page.locator('#nav [data-filter="local"]').click();
-  await answered(page, page.locator('#models-tbody [data-share-model="open-stories"] [data-share-mode="public"]').click());
+  await answered(page, () => page.locator('#models-tbody [data-share-model="open-stories"] [data-share-mode="public"]').click());
   assert.deepEqual((await stored()).shared_models, ['open-stories']);
 
   // New models can be shared as their licenses allow, which the owner turns on in Settings.
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'sharing');
-  await answered(page, page.locator('#s-share_new_models').check());
+  await answered(page, () => page.locator('#s-share_new_models').check());
   assert.equal((await stored()).share_new_models, true);
 
   assert.equal((await request(node, 'POST', '/api/groups', { name: 'Team' })).status, 200);
   // Shared with no known license, a model needs its owner's attention, and the filter chip shows it alone.
   await page.locator('#nav [data-filter="local"]').click();
   const idOf = async name => (await stateOf(node)).engines.flatMap(engine => engine.models).find(model => model.name === name).model_id;
-  await answered(page, page.locator('#models-tbody [data-share-model="silent-stories"] [data-share-mode="swarms"]').click());
+  await answered(page, () => page.locator('#models-tbody [data-share-model="silent-stories"] [data-share-mode="swarms"]').click());
   assert.deepEqual((await stored()).shared_models, ['open-stories']);
   await pushedStateWhen(node, state => state.groups.some(group => group.shared_models.includes('silent-stories')));
   await page.locator('#model-filters [data-filter="attention"]').click();
@@ -700,7 +707,7 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   await pushedStateWhen(node, state => state.engines[0].models.some(model => model.shared));
   await page.locator('#chat-messages [data-act="earn-credit"]').click();
   await page.locator('#earn-share').click();
-  await answered(page, page.locator('#share-confirm').click());
+  await answered(page, () => page.locator('#share-confirm').click());
   const after = await stateOf(node);
   assert.deepEqual(after.settings.shared_models, []);
   assert.deepEqual(after.groups[0].shared_models, [local.model]);
@@ -745,7 +752,7 @@ test('a price its owner types in credits on a provider\'s page is what a peer\'s
   await owner.locator('#model-tabs [data-tab="pricing"]').click();
   await owner.locator('#model-price-input').fill('25.5');
   await owner.locator('#model-price-output').fill('150');
-  await answered(owner, owner.locator('#model-pane [data-set-price]').click());
+  await answered(owner, () => owner.locator('#model-pane [data-set-price]').click());
   const price = { input: 255_000, output: 1_500_000 };
   // Typed in credits, kept in base units, 10,000 to a credit.
   assert.deepEqual((await readJson(join(providerDir, 'settings.json'))).model_base_prices, { [engine.model]: price });
@@ -781,12 +788,12 @@ test('a shared model whose license does not clearly allow public sharing stays o
   await page.locator('#models-tbody tr[data-model-id]').click();
   const control = page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`);
   assert.equal(await control.isChecked(), false);
-  await answered(page, control.check());
+  await answered(page, () => control.check());
   assert.deepEqual(await overridden(), [engine.model]);
   await pushedStateWhen(node, state => ownModel(state).shared_publicly);
 
   // Taken back, it leaves the public network, and the model stays shared with whoever else it was.
-  await answered(page, page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`).uncheck());
+  await answered(page, () => page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`).uncheck());
   assert.deepEqual(await overridden(), []);
   const after = await pushedStateWhen(node, state => !ownModel(state).shared_publicly);
   assert.equal(ownModel(after).share_requested, true);
@@ -897,30 +904,30 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   await page.locator('#models-tbody tr[data-parent]').nth(1).waitFor();
   assert.deepEqual((await rows()).sort(), [listingId, fullId, q8Id].sort());
   const sharedModels = async () => (await readJson(join(profile, 'settings.json'))).shared_models;
-  await answered(page, page.locator('#models-tbody [data-share-model="q8"] [data-share-mode="public"]').click());
+  await answered(page, () => page.locator('#models-tbody [data-share-model="q8"] [data-share-mode="public"]').click());
   assert.deepEqual(await sharedModels(), ['q8']);
   assert.equal(await page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').getAttribute('aria-pressed'), 'true');
-  await answered(page, page.locator('#models-tbody [data-share-group]').check());
+  await answered(page, () => page.locator('#models-tbody [data-share-group]').check());
   assert.deepEqual((await sharedModels()).sort(), ['full', 'q8']);
 
   // A mixed listing's bulk action must leave private grants alone and skip unclear licenses.
   const listing = page.locator('#models-tbody [data-share-group]');
-  await answered(page, listing.uncheck());
+  await answered(page, () => listing.uncheck());
   const created = await request(node, 'POST', '/api/groups', { name: 'Private' });
   assert.equal(created.status, 200);
   const privateCopy = page.locator('#models-tbody [data-share-model="q8"] [data-share-mode="swarms"]');
   await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/groups/models')), privateCopy.click()]);
-  await answered(page, listing.check());
+  await answered(page, () => listing.check());
   assert.deepEqual(await sharedModels(), ['full']);
   assert.deepEqual((await stateOf(node)).groups[0].shared_models, ['q8']);
-  await answered(page, page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').click());
+  await answered(page, () => page.locator('#models-tbody [data-share-model="full"] [data-share-mode="off"]').click());
   await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click();
-  await answered(page, page.locator('#models-tbody').press('Space'));
+  await answered(page, () => page.locator('#models-tbody').press('Space'));
   assert.deepEqual(await sharedModels(), ['full']);
   assert.deepEqual((await stateOf(node)).groups[0].shared_models, ['q8']);
   await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/groups/models')), listing.uncheck()]);
   await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click({ button: 'right' });
-  await answered(page, page.locator('[data-row-act="toggle-share"]').click());
+  await answered(page, () => page.locator('[data-row-act="toggle-share"]').click());
   assert.deepEqual(await sharedModels(), ['full']);
   assert.deepEqual((await stateOf(node)).settings.public_override, []);
   assert.equal(await listing.isDisabled(), true);
@@ -1006,7 +1013,8 @@ test('the app lives on without its window, admits one instance per profile, foll
   // Run from source there is nothing to update and no app to register at login, and the page is told so.
   const { version } = await readJson(join(ROOT, 'package.json'));
   const launched = await stateOf(node);
-  assert.deepEqual(launched.shell, { version, can_start_at_login: false, updates: { status: 'disabled', version: null } });
+  // An unpackaged app cannot register a login item; it can show a model's file in the system's file manager.
+  assert.deepEqual(launched.shell, { version, can_start_at_login: false, can_reveal_path: true, updates: { status: 'disabled', version: null } });
   // The rule stored before launch is in force from the start; the owner's switch overrides it and gives way again.
   assert.deepEqual(launched.sharing, { status: SHARING.WAITING_FOR_IDLE, override: null });
   await choose(app, 'toggle-sharing');
@@ -1083,23 +1091,23 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'sharing');
   await page.locator('#d-idle_minutes').fill(String(NEVER_IDLE_MINUTES));
-  await answered(page, page.locator('#d-idle_minutes').blur());
-  await answered(page, page.locator('#d-share_when_idle').check());
+  await answered(page, () => page.locator('#d-idle_minutes').blur());
+  await answered(page, () => page.locator('#d-share_when_idle').check());
   await statusShown(SHARING.WAITING_FOR_IDLE);
   await assertHeldOff();
   await page.locator('#d-idle_minutes').fill('0');
-  await answered(page, page.locator('#d-idle_minutes').blur());
+  await answered(page, () => page.locator('#d-idle_minutes').blur());
   await statusShown(SHARING.ACTIVE);
   await assertServed();
 
   await settingsSection(page, 'general');
-  await answered(page, page.locator('#d-auto_update').check());
+  await answered(page, () => page.locator('#d-auto_update').check());
   const kept = await readJson(join(profile, 'settings.json'));
   assert.deepEqual([kept.share_when_idle, kept.idle_minutes, kept.auto_update, kept.start_at_login], [true, 0, true, false]);
   // A number the node refuses is put back, and nothing is stored.
   await settingsSection(page, 'sharing');
   await page.locator('#d-idle_minutes').fill('-3');
-  await answered(page, page.locator('#d-idle_minutes').blur());
+  await answered(page, () => page.locator('#d-idle_minutes').blur());
   await page.locator('#settings-status.err').waitFor();
   assert.equal(await page.locator('#d-idle_minutes').inputValue(), '0');
   assert.deepEqual(await readJson(join(profile, 'settings.json')), kept);
@@ -1133,7 +1141,10 @@ test('the Activity view shows credits used, exports CSV, and Wanted lists models
   const [columns, ...lines] = exported.csv.trimEnd().split('\n').map(line => line.split(','));
   const inCredits = row => ({ ...row, served_credits: fromBaseUnits(row.served, CREDIT_DECIMALS), used_credits: fromBaseUnits(row.used, CREDIT_DECIMALS) });
   assert.deepEqual(lines.map(line => line.join(',')), signed.activity.rows.map(inCredits).map(row => columns.map(column => row[column]).join(',')));
-  assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used });
+  // The period's totals add up the rows: nothing served, what was used, and the tokens of each side.
+  const rowsSum = (field: string) => signed.activity.rows.reduce((sum, row) => sum + row[field], 0);
+  assert.ok(rowsSum('prompt_tokens') > 0 && rowsSum('reply_tokens') > 0, JSON.stringify(signed.activity.rows));
+  assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used, prompt_tokens: rowsSum('prompt_tokens'), reply_tokens: rowsSum('reply_tokens') });
 
   // The Wanted filter lists what this node asked for and nobody serves, and what a peer says it
   // wants, with the exact identifier to fetch each by where one is known.
@@ -1171,7 +1182,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await acceptNotice(page);
   await page.locator('#nav [data-view="swarms"]').click();
 
-  await answered(page, page.locator('#g-public_network').uncheck());
+  await answered(page, () => page.locator('#g-public_network').uncheck());
   await page.locator('#swarms-tb-create').click();
   await page.locator('#g-new-name').fill('Team');
   await page.locator('#g-create').click();
@@ -1209,7 +1220,7 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
 
   const address = `127.0.0.1:${await freePort()}`;
   await page.locator('#k-listen').fill(address);
-  await answered(page, page.locator('#k-listen-save').click());
+  await answered(page, () => page.locator('#k-listen-save').click());
   assert.equal((await stateOf(node)).api_keys.listener.url, `http://${address}`);
 
   await page.locator('#k-name').fill('friend');
@@ -1315,6 +1326,6 @@ test('a pending group write blocks another sharing mode even after the settings 
   await saved;
   assert.equal(blocked, true);
   assert.deepEqual((await stateOf(node)).settings.shared_models, []);
-  await answered(page, publicButton.click());
+  await answered(page, () => publicButton.click());
   assert.deepEqual((await stateOf(node)).settings.shared_models, [engine.model]);
 });

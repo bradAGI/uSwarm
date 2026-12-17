@@ -7,7 +7,7 @@ import test from 'node:test';
 import { _electron as electron } from 'playwright-core';
 
 import { pickNativePath } from '../../../src/server/system/pick-native-path.ts';
-import { ALONE, ROOT, request, startNode, stateWhen } from '../../support/helpers.ts';
+import { ALONE, ROOT, acceptNotice, request, startNode, stateWhen } from '../../support/helpers.ts';
 
 type PickExec = Parameters<typeof pickNativePath>[0]['exec'];
 
@@ -133,9 +133,7 @@ test('UI Choose folder buttons pick and save Swarms model folder and Settings mo
   const app = await electron.launch({ args: [join(ROOT, 'tests/support/page-window.ts'), node.url] });
   t.after(() => app.close());
   const page = await app.firstWindow();
-  await page.locator('#disclaimer-accept-btn').click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
+  await acceptNotice(page);
 
   // GPU Pool -> + Add model -> Choose folder for GPU Pool model snapshot (zero typed path!)
   await page.locator('#nav button[data-view="pool"]').click();

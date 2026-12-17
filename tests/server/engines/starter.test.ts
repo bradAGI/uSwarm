@@ -13,7 +13,7 @@ import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../../src/server
 import { offeredModels } from '../../../src/server/engines/starter.ts';
 import { findBinary } from '../../../src/server/system/find-binary.ts';
 import { startApp } from '../../../src/server/app.ts';
-import { ROOT, freePort, request, scratchDir } from '../../support/helpers.ts';
+import { ROOT, acceptNotice, freePort, request, scratchDir } from '../../support/helpers.ts';
 import { requirement } from '../../support/requirements.ts';
 
 const TIMEOUT_MS = 120_000;
@@ -93,9 +93,7 @@ test('the page of a node with no model offers P2P/HF pull and open engines witho
   const app = await electron.launch({ args: [join(ROOT, 'tests/support/page-window.ts'), node.url] });
   t.after(() => app.close());
   const page = await app.firstWindow();
-  await page.locator('#disclaimer-accept-btn').click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
+  await acceptNotice(page);
   await page.locator('#nav [data-filter="local"]').click();
 
   await page.locator('#starter-pull-hf').waitFor();

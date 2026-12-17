@@ -8,7 +8,12 @@ import { basename, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { isRepoId } from '../models/hf-snapshot.ts';
 import { USER_AGENT } from '../system/user-agent.ts';
+
+// A repository shards are fetched from: owner and name, each as Hugging Face allows it, so that no
+// `..` segment turns the download URL into another path on the hub.
+const isShardRepo = repo => isRepoId(repo) && repo.includes('/');
 
 const HF_ORIGIN = 'https://huggingface.co';
 const TOKENIZER_FILES = [
@@ -201,7 +206,7 @@ export async function ensureModelMetadata({
   token = null,
   origin = HF_ORIGIN,
 }) {
-  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  if (!isShardRepo(repo)) {
     throw new Error(`Invalid Hugging Face repository id: ${repo}`);
   }
   const dir = resolve(targetDir);
@@ -250,7 +255,7 @@ export async function ensureStageShards({
   concurrency = 2,
   onProgress = null,
 }) {
-  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  if (!isShardRepo(repo)) {
     throw new Error(`Invalid Hugging Face repository id: ${repo}`);
   }
   const dir = resolve(targetDir);

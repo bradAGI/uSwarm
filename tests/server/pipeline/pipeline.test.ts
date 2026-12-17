@@ -50,7 +50,9 @@ async function startPool(node, body) {
   const { own_machines: own = [], pipeline_helpers: helpers = [] } = node.facade.state().settings;
   const paired = helpers.filter(id => own.includes(id));
   if (paired.length) await stateWhen(node, s => paired.every(id => s.cluster.machines.some(m => m.peer_id === id && m.connected)));
-  const until = Date.now() + 15_000;
+  // Under the whole suite's load a link can take longer than alone; 30 s is still far short of the
+  // test's own timeout, and a refusal that outlasts it is returned for the test to report.
+  const until = Date.now() + 30_000;
   for (;;) {
     const answer = await request(node, 'POST', '/api/pipeline/start', body);
     const notYet = answer.status === 409 && answer.body?.code === 'cluster_refused' && /not connected/.test(answer.body?.detail ?? '');

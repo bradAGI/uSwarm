@@ -49,6 +49,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Honest GPU Pool split processing:** removed the `Enhanced` and `Maximum` activation-noise / depth tiers (`pipeline_privacy_shield`) after empirical activation-inversion testing showed 94–100% prompt recovery alongside 9–14% model accuracy loss. Simplified GPU Pool to Split (Head + Tail) vs All Cloud with honest privacy disclosures across UI and docs, made Head-and-Tail split planning fail closed, and redacted `token_ids` from slow-forward helper logs.
 
 ### Fixed
+- **Settings: Limits & rates, API and the sections after Privacy showed nothing:** a missing end tag in the Privacy section nested every later section inside it; a packaging test now checks that every element of the page closes where it should.
+- **GPU Pool shard downloads refuse a repository id with a `..` segment:** the downloader's own check now uses the same repository rule as the rest of the node, so no id can turn the download URL into another path on the hub.
+- **Tests:** the seven tests that failed on Windows or under load now pass, the welcome screen is dismissed without a race in every browser test, and new tests cover a hostile peer against the file seeder, the GPU Pool's co-op access, pipeline frame limits, shard downloads and decoy padding.
 - **Hugging Face downloads longer than 30 seconds:** the connect timeout no longer cuts off a file that is still arriving.
 
 ## [4.0.0] - 2026-12-15

@@ -451,10 +451,14 @@ export function stateWhen(node, accept): Promise<any> {
 // so it may or may not be showing. The page decides that in the same turn in which it first
 // draws the sidebar's entries, so those are what is waited for: the empty sidebar is there
 // before the page has run at all.
+// Once shown, the welcome is left by its own steps: Accept, then Skip on the step that slides in
+// after it, and the screen is gone only once it has faded out. Each is waited for, since a check
+// made while the next step is still coming in would find nothing and leave the screen over the page.
 export async function acceptNotice(page: Page) {
-  const notice = page.locator('#disclaimer-accept-btn');
   await page.locator('#nav button').first().waitFor();
-  if (await notice.isVisible()) await notice.click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
+  const screen = page.locator('#welcome-screen');
+  if (!(await screen.isVisible())) return;
+  await page.locator('#disclaimer-accept-btn').click();
+  await page.locator('#welcome-skip-btn').click();
+  await screen.waitFor({ state: 'hidden' });
 }

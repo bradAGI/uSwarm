@@ -7,7 +7,7 @@ import { _electron as electron } from 'playwright-core';
 
 import { parseMessage } from '../../src/shared/protocol/protocol.ts';
 import { ThinkingStreamParser, aggregateStartProgress } from '../../src/server/pipeline/pipeline-cluster.ts';
-import { ALONE, MODEL, ROOT, request, startKeyedEngine, startNode } from '../support/helpers.ts';
+import { ALONE, MODEL, ROOT, acceptNotice, request, startKeyedEngine, startNode } from '../support/helpers.ts';
 
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 
@@ -161,11 +161,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   // Bug 6: Welcome screen version matches package.json even with no shell object.
   await page.waitForFunction(() => (document.getElementById('self-id')?.textContent || '').trim().length > 0);
   await page.waitForFunction(v => document.getElementById('welcome-version')?.textContent === `Version ${v}`, PKG_VERSION);
-  if (await page.locator('#disclaimer-accept-btn').isVisible()) {
-    await page.locator('#disclaimer-accept-btn').click();
-    const skip = page.locator('#welcome-skip-btn');
-    if (await skip.isVisible()) await skip.click();
-  }
+  await acceptNotice(page);
 
   // Bug 3: Copy Peer ID in status bar and wait until the copied notice is over and the label drawn again — zero ReferenceError!
   await page.locator('#self-id').click();

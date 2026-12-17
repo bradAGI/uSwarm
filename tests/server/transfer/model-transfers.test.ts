@@ -414,8 +414,10 @@ test('a peer downloads a local standalone safetensors directory (outside HF cach
   ]);
 
   const seeder = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [localDir], share_model_files: true });
-  const [own] = seeder.facade.state().engines[0].models;
-  assert.equal(own.fingerprint?.kind, 'sha256-parts');
+  // Under load the engine can answer too late for the first listing, which then describes the model
+  // from the engine alone; the next listing reads the folder. What is asserted is the folder's facts.
+  const [own] = (await stateWhen(seeder, s => s.engines[0]?.models[0]?.fingerprint)).engines[0].models;
+  assert.equal(own.fingerprint.kind, 'sha256-parts');
   assert.equal(own.facts.source, 'safetensors-dir');
   assert.equal(own.facts.format, 'safetensors');
   assert.equal(own.shared, true);

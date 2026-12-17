@@ -674,6 +674,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/receipt-fixtures.ts` | Real identities and fully signed receipts |
 | `tests/support/relay.ts` | A local Nostr relay over a real WebSocket, for discovery tests |
 | `tests/support/memory-event-repository.ts` | An in-memory event store for the test relay, used when `better-sqlite3` has no build for this Node.js |
+| `tests/support/memory-stream.ts` | One side of an iroh stream held in memory, for tests that send exactly what a hostile peer would |
 | `tests/support/requirements.ts` | Checks once per process which optional pieces the machine has, so a test that needs a missing one is skipped with its reason |
 | `tests/support/schema-check.ts` | Checks a value against a schema of the OpenAPI spec |
 | `tests/support/test-engines.ts` | Puts the llama.cpp build `npm run test:setup` downloaded first on PATH |
@@ -807,11 +808,16 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/network/swarm.test.ts` | Connections over real QUIC endpoints, a local relay and a private DHT |
 | `tests/server/network/wanted-list.test.ts` | The wanted list, alone and between real nodes |
 | `tests/server/pipeline/pipeline.test.ts` | Layer splits, the wire format, and pipelines across paired nodes with the stand-in worker |
+| `tests/server/pipeline/pipeline-wire.test.ts` | Pipeline frames round-trip, and a peer's oversized or malformed frame is refused from its header |
+| `tests/server/pipeline/pipeline-shards.test.ts` | Shard downloads never fetch an unsafe name from the index, never promote a cut-short file, and refuse a bad repository id |
+| `tests/server/pipeline/cluster/coop-access.test.ts` | Co-op chat with a pooled model is answered only for contributors of a running pool, within a pooled reply's bounds |
+| `tests/server/pipeline/cluster/privacy-shield.test.ts` | Decoy padding hides a prompt's exact length, keeps its real tokens first and never pads with an end token |
 | `tests/server/safety/moderation.test.ts` | The content check, alone and with real engines |
 | `tests/server/system/find-binary.test.ts` | Finding installed programs |
 | `tests/server/system/is-loopback-address.test.ts` | What counts as this machine's address, and what must not |
 | `tests/server/system/pick-native-path.test.ts` | The native picker, its API route and the page's folder buttons |
 | `tests/server/system/release-download.test.ts` | Release downloads: allowed hosts, size limits, SHA-256 checks |
+| `tests/server/transfer/peer/transfer-server.test.ts` | The seeder sent what a hostile peer would send: unshared models, unsafe names, pieces out of range, unknown operations, too many uploads |
 | `tests/server/transfer/model-transfers.test.ts` | Peer model downloads: single and multi-peer, verification, access control |
 
 ### tests/desktop, regressions, fuzz and packaging
@@ -845,6 +851,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/packaging/openapi-quality.test.ts` | Everything in the OpenAPI spec has a description |
 | `tests/packaging/page-modules.test.ts` | Every module the page imports is in `STATIC_FILES` |
 | `tests/packaging/page-selectors.test.ts` | Every id and class the page's code looks up exists in the page or in markup its code writes |
+| `tests/packaging/page-markup.test.ts` | Every element of `index.html` closes where it should, and no view, Settings section or dialog sits inside another |
 | `tests/packaging/page-icons.test.ts` | No emoji or text glyph stands in for an icon, and only `dom.ts` writes HTML |
 | `tests/packaging/page-styles.test.ts` | Stylesheets are linked, layered, served, and colors stay in `tokens.css` |
 | `tests/packaging/protocol-docs.test.ts` | `docs/17-protocol.md` lists every frame and message |
