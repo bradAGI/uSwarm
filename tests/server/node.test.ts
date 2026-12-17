@@ -1604,6 +1604,9 @@ test('an engine that serves one request at a time learns what every shared model
   await node.facade.updateSettings({ shared_models: names, public_override: names });
   const state: any = await stateWhen(node, settled);
   assert.deepEqual(state.engines[0].models.map(model => [model.name, model.shared]), names.map(name => [name, true]));
+  // Every model was asked, one question at a time, and each said it chats: none was skipped for a
+  // question the busy engine dropped.
+  assert.deepEqual(state.engines[0].models.map(model => [model.name, model.capabilities?.chat]), names.map(name => [name, true]));
 });
 
 test('a shared model whose engine could not answer yet is asked again until it does', { timeout: TIMEOUT_MS }, async t => {

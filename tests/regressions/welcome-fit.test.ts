@@ -47,16 +47,17 @@ test('each welcome step fits the window, in both designs, from a phone to a desk
     };
     await check(1);
     await page.click('#welcome-terms-toggle');
-    await page.waitForTimeout(100);
+    await page.locator('#welcome-details[data-open="true"]').waitFor({ state: 'attached' });
     await check(1, '1 with the terms open');
     await page.click('#welcome-terms-toggle');
     await page.click('#disclaimer-accept-btn');
     await check(2);
     await page.click('#welcome-how-next-btn');
     await check(3);
-    // The way on without downloading, else the step shown as the page shows it.
-    if (await page.locator('#welcome-next-btn').isVisible()) await page.click('#welcome-next-btn');
-    else await page.evaluate(() => { for (const step of document.querySelectorAll<HTMLElement>('[data-welcome-step]')) step.hidden = step.dataset.welcomeStep !== '4'; });
+    // The way on without downloading; where this machine already has the first model, the
+    // download button itself says Continue and goes on without downloading anything.
+    await page.click(await page.locator('#welcome-next-btn').isVisible() ? '#welcome-next-btn' : '#welcome-download-btn');
+    await page.locator('[data-welcome-step="4"]').waitFor({ state: 'visible' });
     await check(4);
     assert.deepEqual(errors, [], `no page error in ${design} at ${width}x${height}`);
     await page.close();

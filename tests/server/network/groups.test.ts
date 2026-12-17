@@ -217,7 +217,9 @@ test('two members find each other only through their group and trade credit as a
   // A node that dials the owner where the friend reached it is let go as soon as it has said who it is.
   // The friend writes what it remembers a moment after it connects, through a rename.
   const rememberedFile = join(friendDir, 'peers.json');
-  while (!existsSync(rememberedFile)) await pause(20);
+  for (const until = Date.now() + 15_000; !existsSync(rememberedFile); await pause(20)) {
+    if (Date.now() > until) throw new Error(`${rememberedFile} was not written within 15 s of the friend connecting`);
+  }
   const [remembered]: any[] = Object.values(JSON.parse(await readFile(rememberedFile, 'utf8')));
   assert.equal(remembered.peer_id, idOf(owner));
   const dialingDir = await scratchDir();

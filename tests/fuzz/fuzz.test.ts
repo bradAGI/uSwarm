@@ -457,7 +457,22 @@ test('whatever body a local program posts, the node answers with an error in the
     if (Buffer.byteLength(body) > MAX_BODY_BYTES) return;
     const response = await timed(() => fetch(`${node.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }));
     const answer = await response.text();
-    assert.notEqual(response.status, 500, `${path} ${body.slice(0, 300)}: ${answer.slice(0, 300)}`);
-    if (['application/json', 'application/problem+json'].includes(response.headers.get('content-type'))) JSON.parse(answer);
+    const where = `${path} ${body.slice(0, 300)}: ${response.status} ${answer.slice(0, 300)}`;
+    assert.notEqual(response.status, 500, where);
+    if (response.status < 400) return;
+    // A refusal is in the shape its route's clients read: Anthropic's on /v1/messages, OpenAI's on
+    // the other /v1 routes, and Problem Details (with OpenAI's error beside it) on the node's own.
+    const type = (response.headers.get('content-type') ?? '').split(';')[0];
+    const error = JSON.parse(answer);
+    if (path === '/v1/messages') {
+      assert.equal(type, 'application/json', where);
+      assert.ok(error.type === 'error' && typeof error.error?.type === 'string' && typeof error.error?.message === 'string', where);
+    } else if (path.startsWith('/v1/')) {
+      assert.equal(type, 'application/json', where);
+      assert.ok(typeof error.error?.message === 'string' && typeof error.error?.type === 'string', where);
+    } else {
+      assert.equal(type, 'application/problem+json', where);
+      assert.ok(error.status === response.status && typeof error.code === 'string' && typeof error.error?.message === 'string', where);
+    }
   }, FUZZ_RUNS / 4);
 });

@@ -101,7 +101,9 @@ test('an engine that does not say what is loaded is left to sleep between listin
   const silent = await startLister(t, 'radiance');
   const telling = await startLister(t, 'llamacpp');
   const node = await startNode(t, { ...ALONE, engines: [silent.url, telling.url] }, undefined, { loadedCheckMs: 20 });
-  // Listing the engines asked both. One check asks them side by side, so one already under way may still end.
+  // Listing the engines asked both. One check asks them side by side, so one already under way may
+  // still end: it has once the telling engine has been asked twice more, so the count is read then.
+  await telling.asked(telling.count() + 2);
   await telling.asked(telling.count() + 2);
   const atRest = silent.count();
   await telling.asked(telling.count() + 5);

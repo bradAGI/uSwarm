@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat, watch, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { NO_OBSERVATIONS, RECENT_REQUESTS, afterFailure, afterSuccess } from '../../../src/shared/economy/provider-score.ts';
 import { DEMAND_MEMORY_MS, MAX_OBSERVED_OFFERS, MAX_PRICED_MODELS, NetworkMemory } from '../../../src/server/network/network-memory.ts';
@@ -65,9 +65,12 @@ test('what a node learned of peers and of demand is bounded, least recently seen
 test('a burst of changes is written together, shortly after, without waiting for the node to close', async () => {
   const path = await memoryFile();
   const memory = await NetworkMemory.open(path);
+  // Waits for the file by looking for it, which every platform's file system answers the same way
+  // (fs.watch reports renames differently from one to another), for at most five seconds.
   const written = (async () => {
-    for await (const { filename } of watch(dirname(path))) {
-      if (filename === basename(path) && await stat(path).then(() => true, () => false)) return;
+    for (const until = Date.now() + 5000; !(await stat(path).then(() => true, () => false));) {
+      if (Date.now() > until) throw new Error('the burst was not written within 5 s');
+      await new Promise(resolve => setTimeout(resolve, 10));
     }
   })();
   let observations: any = NO_OBSERVATIONS;

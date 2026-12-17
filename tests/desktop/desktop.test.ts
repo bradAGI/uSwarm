@@ -1299,7 +1299,11 @@ test('turning sharing off reloads the node after a group disappears during the s
     assert.equal((await request(node, 'POST', '/api/groups/leave', { group_id })).status, 200);
     await route.continue();
   }, { times: 1 });
-  const reloaded = page.waitForResponse(response => response.url().endsWith('/api/state'));
+  // The page reloads the node's state once the write to a group that is gone has failed; a state
+  // fetched before that (the page fetches it often) says nothing about the reload.
+  let writeAnswered = false;
+  page.on('response', response => { if (response.url().endsWith('/api/groups/models')) writeAnswered = true; });
+  const reloaded = page.waitForResponse(response => writeAnswered && response.url().endsWith('/api/state'));
   await page.locator('#models-tbody [data-share-mode="off"]').click();
   const { groups } = await (await reloaded).json();
   assert.deepEqual(groups.map(group => group.shared_models), [[]]);

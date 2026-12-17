@@ -60,6 +60,21 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['the GPU Pool\'s shard cache cleared', 'POST', '/api/pipeline/shards/clear', {}],
 ];
 
+// Where the answer is certain, its exact status: a status the spec lists for the route is not
+// enough here, since a refusal that became a 200 would still be one it lists.
+const EXPECTED_STATUS: Record<string, number> = {
+  'a completion for a model nobody serves': 404,
+  'an embedding for a model nobody serves': 404,
+  'an Anthropic message for a model nobody serves': 404,
+  'a setting that is valid': 200,
+  'a setting that is not': 400,
+  'an API key made': 200,
+  'a state request from another site\'s page': 403,
+  'a refresh posted by another site\'s page': 403,
+  'the model list asked by another site\'s page': 403,
+  'the log lines at a level that does not exist': 400,
+};
+
 test('the node answers as its OpenAPI spec says, status and body', async t => {
   const node = await startNode(t, ALONE);
   const problems = [];
@@ -72,6 +87,9 @@ test('the node answers as its OpenAPI spec says, status and body', async t => {
       headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers },
       ...(body !== undefined && { body: body === 'not json' ? body : JSON.stringify(body) }),
     });
+    if (Object.hasOwn(EXPECTED_STATUS, what) && response.status !== EXPECTED_STATUS[what]) {
+      problems.push(`${what} (${method} ${target}): answered ${response.status}, not ${EXPECTED_STATUS[what]}`);
+    }
     const declared = resolve(operation.responses[String(response.status)]);
     if (!declared) {
       problems.push(`${what} (${method} ${target}): answered ${response.status}, which the spec does not list (${Object.keys(operation.responses).join(', ')})`);
@@ -94,6 +112,7 @@ test('the node answers as its OpenAPI spec says, status and body', async t => {
     if (found.length) problems.push(`${what} (${method} ${target}) ${response.status}:\n    ${found.slice(0, 5).join('\n    ')}`);
   }
   assert.deepEqual(problems, []);
+  for (const what of Object.keys(EXPECTED_STATUS)) assert.ok(REQUESTS.some(([named]) => named === what), `${what} is one of the requests`);
 });
 
 // The State schema, and NodeState with it (tests/packaging/node-state.test.ts), names every
