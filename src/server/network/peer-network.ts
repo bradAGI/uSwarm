@@ -17,8 +17,10 @@ import { SwarmSeeds } from './swarm-seeds.ts';
 import { joinSwarm } from './swarm.ts';
 import { WantedList } from './wanted-list.ts';
 
+import { PeerAddressError } from './peer-errors.ts';
+
 export {
-  PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError,
+  PeerAddressError, PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError,
 } from './peer-errors.ts';
 import type { PeerSession } from './peer-session.ts';
 import { log } from '../core/logger.ts';
@@ -31,6 +33,12 @@ const REMOVAL_NOTICE_MS = 5_000;
 // The circle of a peer that is in none of this node's groups. Group ids are hexadecimal, so none is this.
 const PUBLIC_CIRCLE = 'public';
 const TRANSFER_TICK_MS = 1000;
+// How long `addPeer` waits for a dialed address to answer and authenticate. iroh gives up a dial
+// to an unreachable node after thirty seconds; the owner is told sooner, and the dial goes on.
+const ADD_PEER_WAIT_MS = 15_000;
+const ADD_PEER_POLL_MS = 100;
+// Longer than any ticket a node writes (an endpoint id, a relay URL and a few direct addresses).
+const MAX_ADDRESS_LENGTH = 4096;
 
 // This node's place in the swarm: it answers peers from the local engines and
 // asks peers for models the local engines do not serve. Emits `changed`
@@ -138,6 +146,7 @@ export class PeerNetwork extends EventEmitter {
         return false;
       },
       mayIntroduce: (peerId, otherPeerId) => this.#acquainted(peerId, otherPeerId),
+      refuses: peerId => this.blocks(peerId),
       seedModels: () => this.#offers.publicSeedSummary(),
       onSeedListing: listing => this.#seeds.record(listing),
       onPeer: link => this.#connected(link),
@@ -259,9 +268,16 @@ export class PeerNetwork extends EventEmitter {
     this.emit('changed');
   }
 
-  // Whether a peer is let in: anyone while this node is in the public network, else only a member of one of its groups.
+  // Whether a peer is let in: never one the owner blocked; else anyone while this node is in the
+  // public network, else only a member of one of its groups.
   #admits(peerId) {
+    if (this.blocks(peerId)) return false;
     return this.#settings.get('public_network') || this.#groups.groupsOf(peerId).length > 0;
+  }
+
+  // Whether the owner blocked a peer (`blocked_peers`): it is not admitted, dialed, introduced or told of.
+  blocks(peerId) {
+    return this.#settings.get('blocked_peers').includes(peerId);
   }
 
   #circle(peerId) {
@@ -269,8 +285,10 @@ export class PeerNetwork extends EventEmitter {
     return groups.length ? groups : [PUBLIC_CIRCLE];
   }
 
-  // Whether two peers may hear of each other from this node: they are in a group together, or neither is in any of its groups.
+  // Whether two peers may hear of each other from this node: neither is blocked, and they are in a
+  // group together, or neither is in any of its groups.
   #acquainted(peerId, otherPeerId) {
+    if (this.blocks(peerId) || this.blocks(otherPeerId)) return false;
     const theirs = this.#circle(otherPeerId);
     return this.#circle(peerId).some(circle => theirs.includes(circle));
   }
@@ -279,6 +297,50 @@ export class PeerNetwork extends EventEmitter {
   #shows(session, { provider, consumer }) {
     const self = this.#identity.peerId;
     return [provider, consumer].every(party => party === self || party === session.remotePeerId || this.#acquainted(session.remotePeerId, party));
+  }
+
+  // This node's own iroh address, for the owner to hand to a peer that adds it by address; null until joined.
+  address(): string | null {
+    return this.#swarm?.address() ?? null;
+  }
+
+  // Dials a peer at an address the owner gave, as an iroh endpoint ticket, and waits a while for
+  // it to authenticate. Resolves to `{ connected, peer_id }`: once it authenticated and was
+  // admitted, it is a peer like any other and remembered like one; else `connected` is false
+  // and the dial may still finish later. Throws PeerAddressError for something that is no
+  // address this node can dial, or before the node has joined the swarm.
+  async addPeer(address: unknown, waitMs = ADD_PEER_WAIT_MS): Promise<{ connected: boolean; peer_id: string | null }> {
+    if (!this.#swarm) throw new PeerAddressError('The node has not joined the swarm', { status: 409 });
+    if (typeof address !== 'string' || !address.trim() || address.length > MAX_ADDRESS_LENGTH) throw new PeerAddressError('address must be a peer\'s address, as its page shows it');
+    const endpointId = this.#swarm.reach(address.trim());
+    if (!endpointId) throw new PeerAddressError('That is not an address this node can dial: paste the whole address a peer\'s page shows (not its peer ID), and not your own');
+    const found = () => [...this.#sessions.values()].find(session => session.link.endpointId === endpointId) ?? null;
+    for (const deadline = Date.now() + waitMs; Date.now() < deadline && this.#swarm; await new Promise(resolve => setTimeout(resolve, ADD_PEER_POLL_MS))) {
+      const session = found();
+      if (session) return { connected: true, peer_id: session.remotePeerId };
+    }
+    const session = found();
+    return { connected: Boolean(session), peer_id: session?.remotePeerId ?? null };
+  }
+
+  // Peers this node met before and is not connected to now: those it remembers where to find
+  // (with when it last met them, and the nickname they last announced), and those on its
+  // leaderboard, of which no time is kept. Most recently met first; the leaderboard's after.
+  seenPeers() {
+    const connected = this.#byPeer();
+    const selfId = this.#identity.peerId;
+    const rows = new Map();
+    for (const peer of this.#remembered.seen?.() ?? []) {
+      if (connected.has(peer.peer_id) || peer.peer_id === selfId) continue;
+      rows.set(peer.peer_id, { peer_id: peer.peer_id, nickname: peer.nickname, last_seen: peer.seen, remembered: true, on_leaderboard: false });
+    }
+    for (const row of this.#accounting.leaderboard()) {
+      if (connected.has(row.peer_id) || row.peer_id === selfId) continue;
+      const known = rows.get(row.peer_id);
+      if (known) known.on_leaderboard = true;
+      else rows.set(row.peer_id, { peer_id: row.peer_id, nickname: '', last_seen: null, remembered: false, on_leaderboard: true });
+    }
+    return [...rows.values()];
   }
 
   peers() {
@@ -550,6 +612,7 @@ export class PeerNetwork extends EventEmitter {
     announce: (session, { nickname }) => {
       if (session.nickname === nickname) return;
       session.nickname = nickname;
+      this.#remembered.noteNickname?.(session.remotePeerId, nickname).catch(e => log.error('[p2p] could not save the remembered peers:', e));
       this.emit('changed');
     },
     catalog: (session, { models, gpu_pool = null }) => {

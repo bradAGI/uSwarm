@@ -65,4 +65,17 @@ export class ClusterService {
     await this.#pipeline.uninstallEnv();
     return this.#state();
   }
+
+  // The GPU Pool's whole log, oldest first (`PipelineCluster.log`).
+  pipelineLog() {
+    if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
+    return this.#pipeline.log();
+  }
+
+  // Deletes the cached layer shards no running pool uses (`PipelineCluster.clearShardCache`).
+  async clearShardCache() {
+    if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
+    const cleared = await this.#pipeline.clearShardCache();
+    return { ...cleared, state: this.#state() };
+  }
 }

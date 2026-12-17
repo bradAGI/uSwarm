@@ -78,6 +78,7 @@ The page puts them in these places:
 |---|---|---|---|
 | `nickname` | `--nickname` | (empty) | Your display name, visible to peers; 24 characters at most |
 | `public_network` | `--public-network` / `--no-public-network` | `true` | Be in the public network as well as your groups. Off, announce only to your groups and refuse every peer that is not a member |
+| `blocked_peers` | — | (empty) | Peer ids you block (at most 1,024): never admitted, served, asked, dialed or told of to other peers, whatever your groups say. A connected peer you block is let go at once. Peers › Block, and Settings › Privacy to unblock |
 | `privacy_relay_only` | — | `false` | Relay-only mode: no direct addresses in announcements or dials, no DHT announcements of your address, no torrent seeding or downloads, and your nickname hidden. Needs at least one `iroh_relays` entry. Slower |
 | `nostr_relays` | `--nostr-relays` | nine public relays | Nostr relays (`ws`/`wss`, at most 16) where nodes find each other; `""` for none ([Network](08-network.md)) |
 | `dht_bootstrap` | `--dht-bootstrap` | two public entry points | BitTorrent DHT entry points (`host:port`, IPv4, at most 16); `""` stays out of the DHT |

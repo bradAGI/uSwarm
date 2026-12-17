@@ -144,6 +144,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/routes/groups-routes.ts` | Private group routes, including the invite that carries a group's secret |
 | `src/server/http/routes/managed-engine-routes.ts` | Managed engine routes: download, start on a local GGUF, stop |
 | `src/server/http/routes/metrics-routes.ts` | `/metrics`, behind the same guards as `/api/*` |
+| `src/server/http/routes/peers-routes.ts` | Peer routes: adding a peer by the address its owner handed on |
 | `src/server/http/routes/models-routes.ts` | `/v1/models`, answered in OpenAI's or Anthropic's shape |
 | `src/server/http/routes/openai-routes.ts` | OpenAI routes: chat completions, completions and embeddings |
 | `src/server/http/routes/route.ts` | What a route is, the type every routes file exports |
@@ -756,6 +757,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/network/groups.test.ts` | Private groups, alone and between real nodes |
 | `tests/server/network/network-memory.test.ts` | What a node remembers of peers and demand, bounded and saved |
 | `tests/server/network/dht.test.ts` | A node whose identity-derived DHT port cannot be bound takes another one |
+| `tests/server/network/peer-network.test.ts` | Peers blocked by hand, added by address, and seen before, between real nodes |
 | `tests/server/network/routes.test.ts` | Routes between real nodes: sorts, named peers, price limits, fallback models |
 | `tests/server/network/sharing-gate.test.ts` | The idle and power rules for serving peers |
 | `tests/server/network/swarm.test.ts` | Connections over real QUIC endpoints, a local relay and a private DHT |

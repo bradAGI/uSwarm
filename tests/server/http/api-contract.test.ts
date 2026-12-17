@@ -49,6 +49,10 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['an Anthropic message with a body that is not JSON', 'POST', '/v1/messages', { ...CHAT, model: 'm' }, { ...ANTHROPIC, 'content-type': 'text/plain' }],
   ['the managed engine started on a path that is not a string', 'POST', '/api/managed-engine/start', { model_path: 7 }],
   ['a cluster pairing with no code', 'POST', '/api/cluster/pair', { peer_id: 'nope' }],
+  ['a peer added by something that is no address', 'POST', '/api/peers/add', { address: 'not an address' }],
+  ['a peer blocked by an id that is none', 'PUT', '/api/settings', { blocked_peers: ['nope'] }],
+  ['the GPU Pool\'s log', 'GET', '/api/pipeline/log'],
+  ['the GPU Pool\'s shard cache cleared', 'POST', '/api/pipeline/shards/clear', {}],
 ];
 
 test('the node answers as its OpenAPI spec says, status and body', async t => {

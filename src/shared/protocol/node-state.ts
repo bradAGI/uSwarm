@@ -152,6 +152,16 @@ export interface GroupMemberState {
   is_self: boolean;
 }
 
+// A peer met before and not connected now: when it was last met (null when only the leaderboard
+// knows it), and where this node knows it from.
+export interface SeenPeerState {
+  peer_id: string;
+  nickname: string;
+  last_seen: number | null;
+  remembered: boolean;
+  on_leaderboard: boolean;
+}
+
 // A private group this node is in.
 export interface GroupState {
   group_id: string;
@@ -245,6 +255,8 @@ export interface NodeState {
   peers: PeerState[];
   groups: GroupState[];
   refused_peers: number;
+  seen_peers: SeenPeerState[];
+  swarm_address: string | null;
   totals: CreditTotals;
   receipts_held: number;
   unsigned_receipt_limit: number;

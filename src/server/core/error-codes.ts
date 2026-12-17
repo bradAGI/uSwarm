@@ -33,6 +33,7 @@ export const ERROR_CODES = {
   managed_engine_refused: { title: 'Managed engine request refused', exposed: true },
   starter_refused: { title: 'Starter request refused', exposed: true },
   group_refused: { title: 'Group request refused', exposed: true },
+  peer_address_refused: { title: 'Peer address refused', exposed: true },
   // A chat or other inference request.
   model_not_found: { title: 'No engine or peer serves the model', exposed: true },
   content_declined: { title: 'Content declined', exposed: true },

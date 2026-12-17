@@ -296,17 +296,18 @@ class Link {
 // `channels()` (src/server/network/discovery.ts): the public network's, and a private group's for each
 // group it is in. Call `rediscover()` when they change. A peer is kept only if
 // `admits(peerId)` once it has authenticated, and two peers are told of each other only if
-// `mayIntroduce(peerId, otherPeerId)`.
+// `mayIntroduce(peerId, otherPeerId)`. An address said to be that of a peer `refuses(peerId)`
+// names, remembered or passed on, is never dialed.
 //
 // Calls `onPeer(link)` when a connection is authenticated and admitted, `onMessage(link, message)`
 // for each message, `onPathChanged(link)` when the paths its connection uses change, and
-// `onPeerGone(link)` when it closes. `link.foundBy` is `remembered`, `exchange`, `nostr` or
-// `dht` for a peer this node dialed, after where its address came from, and `inbound` for a
+// `onPeerGone(link)` when it closes. `link.foundBy` is `remembered`, `exchange`, `nostr`,
+// `dht` or `manual` (the owner's `reach`) for a peer this node dialed, after where its address came from, and `inbound` for a
 // peer that dialed this node; `link.connection()` is how the peer is reached now.
 // Resolves to `{ leave(), rediscover() }`.
 export async function joinSwarm({
   identity, nostrRelays, dhtBootstrap, irohRelays, remembered, relayOnly = false, onPeer, onMessage, onStream = null, onPathChanged, onPeerGone,
-  channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true,
+  channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true, refuses = () => false,
   seedModels = () => [], onSeedListing = null,
 }: {
   identity: any;
@@ -323,6 +324,7 @@ export async function joinSwarm({
   channels?: () => any[];
   admits?: (peerId: string) => boolean;
   mayIntroduce?: (peerId: string, otherPeerId: string) => boolean;
+  refuses?: (peerId: string) => boolean;
   seedModels?: () => any[];
   onSeedListing?: ((listing: any) => void) | null;
 }) {
@@ -441,6 +443,7 @@ export async function joinSwarm({
     }
     for (const { peer_id, address } of message.peers) {
       if (link.introductions >= MAX_INTRODUCTIONS_PER_PEER) return;
+      if (refuses(peer_id)) continue;
       if (dial(address, 'exchange', peer_id)) link.introductions++;
     }
   }
@@ -525,7 +528,8 @@ export async function joinSwarm({
         relay = null;
       }
     }
-    const allowLoopback = foundBy === 'remembered' || allowLoopbackDiscovery;
+    // The owner's own word, or this node's memory, may name an address on this machine; strangers may not.
+    const allowLoopback = foundBy === 'remembered' || foundBy === 'manual' || allowLoopbackDiscovery;
     const direct = relayOnly
       ? []
       : raw.directAddresses()
@@ -604,7 +608,7 @@ export async function joinSwarm({
 
   const accepting = accept();
   // Before any discovery service is asked, and whether or not one answers.
-  for (const { address, peer_id } of remembered.list()) dial(address, 'remembered', peer_id);
+  for (const { address, peer_id } of remembered.list()) if (!refuses(peer_id)) dial(address, 'remembered', peer_id);
 
   // This node's place on each channel it is on: the key it announces with there, and its announcement.
   // A place is kept for as long as its channel is, since its announcer orders what it signs.
@@ -694,6 +698,26 @@ export async function joinSwarm({
   return {
     dialAddress(ticket, foundBy = 'swarm') {
       return dial(ticket, foundBy);
+    },
+    // Dials an address the owner gave (an iroh endpoint ticket, as `address()` writes one), and
+    // returns the endpoint id it names, or null when it is no address this node may dial. The
+    // address is a hint like any other: the peer is kept only once it authenticates and is admitted.
+    reach(ticket: string): string | null {
+      let address;
+      try {
+        address = sanitizeAddress(EndpointTicket.fromString(ticket).endpointAddr(), 'manual');
+      } catch (e) {
+        return ifIrohFailure(e, () => null);
+      }
+      if (!address) return null;
+      const remoteId = address.id().toString();
+      if (remoteId === selfId) return null;
+      dial(ticket, 'manual');
+      return remoteId;
+    },
+    // This node's own address, as peers dial it: what it announces, for the owner to hand on.
+    address() {
+      return left ? null : ownAddress();
     },
     lookupModel(term) {
       const key = modelTopicKey(term);

@@ -125,8 +125,12 @@ export class StateAssembler {
           is_self: peerId === this.#identity.peerId,
         })),
       })),
-      // Connections from peers that are in none of this node's groups, closed while it is out of the public network.
+      // Connections closed because their peer was not admitted: blocked, or in none of this node's groups while it is out of the public network.
       refused_peers: this.#network.refused,
+      // Peers met before that are not connected now (`PeerNetwork.seenPeers`).
+      seen_peers: this.#network.seenPeers(),
+      // This node's own iroh address, which a peer's owner can add it by; null until it has joined.
+      swarm_address: this.#network.address(),
       totals: this.#accounting.totals(),
       receipts_held: this.#accounting.receiptsHeld,
       // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.

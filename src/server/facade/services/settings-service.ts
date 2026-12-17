@@ -65,7 +65,7 @@ export class SettingsService {
     if (NETWORK_SETTINGS.some(key => !isDeepStrictEqual(before[key], after[key]))) {
       await this.#network.stop();
       await this.#network.start();
-    } else if (before.public_network !== after.public_network) {
+    } else if (before.public_network !== after.public_network || !isDeepStrictEqual(before.blocked_peers, after.blocked_peers)) {
       await this.#network.reconsider();
     }
     // Sharing a model again is the owner's way of having it asked once more what it can do.

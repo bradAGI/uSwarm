@@ -171,6 +171,13 @@ tags:
     description: |
       Invite-only private groups. A group is a shared secret plus a roster of peer ids signed by its
       owner. Refusals by the group rules answer 400 with the reason.
+  - name: Peers
+    summary: Peers
+    parent: node-api
+    kind: nav
+    description: |
+      Reaching a peer by the address its owner handed on (`state.swarm_address` on its node). An
+      address is a hint: the peer is kept only once it authenticates and is admitted, as any other.
   - name: API keys
     summary: API keys
     parent: node-api
@@ -197,7 +204,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, API keys, Activity, Desktop]
+    tags: [Health, Metrics, State, Settings, Downloads, Starter, Managed engine, Clusters, Groups, Peers, API keys, Activity, Desktop]
 
 # The control listener needs no authentication from this machine (the control token from others);
 # the keyed listener needs one of the two schemes. Inference routes declare all three alternatives.
@@ -1242,6 +1249,56 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
+  /api/pipeline/log:
+    get:
+      operationId: exportPipelineLog
+      tags: [Clusters]
+      summary: Export the GPU Pool's log
+      description: |
+        Downloads the GPU Pool's log as text, oldest first: one line per event, with its time in UTC
+        (ISO 8601) and its tone. The node keeps the latest 1,000 events; `state.pipeline.events` holds
+        the newest 50 and `events_total` how many the log holds. Answers 409 on a node without GPU Pools.
+      responses:
+        '200':
+          description: 'The log, offered as a file to keep (`Content-Disposition: attachment`).'
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            text/plain:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/pipeline/shards/clear:
+    post:
+      operationId: clearShardCache
+      tags: [Clusters]
+      summary: Clear the GPU Pool's shard cache
+      description: |
+        Deletes the layer shards cached in this node's models folder (`pipeline-shards/` and
+        `models--*` there), except those of the model a pool runs, starts or waits to start here and
+        of the models this machine helps a pool with. Never touches the Hugging Face cache in the home
+        folder or standalone model files. Answers with what was removed and kept, the bytes freed, and
+        the node's whole state. Answers 409 on a node without GPU Pools.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200':
+          description: What was cleared, and the state after it.
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed, kept, freed_bytes, state]
+                properties:
+                  removed: { type: array, items: { type: string }, description: 'The repositories (or folder names) whose cached shards were deleted.' }
+                  kept: { type: array, items: { type: string }, description: 'The repositories kept because a pool uses them.' }
+                  freed_bytes: { type: integer, description: 'Bytes deleted.' }
+                  state: { $ref: '#/components/schemas/State' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
 
   # ════════════════════════════ Groups ════════════════════════════
   /api/groups:
@@ -1387,6 +1444,43 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+
+  # ════════════════════════════ Peers ════════════════════════════
+  /api/peers/add:
+    post:
+      operationId: addPeer
+      tags: [Peers]
+      summary: Add a peer by its address
+      description: |
+        Dials a peer at the address its owner handed on (its node's `state.swarm_address`, an iroh
+        endpoint ticket) and waits up to 15 seconds for it to answer and authenticate. Once it has
+        and is admitted (not blocked, and in the public network or a shared group), it is a peer like
+        any other and is remembered like one. Only the iroh relays in `iroh_relays` are used from the
+        address. Answers 400 (`peer_address_refused`) when the address is none this node can dial,
+        or is its own, and 409 before the node has joined the swarm.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [address], properties: { address: { type: string, maxLength: 4096, description: 'The peer''s address, as its page shows it (`state.swarm_address`).' } } }
+      responses:
+        '200':
+          description: Whether the peer connected in time, and who it is.
+          headers: { X-Request-Id: { $ref: '#/components/headers/XRequestId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connected, peer_id]
+                properties:
+                  connected: { type: boolean, description: 'Whether the peer authenticated and was admitted within the wait. When false, the dial may still finish later.' }
+                  peer_id: { oneOf: [{ $ref: '#/components/schemas/PeerId' }, { type: 'null' }], description: 'The peer''s id once it authenticated; null otherwise.' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
 
@@ -2537,13 +2631,14 @@ components:
         | `managed_engine_refused` | 400, 404, 409, 502, 504 | The managed llama-server could not be installed, started or stopped. |
         | `starter_refused` | 400, 409, 502 | Ollama could not be started, or the starter model downloaded. |
         | `group_refused` | 400 | A group change refused by the group rules. |
+        | `peer_address_refused` | 400, 409 | `POST /api/peers/add`: the address is none this node can dial, or the node has not joined the swarm. |
         | `model_not_found` | 404 | No engine or peer serves the model (inference routes). |
         | `content_declined` | 422 | The content check declined the request (inference routes). |
         | `insufficient_credit` | 502 | Every provider refused for lack of credit (inference routes). |
         | `upstream_failed` | 502 | An engine or the peers failed (inference routes). |
         | `peers_busy` | 503 | Every peer serving the model was busy (inference routes). |
         | `engine_failed`, `engine_refused`, `peer_failed`, `peer_unavailable`, `peer_repriced`, `peer_declined_content`, `peer_excluded`, `peer_incapable`, `peer_short_of_credit`, `invalid_gguf`, `invalid_rad`, `invalid_license_overrides`, `release_download_failed`, `program_failed`, `tunnel_closed`, `cli_usage`, `node_client_failed` | — | Inside the node only: an error with one of these reaches a client as `internal_error`, or turned into one of the codes above. Listed so that the list is whole. |
-      enum: [invalid_request, invalid_url, invalid_json, unsupported_media_type, payload_too_large, not_found, host_not_local, foreign_origin, control_token_required, invalid_api_key, model_not_allowed, rate_limited, too_many_keys, invalid_settings, feature_unavailable, too_many_streams, not_ready, internal_error, cluster_refused, pipeline_env_refused, transfer_refused, managed_engine_refused, starter_refused, group_refused, model_not_found, content_declined, insufficient_credit, upstream_failed, peers_busy, engine_failed, engine_refused, peer_failed, peer_unavailable, peer_repriced, peer_declined_content, peer_excluded, peer_incapable, peer_short_of_credit, invalid_gguf, invalid_rad, invalid_license_overrides, release_download_failed, program_failed, tunnel_closed, cli_usage, node_client_failed]
+      enum: [invalid_request, invalid_url, invalid_json, unsupported_media_type, payload_too_large, not_found, host_not_local, foreign_origin, control_token_required, invalid_api_key, model_not_allowed, rate_limited, too_many_keys, invalid_settings, feature_unavailable, too_many_streams, not_ready, internal_error, cluster_refused, pipeline_env_refused, transfer_refused, managed_engine_refused, starter_refused, group_refused, peer_address_refused, model_not_found, content_declined, insufficient_credit, upstream_failed, peers_busy, engine_failed, engine_refused, peer_failed, peer_unavailable, peer_repriced, peer_declined_content, peer_excluded, peer_incapable, peer_short_of_credit, invalid_gguf, invalid_rad, invalid_license_overrides, release_download_failed, program_failed, tunnel_closed, cli_usage, node_client_failed]
     # ──────────── Node ────────────
     ApiKeyLimits:
       type: object
@@ -2585,6 +2680,7 @@ components:
         public_override: { type: array, maxItems: 256, items: { type: string }, description: 'Shared models offered on the public network although their license does not clearly allow it: the owner''s own decision.' }
         share_new_models: { type: boolean, description: 'Share a model the engines list for the first time when its license is known to allow sharing. Default false.' }
         public_network: { type: boolean, description: 'Be in the public network as well as in private groups. Off, only group members are served. Default true.' }
+        blocked_peers: { type: array, maxItems: 1024, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peer ids this node never admits, serves, asks, dials or tells other peers of, whatever its groups say; a connected peer that is added is let go at once. Default empty.' }
         model_base_prices: { type: object, maxProperties: 256, additionalProperties: { type: object, minProperties: 1, additionalProperties: false, properties: { input: { type: integer, minimum: 1, maximum: 1000000000000, description: 'Base units of credit per million tokens read.' }, output: { type: integer, minimum: 1, maximum: 1000000000000, description: 'Base units of credit per million tokens written.' } } }, description: 'The owner''s base price by model name, `{ input, output }` in base units of credit per million tokens, each 1 to 10^12. Either part may be left out, and is then the one the model''s size suggests.' }
         model_sizes: { type: object, maxProperties: 256, additionalProperties: { type: integer, minimum: 1 }, description: 'The owner''s statement of a model''s size in bytes of weights, by model name, used only while the node cannot read it.' }
         model_sources: { type: object, maxProperties: 256, additionalProperties: { type: string, maxLength: 256 }, description: 'The Hugging Face repository (`org/name`) a model was converted from, by model name, used only while nothing read gives one. Sent to peers as the owner''s claim.' }
@@ -2662,7 +2758,20 @@ components:
         local_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'The models on this device, gathered into listings by repository like `network_listings`.' }
         peers: { type: array, items: { type: object, additionalProperties: true }, description: 'Connected peers with `standing`, `credit`, `connection`, `found_by`.' }
         groups: { type: array, items: { type: object, additionalProperties: true }, description: 'The private groups this node is in, each with its members (`peer_id`, `nickname`, `connected`, `is_self`) and the models it shares with them.' }
-        refused_peers: { type: integer, description: 'Connections refused from peers in none of this node''s groups while it is out of the public network.' }
+        refused_peers: { type: integer, description: 'Connections closed since the node started because their peer was not admitted: blocked by the owner (`blocked_peers`), or in none of this node''s groups while it is out of the public network.' }
+        seen_peers:
+          type: array
+          description: Peers this node met before and is not connected to now, from the peers it remembers (`peers.json`) and its leaderboard; most recently met first.
+          items:
+            type: object
+            required: [peer_id, nickname, last_seen, remembered, on_leaderboard]
+            properties:
+              peer_id: { $ref: '#/components/schemas/PeerId' }
+              nickname: { type: string, description: 'The nickname it last announced, as remembered; empty when none was.' }
+              last_seen: { type: [integer, 'null'], description: 'When this node last met it, in milliseconds since the epoch; null for a peer known only from the leaderboard.' }
+              remembered: { type: boolean, description: 'Whether this node remembers where to find it, and dials it at the next start.' }
+              on_leaderboard: { type: boolean, description: 'Whether it is on this node''s leaderboard.' }
+        swarm_address: { type: [string, 'null'], description: 'This node''s own iroh address (an endpoint ticket), which a peer''s owner can add it by with `POST /api/peers/add`; null until the node has joined the swarm.' }
         totals:
           type: object
           required: [served, used]
