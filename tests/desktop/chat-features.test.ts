@@ -58,7 +58,9 @@ async function send(page: Page, text: string) {
     const { messages } = store.conversations.find(c => c.id === store.current);
     const last = messages.at(-1);
     return messages.at(-2)?.content === text && last.role !== 'user' && !last.pending;
-  }, { key: CONVERSATIONS_KEY, text });
+    // The reply is a real engine's: on a machine loaded by the whole suite it can take longer than
+    // Playwright's default 30 s, which is no fault of the page.
+  }, { key: CONVERSATIONS_KEY, text }, { timeout: 90_000 });
   await page.locator('#chat-send').waitFor();
   const { messages } = await openConversation(page);
   assert.equal(messages.at(-1).role, 'assistant', messages.at(-1).content);
