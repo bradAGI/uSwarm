@@ -812,6 +812,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/pipeline/pipeline.test.ts` | Layer splits, the wire format, and pipelines across paired nodes with the stand-in worker |
 | `tests/server/pipeline/pipeline-wire.test.ts` | Pipeline frames round-trip, and a peer's oversized or malformed frame is refused from its header |
 | `tests/server/pipeline/pipeline-shards.test.ts` | Shard downloads are held to the hub's digests, never fetch an unsafe name from the index, never promote a cut-short file, and refuse a bad repository id |
+| `tests/server/pipeline/cluster/layer-plan.test.ts` | How a pooled reply's earnings split among the machines that ran its layers, in exact basis points |
 | `tests/server/pipeline/cluster/coop-access.test.ts` | Co-op chat with a pooled model is answered only for contributors of a running pool, within a pooled reply's bounds |
 | `tests/server/pipeline/cluster/privacy-shield.test.ts` | Decoy padding hides a prompt's exact length, keeps its real tokens first and never pads with an end token |
 | `tests/server/safety/moderation.test.ts` | The content check, alone and with real engines |

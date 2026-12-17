@@ -499,9 +499,11 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-shielded-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Private-70B', 'abcd1234567890ef', 28);
+  // The helper's worker writes a line for every frame it forwards as a middle stage.
+  const helperRecord = join(cacheDir, 'helper-frames.txt');
 
   const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShieldHelper', pipeline_helper: true }, undefined, {
-    pipelineWorkerCommand: MOCK_WORKER,
+    pipelineWorkerCommand: [...MOCK_WORKER, '--record', helperRecord],
     hfCacheDir: cacheDir,
   });
   const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShieldHead', pipeline_model_dir: snapshotDir }, undefined, {
@@ -542,6 +544,11 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   for (const r of headReplies) {
     assert.equal(r.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   }
+  // The helper ran the middle layers for every one of those replies, and was only ever sent
+  // activations: no prompt token, draft or token tree reached it.
+  const helperFrames = (await readFile(helperRecord, 'utf8')).trim().split('\n');
+  assert.ok(helperFrames.length >= 4, `the helper forwarded ${helperFrames.length} frames`);
+  assert.deepEqual([...new Set(helperFrames)], ['activations']);
 
   // Verify Symmetric Co-op Access: Helper's OWN EngineRegistry automatically discovers the pooled model!
   const helperHelping = helper.facade.state().pipeline.helping[0];
