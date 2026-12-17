@@ -94,8 +94,7 @@ docker compose up -d --build                      # the page and API on http://l
 ## Server
 
 `scripts/install.sh` installs a headless node on Linux or macOS as the `uswarm` command and service
-([Run on a server](12-server.md)). Until the next release is tagged, its default is v3.2.0, which
-installs under the earlier name; `--ref main` installs the current code as `uswarm`.
+([Run on a server](12-server.md)). Until `v0.1.0` is tagged, pass `--ref main` to install from `main`.
 
 ## First engine and model
 

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
+First public open-source release of µSwarm.
+
 ### Added
 - **Theme button in the welcome screen:** the Preferences & privacy step has an Appearance row with the same theme button as the toolbar (System, Light, Dark in turn), which changes the theme at once and stays in step with the toolbar's.
 - **Chat: branches, sampling, images, search, pins, presets and Markdown export:** Edit any of your messages to start a new branch and switch between versions with a ‹ 1/2 › switcher; per-conversation Temperature, Top P, penalties, Seed and Stop sequences in Options, shown only where the model honors them (a GPU Pool model reads temperature, Top P and seed); attach images (PNG, JPEG, GIF, WebP, up to 8, scaled down to fit storage) for models that take them; search conversations by title and text; pin conversations to the top; save system prompts as named presets in this browser; and save the open conversation as Markdown: **Export** under Conversations is now one button whose menu offers **JSON** (every conversation) and **Markdown** (the open one).
@@ -248,8 +252,5 @@ First tagged release.
 - **Desktop app** (Electron) with a tray.
 - **Server installer** (`scripts/install.sh`) and a Docker image.
 
-[Unreleased]: https://github.com/bradAGI/uswarm/compare/v4.0.0...HEAD
-[4.0.0]: https://github.com/bradAGI/uswarm/compare/v3.2.0...v4.0.0
-[3.2.0]: https://github.com/bradAGI/uswarm/compare/v3.1.0...v3.2.0
-[3.1.0]: https://github.com/bradAGI/uswarm/compare/v3.0.0...v3.1.0
-[3.0.0]: https://github.com/bradAGI/uswarm/releases/tag/v3.0.0
+[Unreleased]: https://github.com/bradAGI/uswarm/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bradAGI/uswarm/releases/tag/v0.1.0

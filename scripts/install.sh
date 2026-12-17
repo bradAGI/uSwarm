@@ -15,7 +15,7 @@
 set -eu
 
 # The release installed when neither --version nor --ref is given.
-DEFAULT_VERSION="v4.0.0"
+DEFAULT_VERSION="v0.1.0"
 DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
 # The oldest Node.js that runs the node: from 22.18 it strips the types from its .ts files.
 MIN_NODE_MAJOR=22

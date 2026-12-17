@@ -33,7 +33,7 @@ uswarm status                               # engines, models, peers and credit
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
 ```
 
-`--ref main` matters for now. Without `--version` or `--ref` the installer fetches its default release, v3.2.0, which is the code from before the rename. Installed by this script it runs under the `uswarm` names below, but it is the old node. Once the next release is tagged, the default will match this page.
+Until `v0.1.0` is tagged, pass `--ref main` so the installer fetches the current `main` branch. Once `v0.1.0` is tagged, the default (`--version v0.1.0`) matches this page.
 
 Peers reach the node over UDP. Behind a firewall or NAT it still connects, through hole punching and relays, but a direct connection is faster. To allow one, open the UDP ports the log names at start (`journalctl -u uswarm | grep UDP`). They are derived from the node's identity and stay the same across restarts ([Ports](18-reference.md#ports)):
 

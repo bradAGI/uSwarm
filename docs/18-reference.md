@@ -80,8 +80,8 @@ Each part of µSwarm that others depend on has its own version and its own rule 
 
 | Part | Version now | Where it is set |
 |---|---|---|
-| The app and the node | 4.0.0 | `version` in `package.json` |
-| The HTTP API and the typed client | 4.0.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
+| The app and the node | 0.1.0 | `version` in `package.json` |
+| The HTTP API and the typed client | 0.1.0 | `info.version` in `docs/openapi.yaml`, copied into `src/shared/protocol/api-client.ts` |
 | The peer protocol | `uswarm_v1` | `EXTENSION_NAME` in `src/shared/protocol/protocol.ts` |
 | Receipts | 4, signed as `uswarm-receipt-v1` | `RECEIPT_VERSION` and the signing context in `src/shared/economy/receipts.ts` |
 | The credit ledger | unit `microdollar` | `LEDGER_UNIT` in `src/server/economy/ledger.ts` |
