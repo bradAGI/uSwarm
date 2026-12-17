@@ -2,11 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
-  chatChanges, conversationModel, conversationTitle, needsChatApproval, mergeConversations, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
+  MAX_BRANCHES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STOP_LENGTH, MAX_STOP_SEQUENCES, MAX_STORED_LENGTH, SAMPLING_FIELDS,
+  acceptedSampling, acceptsImages, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, markdownFileName, matchesSearch,
+  needsChatApproval, mergeConversations, newConversation, requestMessages, requestRouting, requestSampling, requestTurns, restoreConversations,
+  sortedConversations, switchBranch, trimConversations, typedSampling, validConversationStore, validImage, withImageParts,
 } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
-import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
+import { DEFAULT_ROUTE, InvalidRequestError, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_STOP_SEQUENCES as NODE_MAX_STOP_SEQUENCES, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
 type Restore = (saved, legacyHistory?) => ReturnType<typeof restoreConversations>;
@@ -215,4 +217,162 @@ test('a closing tab records only changed chats and can replay additions, edits a
   assert.ok(!JSON.stringify({ before, after }).includes(kept.id));
   assert.deepEqual(mergeConversations(before, after, base), local);
   assert.deepEqual(mergeConversations(before, after, local), local);
+});
+
+// A small PNG as a data URL, and one of `bytes` decoded bytes.
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+const imageOf = bytes => `data:image/png;base64,${'A'.repeat(Math.ceil(bytes / 3) * 4)}`;
+const chatRequest = (fields = {}, messages: unknown[] = [turn('user', 'hi')]) => inferenceRequest({ kind: 'chat', messages, max_tokens: 1, ...fields });
+
+test('the chat\'s sampling ranges and image limits are the node\'s own', () => {
+  for (const [field, range] of Object.entries(SAMPLING_FIELDS)) {
+    if (!range) continue;
+    assert.doesNotThrow(() => chatRequest({ [field]: range.min }), field);
+    assert.doesNotThrow(() => chatRequest({ [field]: range.max }), field);
+    if (field === 'seed') continue;
+    assert.throws(() => chatRequest({ [field]: range.min - 0.01 }), InvalidRequestError, field);
+    assert.throws(() => chatRequest({ [field]: range.max + 0.01 }), InvalidRequestError, field);
+  }
+  assert.equal(MAX_STOP_SEQUENCES, NODE_MAX_STOP_SEQUENCES);
+  assert.doesNotThrow(() => chatRequest({ stop: Array.from({ length: MAX_STOP_SEQUENCES }, () => 'x'.repeat(MAX_STOP_LENGTH)) }));
+  assert.throws(() => chatRequest({ stop: ['x'.repeat(MAX_STOP_LENGTH + 1)] }), InvalidRequestError);
+  assert.equal(MAX_CHAT_IMAGES, MAX_IMAGES);
+  assert.equal(MAX_CHAT_IMAGE_BYTES, MAX_IMAGE_BYTES);
+});
+
+test('sampling is sent only where the owner set it and the target honors it', () => {
+  const engine = { model_id: 'a', local: true, cluster: null };
+  const pool = { model_id: 'b', local: true, cluster: { mode: 'pipeline' } };
+  const peer = { model_id: 'c', local: false };
+  const every = Object.keys(SAMPLING_FIELDS);
+  assert.deepEqual(acceptedSampling(engine), every);
+  assert.deepEqual(acceptedSampling(peer), every);
+  assert.deepEqual(acceptedSampling(pool), ['temperature', 'top_p', 'seed']);
+  assert.deepEqual(acceptedSampling({ ...pool, cluster: { mode: 'pipeline-coop' } }), ['temperature', 'top_p', 'seed']);
+  assert.deepEqual(acceptedSampling({ listing: true, copies: [engine, peer] }), every);
+  assert.deepEqual(acceptedSampling({ listing: true, copies: [engine, pool] }), ['temperature', 'top_p', 'seed']);
+  assert.deepEqual(acceptedSampling(undefined), []);
+
+  const conversation = { sampling: { temperature: 0.7, stop: ['END'], frequency_penalty: 1 } };
+  assert.deepEqual(requestSampling(conversation, acceptedSampling(engine)), conversation.sampling);
+  assert.deepEqual(requestSampling(conversation, acceptedSampling(pool)), { temperature: 0.7 });
+  assert.deepEqual(requestSampling({}, every), {});
+  // What is sent is a request the node takes.
+  assert.doesNotThrow(() => chatRequest(requestSampling(conversation, every)));
+});
+
+test('typed sampling is read within its range, and empty is unset', () => {
+  assert.equal(typedSampling('temperature', '0.8'), 0.8);
+  assert.equal(typedSampling('temperature', ''), undefined);
+  assert.equal(typedSampling('temperature', '3'), undefined);
+  assert.equal(typedSampling('top_p', '-0.1'), undefined);
+  assert.equal(typedSampling('seed', '42'), 42);
+  assert.equal(typedSampling('seed', '4.2'), undefined);
+  assert.deepEqual(typedSampling('stop', 'END\n\n###'), ['END', '###']);
+  assert.equal(typedSampling('stop', ''), undefined);
+  assert.equal(typedSampling('stop', Array.from({ length: MAX_STOP_SEQUENCES + 1 }, () => 'x').join('\n')), undefined);
+});
+
+test('a stored conversation with sampling, a pin, images or forks out of shape is refused', () => {
+  const store = conversation => ({ current: conversation.id, conversations: [conversation] });
+  const base = newConversation({ model_id: 'm' });
+  assert.ok(validConversationStore(store({ ...base, pinned: true, sampling: { temperature: 1, stop: ['x'] } })));
+  assert.ok(!validConversationStore(store({ ...base, pinned: 'yes' })));
+  assert.ok(!validConversationStore(store({ ...base, sampling: { temperature: 5 } })));
+  assert.ok(!validConversationStore(store({ ...base, sampling: { top_k: 5 } })));
+  assert.ok(validConversationStore(store({ ...base, messages: [{ ...turn('user', 'look'), images: [PNG] }] })));
+  assert.ok(!validConversationStore(store({ ...base, messages: [{ ...turn('assistant', 'look'), images: [PNG] }] })));
+  assert.ok(!validConversationStore(store({ ...base, messages: [{ ...turn('user', 'look'), images: ['https://example.com/a.png'] }] })));
+  assert.ok(!validConversationStore(store({ ...base, messages: [{ ...turn('user', 'look'), images: Array(MAX_CHAT_IMAGES + 1).fill(PNG) }] })));
+  const forked = { ...base, messages: [turn('user', 'a')] };
+  branchAt(forked, 0, turn('user', 'b'));
+  assert.ok(validConversationStore(store(forked)));
+  assert.ok(!validConversationStore(store({ ...base, messages: [{ ...turn('user', 'b'), fork: { at: 1, tails: [[turn('assistant', 'x')], null] } }] })));
+  assert.ok(!validConversationStore(store({ ...base, messages: [{ ...turn('user', 'b'), fork: { at: 0, tails: [[turn('user', 'x')], null] } }] })));
+});
+
+test('an image is a data URL of a type the node takes, within its size', () => {
+  assert.ok(validImage(PNG));
+  assert.ok(!validImage('data:image/svg+xml;base64,PHN2Zz4='));
+  assert.ok(!validImage('data:image/png,raw'));
+  assert.ok(!validImage(imageOf(MAX_CHAT_IMAGE_BYTES + 3)));
+});
+
+test('images go to a model that takes them, as content parts the node accepts', () => {
+  const conversation = { ...newConversation({ model_id: 'm' }), system: 'Be brief.', messages: [{ ...turn('user', 'what is this?'), images: [PNG, PNG] }, turn('assistant', 'A dot.'), { ...turn('user', ''), images: [PNG] }] };
+  const sent = requestMessages(conversation);
+  assert.deepEqual(sent[1], { role: 'user', content: [{ type: 'text', text: 'what is this?' }, { type: 'image_url', image_url: { url: PNG } }, { type: 'image_url', image_url: { url: PNG } }] });
+  assert.deepEqual(sent[3], { role: 'user', content: [{ type: 'image_url', image_url: { url: PNG } }] });
+  assert.doesNotThrow(() => chatRequest({}, sent));
+  // A model that takes no images is sent the text alone, and a message that was only an image is left out.
+  assert.deepEqual(requestMessages(conversation, { images: false }), [turn('system', 'Be brief.'), turn('user', 'what is this?'), turn('assistant', 'A dot.')]);
+  // The text is scanned before the images are put back beside it.
+  const turns = requestTurns(conversation);
+  assert.deepEqual(turns[1], { role: 'user', content: 'what is this?', images: [PNG, PNG] });
+  assert.deepEqual(withImageParts([{ ...turns[1], content: '[EMAIL_1]' }])[0].content[0], { type: 'text', text: '[EMAIL_1]' });
+
+  assert.ok(acceptsImages({ local: true, capabilities: { chat: true, images: true } }));
+  assert.ok(!acceptsImages({ local: true, capabilities: null }));
+  assert.ok(acceptsImages({ local: false, capabilities: ['chat', 'images'] }));
+  assert.ok(!acceptsImages({ local: false, capabilities: ['chat'] }));
+  assert.ok(acceptsImages({ listing: true, copies: [{ capabilities: ['images'] }, { capabilities: { images: true } }] }));
+  assert.ok(!acceptsImages({ listing: true, copies: [{ capabilities: ['images'] }, { capabilities: { images: false } }] }));
+  assert.ok(!acceptsImages({ listing: true, copies: [] }));
+});
+
+test('editing any message starts a branch, keeps the old one, and only the shown one is sent', () => {
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'q1'), turn('assistant', 'a1'), turn('user', 'q2'), turn('assistant', 'a2')] };
+  branchAt(conversation, 0, turn('user', 'q1 again'));
+  assert.deepEqual(branchOf(conversation.messages[0]), { at: 1, count: 2 });
+  assert.deepEqual(requestMessages(conversation), [turn('user', 'q1 again')]);
+  conversation.messages.push(turn('assistant', 'b1'));
+
+  switchBranch(conversation, 0, 0);
+  assert.deepEqual(requestMessages(conversation), [turn('user', 'q1'), turn('assistant', 'a1'), turn('user', 'q2'), turn('assistant', 'a2')]);
+  assert.deepEqual(branchOf(conversation.messages[0]), { at: 0, count: 2 });
+  // A fork inside a version travels with it.
+  branchAt(conversation, 2, turn('user', 'q2 again'));
+  switchBranch(conversation, 0, 1);
+  assert.deepEqual(requestMessages(conversation), [turn('user', 'q1 again'), turn('assistant', 'b1')]);
+  switchBranch(conversation, 0, 0);
+  assert.deepEqual(requestMessages(conversation), [turn('user', 'q1'), turn('assistant', 'a1'), turn('user', 'q2 again')]);
+  assert.deepEqual(branchOf(conversation.messages[2]), { at: 1, count: 2 });
+  assert.equal(branchOf(conversation.messages[1]), null);
+  // Switching to the version shown, or one that is not there, changes nothing.
+  const before = structuredClone(conversation);
+  switchBranch(conversation, 0, 0);
+  switchBranch(conversation, 0, 7);
+  switchBranch(conversation, 1, 0);
+  assert.deepEqual(conversation, before);
+  assert.ok(validConversationStore({ current: conversation.id, conversations: [conversation] }));
+});
+
+test('a fork keeps at most MAX_BRANCHES versions, dropping the oldest not shown', () => {
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'v0')] };
+  for (let i = 1; i <= MAX_BRANCHES + 3; i++) branchAt(conversation, 0, turn('user', `v${i}`));
+  assert.deepEqual(branchOf(conversation.messages[0]), { at: MAX_BRANCHES - 1, count: MAX_BRANCHES });
+  assert.equal(conversation.messages[0].fork.tails[0][0].content, 'v4');
+  assert.ok(validConversationStore({ current: conversation.id, conversations: [conversation] }));
+});
+
+test('pinned conversations come first, and search matches a title or the text of a message shown', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(title => ({ ...newConversation(), title }));
+  assert.deepEqual(sortedConversations([a, { ...b, pinned: true }, c, { ...a, id: 'd', pinned: true }]).map(x => x.id), [b.id, 'd', a.id, c.id]);
+  const chat = { ...newConversation(), messages: [turn('user', 'Tell me about Rust lifetimes'), turn('assistant', 'Borrow checker...'), turn('error', 'zebra')] };
+  assert.ok(matchesSearch(chat, ''));
+  assert.ok(matchesSearch(chat, 'rust'));
+  assert.ok(matchesSearch(chat, 'BORROW lifetimes'));
+  assert.ok(!matchesSearch(chat, 'rust python'));
+  assert.ok(!matchesSearch(chat, 'zebra'), 'the app\'s notices are not searched');
+  assert.ok(matchesSearch({ ...chat, title: 'Systems' }, 'systems'));
+});
+
+test('a conversation exports as Markdown with its turns, never its notices or reasoning', () => {
+  const chat = {
+    ...newConversation({ model_name: 'Qwen3' }), title: 'Rust: lifetimes?', system: 'Be brief.\nUse examples.',
+    messages: [{ ...turn('user', 'Explain'), images: [PNG] }, { ...turn('assistant', 'They **scope** borrows.'), reasoning: 'hmm', model_name: 'Qwen3 4B' }, turn('error', 'failed'), { ...turn('assistant', ''), stopped: true }],
+  };
+  assert.equal(conversationMarkdown(chat), '# Rust: lifetimes?\n\nModel: Qwen3\n\n**System prompt**\n\n> Be brief.\n> Use examples.\n\n## You\n\nExplain\n\n*1 image attached*\n\n## Reply (Qwen3 4B)\n\nThey **scope** borrows.\n');
+  assert.equal(markdownFileName(chat), 'rust-lifetimes.md');
+  assert.equal(markdownFileName({ ...newConversation(), title: '日本語' }), 'conversation.md');
 });

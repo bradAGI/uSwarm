@@ -163,6 +163,7 @@ export const STATIC_FILES = {
   '/shared/models/quantization.ts': ['src/shared/models/quantization.ts', 'text/javascript; charset=utf-8'],
   '/shared/models/standard-copy.ts': ['src/shared/models/standard-copy.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/markdown.ts': ['src/shared/ui/markdown.ts', 'text/javascript; charset=utf-8'],
+  '/shared/ui/system-presets.ts': ['src/shared/ui/system-presets.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/prompt-redaction.ts': ['src/shared/ui/prompt-redaction.ts', 'text/javascript; charset=utf-8'],
   '/shared/models/model-name.ts': ['src/shared/models/model-name.ts', 'text/javascript; charset=utf-8'],
   '/shared/models/model-status.ts': ['src/shared/models/model-status.ts', 'text/javascript; charset=utf-8'],

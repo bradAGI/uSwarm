@@ -360,10 +360,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `src/shared/ui/conversations.ts` | The chat's conversations in `localStorage`: shape, limits, and the messages sent to a model |
+| `src/shared/ui/conversations.ts` | The chat's conversations in `localStorage`: shape, limits, branches, images, sampling, search, pinning, Markdown export, and the messages sent to a model |
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
+| `src/shared/ui/system-presets.ts` | The chat's named system-prompt presets: limits, saving, replacing and reading them from storage |
 | `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
@@ -670,10 +671,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/protocol/inference-request.test.ts` | Request normalization, routing fields and deeply nested input |
 | `tests/shared/protocol/protocol.test.ts` | Wire pieces reassemble, messages survive parsing, hostile messages are refused |
 | `tests/shared/protocol/sse-events.test.ts` | Server-sent events read the same however the bytes are split |
-| `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits |
+| `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits, branches, images, sampling, search, pins, Markdown export |
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
+| `tests/shared/ui/system-presets.test.ts` | System-prompt presets: saving, replacing, limits and reading what was stored |
 | `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
