@@ -181,7 +181,7 @@ Released under the [MIT License](LICENSE).
 This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement. Users are solely responsible for complying with the licenses of any models they download, seed or serve.
 
 By running µSwarm, you acknowledge that:
-- Your node publishes its network address on public Nostr relays and the BitTorrent DHT (unless you turn them off or stay in private groups), and connected peers exchange addresses with their peers.
+- Your node publishes its network address on public Nostr relays and the BitTorrent Mainline DHT when public networking or private groups are active (unless disabled or in Relay-only mode), and connected peers exchange addresses with their peers.
 - A prompt answered by a remote peer is visible to that peer's machine. In a Head-and-Tail split GPU Pool, helpers receive intermediate activations rather than plaintext directly, but a motivated helper can still reconstruct most or all of the prompt and reply from those activations — run a full model locally (or on devices you trust) whenever prompts must stay confidential.
 - Every billed peer request produces a receipt both sides sign, shared across the network to work out each peer's standing.
 - Model outputs are not guaranteed to be accurate or safe; you use this software entirely at your own risk.

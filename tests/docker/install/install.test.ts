@@ -24,9 +24,9 @@ const SHELLCHECK = 'koalaman/shellcheck:stable';
 // The tree is mounted read-only: the installer may write nowhere in it.
 const MOUNT = ['-v', `${ROOT}:/src:ro`];
 const CHECK = ['node', '/src/tests/docker/install/check.ts'];
-// The last release whose installer installed under the earlier name: the migration tests install
-// it first, from a tarball of its tag that `git archive` makes here and the containers read.
-const PREVIOUS_TAG = 'v3.2.0';
+// The last commit whose installer installed under the earlier name: the migration tests install
+// it first, from a tarball that `git archive` makes here and the containers read.
+const PREVIOUS_TAG = 'ae191c7';
 let previous = { mount: [], env: {} };
 
 const docker = (...args) => exec('docker', args, { maxBuffer: 64 * 1024 * 1024 });

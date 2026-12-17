@@ -8,7 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [0.1.0] - 2026-12-17
 
-First public open-source release of µSwarm.
+First public open-source release of µSwarm (entries below `0.1.0` document earlier private pre-release development versions).
 
 ### Added
 - **Theme button in the welcome screen:** the Preferences & privacy step has an Appearance row with the same theme button as the toolbar (System, Light, Dark in turn), which changes the theme at once and stays in step with the toolbar's.
