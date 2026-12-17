@@ -198,6 +198,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/models/local-models.ts` | A bounded scan for GGUF files and safetensors snapshots already on this machine |
 | `src/server/models/model-facts.ts` | `ModelFacts`: the one place that reads a model's facts and fingerprint from the model itself, cached in `model-facts.json` |
 | `src/server/models/model-library.ts` | Scans `models_dir` so files no engine has loaded can still be verified and seeded |
+| `src/server/models/models-disk.ts` | `ModelsDisk`: the free and total space of the disk that holds `models_dir`, read with `statfs` now and then |
 | `src/server/models/rad-header.ts` | Reads a radiance `.rad` container's header, metadata and weight directory, never its weights |
 
 ### src/server/network: peers and the swarm
@@ -365,6 +366,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/shared/ui/conversations.ts` | The chat's conversations in `localStorage`: shape, limits, branches, images, sampling, search, pinning, Markdown export, and the messages sent to a model |
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
+| `src/shared/ui/memory-fit.ts` | Whether a model file fits this device's memory (fits, tight, too large), for Get Models |
+| `src/shared/ui/row-selection.ts` | Choosing several rows with clicks, Ctrl clicks and Shift clicks |
+| `src/shared/ui/disk-usage.ts` | What the models on this device take on disk, each counted once |
+| `src/shared/ui/download-eta.ts` | A download's share done and time left at its present speed |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
 | `src/shared/ui/system-presets.ts` | The chat's named system-prompt presets: limits, saving, replacing and reading them from storage |
 | `src/shared/ui/qr-code.ts` | QR codes (byte mode, level M, versions 1 to 40) for text another device reads, drawn as SVG |
@@ -472,6 +477,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/models/model-facts.ts` | Models: what is said about a model (where it runs, size, format, license, source, price) |
 | `src/page/views/models/model-list-controls.ts` | Models: the list's controls (selection, row menu, keyboard, sharing and seeding switches) |
 | `src/page/views/models/model-entries.ts` | Models: what the owner states about a model in its details pane (size, source, quantization, price), saved per model |
+| `src/page/views/models/model-bulk.ts` | Models: choosing several models and the bar that shares, prices or deletes them at once |
+| `src/page/views/models/model-card.ts` | Models: the Card tab, a model's README drawn as escaped Markdown |
+| `src/page/views/models/model-loading.ts` | Models: loading a model into the built-in llama-server and unloading it, and showing its files |
 | `src/page/views/models/model-pane-controls.ts` | Models: the details pane's tabs and controls |
 | `src/page/views/models/model-pane.ts` | Models: the side pane of a selected model (providers, downloads, API snippet) |
 | `src/page/views/models/model-table.ts` | Models: `MODEL_COLUMNS`, sorting, the column menu and sharing cells |
@@ -562,7 +570,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
 | `src/desktop/menus/tray-status.ts` | The tray's activity line: peers connected, requests served now and downloads under way |
 | `src/desktop/system/external-links.ts` | Receives `uswarm:` links from the OS and holds them until the node is ready |
-| `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, login item |
+| `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, showing a model's files, login item |
 | `src/desktop/system/desktop-notifications.ts` | Shows Electron notifications for the node's events while `desktop_notifications` is on |
 | `src/desktop/system/event-notices.ts` | Which notifications to show and when: first peer connection, finished download, content-check stop, group joined; coalesced and rate-limited |
 | `src/desktop/updates/app-updates.ts` | `AppUpdates`: auto-updates from GitHub Releases, only in a packaged app |
@@ -695,6 +703,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits, branches, images, sampling, search, pins, Markdown export |
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
+| `tests/shared/ui/memory-fit.test.ts` | The memory a model can run from and whether a file fits it |
+| `tests/shared/ui/row-selection.test.ts` | Choosing rows with clicks, Ctrl clicks and Shift clicks |
+| `tests/shared/ui/disk-usage.test.ts` | Models counted once by their file, folder or id |
+| `tests/shared/ui/download-eta.test.ts` | A download's time left, and how it reads |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
 | `tests/shared/ui/system-presets.test.ts` | System-prompt presets: saving, replacing, limits and reading what was stored |
 | `tests/shared/ui/qr-code.test.ts` | The QR encoder against the standard's vectors and a reference encoder's symbols |
@@ -732,6 +744,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/toast.test.ts` | Status lines write text, never markup |
 | `tests/page/components/tooltip.test.ts` | Tooltips: placement inside the window, hover delay, focus, Escape and blur, and every control in the page's markup having one |
 | `tests/page/components/chart.test.ts` | The bar chart: bar heights, a titled bar per figure, the figures in words, an empty run |
+| `tests/page/views/models/model-card.test.ts` | The Card tab: front matter left out, and which models carry a card |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
 | `tests/page/lib/peer-notes.test.ts` | The Peers view's notes on peers turned away and seen before, the blocked list, and how many log entries show |
@@ -764,10 +777,12 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/economy/spot-checks.test.ts` | Spot checks on real nodes, and an impostor caught |
 | `tests/server/engines/engine-paths.test.ts` | Mapping engine paths to this machine with real folders and links |
 | `tests/server/engines/loaded.test.ts` | Whether a model is loaded, as real engines report it, and how askers use it |
+| `tests/server/engines/managed-engine.test.ts` | How the built-in llama-server is started: its context window and GPU layers settings |
 | `tests/server/engines/managed-privacy.test.ts` | The managed engine's release choice and install, and relay-only mode |
 | `tests/server/engines/radiance.test.ts` | A radiance model served from a `.rad` container, end to end |
 | `tests/server/engines/starter.test.ts` | The starter where no Ollama answers |
 | `tests/server/facade/node-events.test.ts` | Download progress and finished events from the downloads list |
+| `tests/server/facade/services/model-library-service.test.ts` | A model's card, showing its folder, the Hugging Face token kept unseen, the models disk, and pausing and resuming a download on a real node |
 | `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
@@ -777,6 +792,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/http/keyed-api.test.ts` | The keyed listener through both SDKs |
 | `tests/server/http/node-metrics.test.ts` | The Prometheus text `/metrics` answers |
 | `tests/server/models/gguf-header.test.ts` | The GGUF reader against real and damaged files |
+| `tests/server/models/hf-download.test.ts` | Hugging Face downloads: the token sent to the hub only, and a paused file gone on from by a Range request |
 | `tests/server/models/hf-hub.test.ts` | License lookups against replayed Hugging Face answers |
 | `tests/server/models/licenses.test.ts` | What a license allows, and the owner's overrides |
 | `tests/server/models/local-models.test.ts` | The scan for local snapshots and GGUF files |

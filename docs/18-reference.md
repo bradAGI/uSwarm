@@ -27,6 +27,7 @@ only what must not appear on a command line, or what other programs set.
 | Variable | Read by | Meaning |
 |---|---|---|
 | `USWARM_ENGINE_KEYS` | `uswarm start` | Bearer keys of the engines that need one: `"<engine url>=<key> ..."`, pairs separated by spaces. Each must name one of the engines. The node removes it from its environment before it starts any other program. |
+| `USWARM_HF_TOKEN` | `uswarm start` | A Hugging Face access token for gated repositories, saved as the `hf_token` setting and sent to huggingface.co only. Set but empty, the saved one stands. The node removes it from its environment before it starts any other program. |
 | `USWARM_CONTROL_TOKEN` | `uswarm status`, `models`, `config`, `keys`, `chat`, `doctor` | The control token of a node on another machine, sent as a bearer token. |
 | `USWARM_PORT` | the desktop app; the installer's launcher | The port of the page and the API. The desktop app's default is 47600, and 0 picks a free port. In the installer's options file it becomes `--port`. |
 | `USWARM_IN_BACKGROUND` | the desktop app | `1` opens the window behind other windows without taking focus, and keeps the app out of the macOS Dock. Used by scripted launches and the tests. |

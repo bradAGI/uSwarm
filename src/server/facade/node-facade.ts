@@ -11,6 +11,7 @@ import { EngineService } from './services/engine-service.ts';
 import { ExternalLinkService } from './services/external-link-service.ts';
 import { InferenceService } from './services/inference-service.ts';
 import { ManagedEngineService } from './services/managed-engine-service.ts';
+import type { ManagedStartOptions } from '../engines/managed-engine.ts';
 import { ModelDiscoveryService } from './services/model-discovery-service.ts';
 import { ModelLibraryService } from './services/model-library-service.ts';
 import { SettingsService } from './services/settings-service.ts';
@@ -34,6 +35,7 @@ import type { LoadedModels } from '../engines/loaded-models.ts';
 import type { ManagedEngine } from '../engines/managed-engine.ts';
 import type { ModelLibrary } from '../models/model-library.ts';
 import type { ModelTransfers } from '../transfer/model-transfers.ts';
+import type { ModelsDisk } from '../models/models-disk.ts';
 import type { NodeShell } from '../system/node-shell.ts';
 import type { PeerNetwork } from '../network/peer-network.ts';
 import type { PipelineCluster } from '../pipeline/pipeline-cluster.ts';
@@ -69,6 +71,7 @@ interface NodeFacadeParts {
   transfers?: ModelTransfers | null;
   library?: ModelLibrary | null;
   managedEngine?: ManagedEngine | null;
+  modelsDisk?: ModelsDisk | null;
   hubUrl?: string;
   shell?: NodeShell | null;
   // The last lines the node logged (src/server/core/logger.ts).
@@ -171,7 +174,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #stateAssembler;
   #logs;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell = null, logs = null }: NodeFacadeParts) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, modelsDisk = null, hubUrl = HUB_URL, shell = null, logs = null }: NodeFacadeParts) {
     super();
     this.#logs = logs;
     this.#identity = identity;
@@ -213,7 +216,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     this.#inference = new InferenceService({ settings, registry, network, moderator, apiKeys, engineTrust, changed, served: event => { this.emit('request.served', event); } });
     this.#apiKeyService = new ApiKeyService({ apiKeys, registry, network });
     this.#modelLibrary = new ModelLibraryService({
-      settings, registry, network, licenses, transfers, library, managedEngine, hubUrl, state, refreshEngines, updateSettings,
+      settings, registry, network, licenses, transfers, library, managedEngine, hubUrl, shell, state, refreshEngines, updateSettings,
       startManagedEngine: modelPath => this.startManagedEngine(modelPath),
       changed,
     });
@@ -225,7 +228,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     this.#shellService = new DesktopShellService({ shell, sharing, state, changed });
     this.#stateAssembler = new StateAssembler({
       identity, settings, accounting, registry, network, moderator, licenses, sharing, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
-      transfers, library, managedEngine, activity: this.#activity, modelLibrary: this.#modelLibrary, links: this.#links,
+      transfers, library, managedEngine, modelsDisk, activity: this.#activity, modelLibrary: this.#modelLibrary, links: this.#links,
     });
     // What each download did, read at every transfer change.
     const watchDownloads = downloadWatcher((name, event) => this.emit(name, event));
@@ -238,6 +241,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     for (const name of ['peer.connected', 'peer.disconnected', 'request.served'] as const) network.on(name, event => this.emit(name, event));
     for (const name of ['engine.up', 'engine.down'] as const) registry.on(name, event => this.emit(name, event));
     managedEngine?.on('changed', () => this.emit('changed'));
+    modelsDisk?.on('changed', changed);
     managedEngine?.on('engines', this.#managedEngineChanged);
     apiKeys.on('changed', () => this.emit('changed'));
     const booksChanged = () => {
@@ -504,6 +508,25 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#modelLibrary.cancelDownload(modelId);
   }
 
+  // Stops a running download and keeps what arrived, to go on from there (`resumeDownload`).
+  pauseDownload(modelId: string) {
+    return this.#modelLibrary.pauseDownload(modelId);
+  }
+
+  resumeDownload(modelId: string) {
+    return this.#modelLibrary.resumeDownload(modelId);
+  }
+
+  // Shows a model's own file or folder in the desktop app's file manager (`ModelLibraryService.revealModel`).
+  revealModel(modelId: string) {
+    return this.#modelLibrary.revealModel(modelId);
+  }
+
+  // The model card (README.md) kept with a model's files (`ModelLibraryService.modelCard`).
+  modelCard(modelId: string) {
+    return this.#modelLibrary.modelCard(modelId);
+  }
+
   dismissDownload(modelId: string) {
     return this.#modelLibrary.dismissDownload(modelId);
   }
@@ -555,8 +578,9 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#managedEngineService.install();
   }
 
-  startManagedEngine(modelPath?: string | null) {
-    return this.#managedEngineService.start(modelPath);
+  // `options` override `managed_ctx_size` and `managed_gpu_layers` for this run only.
+  startManagedEngine(modelPath?: string | null, options?: ManagedStartOptions) {
+    return this.#managedEngineService.start(modelPath, options);
   }
 
   stopManagedEngine() {

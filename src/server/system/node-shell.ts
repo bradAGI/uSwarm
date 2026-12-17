@@ -27,6 +27,9 @@ export interface NodeShell extends SharingHost {
   installUpdate?(): unknown;
   // Asks the owner for a file or folder in a native dialog.
   pickPath?(request: PathPickRequest): Promise<PathPickResult>;
+  // Shows a file or folder in the system's file manager. The node hands it only a model's own
+  // file or folder that it found itself, never a path a request named.
+  revealPath?(path: string): void;
   // Registers the app to start at login; absent where that cannot be done.
   setLoginItem?(on: boolean): void;
 }

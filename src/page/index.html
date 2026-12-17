@@ -262,6 +262,7 @@
     <div class="scroll">
       <div class="strip strip-alert" id="models-alert" hidden></div>
       <div class="strip" id="models-note" hidden></div>
+      <div class="bulk-bar" id="models-bulk" role="toolbar" aria-label="Chosen models" hidden></div>
       <table id="models-table">
         <thead id="models-head"><tr id="models-columns"></tr></thead>
         <tbody id="models-tbody" tabindex="0" aria-label="Models"></tbody>
@@ -269,6 +270,7 @@
       <div class="context-menu" id="column-menu" role="menu" aria-label="Columns to show" hidden></div>
       <div class="context-menu" id="row-menu" role="menu" aria-label="Model actions" hidden></div>
       <div class="empty" id="models-empty" hidden></div>
+      <p class="library-disk" id="models-disk" role="status" hidden></p>
       <div class="list-foot" id="models-foot"></div>
     </div>
     <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" ></div>
@@ -279,6 +281,7 @@
         <button type="button" role="tab" data-tab="pricing" data-tip="What it costs to use, and what you charge"><span data-icon="activity"></span>Price</button>
         <button type="button" role="tab" data-tab="providers" data-tip="The peers that serve it"><span data-icon="peers"></span>Providers</button>
         <button type="button" role="tab" data-tab="api" data-tip="How to call it through the API"><span data-icon="key"></span>API</button>
+        <button type="button" role="tab" data-tab="card" data-tip="The model card kept with its files"><span data-icon="edit"></span>Card</button>
         <button type="button" class="pane-toggle" id="models-pane-toggle" aria-expanded="true" data-tip="Hide the details pane">Hide</button>
       </div>
       <div class="scroll" id="model-pane"></div>
@@ -706,6 +709,15 @@
                 <div class="setting-row__text"><label class="setting-row__label" for="s-license_lookup">Look up licenses on Hugging Face</label><p class="setting-row__hint" id="s-license_lookup-hint">Sends only a cached model's repository name and revision, never anything about you.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-license_lookup" aria-describedby="s-license_lookup-hint" data-tip="Read license details from Hugging Face"></div>
               </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-hf_token">Hugging Face token</label><p class="setting-row__hint" id="s-hf_token-hint">For gated repositories whose terms you accepted on Hugging Face. Sent to huggingface.co only, never shown back, and never used for license lookups.</p></div>
+                <div class="setting-row__control setting-row__control--wide">
+                  <input type="password" id="s-hf_token" spellcheck="false" autocomplete="off" placeholder="hf_…" aria-describedby="s-hf_token-hint">
+                  <span class="hf-token__status" id="hf-token-status" role="status"></span>
+                  <button type="button" class="btn" id="hf-token-save" data-tip="Keep this token for gated downloads">Save</button>
+                  <button type="button" class="btn" id="hf-token-remove" data-tip="Forget the token kept here">Remove</button>
+                </div>
+              </div>
             </div>
             <div class="settings-card">
               <h3 class="settings-card__title">Settings file</h3>
@@ -796,6 +808,14 @@
             <div class="settings-card">
               <h3 class="settings-card__title">Built-in GGUF engine (optional)</h3>
               <div class="engine-card-wrap" id="managed-engine-box"></div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-managed_ctx_size">Context window</label><p class="setting-row__hint" id="s-managed_ctx_size-hint">Tokens llama-server starts with (-c). Empty uses the model's own.</p></div>
+                <div class="setting-row__control"><input type="number" id="s-managed_ctx_size" min="0" step="1" inputmode="numeric" placeholder="Model's own" aria-describedby="s-managed_ctx_size-hint"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-managed_gpu_layers">GPU layers</label><p class="setting-row__hint" id="s-managed_gpu_layers-hint">Layers put on the GPU (-ngl); 0 runs on the CPU. Empty leaves it to llama-server. Takes effect at the next start.</p></div>
+                <div class="setting-row__control"><input type="number" id="s-managed_gpu_layers" min="0" max="999" step="1" inputmode="numeric" placeholder="Auto" aria-describedby="s-managed_gpu_layers-hint"></div>
+              </div>
             </div>
             <div class="settings-card" id="engine-folders-folded">
               <div class="setting-row">

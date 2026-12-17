@@ -17,7 +17,7 @@
 import { EventEmitter } from 'node:events';
 import { rm, unlink } from 'node:fs/promises';
 
-import { executeHfDownload, listHfRepoFiles, planHfDownload } from '../models/hf-download.ts';
+import { PAUSED, executeHfDownload, listHfRepoFiles, planHfDownload } from '../models/hf-download.ts';
 import { runFileDownload } from './peer/file-download.ts';
 import { progressTracker } from './peer/peer-workers.ts';
 import { runBundleDownload } from './peer/snapshot-transfer.ts';
@@ -31,7 +31,12 @@ export { TransferError } from './transfer-error.ts';
 
 const HF_REVISION = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?@[0-9a-f]{40}$/;
 
-// Emits `changed` whenever a download starts, progresses, finishes, or is dismissed.
+// What a download stopped by its controller ends as: `paused` (its partial files kept, to go on
+// from) when it was paused, `canceled` otherwise.
+const stoppedStatus = record => (record.controller.signal.reason === PAUSED ? 'paused' : 'canceled');
+const isRunning = record => record.status === 'downloading' || record.status === 'verifying';
+
+// Emits `changed` whenever a download starts, progresses, finishes, is paused, or is dismissed.
 export class ModelTransfers extends EventEmitter {
   #defaultDir;
   #settings;
@@ -106,7 +111,7 @@ export class ModelTransfers extends EventEmitter {
     }
 
     const existing = this.#downloads.get(modelId);
-    if (existing && (existing.status === 'downloading' || existing.status === 'verifying')) {
+    if (existing && isRunning(existing)) {
       throw new TransferError(409, 'This model is already downloading');
     }
     const peers = getPeers();
@@ -136,6 +141,8 @@ export class ModelTransfers extends EventEmitter {
       done: null,
       partPath: null,
       metaPath: null,
+      // How to start it again after a pause: the peer download goes on from the pieces it saved.
+      restart: () => this.startDownload({ modelId, name, format, fingerprint, sha256, fileBytes, getPeers }),
     };
     this.#downloads.set(modelId, record);
     this.emit('changed');
@@ -144,7 +151,7 @@ export class ModelTransfers extends EventEmitter {
       : runBundleDownload(record, getPeers, this.#downloadContext());
     record.done = runner.catch(e => {
       if (record.controller.signal.aborted) {
-        record.status = 'canceled';
+        record.status = stoppedStatus(record);
         record.error = null;
       } else {
         record.status = 'failed';
@@ -159,12 +166,13 @@ export class ModelTransfers extends EventEmitter {
 
   // Starts a zero-dependency verified HTTPS pull from Hugging Face into `models_dir`.
   // Validates repository/files synchronously so 400/403/404/409 errors surface immediately.
-  async startHfDownload({ id, repo, revision = 'main', file = null, hubUrl, name = null }) {
+  // `token` is the owner's Hugging Face token, sent to the hub only, or null.
+  async startHfDownload({ id, repo, revision = 'main', file = null, hubUrl, name = null, token = null }) {
     const existing = this.#downloads.get(id);
-    if (existing && (existing.status === 'downloading' || existing.status === 'verifying')) {
+    if (existing && isRunning(existing)) {
       throw new TransferError(409, 'This model is already downloading');
     }
-    const listing = await listHfRepoFiles(repo, { revision, hubUrl });
+    const listing = await listHfRepoFiles(repo, { revision, hubUrl, token });
     const plan = planHfDownload(listing, file);
     const totalBytes = plan.files.reduce((sum, f) => sum + f.size, 0);
 
@@ -191,6 +199,9 @@ export class ModelTransfers extends EventEmitter {
       done: null,
       partPath: null,
       metaPath: null,
+      // How to start it again after a pause, at the same commit, with the token in force then:
+      // the files go on from the bytes they hold.
+      restart: ({ token: nextToken = token } = {}) => this.startHfDownload({ id, repo, revision: listing.commit ?? revision, file, hubUrl, name: record.name, token: nextToken }),
     };
     this.#downloads.set(id, record);
     this.emit('changed');
@@ -204,6 +215,7 @@ export class ModelTransfers extends EventEmitter {
       plan,
       modelsDir: this.modelsDir(),
       hubUrl,
+      token,
       signal: record.controller.signal,
       onMeta: meta => {
         record.format = meta.format;
@@ -218,6 +230,11 @@ export class ModelTransfers extends EventEmitter {
       onProgress: bytes => {
         record.downloadedBytes += bytes;
         emitProgress(bytes);
+      },
+      // Bytes a paused download already held: counted as done, but not as speed.
+      onResumed: bytes => {
+        record.downloadedBytes += bytes;
+        this.emit('changed');
       },
       onStage: stage => {
         record.status = stage;
@@ -235,7 +252,7 @@ export class ModelTransfers extends EventEmitter {
       this.emit('changed');
     }).catch(e => {
       if (record.controller.signal.aborted) {
-        record.status = 'canceled';
+        record.status = stoppedStatus(record);
         record.error = null;
       } else {
         record.status = 'failed';
@@ -248,13 +265,38 @@ export class ModelTransfers extends EventEmitter {
     return this.list();
   }
 
+  // Stops a download that is fetching and keeps what arrived (`paused`), for `resume`. One that is
+  // already verifying is left to finish.
+  async pause(modelId) {
+    const record = this.#downloads.get(modelId);
+    if (!record || record.status !== 'downloading') throw new TransferError(404, 'No download is fetching this model');
+    record.controller.abort(PAUSED);
+    await record.done;
+    return this.list();
+  }
+
+  // Starts a paused download again from what it holds. `token` replaces the Hugging Face token it
+  // was started with, so that one set meanwhile is used.
+  async resume(modelId, { token = null } = {}) {
+    const record = this.#downloads.get(modelId);
+    if (!record || record.status !== 'paused') throw new TransferError(404, 'No paused download for this model');
+    await record.restart({ token });
+    return this.list();
+  }
+
   async cancel(modelId) {
     const record = this.#downloads.get(modelId);
-    if (!record || (record.status !== 'downloading' && record.status !== 'verifying')) {
+    if (!record || (!isRunning(record) && record.status !== 'paused')) {
       throw new TransferError(404, 'No active download for this model');
     }
-    record.controller.abort();
-    await record.done;
+    if (isRunning(record)) {
+      record.controller.abort();
+      await record.done;
+      record.status = 'canceled';
+    } else {
+      record.status = 'canceled';
+      this.emit('changed');
+    }
     // Clean up partial files/folders on explicit user cancellation.
     if (record.partPath) await rm(record.partPath, { recursive: true, force: true }).catch(() => {});
     if (record.metaPath) await unlink(record.metaPath).catch(() => {});
@@ -264,7 +306,7 @@ export class ModelTransfers extends EventEmitter {
   dismiss(modelId) {
     const record = this.#downloads.get(modelId);
     if (!record) return this.list();
-    if (record.status === 'downloading' || record.status === 'verifying') {
+    if (isRunning(record)) {
       throw new TransferError(409, 'Cancel the download before dismissing it');
     }
     this.#downloads.delete(modelId);
@@ -272,9 +314,10 @@ export class ModelTransfers extends EventEmitter {
     return this.list();
   }
 
+  // Downloads under way are paused, so that their partial files are there to go on from.
   async close() {
-    const active = [...this.#downloads.values()].filter(d => d.status === 'downloading' || d.status === 'verifying');
-    for (const d of active) d.controller.abort();
+    const active = [...this.#downloads.values()].filter(isRunning);
+    for (const d of active) d.controller.abort(PAUSED);
     await Promise.allSettled(active.map(d => d.done));
   }
 

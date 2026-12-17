@@ -93,6 +93,19 @@ export function ggufQuantization(fileType, commonType?) {
 
 const GGUF_NAMES = new Map(Object.values(GGUF_FILE_TYPES).map(fileType => [fileType.label, fileType]));
 
+// The GGUF file type a file's name states, as quantizers name their files (`Qwen3-8B-Q4_K_M.gguf`,
+// `model.q8_0.gguf`), or null when it names none or several. Only a guess: nothing is read from the
+// weights, so the page marks it as one, and it is never a model's `quantization` fact.
+const BY_LENGTH = [...Object.values(GGUF_FILE_TYPES)].sort((a, b) => b.label.length - a.label.length);
+export function quantizationNamedIn(fileName) {
+  if (typeof fileName !== 'string') return null;
+  const words = fileName.toUpperCase().replace(/\.GGUF$/, '').replace(/-\d{5}-OF-\d{5}$/, '');
+  const named = BY_LENGTH.filter(type => new RegExp(`(?:^|[^A-Z0-9])${type.label}(?:$|[^A-Z0-9_])`).test(words));
+  // A longer name holds a shorter one (MXFP4_MOE holds no other, Q4_K_M holds none): keep those not inside another.
+  const own = named.filter(type => !named.some(other => other !== type && other.label.includes(type.label)));
+  return own.length === 1 ? own[0] : null;
+}
+
 // The GGUF file type llama-quantize calls `name`, as Ollama reports a model's, or null for any other text.
 export const ggufQuantizationNamed = name => (typeof name === 'string' && GGUF_NAMES.has(name) ? GGUF_NAMES.get(name) : null);
 

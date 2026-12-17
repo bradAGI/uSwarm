@@ -7,7 +7,7 @@ import { ApiClient } from '../shared/protocol/api-client.ts';
 import type {
   AddPeerBody, CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
   DownloadModelBody, FindModelBody, InviteToGroupBody, JoinGroupBody,
-  LeaveGroupBody, PairClusterMachineBody, PickPathBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
+  LeaveGroupBody, PairClusterMachineBody, PauseModelDownloadBody, PickPathBody, ResumeModelDownloadBody, RevealModelBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
   StartManagedEngineBody, StartPipelineBody, UpdateSettingsBody,
 } from '../shared/protocol/api-client.ts';
 
@@ -46,6 +46,10 @@ export const fetchHfFiles = (repo: string, revision: string) => api.listHuggingF
 export const downloadModel = (body: DownloadModelBody) => api.downloadModel(body);
 export const cancelModelDownload = (body: CancelModelDownloadBody) => api.cancelModelDownload(body);
 export const dismissModelDownload = (body: DismissModelDownloadBody) => api.dismissModelDownload(body);
+export const pauseModelDownload = (body: PauseModelDownloadBody) => api.pauseModelDownload(body);
+export const resumeModelDownload = (body: ResumeModelDownloadBody) => api.resumeModelDownload(body);
+export const revealModel = (body: RevealModelBody) => api.revealModel(body);
+export const fetchModelCard = (modelId: string) => api.getModelCard({ model_id: modelId });
 export const pullHf = (body: PullFromHuggingFaceBody) => api.pullFromHuggingFace(body);
 export const fetchLocalModels = () => api.listLocalModelFiles();
 

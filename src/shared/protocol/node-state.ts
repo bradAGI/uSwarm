@@ -230,10 +230,19 @@ export interface ApiKeysState {
 export interface ShellState {
   version: string;
   can_start_at_login: boolean;
+  // Whether the app can show a model's file or folder in the system's file manager.
+  can_reveal_path: boolean;
   updates: Record<string, any> | null;
 }
 
-// The settings in force, with `engine_keys` left out.
+// The space on the disk that holds the models folder, read with `statfs` now and then.
+export interface ModelsDiskState {
+  path: string;
+  free_bytes: number;
+  total_bytes: number;
+}
+
+// The settings in force, with `engine_keys` and `hf_token` left out.
 export interface StateSettings {
   nickname: string;
   engines: string[];
@@ -248,6 +257,10 @@ export interface StateSettings {
 export interface NodeState {
   peer_id: string;
   settings: StateSettings;
+  // Whether a Hugging Face token is set; the token itself never leaves the node.
+  has_hf_token: boolean;
+  // The space on the disk that holds `models_dir`; null when downloads are off or it cannot be read.
+  models_disk: ModelsDiskState | null;
   engines: EngineState[];
   network_models: NetworkModelState[];
   network_listings: ListingState[];

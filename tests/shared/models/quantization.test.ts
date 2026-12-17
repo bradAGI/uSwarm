@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   GGUF_FILE_TYPES, MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES, STATED_QUANTIZATIONS, UNKNOWN_LEVEL,
-  ggufQuantization, meetsQuantizations, normalizeQuantization, quantizationLevel, quantizationOfParts, statedQuantization,
+  ggufQuantization, meetsQuantizations, normalizeQuantization, quantizationLevel, quantizationNamedIn, quantizationOfParts, statedQuantization,
 } from '../../../src/shared/models/quantization.ts';
 
 // LLAMA_FTYPE_* in llama.cpp's include/llama.h, and GGML_TYPE_* (GGMLQuantizationType in gguf-py/gguf/constants.py).
@@ -106,4 +106,20 @@ test('whatever mix of parts weights are stored in, what is said of them is a qua
     // Weights stored several ways are in no level, whatever their widths.
     if (said.label.startsWith('Mixed')) assert.equal(quantizationLevel(said), null, JSON.stringify(parts));
   }
+});
+
+test('a GGUF file name is read for the quantization it states, as a guess', () => {
+  const named = name => quantizationNamedIn(name)?.label ?? null;
+  assert.equal(named('Qwen3-8B-Q4_K_M.gguf'), 'Q4_K_M');
+  assert.equal(named('model.q8_0.gguf'), 'Q8_0');
+  assert.equal(named('x-IQ4_XS.gguf'), 'IQ4_XS');
+  assert.equal(named('y-f16.gguf'), 'F16');
+  assert.equal(named('a-BF16.gguf'), 'BF16');
+  assert.equal(named('gpt-oss-MXFP4_MOE.gguf'), 'MXFP4_MOE');
+  assert.equal(named('m-Q4_K_M-00001-of-00003.gguf'), 'Q4_K_M');
+  // Names no quantizer gives, or none at all, are not guessed at.
+  assert.equal(named('UD-Q4_K_XL.gguf'), null);
+  assert.equal(named('plain.gguf'), null);
+  assert.equal(named('Q4_0_4_4.gguf'), null);
+  assert.equal(named(null), null);
 });

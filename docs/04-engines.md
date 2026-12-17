@@ -39,7 +39,10 @@ radiance and others do not, and show a dash.
 Settings → Engines can install, start and stop a llama-server the node owns. It uses a
 `llama-server` already on the machine, or downloads ggml-org's release build for this machine into
 `<data folder>/engines/llama-cpp/`, checked against the SHA-256 GitHub publishes. It listens on
-`127.0.0.1` only and stops with the node.
+`127.0.0.1` only and stops with the node. **Context window** (`managed_ctx_size`, `-c`) and **GPU
+layers** (`managed_gpu_layers`, `-ngl`) under it set how it starts; left empty, llama-server
+chooses as before. Library's **Load in built-in engine** starts it on a model of the models folder,
+with those settings or with its own for that load.
 
 A device with no model at all is offered a first one through Ollama instead
 ([Install](03-install.md#first-engine-and-model)).

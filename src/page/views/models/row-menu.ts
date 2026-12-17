@@ -16,6 +16,7 @@ import { splitRepoForModel } from '../gpu-pool/pool-models.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
+import { canReveal, loadAction, loadModel, revealRow, unloadModel } from './model-loading.ts';
 import { closeAllMenus, rowSharing } from './model-table.ts';
 import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 
@@ -58,18 +59,21 @@ export function showRowMenu(x, y, row) {
   const splitTarget = !row.cluster ? splitRepoForModel(row) : null;
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
+  const load = loadAction(row);
   const items = [
     chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
+    load ? menuItem({ tip: load.tip, label: load.label, html: icon(load.act === 'load' ? 'play' : 'stop'), data: { rowAct: load.act } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
     splitTarget ? menuItem({ tip: 'Split this model across multiple GPUs in GPU Pool', label: 'Split across GPUs', html: icon('pool'), data: { rowAct: 'split-pool', val: splitTarget.repo } }) : '',
     canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
     canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over iroh P2P' : 'Let peers download its verified files over iroh P2P', label: isSeedEnabled ? 'Pause P2P file seeding' : 'Enable P2P file seeding', data: { rowAct: 'toggle-seed' } }) : '',
-    (chatable || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
+    (chatable || load || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
     menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy API model ID', data: { rowAct: 'copy-id', val: target } }),
     !row.listing && row.verified ? menuItem({ tip: 'Copy the hash that identifies its exact weights', label: 'Copy fingerprint', data: { rowAct: 'copy-fp', val: fullFingerprint(row.fingerprint) } }) : '',
     menuItem({ tip: 'Show code that calls this model through the API', label: 'Show API snippet', data: { rowAct: 'api' } }),
     row.local && !row.listing ? menuItem({ tip: 'Set what peers pay to use it', label: 'Edit price…', data: { rowAct: 'price' } }) : '',
     !row.local ? menuItem({ tip: 'See which peers serve it, and at what price', label: 'Inspect providers', data: { rowAct: 'providers' } }) : '',
+    canReveal(row) ? menuItem({ tip: 'Show its file or folder in your file manager', label: 'Open containing folder', html: icon('folder'), data: { rowAct: 'reveal' } }) : '',
     hubRepo ? `${menuSeparator()}${menuItem({ tip: 'Open its page on Hugging Face in your browser', label: 'Open on Hugging Face', trailingHtml: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
     row.local && !row.listing && row.deletable ? `${menuSeparator()}${menuItem({ tip: 'Delete its files from this device (asks first)', label: `Delete model files…${size}`, tone: 'danger', data: { rowAct: 'delete' } })}` : '',
   ].filter(Boolean);
@@ -124,6 +128,9 @@ export function mountRowMenu() {
     if (!row) return;
     const act = item.dataset.rowAct;
     if (act === 'chat' && canChatRow(row)) chatWith(chatTargetOf(row));
+    else if (act === 'load') void loadModel(row, null, renderModelsAlert);
+    else if (act === 'unload') void unloadModel(null, renderModelsAlert);
+    else if (act === 'reveal') void revealRow(row, renderModelsAlert);
     else if (act === 'split-pool' && item.dataset.val) void escalateModelToPool(item.dataset.val);
     else if (act === 'download' && !row.local && !row.listing) {
       modelsPaneControl.expand();
