@@ -306,7 +306,7 @@ test('a credit line is standing, capped where it rests on others\' receipts, plu
   assert.equal(line({ standing: 0, direct: 0 }, 400), 100, 'or what is left of the budget for all strangers');
   assert.equal(line({ standing: 0, direct: 0 }, 900), 0);
   assert.equal(line({ standing: -150, direct: -150 }), 50, 'debt uses the allowance up');
-  assert.ok(line({ standing: -300, direct: -300 }) < 0, 'and a peer past it must serve before it is served');
+  assert.equal(line({ standing: -300, direct: -300 }), -100, 'and a peer past it must serve before it is served');
   assert.equal(line({ standing: 5000, direct: 0 }), 1200, 'standing earned elsewhere counts up to the cap');
   assert.equal(line({ standing: 5000, direct: 3000 }), 4200, 'what the peer served this node directly is not capped');
   assert.equal(line({ standing: 700, direct: 3000 }), 900, 'but never more than its standing');
@@ -365,5 +365,7 @@ test('standing and the leaderboard stay fast on a network of thousands', t => {
   const median = each[Math.floor(each.length / 2)];
   t.diagnostic(`standing: median ${median.toFixed(2)} ms, slowest ${each.at(-1).toFixed(2)} ms, between the busiest peers ${hubs.toFixed(2)} ms`);
   t.diagnostic(`leaderboard of ${nodes.length} peers: ${board.toFixed(2)} ms`);
-  assert.ok(median < 50 && hubs < 500 && board < 1000);
+  // Bounds far above what this takes on a laptop (a few ms), so a loaded machine passes, while an
+  // algorithm that grew past linear in the network's size would not.
+  assert.ok(median < 200 && hubs < 2000 && board < 4000, `median ${median}, hubs ${hubs}, board ${board}`);
 });

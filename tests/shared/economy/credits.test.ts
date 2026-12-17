@@ -36,6 +36,21 @@ function overTheWire(text, random) {
   return received;
 }
 
+// The rule itself, in figures: a token is at most 4 visible characters or 16 of whitespace, with 4
+// tokens of slack; the bill is the least of what the engine reported, what was asked for and that.
+test('the text bound and the billed count, in figures', () => {
+  assert.equal(textTokenBound(''), 4);
+  assert.equal(textTokenBound('abcd'), 5);
+  assert.equal(textTokenBound('abcde'), 6);
+  assert.equal(textTokenBound('a b'), 6);
+  assert.equal(textTokenBound(' '.repeat(32)), 6);
+  assert.equal(textTokenBound('x'.repeat(400)), 104);
+  assert.equal(billedTokens('abcd', 100, 50), 5, 'no more than the text could hold');
+  assert.equal(billedTokens('x'.repeat(400), 50, 200), 50, 'no more than the engine reported');
+  assert.equal(billedTokens('x'.repeat(400), 500, 80), 80, 'no more than was asked for');
+  assert.equal(billedTokens('', 10, 10), 0, 'nothing for no text');
+});
+
 test('the billed count respects all three bounds, is the same on both ends of the wire, and cannot be padded', () => {
   const random = generator(2);
   for (let i = 0; i < 2000; i++) {

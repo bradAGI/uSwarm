@@ -20,10 +20,48 @@ function memoryStorage(items: Record<string, string> = {}) {
 // The module moves the browser's own keys as it loads, so a storage is in place first.
 const browser = memoryStorage({ sidecar_theme: '"dark"', sidecar_welcome_v3_2: '1' });
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: browser });
-const { moveEarlierKeys, CONVERSATIONS_KEY, THEME_KEY, DISCLAIMER_KEY, MODEL_VIEW_KEY } = await pageModule('store/storage.ts');
+const storageModule = await pageModule('store/storage.ts');
+const { moveEarlierKeys, storage, CONVERSATIONS_KEY, THEME_KEY, DISCLAIMER_KEY } = storageModule;
 
-test('every key the page keeps is named uswarm_', () => {
-  for (const key of [CONVERSATIONS_KEY, THEME_KEY, DISCLAIMER_KEY, MODEL_VIEW_KEY]) assert.match(key, /^uswarm_/);
+// Every key the module exports, except those it keeps only to move them from the earlier name.
+const EARLIER = new Set(['EARLIER_CONVERSATIONS_KEY', 'EARLIER_RECOVERY_PREFIX', 'LEGACY_HISTORY_KEY']);
+const keysKept = Object.entries(storageModule).filter(([name, value]) => /_(KEY|PREFIX)$/.test(name) && !EARLIER.has(name) && typeof value === 'string');
+
+test('every key the page keeps is named uswarm_, and no two settings share one', () => {
+  assert.ok(keysKept.length >= 20, `keys found: ${keysKept.map(([name]) => name).join(', ')}`);
+  for (const [name, key] of keysKept) assert.match(key as string, /^uswarm_/, name);
+  const values = keysKept.map(([, key]) => key);
+  assert.equal(new Set(values).size, values.length, 'each key is one setting\'s');
+});
+
+test('a value that cannot be read gives the fallback, and one that cannot be written is left unwritten', () => {
+  const warned = [];
+  const warn = console.warn;
+  console.warn = (...args) => warned.push(args.join(' '));
+  try {
+    browser.setItem('uswarm_test_json', '{not json');
+    assert.equal(storage.read('uswarm_test_json', 'fallback'), 'fallback');
+    assert.equal(storage.read('uswarm_test_json', 'fallback', 'unreadable'), 'unreadable');
+    assert.equal(storage.read('uswarm_absent', 7), 7);
+    assert.equal(storage.write('uswarm_test_ok', { a: 1 }), true);
+    assert.deepEqual(storage.read('uswarm_test_ok', null), { a: 1 });
+    // A full store refuses the write: write says so instead of throwing into the view.
+    const setItem = browser.setItem;
+    Object.defineProperty(browser, 'setItem', { configurable: true, value: () => { throw new DOMException('full', 'QuotaExceededError'); } });
+    try {
+      assert.equal(storage.write('uswarm_test_full', 'x'), false);
+    } finally {
+      Object.defineProperty(browser, 'setItem', { configurable: true, value: setItem });
+    }
+    assert.equal(browser.getItem('uswarm_test_full'), null);
+    storage.remove('uswarm_test_ok');
+    assert.equal(browser.getItem('uswarm_test_ok'), null);
+    assert.deepEqual(storage.keysStartingWith('uswarm_test_'), ['uswarm_test_json']);
+    assert.equal(warned.length, 3, warned.join('\n'));
+  } finally {
+    console.warn = warn;
+    browser.removeItem('uswarm_test_json');
+  }
 });
 
 test('the keys of the earlier name are moved once, as the module loads, before any is read', () => {

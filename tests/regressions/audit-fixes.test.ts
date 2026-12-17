@@ -11,13 +11,11 @@ import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeer
 import { WireSession } from '../../src/shared/protocol/wire-session.ts';
 import { Reply, parseFrame, parseMessage as parsePeerMessage } from '../../src/shared/protocol/protocol.ts';
 import { sseEvents } from '../../src/shared/protocol/sse-events.ts';
-import { Accounting } from '../../src/server/economy/accounting.ts';
 import { ApiKeys, ApiKeyError } from '../../src/server/http/api-keys.ts';
 import { Pairing, pairProof } from '../../src/server/cluster/cluster.ts';
 import { listenTunnel } from '../../src/server/cluster/cluster-tunnel.ts';
 import { Groups, GroupError } from '../../src/server/network/groups.ts';
 import { readCardFile } from '../../src/server/models/hf-snapshot.ts';
-import { Ledger } from '../../src/server/economy/ledger.ts';
 import { createModerator } from '../../src/server/safety/moderation.ts';
 import { childEnv } from '../../src/server/system/owned-program.ts';
 import { ReceiptGossip } from '../../src/server/economy/receipt-gossip.ts';
@@ -229,6 +227,9 @@ test('cluster tunnel auth timeout is a hard wall-clock deadline against slow-tri
     });
     const elapsed = performance.now() - started;
     assert.ok(elapsed < CLOSED_WITHIN_MS, `slow-trickle handshake stayed open ${Math.round(elapsed)}ms`);
+    // And it was the deadline that closed it, not the first wrong byte: the answer is read whole
+    // before it is judged, and at a byte per TRICKLE_MS it was still arriving at the deadline.
+    assert.ok(elapsed >= AUTH_TIMEOUT_MS * 0.9, `closed after ${Math.round(elapsed)}ms, before the ${AUTH_TIMEOUT_MS}ms deadline`);
   } finally {
     await tunnel.close();
   }
@@ -247,7 +248,7 @@ test('HTTP API blocks cross-origin GET and Sec-Fetch-Site: cross-site requests a
   assert.equal(ok.headers.get('referrer-policy'), 'no-referrer');
 });
 
-test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedPeers survives corrupt JSON, readCardFile blocks non-alphanumeric YAML aliases, childEnv strips USWARM_ENGINE_KEYS, ReceiptGossip survives eviction, sseEvents cancels reader', async () => {
+test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedPeers survives corrupt JSON, readCardFile blocks non-alphanumeric YAML aliases, childEnv strips USWARM_ENGINE_KEYS, ReceiptGossip skips ids it does not hold, sseEvents cancels reader', async () => {
   const dir = await scratchDir();
   const id = await newIdentity();
   const groups = await Groups.open(join(dir, 'groups.json'), id);
@@ -266,7 +267,7 @@ test('miscellaneous hardening: Groups.invite rejects array coercion, RememberedP
 
   assert.equal(childEnv({ PATH: '/usr/bin', USWARM_ENGINE_KEYS: 'http://x=secret' }).USWARM_ENGINE_KEYS, undefined);
 
-  // ReceiptGossip.#name safely skips evicted receipt IDs.
+  // ReceiptGossip.#name skips an advertised id the store does not hold (one evicted, or never held).
   const store = await ReceiptStore.open(join(dir, 'receipts.jsonl'), id.peerId);
   const sent = [];
   const gossip = new ReceiptGossip({ receipts: store, learn: async () => false, shows: (_peer, r) => Boolean(r.provider) });

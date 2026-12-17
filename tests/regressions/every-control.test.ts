@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { chromium } from 'playwright';
 
-import { ALONE, startNode } from '../support/helpers.ts';
+import { ALONE, request, startKeyedEngine, startNode } from '../support/helpers.ts';
 import { absent } from '../support/requirements.ts';
 
 // What is wrong with the controls on the page as it is drawn now, one line each.
@@ -38,8 +38,23 @@ function controlProblems() {
 const SIZES = [[390, 844], [768, 1024], [1024, 768], [1440, 900]];
 const DESIGNS = ['classic', 'studio'];
 
+// Waits until every finite animation on the page has finished: a view or a tab slides in, and a
+// control is judged where it comes to rest. A spinner's endless animation is not waited for.
+const atRest = page => page.waitForFunction(() => document.getAnimations().every(animation =>
+  animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
+
+// A node with something in every list: two engines of three models, and two groups, so that table
+// rows, their menus and a phone's row sheets are drawn and judged too, not only empty states.
+async function busyNode(t) {
+  const first = await startKeyedEngine(t, '', 'alpha-2,Beta-10');
+  const second = await startKeyedEngine(t, '', 'gamma');
+  const node = await startNode(t, { ...ALONE, nickname: 'Tester', engines: [first.url, second.url] });
+  for (const name of ['Zeta friends', 'alpha lab']) assert.equal((await request(node, 'POST', '/api/groups', { name })).status, 200);
+  return node;
+}
+
 test('every control on every view and tab fits, shows, is big enough and says what it does, from a phone to a desktop, in each design', { skip: await absent('chromium'), timeout: 1_200_000 }, async t => {
-  const node = await startNode(t, { ...ALONE, nickname: 'Tester' });
+  const node = await busyNode(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const design of DESIGNS) for (const [width, height] of SIZES) {
@@ -50,21 +65,24 @@ test('every control on every view and tab fits, shows, is big enough and says wh
     }, design);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
+    // Engines answering on this machine's own ports are left out, so every run judges the same page.
+    await page.route('**/api/engines', route => route.fulfill({ json: [] }));
     await page.goto(node.url);
     await page.locator('#toolbar').waitFor({ state: 'visible' });
     const problems = new Set<string>();
     for (const view of await page.$$eval('[data-nav]', items => items.map(item => (item as HTMLElement).dataset.nav))) {
       await page.evaluate(nav => (document.querySelector(`[data-nav="${nav}"]`) as HTMLElement).click(), view);
-      await page.waitForTimeout(300);
+      await atRest(page);
       for (const problem of await page.evaluate(controlProblems)) problems.add(`view ${view}: ${problem}`);
       // On a phone a list's details are a sheet its row opens: judge that sheet too.
       if (width < 600 && await page.evaluate(() => { const row = document.querySelector<HTMLElement>('#main > .view:not([hidden]) table tbody tr'); row?.click(); return Boolean(row); })) {
-        await page.waitForTimeout(300);
+        await atRest(page);
         for (const problem of await page.evaluate(controlProblems)) problems.add(`view ${view} sheet: ${problem}`);
       }
       const tabs = await page.$$eval('#main > .view:not([hidden]) [role=tab]', found => found.filter(tab => (tab as HTMLElement).offsetParent).length);
       for (let index = 0; index < tabs; index++) {
         await page.evaluate(i => ([...document.querySelectorAll('#main > .view:not([hidden]) [role=tab]')].filter(tab => (tab as HTMLElement).offsetParent)[i] as HTMLElement)?.click(), index);
+        await atRest(page);
         for (const problem of await page.evaluate(controlProblems)) problems.add(`view ${view} tab ${index}: ${problem}`);
       }
     }
@@ -103,12 +121,14 @@ test('Studio\'s view panel fits every view at its narrowest, default and widest'
       localStorage.setItem('uswarm_sidebar', JSON.stringify('expanded'));
       if (kept) localStorage.setItem('uswarm_panel_width', String(kept));
     }, panel);
+    // Engines answering on this machine's own ports are left out, so every run judges the same page.
+    await page.route('**/api/engines', route => route.fulfill({ json: [] }));
     await page.goto(node.url);
     await page.locator('#toolbar').waitFor({ state: 'visible' });
     const problems = new Set<string>();
     for (const view of await page.$$eval('[data-nav]', items => items.map(item => (item as HTMLElement).dataset.view))) {
       await page.evaluate(name => (document.querySelector(`[data-nav][data-view="${name}"]`) as HTMLElement).click(), view);
-      await page.waitForTimeout(300);
+      await atRest(page);
       for (const problem of await page.evaluate(panelProblems)) problems.add(`${view}: ${problem}`);
     }
     assert.deepEqual([...problems], [], `the panel at its ${label} width (${width}x${height})`);

@@ -676,6 +676,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/memory-event-repository.ts` | An in-memory event store for the test relay, used when `better-sqlite3` has no build for this Node.js |
 | `tests/support/memory-stream.ts` | One side of an iroh stream held in memory, for tests that send exactly what a hostile peer would |
 | `tests/support/hub-tree.ts` | What Hugging Face's tree API lists for a repository's files, with their digests, for test servers that stand in for the hub |
+| `tests/support/escaping.ts` | Checks that a component shows hostile text exactly as `esc` writes it, as many times as it was given, and none of it as markup |
 | `tests/support/requirements.ts` | Checks once per process which optional pieces the machine has, so a test that needs a missing one is skipped with its reason |
 | `tests/support/schema-check.ts` | Checks a value against a schema of the OpenAPI spec |
 | `tests/support/test-engines.ts` | Puts the llama.cpp build `npm run test:setup` downloaded first on PATH |

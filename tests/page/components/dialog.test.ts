@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pageModule } from '../../support/page-imports.ts';
+import { HOSTILE, assertEscaped } from '../../support/escaping.ts';
 
 // components/dialog.ts: the modal Dialog pattern.
 const { dialogActionFor, dialogHtml, trappedFocus, DIALOG_TITLE_ID } = await pageModule('components/dialog.ts');
 
 test('a dialog is titled by its heading, escaped', () => {
-  const html = dialogHtml({ title: '"><img src=x onerror=alert(1)>', body: '<p>x</p>' });
+  const html = dialogHtml({ title: HOSTILE, body: '<p>x</p>' });
   assert.match(html, new RegExp(`^<h2 id="${DIALOG_TITLE_ID}">`));
-  assert.doesNotMatch(html.slice(0, html.indexOf('</h2>')), /<img/);
+  assertEscaped(html.slice(0, html.indexOf('</h2>')));
   assert.match(dialogHtml({ title: 'T', titleTag: 'h3', body: '' }), /^<h3/);
 });
 

@@ -2,15 +2,24 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pageModule } from '../../support/page-imports.ts';
+import { HOSTILE, assertEscaped } from '../../support/escaping.ts';
 
 // components/copy-button.ts: a button that copies a text.
-const { copyButton, COPIED_NOTICE_MS } = await pageModule('components/copy-button.ts');
+const { copyButton, copyIconButton } = await pageModule('components/copy-button.ts');
 
-test('a copy button carries its text in data-copy, escaped', () => {
-  const html = copyButton('"><img src=x onerror=alert(1)>');
+test('a copy button carries exactly its text in data-copy, escaped, and says Copy', () => {
+  const html = copyButton(HOSTILE);
   assert.match(html, /class="btn btn-sm"/);
-  assert.match(html, /data-copy="/);
-  assert.doesNotMatch(html, /<img/);
-  assert.match(copyButton('x', { label: 'Copy key' }), />Copy key</);
-  assert.ok(COPIED_NOTICE_MS >= 1000);
+  assert.ok(html.includes('data-copy="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"'), html);
+  assertEscaped(html);
+  assert.match(html, />Copy</);
+  assert.match(copyButton('sk-123', { label: 'Copy key' }), /data-copy="sk-123"[^>]*>Copy key</);
+});
+
+test('a copy button drawn as its icon is named by its label and marked to show its icon again', () => {
+  const html = copyIconButton('peer-id', 'Copy peer ID');
+  assert.match(html, /aria-label="Copy peer ID"/);
+  assert.match(html, /data-copy="peer-id"/);
+  assert.match(html, /data-copy-icon/);
+  assert.match(html, /<svg[^>]*aria-hidden="true"/);
 });

@@ -1,12 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  MAX_BRANCHES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STOP_LENGTH, MAX_STOP_SEQUENCES, MAX_STORED_LENGTH, SAMPLING_FIELDS,
-  acceptedSampling, acceptsImages, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, markdownFileName, matchesSearch,
-  needsChatApproval, mergeConversations, newConversation, requestMessages, requestRouting, requestSampling, requestTurns, restoreConversations,
-  sortedConversations, switchBranch, trimConversations, typedSampling, validConversationStore, validImage, withImageParts,
-} from '../../../src/shared/ui/conversations.ts';
+import { acceptedSampling, acceptsImages, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, markdownFileName, matchesSearch, MAX_BRANCHES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STOP_LENGTH, MAX_STOP_SEQUENCES, MAX_STORED_LENGTH, mergeConversations, needsChatApproval, newConversation, requestMessages, requestRouting, requestSampling, requestTurns, restoreConversations, revokeChatApproval, SAMPLING_FIELDS, sortedConversations, switchBranch, trimConversations, typedSampling, validConversationStore, validImage, withImageParts } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
 import { DEFAULT_ROUTE, InvalidRequestError, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_STOP_SEQUENCES as NODE_MAX_STOP_SEQUENCES, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
@@ -140,6 +135,11 @@ test('off-device approval is specific to the current model and route and cannot 
   assert.equal(needsChatApproval({ ...approved, model_id: 'other' }, 'm', peer), true);
   assert.equal(needsChatApproval({ ...approved, messages: [] }, 'm', peer), true);
   assert.equal(needsChatApproval({ ...fresh, approved_destination: null }, 'm', peer), true);
+  // Revoking takes back the approval itself: the same conversation asks again for the same peer.
+  const revoked = structuredClone(approved);
+  revokeChatApproval(revoked);
+  assert.deepEqual([revoked.approved_destination, revoked.approved_model], [null, null]);
+  assert.equal(needsChatApproval(revoked, 'm', peer), true);
 });
 
 test('a conversation asks its peers for the route it chose, when the node offers it, and for the least bits per weight chosen for a listing, as the node reads a request', () => {

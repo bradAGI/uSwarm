@@ -164,7 +164,26 @@ test('random text renders safely and never throws', () => {
 
 test('deeply nested and very long hostile text is rendered in bounded time and depth', () => {
   const size = 20_000;
-  for (const source of ['>'.repeat(size), '- '.repeat(size), '*a '.repeat(size), '['.repeat(size), '`'.repeat(size) + 'a', '**a__b'.repeat(size), `${'*a'.repeat(size)}${'*'.repeat(size)}`, '|'.repeat(size), `${'  '.repeat(200)}- deep`]) {
-    assertSafe(render(source), source.slice(0, 40));
+  // How deep the tags of `html` nest at most.
+  const depthOf = (html: string) => {
+    let depth = 0;
+    let deepest = 0;
+    for (const [, closing, tag] of html.matchAll(/<(\/?)([a-z][a-z0-9]*)\b[^>]*>/g)) {
+      if (['br', 'hr', 'img', 'input'].includes(tag)) continue;
+      depth += closing ? -1 : 1;
+      deepest = Math.max(deepest, depth);
+    }
+    return deepest;
+  };
+  for (const source of ['>'.repeat(size), '- '.repeat(size), '*a '.repeat(size), '['.repeat(size), '`'.repeat(size) + 'a', '**a__b'.repeat(size), `${'*a'.repeat(size)}${'*'.repeat(size)}`, '|'.repeat(size), `${'  '.repeat(200)}- deep`, `${'> '.repeat(size)}x`, `${'**'.repeat(size)}x${'**'.repeat(size)}`]) {
+    const started = performance.now();
+    const html = render(source);
+    const took = performance.now() - started;
+    assertSafe(html, source.slice(0, 40));
+    // Rendering stops nesting at six levels of quotes, lists and emphasis; a few wrapping tags
+    // (a list item's paragraph, a code block's frame) sit around them.
+    assert.ok(depthOf(html) <= 12, `${JSON.stringify(source.slice(0, 20))}: tags nest ${depthOf(html)} deep`);
+    // Linear work on 20,000 characters takes milliseconds; quadratic work would take seconds.
+    assert.ok(took < 1500, `${JSON.stringify(source.slice(0, 20))}: rendered in ${Math.round(took)} ms`);
   }
 });
