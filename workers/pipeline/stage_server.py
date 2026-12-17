@@ -1508,8 +1508,10 @@ def _init_distributed_tp(device: str) -> tuple[Any, int, int, str]:
         torch.cuda.set_device(local_rank)
         effective_device = f"cuda:{local_rank}"
     if not dist.is_initialized():
+        import datetime as _dt
         backend = "nccl" if (torch.cuda.is_available() and dist.is_nccl_available()) else "gloo"
-        dist.init_process_group(backend=backend)
+        # Use a 30-day process-group timeout so 24/7 idle TP>1 Public Swarm servers never hit NCCL's 30m watchdog.
+        dist.init_process_group(backend=backend, timeout=_dt.timedelta(days=30))
     return dist, int(dist.get_rank()), int(dist.get_world_size()), effective_device
 
 
@@ -1736,8 +1738,19 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                                     _drain_until(last_batch_seq + 1)
                                     if conn_broken or stop:
                                         break
-                                last_fifo_seq = cur_seq
-                                fwd_queue.put((cur_seq, op, meta, payload))
+                                # Single-stage zero-overhead fast path: when no prior pipelined work is in flight
+                                # and there is no downstream direct stage to overlap with, run inline on the reader
+                                # thread to avoid queue/condvar thread-switch latency (~0.5-1.0 ms/step).
+                                if (
+                                    op == OP_FORWARD
+                                    and server.direct_next is None
+                                    and last_fifo_seq < next_write_seq
+                                    and fwd_queue.empty()
+                                ):
+                                    _run_and_emit(cur_seq, op, meta, payload)
+                                else:
+                                    last_fifo_seq = cur_seq
+                                    fwd_queue.put((cur_seq, op, meta, payload))
                             else:
                                 # Control ops (OP_OPEN, OP_CLOSE, OP_INFO, OP_TRUNCATE, connect/disconnect_direct):
                                 # drain all prior pipelined work before executing so there are zero races.

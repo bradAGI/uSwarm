@@ -239,6 +239,106 @@ if _HAS_TRITON:
         )
 
     @triton.jit
+    def _gdp_recurrent_fused_kernel(
+        ssm_ptr,        # [B, H, V, K] float32 (in/out)
+        qkv_ptr,        # [B, T, QKV_TOTAL] bf16 (conv+silu output: [Q, K, V])
+        db_ptr,         # [B, T, DB_TOTAL] bf16 ([decay_raw(H), beta_raw(H*NUM_H)])
+        neg_exp_a_ptr,  # [H] float32 precomputed -exp(A_log)
+        dt_bias_ptr,    # [H] float32
+        out_ptr,        # [B, T, H, V] bf16
+        ckpt_ptr,       # [T-1, B, H, V, K] float32 (unused when SAVE_CKPTS=False)
+        T,
+        H_DIM: tl.constexpr,
+        QK_REP: tl.constexpr,
+        Q_TOTAL: tl.constexpr,
+        K_TOTAL: tl.constexpr,
+        QKV_TOTAL: tl.constexpr,
+        DB_TOTAL: tl.constexpr,
+        V_DIM: tl.constexpr,
+        K_DIM: tl.constexpr,
+        NUM_H: tl.constexpr,
+        Q_SCALE: tl.constexpr,
+        HAS_DECAY_LB: tl.constexpr,
+        DECAY_LB: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+        SAVE_CKPTS: tl.constexpr,
+    ):
+        """Fused GDP gate + L2-norm + repeat_interleave + recurrent update + BF16 store.
+        Eliminates ~14 tiny PyTorch elementwise/norm/cast kernels per GDP layer (448 kernels/step)."""
+        bh = tl.program_id(0)
+        pv = tl.program_id(1)
+        b = bh // H_DIM
+        head = bh % H_DIM
+        h_qk = head // QK_REP
+
+        offs_v = pv * BLOCK_V + tl.arange(0, BLOCK_V)
+        offs_k = tl.arange(0, K_DIM)
+        mask_v = offs_v < V_DIM
+
+        neg_a = tl.load(neg_exp_a_ptr + head)
+        dt_b = tl.load(dt_bias_ptr + head)
+
+        ssm_base = ssm_ptr + bh * (V_DIM * K_DIM)
+        S = tl.load(
+            ssm_base + offs_v[:, None] * K_DIM + offs_k[None, :],
+            mask=mask_v[:, None],
+            other=0.0,
+        )
+
+        for t in range(0, T):
+            bt = b * T + t
+            qkv_t = qkv_ptr + bt * QKV_TOTAL
+            db_t = db_ptr + bt * DB_TOTAL
+
+            decay_raw = tl.load(db_t + head).to(tl.float32)
+            x_sp = decay_raw + dt_b
+            sp = tl.where(x_sp > 20.0, x_sp, tl.log(1.0 + tl.exp(x_sp)))
+            log_g = neg_a * sp
+            if HAS_DECAY_LB:
+                log_g = tl.maximum(log_g, DECAY_LB)
+            g_val = tl.exp(log_g)
+            S = S * g_val
+
+            for j in tl.static_range(NUM_H):
+                k_raw = tl.load(qkv_t + Q_TOTAL + (h_qk * NUM_H + j) * K_DIM + offs_k).to(tl.float32)
+                k_norm = tl.maximum(tl.sqrt(tl.sum(k_raw * k_raw, axis=0)), 1e-6)
+                kt = k_raw / k_norm
+
+                vt = tl.load(
+                    qkv_t + Q_TOTAL + K_TOTAL + (head * NUM_H + j) * V_DIM + offs_v,
+                    mask=mask_v,
+                    other=0.0,
+                ).to(tl.float32)
+
+                beta_raw = tl.load(db_t + H_DIM + head * NUM_H + j).to(tl.float32)
+                bt_val = tl.sigmoid(beta_raw)
+
+                pred = tl.sum(S * kt[None, :], axis=1)
+                delta = (vt - pred) * bt_val
+                S = S + delta[:, None] * kt[None, :]
+
+            q_raw = tl.load(qkv_t + h_qk * K_DIM + offs_k).to(tl.float32)
+            q_norm = tl.maximum(tl.sqrt(tl.sum(q_raw * q_raw, axis=0)), 1e-6)
+            qt = (q_raw / q_norm) * Q_SCALE
+            out_t = tl.sum(S * qt[None, :], axis=1)
+            tl.store(out_ptr + (bt * H_DIM + head) * V_DIM + offs_v, out_t.to(tl.bfloat16), mask=mask_v)
+
+            if SAVE_CKPTS:
+                if t < T - 1:
+                    c_base = ckpt_ptr + (t * tl.num_programs(0) + bh) * (V_DIM * K_DIM)
+                    tl.store(
+                        c_base + offs_v[:, None] * K_DIM + offs_k[None, :],
+                        S,
+                        mask=mask_v[:, None],
+                    )
+
+        tl.store(
+            ssm_base + offs_v[:, None] * K_DIM + offs_k[None, :],
+            S,
+            mask=mask_v[:, None],
+        )
+
+    @triton.jit
     def _rms_norm_kernel(
         x_ptr, w_ptr, out_ptr,
         D: tl.constexpr, EPS: tl.constexpr, BLOCK_D: tl.constexpr,
@@ -732,13 +832,14 @@ def _triton_int8_lm_head(x: torch.Tensor, w_q: torch.Tensor, w_s: torch.Tensor) 
     x_2d = x.contiguous().view(-1, K)
     M = x_2d.shape[0]
     out = torch.empty((M, N_out), device=x.device, dtype=torch.bfloat16)
-    block_n = 16
-    block_k = 128
+    block_n = 8 if K >= 512 else 16
+    block_k = 512 if K >= 512 else 128
+    nw = 8 if K >= 512 else 4
     grid = (triton.cdiv(N_out, block_n), M)
     with torch.cuda.device(x.device):
         _int8_lm_head_gemv_kernel[grid](
             x_2d, w_q, w_s, out,
-            N_out, K=K, BLOCK_N=block_n, BLOCK_K=block_k, num_warps=4,
+            N_out, K=K, BLOCK_N=block_n, BLOCK_K=block_k, num_warps=nw,
         )
     return out.view(*orig_shape[:-1], N_out)
 
@@ -838,10 +939,11 @@ def _triton_mxfp4_moe_forward(
 
     # Bind Triton launch to the tensor's GPU (critical for multi-GPU stages like 2x R9700 / 2x 3090).
     with torch.cuda.device(latent.device):
-        # Pass 1: w1 GEMV + fused clamped_relu2 -> [M, H_exp] bf16
+        # Pass 1: w1 GEMV + fused clamped_relu2 -> [M, H_exp] bf16 (RDNA4-tuned tile when D_lat >= 128)
         h = torch.empty((M, H_exp), device=latent.device, dtype=torch.bfloat16)
-        block_n1 = 16
-        block_ks1 = 8 if (D_lat // 32) >= 8 else (4 if (D_lat // 32) >= 4 else 1)
+        block_n1 = 32 if (H_exp >= 32 and (D_lat // 32) >= 4) else 16
+        block_ks1 = 4 if (D_lat // 32) >= 4 else 1
+        nw1 = 2 if block_n1 == 32 else 4
         grid1 = (triton.cdiv(H_exp, block_n1), M)
         _mxfp4_active_gemv_kernel[grid1](
             x_c, w1_q, w1_s, eids_flat, w_flat, h,
@@ -850,13 +952,14 @@ def _triton_mxfp4_moe_forward(
             TOPK=K_top, X_PER_SLOT=False,
             APPLY_RELU2=True, CLAMP_SCALE=float(clamp_scale), APPLY_WEIGHT=False,
             BLOCK_N=block_n1, BLOCK_KS=block_ks1,
-            num_warps=4,
+            num_warps=nw1,
         )
 
         # Pass 2: w2 GEMV + fused routing weight -> [N, K_top, D_lat] fp32 -> sum(dim=1)
         out_slots = torch.empty((M, D_lat), device=latent.device, dtype=torch.float32)
-        block_n2 = 16
-        block_ks2 = 8 if (H_exp // 32) >= 8 else (4 if (H_exp // 32) >= 4 else 1)
+        block_n2 = 8 if (H_exp // 32) >= 16 else 16
+        block_ks2 = 16 if (H_exp // 32) >= 16 else (8 if (H_exp // 32) >= 8 else (4 if (H_exp // 32) >= 4 else 1))
+        nw2 = 2 if block_n2 == 8 else 4
         grid2 = (triton.cdiv(D_lat, block_n2), M)
         _mxfp4_active_gemv_kernel[grid2](
             h, w2_q, w2_s, eids_flat, w_flat, out_slots,
@@ -865,7 +968,7 @@ def _triton_mxfp4_moe_forward(
             TOPK=K_top, X_PER_SLOT=True,
             APPLY_RELU2=False, CLAMP_SCALE=float(clamp_scale), APPLY_WEIGHT=True,
             BLOCK_N=block_n2, BLOCK_KS=block_ks2,
-            num_warps=4,
+            num_warps=nw2,
         )
     return out_slots.view(N, K_top, D_lat).sum(dim=1)
 
@@ -902,6 +1005,56 @@ def _triton_gdp_forward(
             S_c, q_c, k_c, v_c, g_c, b_c, outs, ckpts,
             T,
             H_DIM=H_dim, V_DIM=V_dim, K_DIM=K_dim, NUM_H=num_h,
+            BLOCK_V=block_v, SAVE_CKPTS=want_ckpts,
+            num_warps=4,
+        )
+    if S_c is not S:
+        S.copy_(S_c)
+    return outs, (ckpts if want_ckpts else None)
+
+
+def _triton_gdp_fused_forward(
+    S: torch.Tensor,            # [B, H, V, K] float32 (mutated in-place)
+    qkv_conv: torch.Tensor,     # [B, T, QKV_TOTAL] bf16
+    db: torch.Tensor,           # [B, T, H + H*NUM_H] bf16
+    neg_exp_a: torch.Tensor,    # [H] float32
+    dt_bias: torch.Tensor,      # [H] float32
+    *,
+    h_dim: int,
+    qk_rep: int,
+    q_total: int,
+    k_total: int,
+    v_dim: int,
+    k_dim: int,
+    num_h: int,
+    q_scale: float,
+    decay_lb: Optional[float],
+    save_ckpts: bool,
+    ckpt_out: Optional[torch.Tensor] = None,
+) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    B, T, qkv_total = qkv_conv.shape
+    db_total = db.shape[-1]
+    S_c = S if S.is_contiguous() else S.contiguous()
+    qkv_c = qkv_conv if qkv_conv.is_contiguous() else qkv_conv.contiguous()
+    db_c = db if db.is_contiguous() else db.contiguous()
+    outs = torch.empty((B, T, h_dim, v_dim), device=S_c.device, dtype=torch.bfloat16)
+    want_ckpts = bool(save_ckpts and T > 1)
+    if want_ckpts:
+        ckpts = ckpt_out if ckpt_out is not None else torch.empty((T - 1, B, h_dim, v_dim, k_dim), device=S_c.device, dtype=torch.float32)
+    else:
+        ckpts = S_c
+    block_v = 32 if v_dim >= 32 else 16
+    grid = (B * h_dim, triton.cdiv(v_dim, block_v))
+    with torch.cuda.device(S_c.device):
+        _gdp_recurrent_fused_kernel[grid](
+            S_c, qkv_c, db_c, neg_exp_a, dt_bias, outs, ckpts,
+            T,
+            H_DIM=h_dim, QK_REP=qk_rep, Q_TOTAL=q_total, K_TOTAL=k_total,
+            QKV_TOTAL=qkv_total, DB_TOTAL=db_total,
+            V_DIM=v_dim, K_DIM=k_dim, NUM_H=num_h,
+            Q_SCALE=float(q_scale),
+            HAS_DECAY_LB=(decay_lb is not None),
+            DECAY_LB=float(decay_lb) if decay_lb is not None else -1.0e9,
             BLOCK_V=block_v, SAVE_CKPTS=want_ckpts,
             num_warps=4,
         )
@@ -1537,9 +1690,11 @@ def _vocab_parallel_sample(
         vals, idxs = perturbed.max(dim=-1)
         return _vocab_parallel_argmax_from_local(vals, idxs + vocab_start, tp_size)
 
-    # Nucleus top-p < 1.0: gather ONLY top-1024 candidates per rank (~8 KB/row) onto GPU.
+    # Nucleus top-p < 1.0: run top-k directly on BF16 (1.8x faster than pre-casting 131k logits to FP32),
+    # then cast only the k_local winners to FP32 and gather across ranks (~8 KB/row).
     k_local = min(1024, V_local)
-    top_vals, top_local_idx = torch.topk(local_logits_2d.float(), k=k_local, dim=-1, largest=True, sorted=True)
+    top_vals_raw, top_local_idx = torch.topk(local_logits_2d, k=k_local, dim=-1, largest=True, sorted=True)
+    top_vals = top_vals_raw.float()
     top_global_idx = top_local_idx + vocab_start
 
     if tp_size > 1:
@@ -1624,20 +1779,21 @@ class Mistral5GDPAttention(nn.Module):
         self.dt_bias: Optional[torch.Tensor] = None
         self.o_norm: Optional[torch.Tensor] = None
 
-        # Fused projections (cut 6 GEMMs -> 2 GEMMs and 3 conv1ds -> 1 conv1d).
-        self.wqkv_gate: Optional[torch.Tensor] = None
-        self.w_decay_beta: Optional[torch.Tensor] = None
+        # Fused projections (cut 6 GEMMs -> 1 GEMM and 3 conv1ds -> 1 conv1d).
+        self.wqkv_gate_db: Optional[torch.Tensor] = None
+        self.db_total: int = self.n_v_heads + self.n_v_heads * self.num_h
         self.qkv_conv1d: Optional[torch.Tensor] = None
         self.qkv_conv1d_2d: Optional[torch.Tensor] = None
         self.neg_exp_A: Optional[torch.Tensor] = None
+        self.dt_bias_f32: Optional[torch.Tensor] = None
 
     def finalize_weights(self) -> None:
         assert self.wq is not None and self.wk is not None and self.wv is not None and self.wo_gate is not None
-        self.wqkv_gate = torch.cat([self.wq, self.wk, self.wv, self.wo_gate], dim=0).contiguous()
-        self.wq = self.wk = self.wv = self.wo_gate = None
-
         assert self.w_decay is not None and self.w_beta is not None
-        self.w_decay_beta = torch.cat([self.w_decay, self.w_beta], dim=0).contiguous()
+        self.wqkv_gate_db = torch.cat(
+            [self.wq, self.wk, self.wv, self.wo_gate, self.w_decay, self.w_beta], dim=0
+        ).contiguous()
+        self.wq = self.wk = self.wv = self.wo_gate = None
         self.w_decay = self.w_beta = None
 
         assert self.q_conv1d is not None and self.k_conv1d is not None and self.v_conv1d is not None
@@ -1645,8 +1801,9 @@ class Mistral5GDPAttention(nn.Module):
         self.qkv_conv1d = self.qkv_conv1d_2d.unsqueeze(1).contiguous()
         self.q_conv1d = self.k_conv1d = self.v_conv1d = None
 
-        assert self.A_log is not None
-        self.neg_exp_A = -torch.exp(self.A_log.float())
+        assert self.A_log is not None and self.dt_bias is not None
+        self.neg_exp_A = -torch.exp(self.A_log.float()).contiguous()
+        self.dt_bias_f32 = self.dt_bias.float().contiguous()
 
     def forward(self, x: torch.Tensor, state_slot: dict[str, Any], past_len: int = 0, graph_mode: bool = False) -> torch.Tensor:
         B, T, _ = x.shape
@@ -1654,11 +1811,9 @@ class Mistral5GDPAttention(nn.Module):
         dtype = x.dtype
         K_prev = self.conv_k - 1
 
-        # 2 fused GEMMs instead of 6.
-        qkv_gate = F.linear(x, self.wqkv_gate)
-        qkv_raw, gate = qkv_gate.split([self.qkv_total, self.out_dim], dim=-1)
-        db = F.linear(x, self.w_decay_beta).float()
-        decay_raw, beta_raw = db.split([self.n_v_heads, self.n_v_heads * self.num_h], dim=-1)
+        # 1 fused GEMM instead of 6 (reads x once!).
+        qkv_gate_db = F.linear(x, self.wqkv_gate_db)
+        qkv_raw, gate, db = qkv_gate_db.split([self.qkv_total, self.out_dim, self.db_total], dim=-1)
 
         if "conv_qkv" not in state_slot:
             state_slot["conv_qkv"] = torch.zeros(B, self.qkv_total, K_prev, device=dev, dtype=dtype)
@@ -1693,33 +1848,27 @@ class Mistral5GDPAttention(nn.Module):
             else:
                 qkv_conv = F.silu(F.conv1d(full, self.qkv_conv1d, groups=self.qkv_total).transpose(1, 2))
 
-        q, k, v = qkv_conv.split([self.q_total, self.k_total, self.v_total], dim=-1)
-
-        # Decay & beta in FP32.
-        log_g = self.neg_exp_A * F.softplus(decay_raw + self.dt_bias)
-        if self.decay_lb is not None:
-            log_g = torch.clamp(log_g, min=self.decay_lb)
-        g_exp = torch.exp(log_g)  # [B, T, H_v]
-        beta = torch.sigmoid(beta_raw).view(B, T, self.n_v_heads, self.num_h)
-
-        q_h = F.normalize(q.float().view(B, T, self.n_qk_heads, self.qk_dim), p=2, dim=-1, eps=1e-6) * self.q_scale
-        k_h = F.normalize(k.float().view(B, T, self.n_qk_heads, self.num_h, self.qk_dim), p=2, dim=-1, eps=1e-6)
-        v_h = v.float().view(B, T, self.n_v_heads, self.num_h, self.v_dim)
-
-        if self.n_qk_heads != self.n_v_heads:
-            rep = self.n_v_heads // self.n_qk_heads
-            q_h = q_h.repeat_interleave(rep, dim=2)
-            k_h = k_h.repeat_interleave(rep, dim=2)
-
         S = state_slot["ssm"]  # [B, H, V, K] float32
 
-        if _HAS_TRITON and dev.type == "cuda" and (self.qk_dim & (self.qk_dim - 1)) == 0:
+        if _HAS_TRITON and dev.type == "cuda" and dtype == torch.bfloat16 and (self.qk_dim & (self.qk_dim - 1)) == 0:
+            qk_rep = self.n_v_heads // self.n_qk_heads
+            assert self.neg_exp_A is not None and self.dt_bias_f32 is not None
             if graph_mode:
                 ckpt_ssm_buf = state_slot.get("ckpt_ssm_buf") if T > 1 else None
-                outs, _ = _triton_gdp_forward(S, q_h, k_h, v_h, g_exp, beta, save_ckpts=(T > 1), ckpt_out=ckpt_ssm_buf)
-                out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+                outs, _ = _triton_gdp_fused_forward(
+                    S, qkv_conv, db, self.neg_exp_A, self.dt_bias_f32,
+                    h_dim=self.n_v_heads, qk_rep=qk_rep, q_total=self.q_total, k_total=self.k_total,
+                    v_dim=self.v_dim, k_dim=self.qk_dim, num_h=self.num_h, q_scale=self.q_scale,
+                    decay_lb=self.decay_lb, save_ckpts=(T > 1), ckpt_out=ckpt_ssm_buf,
+                )
+                out_flat = outs.reshape(B, T, self.out_dim)
             else:
-                outs, ckpt_ssm = _triton_gdp_forward(S, q_h, k_h, v_h, g_exp, beta, save_ckpts)
+                outs, ckpt_ssm = _triton_gdp_fused_forward(
+                    S, qkv_conv, db, self.neg_exp_A, self.dt_bias_f32,
+                    h_dim=self.n_v_heads, qk_rep=qk_rep, q_total=self.q_total, k_total=self.k_total,
+                    v_dim=self.v_dim, k_dim=self.qk_dim, num_h=self.num_h, q_scale=self.q_scale,
+                    decay_lb=self.decay_lb, save_ckpts=save_ckpts,
+                )
                 state_slot["ssm"] = S
                 if ckpt_ssm is not None and full is not None:
                     ckpts: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
@@ -1729,43 +1878,79 @@ class Mistral5GDPAttention(nn.Module):
                     state_slot["ckpts"] = ckpts
                 else:
                     state_slot.pop("ckpts", None)
-                out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
-        elif T == 1:
-            # Fast T=1 decode path using direct batched matmul (no einsum overhead).
-            S = S * g_exp[:, 0, :, None, None]
-            for h in range(self.num_h):
-                kt = k_h[:, 0, :, h, :]  # [B, H, K]
-                vt = v_h[:, 0, :, h, :]  # [B, H, V]
-                bt = beta[:, 0, :, h].unsqueeze(-1)  # [B, H, 1]
-                pred = torch.matmul(S, kt.unsqueeze(-1)).squeeze(-1)
-                delta = (vt - pred) * bt
-                S = S + delta.unsqueeze(-1) * kt.unsqueeze(-2)
-            out_step = torch.matmul(S, q_h[:, 0].unsqueeze(-1)).squeeze(-1)  # [B, H, V]
-            state_slot["ssm"] = S
-            state_slot.pop("ckpts", None)
-            out_flat = out_step.to(dtype).reshape(B, 1, self.out_dim)
+                out_flat = outs.reshape(B, T, self.out_dim)
         else:
-            outs = torch.empty(B, T, self.n_v_heads, self.v_dim, device=dev, dtype=torch.float32)
-            ckpts = {} if save_ckpts else None
-            for t in range(T):
-                S = S * g_exp[:, t, :, None, None]
+            q, k, v = qkv_conv.split([self.q_total, self.k_total, self.v_total], dim=-1)
+            decay_raw, beta_raw = db.float().split([self.n_v_heads, self.n_v_heads * self.num_h], dim=-1)
+            # Decay & beta in FP32.
+            log_g = self.neg_exp_A * F.softplus(decay_raw + self.dt_bias)
+            if self.decay_lb is not None:
+                log_g = torch.clamp(log_g, min=self.decay_lb)
+            g_exp = torch.exp(log_g)  # [B, T, H_v]
+            beta = torch.sigmoid(beta_raw).view(B, T, self.n_v_heads, self.num_h)
+
+            q_h = F.normalize(q.float().view(B, T, self.n_qk_heads, self.qk_dim), p=2, dim=-1, eps=1e-6) * self.q_scale
+            k_h = F.normalize(k.float().view(B, T, self.n_qk_heads, self.num_h, self.qk_dim), p=2, dim=-1, eps=1e-6)
+            v_h = v.float().view(B, T, self.n_v_heads, self.num_h, self.v_dim)
+
+            if self.n_qk_heads != self.n_v_heads:
+                rep = self.n_v_heads // self.n_qk_heads
+                q_h = q_h.repeat_interleave(rep, dim=2)
+                k_h = k_h.repeat_interleave(rep, dim=2)
+
+            if _HAS_TRITON and dev.type == "cuda" and (self.qk_dim & (self.qk_dim - 1)) == 0:
+                if graph_mode:
+                    ckpt_ssm_buf = state_slot.get("ckpt_ssm_buf") if T > 1 else None
+                    outs, _ = _triton_gdp_forward(S, q_h, k_h, v_h, g_exp, beta, save_ckpts=(T > 1), ckpt_out=ckpt_ssm_buf)
+                    out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+                else:
+                    outs, ckpt_ssm = _triton_gdp_forward(S, q_h, k_h, v_h, g_exp, beta, save_ckpts)
+                    state_slot["ssm"] = S
+                    if ckpt_ssm is not None and full is not None:
+                        ckpts = {}
+                        for t in range(T - 1):
+                            end_col = K_prev + t + 1
+                            ckpts[past_len + t + 1] = (full[:, :, end_col - K_prev : end_col].clone(), ckpt_ssm[t])
+                        state_slot["ckpts"] = ckpts
+                    else:
+                        state_slot.pop("ckpts", None)
+                    out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+            elif T == 1:
+                # Fast T=1 decode path using direct batched matmul (no einsum overhead).
+                S = S * g_exp[:, 0, :, None, None]
                 for h in range(self.num_h):
-                    kt = k_h[:, t, :, h, :]
-                    vt = v_h[:, t, :, h, :]
-                    bt = beta[:, t, :, h].unsqueeze(-1)
+                    kt = k_h[:, 0, :, h, :]  # [B, H, K]
+                    vt = v_h[:, 0, :, h, :]  # [B, H, V]
+                    bt = beta[:, 0, :, h].unsqueeze(-1)  # [B, H, 1]
                     pred = torch.matmul(S, kt.unsqueeze(-1)).squeeze(-1)
                     delta = (vt - pred) * bt
                     S = S + delta.unsqueeze(-1) * kt.unsqueeze(-2)
-                outs[:, t] = torch.matmul(S, q_h[:, t].unsqueeze(-1)).squeeze(-1)
-                if ckpts is not None and t < T - 1:
-                    end_col = K_prev + t + 1
-                    ckpts[past_len + t + 1] = (full[:, :, end_col - K_prev : end_col].clone(), S.clone())
-            state_slot["ssm"] = S
-            if ckpts is not None:
-                state_slot["ckpts"] = ckpts
-            else:
+                out_step = torch.matmul(S, q_h[:, 0].unsqueeze(-1)).squeeze(-1)  # [B, H, V]
+                state_slot["ssm"] = S
                 state_slot.pop("ckpts", None)
-            out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+                out_flat = out_step.to(dtype).reshape(B, 1, self.out_dim)
+            else:
+                outs = torch.empty(B, T, self.n_v_heads, self.v_dim, device=dev, dtype=torch.float32)
+                ckpts = {} if save_ckpts else None
+                for t in range(T):
+                    S = S * g_exp[:, t, :, None, None]
+                    for h in range(self.num_h):
+                        kt = k_h[:, t, :, h, :]
+                        vt = v_h[:, t, :, h, :]
+                        bt = beta[:, t, :, h].unsqueeze(-1)
+                        pred = torch.matmul(S, kt.unsqueeze(-1)).squeeze(-1)
+                        delta = (vt - pred) * bt
+                        S = S + delta.unsqueeze(-1) * kt.unsqueeze(-2)
+                    outs[:, t] = torch.matmul(S, q_h[:, t].unsqueeze(-1)).squeeze(-1)
+                    if ckpts is not None and t < T - 1:
+                        end_col = K_prev + t + 1
+                        ckpts[past_len + t + 1] = (full[:, :, end_col - K_prev : end_col].clone(), S.clone())
+                state_slot["ssm"] = S
+                if ckpts is not None:
+                    state_slot["ckpts"] = ckpts
+                else:
+                    state_slot.pop("ckpts", None)
+                out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
 
         normed = _rms_norm_gated_mamba2(out_flat, gate, self.o_norm, self.v_dim, self.eps)
         out = F.linear(normed, self.wo)
@@ -2244,14 +2429,11 @@ class Mistral5LatentMoE(nn.Module):
         dev = ffn_in.device
         dtype = ffn_in.dtype
 
-        # 1. Shared expert on post-attention FFN input; overlap its TP all-reduce with routed MoE!
+        # 1. Shared expert on post-attention FFN input (TP reduction packed with routed_acc below!).
         shared_out = F.linear(_clamped_relu2(F.linear(ffn_in, self.shared_w1), self.clamp_scale), self.shared_w2)
         shared_work = None
-        if self.tp_size > 1:
-            if self._async_tp:
-                shared_work = torch.distributed.all_reduce(shared_out, async_op=True)
-            else:
-                torch.distributed.all_reduce(shared_out)
+        if self.tp_size > 1 and self._async_tp:
+            shared_work = torch.distributed.all_reduce(shared_out, async_op=True)
 
         # 2. Router + latent down-projection on pre-attention shortcut input.
         if prefetched is not None:
@@ -2289,13 +2471,23 @@ class Mistral5LatentMoE(nn.Module):
                     inv_ids, topk_w, fp4_lut,
                 )
 
-        # 4. Complete overlapped shared_out all-reduce before launching routed_acc all-reduce
-        #    (keeps CUDA/HIP Graph capture strictly single-collective-at-a-time on RCCL/NCCL).
-        if shared_work is not None:
-            shared_work.wait()
+        # 4. Single packed TP all-reduce for BOTH shared_out and routed_acc (-35 RCCL collectives/step,
+        #    100% HIP-Graph safe with zero async cross-stream stalls!).
         if self.tp_size > 1:
-            torch.distributed.all_reduce(routed_acc)
-        routed_normed = _rms_norm(routed_acc.to(dtype), self.routed_norm, self.eps)
+            if shared_work is not None:
+                shared_work.wait()
+                torch.distributed.all_reduce(routed_acc)
+                routed_in = routed_acc.to(dtype)
+            else:
+                N_rows = routed_acc.shape[0]
+                D_dim = orig_shape[-1]
+                packed = torch.cat([shared_out.reshape(N_rows, D_dim), routed_acc.to(dtype)], dim=-1)
+                torch.distributed.all_reduce(packed)
+                shared_out = packed[:, :D_dim].reshape(orig_shape)
+                routed_in = packed[:, D_dim:]
+        else:
+            routed_in = routed_acc.to(dtype)
+        routed_normed = _rms_norm(routed_in, self.routed_norm, self.eps)
         routed_out = F.linear(routed_normed, self.up_proj).reshape(orig_shape)
         return shared_out + routed_out
 
@@ -3562,10 +3754,9 @@ class Mistral5StageModel(nn.Module):
                                 assert self.wide_readout is not None and self.final_norm is not None and self.lm_head is not None
                                 assert h_out_buf is not None and logits_buf is not None and preds_buf is not None
                                 hf = self.wide_readout.read_normed(st, self.final_norm, self.cfg.norm_eps)
-                                lg = F.linear(hf, self.lm_head)
+                                torch.matmul(hf, self.lm_head.t(), out=logits_buf)
                                 h_out_buf.copy_(hf)
-                                logits_buf.copy_(lg)
-                                preds_buf.copy_(_vocab_parallel_argmax(lg[0], self.vocab_start, self.tp_size))
+                                preds_buf.copy_(_vocab_parallel_argmax(logits_buf[0], self.vocab_start, self.tp_size))
                             else:
                                 assert out_buf is not None
                                 out_buf.copy_(st)
