@@ -213,6 +213,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const drawnTheme = () => page.evaluate(() => document.documentElement.dataset.theme);
   const before = await theme();
   await page.locator('#theme-toggle').click();
+  // The theme changes inside a view transition, a moment after the click.
+  await page.waitForFunction(was => document.getElementById('theme-toggle').dataset.theme !== was, before);
   const chosen = await theme();
   assert.notEqual(chosen, before);
   const drawnChosen = await drawnTheme();
