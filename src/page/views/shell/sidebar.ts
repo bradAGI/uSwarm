@@ -18,7 +18,7 @@ import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
 import { icon } from '../../components/icon.ts';
 import type { IconName } from '../../components/icon.ts';
-import { loadDiscover, openDiscover, renderDiscover } from '../discover/discover-list.ts';
+import { loadDiscover, renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { renderModels } from '../models/models-view.ts';
 import { loadStarter, needsStarter } from '../models/starter.ts';
@@ -378,10 +378,6 @@ export function mountSidebar() {
     if (tab) showPeersTopTab(tab.dataset.peersView);
   });
   wireTablistKeys($('peers-top-tabs'), tab => showPeersTopTab(tab.dataset.peersView));
-  $('models-get-btn').addEventListener('click', () => {
-    update({ discoverWantedMode: false });
-    openDiscover();
-  });
 
   $('list-search').addEventListener('input', (e: Event & { target: HTMLInputElement }) => {
     const value = e.target.value;
