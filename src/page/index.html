@@ -786,6 +786,10 @@
                 <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT IP announcements, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
               </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-peer_images">Answer peers' requests that carry images</label><p class="setting-row__hint" id="s-peer_images-hint">Off by default. The built-in content check reads text only, so an image a stranger sends reaches your engine unchecked. Turn this on only with a safety model (Limits &amp; rates) that reads images too. Your own chats always carry images.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-peer_images" aria-describedby="s-peer_images-hint" data-tip="Serve peers' image requests, which the text-only content check cannot read"></div>
+              </div>
             </div>
           </div>
 
