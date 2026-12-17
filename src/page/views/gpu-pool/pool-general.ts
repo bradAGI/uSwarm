@@ -9,7 +9,7 @@ import { emptyState } from '../../components/empty-state.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { facts } from '../models/model-facts.ts';
-import { swarmDisplayName } from './pool-models.ts';
+import { findLivePoolMatch, swarmDisplayName } from './pool-models.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
 
 export function renderPoolGeneral(view: PoolSnapshot) {
@@ -26,7 +26,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
   if (genPiecesEl && genFactsEl) {
     if (!selectedEntry) {
       genPiecesEl.hidden = true;
-      part('pool-general-facts').html = emptyState('Select or add a model above to inspect its transfer, layer map, and privacy status.', { block: true, iconName: 'pool', headline: 'Nothing selected' });
+      part('pool-general-facts').html = emptyState('Select a split above to inspect its layer map, memory, and privacy status.', { block: true, iconName: 'pool', headline: 'Nothing selected' });
     } else {
       genPiecesEl.hidden = false;
       const remoteStages = selRunning ? stages.filter(s => s.role === 'remote' || s.role === 'remote-head') : [];
@@ -120,8 +120,14 @@ export function renderPoolGeneral(view: PoolSnapshot) {
         ? `<span class="mono">${esc(pipeline.url)}</span> ${copyButton(pipeline.url, { kind: 'inline' })}`
         : '<span class="muted">Not started</span>';
 
+      const liveMatch = !selRunning ? findLivePoolMatch(selectedEntry.repo) : null;
+      const liveFact = liveMatch
+        ? `${stateChip('Live', 'ok')} <span>${esc(liveMatch.name)} on ${esc(liveMatch.source)}${liveMatch.tps ? ` · ${esc(String(liveMatch.tps))} tok/s` : ''}</span> ${button({ tip: `Open ${liveMatch.name} in Chat without downloading`, label: 'Open in Chat', kind: 'inline', data: { poolOpenChat: liveMatch.modelId } })}`
+        : null;
+
       part('pool-general-facts').html = facts([
         ['Status', statusFact],
+        ...(liveFact ? [['Also live', liveFact] as [string, string]] : []),
         ['Model', `<span class="mono">${esc(selectedEntry.repo)}</span>`],
         ['Speed', selRunning && pipeline.metrics?.tokens_per_second ? `<span class="mono"><strong>${esc(String(pipeline.metrics.tokens_per_second))} tok/s</strong></span>` : '<span class="muted">—</span>'],
         ['First token', selRunning && pipeline.metrics?.first_token_ms ? `<span class="mono">${esc(String(Math.round(pipeline.metrics.first_token_ms)))} ms</span>` : '<span class="muted">—</span>'],

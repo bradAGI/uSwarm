@@ -11,6 +11,8 @@ import { writeClipboard } from '../../components/copy-button.ts';
 import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
+import { escalateModelToPool } from '../gpu-pool/pool-controls.ts';
+import { splitRepoForModel } from '../gpu-pool/pool-models.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
@@ -53,11 +55,13 @@ export function showRowMenu(x, y, row) {
   const canSeedToggle = row.local && !row.listing && row.shareable && (row.seeded_only || row.can_seed_files);
   const isSeedEnabled = canSeedToggle && !row.seeding_disabled;
   const hubRepo = row.listing?.base ?? (row.converted_from || row.repository || (row.fingerprint?.kind === REVISION_KIND ? row.fingerprint.value.split('@')[0] : null));
+  const splitTarget = !row.cluster ? splitRepoForModel(row) : null;
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
   const items = [
     chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
+    splitTarget ? menuItem({ tip: 'Split this model across multiple GPUs in GPU Pool', label: 'Split across GPUs', html: icon('pool'), data: { rowAct: 'split-pool', val: splitTarget.repo } }) : '',
     canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
     canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over iroh P2P' : 'Let peers download its verified files over iroh P2P', label: isSeedEnabled ? 'Pause P2P file seeding' : 'Enable P2P file seeding', data: { rowAct: 'toggle-seed' } }) : '',
     (chatable || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
@@ -120,6 +124,7 @@ export function mountRowMenu() {
     if (!row) return;
     const act = item.dataset.rowAct;
     if (act === 'chat' && canChatRow(row)) chatWith(chatTargetOf(row));
+    else if (act === 'split-pool' && item.dataset.val) void escalateModelToPool(item.dataset.val);
     else if (act === 'download' && !row.local && !row.listing) {
       modelsPaneControl.expand();
       modelDownloadAction(downloadModel, row.model_id, null);

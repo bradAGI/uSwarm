@@ -14,9 +14,12 @@ import { wireTableSorts } from '../../components/data-table.ts';
 import { showStatus } from '../../components/toast.ts';
 import { closeAllMenus } from '../models/model-table.ts';
 import { switchView } from '../shell/sidebar.ts';
-import { savingCluster } from './pool-models.ts';
-import { renderGpuPool } from './gpu-pool-view.ts';
+import { esc } from '../../shared/ui/escape-html.ts';
+import { button } from '../../components/button.ts';
+import { closeDialog, DIALOG_DESCRIPTION_ID, openDialog } from '../../components/dialog.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
+import { estimateModelGb, findLivePoolMatch, savingCluster } from './pool-models.ts';
+import { renderGpuPool } from './gpu-pool-view.ts';
 
 export function showStatusMessage(message, tone) {
   const targetId = getState().currentView === 'pool' ? 'pool-status' : 'swarms-status';
@@ -53,6 +56,69 @@ export function hidePoolRowMenu(restoreFocus = false) {
   if (!menu || menu.hidden) return;
   menu.hidden = true;
   if (restoreFocus) $('pool-tbody').focus();
+}
+
+export function openLiveChatModel(modelId: string) {
+  update({ pendingChatPoolRepo: '' });
+  selectChatModel(modelId);
+  switchView('chat');
+  $('chat-prompt')?.focus();
+}
+
+// Escalates a model from Library or Get Models into GPU Pool as a split without starting yet.
+export async function escalateModelToPool(repo: string) {
+  const clean = String(repo || '').trim();
+  if (!clean) return;
+  const swarm = getState().node?.settings?.pipeline_swarm || 'auto';
+  addPoolModel(clean, swarm);
+  update({ selectedPoolRepo: clean });
+  const active = getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting';
+  if (!active) await saveCluster({ pipeline_model_dir: clean, pipeline_swarm: swarm });
+  switchView('pool');
+}
+
+// Guard before any GPU Pool start (toolbar, row menu, Chat quick-start, or external link):
+// if a peer or local engine already serves this model, offer instant Chat before downloading shards.
+// Returns true ONLY when the user explicitly chooses to split in GPU Pool (or when no live copy exists).
+export function confirmStartOrChatLive(repo: string): Promise<boolean> {
+  const match = findLivePoolMatch(repo);
+  if (!match) return Promise.resolve(true);
+  const estGb = estimateModelGb(repo, null);
+  const speedPart = match.tps ? ` (${match.tps} tok/s)` : '';
+  const sizeLine = estGb > 0
+    ? `Splitting ${repo} across GPUs needs ~${estGb} GB estimated memory (the shard download may be larger).`
+    : `Splitting ${repo} across GPUs will download its shards first.`;
+  return new Promise(resolve => {
+    let splitAnyway = false;
+    const modal = openDialog({
+      title: `Already live on ${match.source}`,
+      titleTag: 'h3',
+      role: 'alertdialog',
+      described: true,
+      body: `<div class="prose" id="${DIALOG_DESCRIPTION_ID}">
+        <p><strong>${esc(match.name)}</strong> is already ready on <strong>${esc(match.source)}</strong>${esc(speedPart)} — chatting with it directly needs no download or layer split.</p>
+        <p>${esc(sizeLine)}</p>
+      </div>
+      <div class="modal-actions">
+        ${button({ tip: 'Download shards and split this model across GPUs anyway', label: 'Split in GPU Pool anyway', data: { action: 'poolGuard', choice: 'split' } })}
+        ${button({ tip: `Chat with ${match.name} on ${match.source} without downloading`, label: 'Open in Chat', html: icon('chat'), kind: 'primary', data: { action: 'poolGuard', choice: 'chat' } })}
+      </div>`,
+      onClose: () => resolve(splitAnyway),
+      actions: {
+        poolGuard(control) {
+          const choice = control.dataset.choice;
+          if (choice === 'split') {
+            splitAnyway = true;
+            closeDialog();
+            return;
+          }
+          closeDialog();
+          openLiveChatModel(match.modelId);
+        },
+      },
+    });
+    modal.querySelector<HTMLElement>('[data-choice="chat"]')?.focus();
+  });
 }
 
 export function findPooledChatModel(repo) {
@@ -127,6 +193,7 @@ export function mountPoolControls() {
   $('pipeline-start').addEventListener('click', async () => {
     const repo = getState().selectedPoolRepo;
     if (!repo) return showStatusMessage('Add a model first', 'err');
+    if (!await confirmStartOrChatLive(repo)) return;
     const saved = loadPoolModels().find(m => m.repo === repo);
     const swarm = saved?.swarm || getState().node?.settings?.pipeline_swarm || 'auto';
     addPoolModel(repo, swarm);
@@ -202,11 +269,11 @@ export function mountPoolControls() {
       update({ selectedPoolRepo: repo });
       renderGpuPool();
       const existing = findPooledChatModel(repo);
+      const liveMatch = !existing ? findLivePoolMatch(repo) : null;
       if (existing) {
-        update({ pendingChatPoolRepo: '' });
-        selectChatModel(existing.model_id);
-        switchView('chat');
-        $('chat-prompt')?.focus();
+        openLiveChatModel(existing.model_id);
+      } else if (liveMatch) {
+        openLiveChatModel(liveMatch.modelId);
       } else {
         update({ pendingChatPoolRepo: repo });
         const pipe = getState().node?.pipeline;
@@ -263,22 +330,13 @@ export function mountPoolControls() {
   $('pool-remove-model').addEventListener('click', async () => {
     await removeSelectedPoolModel(getState().selectedPoolRepo);
   });
-  $('pool-live-match')?.addEventListener('click', e => {
+  $('pool-general-facts')?.addEventListener('click', e => {
     const modelId = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-open-chat]')?.dataset.poolOpenChat;
-    if (!modelId) return;
-    update({ pendingChatPoolRepo: '' });
-    selectChatModel(modelId);
-    switchView('chat');
-    $('chat-prompt')?.focus();
+    if (modelId) openLiveChatModel(modelId);
   });
-  $('pool-empty').addEventListener('click', async e => {
-    const repo = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pool]')?.dataset.quickPool;
-    if (!repo) return;
-    const swarm = getState().node?.settings?.pipeline_swarm || 'auto';
-    addPoolModel(repo, swarm);
-    const active = getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting';
-    if (!active) await saveCluster({ pipeline_model_dir: repo, pipeline_swarm: swarm });
-    else renderGpuPool();
+  $('pool-empty').addEventListener('click', e => {
+    const navTarget = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-nav]')?.dataset.poolNav;
+    if (navTarget) switchView(navTarget);
   });
   $('pool-mem-presets').addEventListener('click', e => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-mem-cap]');

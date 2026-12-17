@@ -5,6 +5,7 @@ import { redactMessages, restoreRedactedText } from '../../shared/ui/prompt-reda
 import type { RedactionFinding } from '../../shared/ui/prompt-redaction.ts';
 import { streamChat } from '../../store/actions/chat.ts';
 import { startPipeline, stopPipeline } from '../../store/actions/gpu-pool.ts';
+import { confirmStartOrChatLive } from '../gpu-pool/pool-controls.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
@@ -280,6 +281,11 @@ export function mountComposer() {
       quickStartBtn.textContent = 'Starting…';
       (async () => {
         try {
+          if (!await confirmStartOrChatLive(repo)) {
+            quickStartBtn.disabled = false;
+            quickStartBtn.textContent = 'Start and chat';
+            return;
+          }
           addPoolModel(repo, swarm);
           update({ selectedPoolRepo: repo });
           if (getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'starting') {

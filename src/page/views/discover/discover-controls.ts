@@ -3,11 +3,10 @@ import { cancelModelDownload, dismissModelDownload, findModels } from '../../sto
 import { startManagedEngine } from '../../store/actions/settings.ts';
 import { nextSort } from '../../shared/ui/table-sort.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
-import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { allModels } from '../../store/selectors.ts';
 import { DISCOVER_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
-import { saveCluster } from '../gpu-pool/pool-controls.ts';
+import { escalateModelToPool, openLiveChatModel } from '../gpu-pool/pool-controls.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
@@ -155,13 +154,10 @@ export function mountDiscoverControls() {
     renderDiscoverDetail();
   });
   $('discover-detail').addEventListener('click', async (e: MouseEvent & { target: HTMLElement }) => {
+    const openChatId = e.target.closest<HTMLElement>('[data-discover-open-chat]')?.dataset.discoverOpenChat;
+    if (openChatId) return openLiveChatModel(openChatId);
     const poolRepo = e.target.closest<HTMLElement>('[data-discover-pool]')?.dataset.discoverPool;
-    if (poolRepo) {
-      addPoolModel(poolRepo, getState().node?.settings?.pipeline_swarm || 'auto');
-      await saveCluster({ pipeline_model_dir: poolRepo });
-      switchView('pool');
-      return;
-    }
+    if (poolRepo) return escalateModelToPool(poolRepo);
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
     const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');

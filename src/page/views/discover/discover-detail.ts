@@ -12,6 +12,7 @@ import { icon } from '../../components/icon.ts';
 import { $, part } from '../../components/dom.ts';
 import { sortableTable } from '../../components/data-table.ts';
 import { facts } from '../models/model-facts.ts';
+import { findLivePoolMatch } from '../gpu-pool/pool-models.ts';
 import { isActiveDownload, transfersPanel } from '../models/model-pane.ts';
 import { discoverDownloadFor, discoverFilesCache, selectedDiscoverItem } from './discover-list.ts';
 
@@ -39,8 +40,12 @@ export function renderDiscoverDetail() {
   const hfLink = item.repo
     ? button({ tip: 'Open its page on Hugging Face in your browser', label: 'Hugging Face', after: icon('external'), small: true, href: `https://huggingface.co/${encodeURI(item.repo)}`, newTab: true })
     : '';
+  const liveMatch = item.repo ? findLivePoolMatch(item.repo) : null;
+  const liveChatBtn = liveMatch
+    ? button({ label: liveMatch.tps ? `Open in Chat (${liveMatch.tps} tok/s)` : 'Open in Chat', html: icon('chat'), small: true, kind: 'primary', tip: `Already live on ${liveMatch.source} — chat directly without downloading`, data: { discoverOpenChat: liveMatch.modelId } })
+    : '';
   const poolBtn = item.repo && item.format !== 'gguf'
-    ? button({ label: 'Pool GPUs', html: icon('pool'), small: true, tip: 'Run this model across multiple GPUs with shard-only downloads', data: { discoverPool: item.repo } })
+    ? button({ label: 'Split across GPUs', html: icon('pool'), small: true, tip: 'Split this model across multiple GPUs in GPU Pool with shard-only downloads', data: { discoverPool: item.repo } })
     : '';
   const label = item.repo ?? item.name;
   const header = `<div class="strip">
@@ -48,6 +53,7 @@ export function renderDiscoverDetail() {
       ${copyButton(label)}
       ${swarmNote}
       <span class="spacer"></span>
+      ${liveChatBtn}
       ${poolBtn}
       ${hfLink}
     </div>`;

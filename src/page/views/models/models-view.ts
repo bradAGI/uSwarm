@@ -28,6 +28,7 @@ import { canChatRow } from './row-menu.ts';
 import { mountModelList } from './model-list-controls.ts';
 import { mountModelPane } from './model-pane-controls.ts';
 import { mountStarter, needsStarter, starterPanel } from './starter.ts';
+import { SHARD_ONLY_POOL_PRESETS } from '../gpu-pool/pool-models.ts';
 
 const GET_MODELS_ICON = icon('download');
 
@@ -51,7 +52,15 @@ function renderModelsNote() {
 // What the list says when no model is in it, by the filter chosen.
 function noModels() {
   if (getState().modelFilter === 'network' && getState().catalog.length) return '<p><strong>No network models match these filters.</strong></p><p>Try resetting a filter above to see all available models from peers.</p>';
-  if (getState().modelsQuery.trim()) return `<p><strong>No models match this search.</strong></p><p>Clear the search box or pull a new model from ${button({ tip: 'Find a model to download', label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>`;
+  const query = getState().modelsQuery.trim();
+  if (query) {
+    const qLow = query.toLowerCase();
+    const poolMatches = SHARD_ONLY_POOL_PRESETS.filter(p => p.repo.toLowerCase().includes(qLow) || p.label.toLowerCase().includes(qLow)).slice(0, 3);
+    const poolChips = poolMatches.length
+      ? `<div class="starter-chips"><span class="muted text-11-5">No peer serves this yet — split across GPUs:</span>${poolMatches.map(p => button({ tip: `Split ${p.repo} across multiple GPUs (~${p.gb} GB est. memory)`, label: `${p.repo} (~${p.gb} GB)`, html: icon('pool'), small: true, data: { splitInPool: p.repo } })).join('')}</div>`
+      : '';
+    return `<p><strong>No models match this search.</strong></p><p>Clear the search box or search in ${button({ tip: 'Find a model to download or split across GPUs', label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>${poolChips}`;
+  }
   if (needsStarter()) return starterPanel();
   if (getState().modelFilter === 'attention') return '<p><strong>Nothing needs your attention.</strong></p>';
   if (getState().modelFilter === 'network') {

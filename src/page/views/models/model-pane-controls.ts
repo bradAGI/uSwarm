@@ -8,6 +8,7 @@ import { copyText, wireCopyButtons } from '../../components/copy-button.ts';
 import { $ } from '../../components/dom.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { managedEngineAction } from '../settings/engines.ts';
+import { escalateModelToPool } from '../gpu-pool/pool-controls.ts';
 import { AS_SOME_CREDITS } from '../settings/setting-readers.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { BYTES_PER_GB, PRICE_PARTS } from './model-facts.ts';
@@ -62,6 +63,8 @@ export function mountModelPane() {
     if (e.target.closest('[data-inspector-chat]')) $('chat-selected').click();
   });
   $('model-pane').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const splitRepo = e.target.closest<HTMLElement>('[data-split-in-pool]')?.dataset.splitInPool;
+    if (splitRepo) return void escalateModelToPool(splitRepo);
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
     const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');

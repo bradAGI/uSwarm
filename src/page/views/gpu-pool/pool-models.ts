@@ -78,7 +78,8 @@ export function swarmDisplayName(swarmId) {
   return grp ? grp.name : 'Private Swarm';
 }
 
-const MODEL_QUANT_SUFFIX_RE = /(?:[-_.]?(?:fp8|fp4|int8|int4|bf16|fp16|q[2-8](?:_[k0-9a-z]+)?|awq|gptq|gguf|iq[0-9a-z_-]+|instruct|chat|base))+$/i;
+// Strips precision/format suffixes only — never strips base/instruct/chat so distinct variants don't collide.
+const MODEL_QUANT_SUFFIX_RE = /(?:[-_.]?(?:fp8|fp4|int8|int4|bf16|fp16|q[2-8](?:_[k0-9a-z]+)?|awq|gptq|gguf|iq[0-9a-z_-]+))+$/i;
 
 // Normalizes a Hugging Face repo or engine model id so "Qwen/Qwen3.8-Flash-Next-FP8" matches "Qwen3.8-Flash-Next".
 export function normalizePoolModelKey(name: string): string {
@@ -91,6 +92,9 @@ export interface LivePoolModelMatch {
   name: string;
   source: string;
   tps: number | null;
+  peers: number;
+  repository: string | null;
+  convertedFrom: string | null;
 }
 
 // Whole models already ready to chat on peers or local non-pool engines.
@@ -103,7 +107,15 @@ export function listLiveNonPoolModels(node = getState().node): LivePoolModelMatc
     for (const m of (engine.models ?? [])) {
       if (!m?.name || seen.has(m.model_id)) continue;
       seen.add(m.model_id);
-      out.push({ modelId: m.model_id, name: m.name, source: 'this device', tps: null });
+      out.push({
+        modelId: m.model_id,
+        name: m.name,
+        source: 'this device',
+        tps: null,
+        peers: 1,
+        repository: m.facts?.repository ?? m.repository ?? null,
+        convertedFrom: m.facts?.converted_from ?? m.converted_from ?? null,
+      });
     }
   }
   for (const m of (node?.network_models ?? [])) {
@@ -112,19 +124,54 @@ export function listLiveNonPoolModels(node = getState().node): LivePoolModelMatc
     const offers = Array.isArray(m.offers) ? [...m.offers] : [];
     offers.sort((a, b) => (Number(b?.tokens_per_second) || 0) - (Number(a?.tokens_per_second) || 0));
     const best = offers[0];
-    const source = best?.nickname ? best.nickname : (m.peers > 1 ? `${m.peers} peers` : 'a peer');
+    const source = best?.nickname
+      ? (m.peers > 1 ? `${best.nickname} and ${m.peers - 1} more` : best.nickname)
+      : (m.peers > 1 ? `${m.peers} peers` : 'a peer');
     const tps = best?.tokens_per_second > 0 ? Math.round(best.tokens_per_second) : null;
-    out.push({ modelId: m.model_id, name: m.name, source, tps });
+    out.push({
+      modelId: m.model_id,
+      name: m.name,
+      source,
+      tps,
+      peers: m.peers || offers.length || 1,
+      repository: m.repository ?? null,
+      convertedFrom: m.converted_from ?? null,
+    });
   }
   return out;
 }
 
+// Matches a GPU Pool repo to an already-live whole model: provenance (converted_from / repository) first,
+// then exact name, then precision-stripped model family key.
 export function findLivePoolMatch(repo: string, node = getState().node): LivePoolModelMatch | null {
   const raw = String(repo || '').trim().toLowerCase();
   const key = normalizePoolModelKey(repo);
   if (!raw && !key) return null;
   const live = listLiveNonPoolModels(node);
-  return live.find(m => m.name.toLowerCase() === raw || (key.length >= 4 && normalizePoolModelKey(m.name) === key)) ?? null;
+  return live.find(m => m.convertedFrom?.toLowerCase() === raw || m.repository?.toLowerCase() === raw)
+    ?? live.find(m => m.name.toLowerCase() === raw)
+    ?? live.find(m => key.length >= 4 && (
+      normalizePoolModelKey(m.convertedFrom || '') === key
+      || normalizePoolModelKey(m.repository || '') === key
+      || normalizePoolModelKey(m.name) === key
+    ))
+    ?? null;
+}
+
+// Finds a Hugging Face repo suitable for GPU Pool splitting from a Library model row (for escalation).
+export function splitRepoForModel(model: any): { repo: string; gb: number } | null {
+  if (!model || model.listing) return null;
+  const direct = model.converted_from || model.repository;
+  if (typeof direct === 'string' && /^[\w.-]+\/[\w.-]+$/.test(direct.trim()) && model.format !== 'gguf') {
+    const repo = direct.trim();
+    return { repo, gb: estimateModelGb(repo, null) };
+  }
+  const key = normalizePoolModelKey(model.name || '');
+  if (key.length >= 4) {
+    const preset = SHARD_ONLY_POOL_PRESETS.find(p => normalizePoolModelKey(p.repo) === key);
+    if (preset) return { repo: preset.repo, gb: preset.gb };
+  }
+  return null;
 }
 
 function shortFolderLabel(value, emptyLabel) {

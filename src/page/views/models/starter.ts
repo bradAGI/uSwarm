@@ -11,6 +11,7 @@ import { refreshNode } from '../../store/actions/node.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { $ } from '../../components/dom.ts';
 import { openDiscover } from '../discover/discover-list.ts';
+import { escalateModelToPool } from '../gpu-pool/pool-controls.ts';
 import { chosenEngines, managedEngineAction, scanEngines, useEngines } from '../settings/engines.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from '../shell/sidebar.ts';
@@ -125,6 +126,7 @@ export function mountStarter() {
     const pull = e.target.closest<HTMLElement>('[data-starter-pull]');
     if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
     else if (e.target.closest<HTMLElement>('[data-starter-cancel]')) starterAction(() => cancelStarter());
+    else if (e.target.closest<HTMLElement>('[data-split-in-pool]')) void escalateModelToPool(e.target.closest<HTMLElement>('[data-split-in-pool]').dataset.splitInPool);
     else if (e.target.closest<HTMLElement>('#starter-pull-hf')) openDiscover();
     else if (e.target.closest<HTMLElement>('#starter-manage-engines')) {
       switchView('settings');

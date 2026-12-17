@@ -2,7 +2,6 @@
 // list of models in the pool, one row each, with how much of each model the pool's GPUs hold.
 import { esc } from '../../shared/ui/escape-html.ts';
 import { badge } from '../../components/badge.ts';
-import { button } from '../../components/button.ts';
 import { percent } from '../../components/download-strip.ts';
 import { $, part } from '../../components/dom.ts';
 import { sortableHead, sortedRows } from '../../components/data-table.ts';
@@ -10,7 +9,7 @@ import { numberSort, rankSort, textSort } from '../../shared/ui/table-sort.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
-import { estimateModelGb, findLivePoolMatch, listLiveNonPoolModels, poolModelDisplayName, savingCluster, swarmDisplayName } from './pool-models.ts';
+import { estimateModelGb, poolModelDisplayName, savingCluster, swarmDisplayName } from './pool-models.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
 
 // A model's state in the pool, in the order the Status column sorts: running first, then on its
@@ -30,7 +29,7 @@ const POOL_COLUMNS = [
 export function renderPoolTable(view: PoolSnapshot) {
   const {
     settings, pipeline, swarmOptsHtml, validSwarms, lendMode, configuredRepo, activePipelineRepo,
-    poolModels, selectedEntry, stages, localVramGb, peersForSwarm, isPipelineLive, isSelActive, selRunning,
+    poolModels, stages, localVramGb, peersForSwarm, isPipelineLive, isSelActive, selRunning,
   } = view;
   const addSwarmSel = $<HTMLSelectElement>('pool-add-swarm');
   if (addSwarmSel) {
@@ -155,28 +154,8 @@ export function renderPoolTable(view: PoolSnapshot) {
   $('pool-empty').hidden = poolModels.length > 0;
   // The empty list's advice follows whether this GPU is lent already.
   part('pool-empty-lend').html = lendMode === 'off'
-    ? 'or turn on <strong>Lend GPU</strong> in the toolbar to help peers automatically.'
-    : 'or leave <strong>Lend GPU</strong> on to help peers automatically.';
-
-  // Surface ready-to-use peer/local models so users don't re-download a model that is already live.
-  const liveBanner = $('pool-live-match');
-  if (liveBanner) {
-    const directMatch = selectedEntry && !selRunning ? findLivePoolMatch(selectedEntry.repo) : null;
-    const liveModels = !directMatch && poolModels.length === 0 ? listLiveNonPoolModels() : [];
-    if (directMatch) {
-      const speedPart = directMatch.tps ? ` · ${directMatch.tps} tok/s` : '';
-      part('pool-live-match').html = `${stateChip('Already live', 'ok')}<span><strong>${esc(directMatch.name)}</strong> is ready on ${esc(directMatch.source)}${esc(speedPart)} — chat directly instead of downloading and splitting layers.</span><span class="spacer"></span>${button({ tip: `Open ${directMatch.name} in Chat`, label: 'Open in Chat', kind: 'primary', small: true, data: { poolOpenChat: directMatch.modelId } })}`;
-      liveBanner.hidden = false;
-    } else if (liveModels.length > 0) {
-      const first = liveModels[0];
-      const speedPart = first.tps ? ` · ${first.tps} tok/s` : '';
-      const morePart = liveModels.length > 1 ? ` (+${liveModels.length - 1} more)` : '';
-      part('pool-live-match').html = `${stateChip('Ready now', 'ok')}<span><strong>${esc(first.name)}</strong>${esc(morePart)} ${liveModels.length === 1 ? 'is' : 'are'} already running on ${esc(first.source)}${esc(speedPart)} — ready in Library &amp; Chat without GPU Pool.</span><span class="spacer"></span>${button({ tip: `Open ${first.name} in Chat`, label: 'Open in Chat', kind: 'primary', small: true, data: { poolOpenChat: first.modelId } })}`;
-      liveBanner.hidden = false;
-    } else {
-      liveBanner.hidden = true;
-    }
-  }
+    ? 'Or turn on <strong>Lend GPU</strong> in the toolbar to help peers automatically.'
+    : 'Or leave <strong>Lend GPU</strong> on to help peers automatically.';
 
   if (pipeline) {
     $<HTMLButtonElement>('pipeline-start').disabled = !getState().selectedPoolRepo || pipeline.status === 'starting' || isSelActive;

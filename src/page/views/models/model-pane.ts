@@ -20,7 +20,7 @@ import { allModels, copiesOf, modelRows, rowKey } from '../../store/selectors.ts
 import { getState } from '../../store/store.ts';
 import { modelLabel, modelLabelText } from '../activity/activity-view.ts';
 import { ROUTE_NAMES } from '../chat/model-picker.ts';
-import { machineName } from '../gpu-pool/pool-models.ts';
+import { machineName, poolModelDisplayName, splitRepoForModel } from '../gpu-pool/pool-models.ts';
 import { fmtCompact } from '../discover/discover-list.ts';
 import { connectionsKnown } from './network-filters.ts';
 import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
@@ -376,6 +376,12 @@ export const MODEL_TABS = {
         ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
         ['Peers', `${model.peers.toLocaleString()} ${model.swarm_only ? 'seed' : 'serve'}${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
         ...(model.seeded_only || model.swarm_only ? [] : [loadedFact(model)]),
+        ...(() => {
+          const split = !model.cluster ? splitRepoForModel(model) : null;
+          if (!split) return [];
+          const est = split.gb ? ` <span class="muted">· ~${esc(String(split.gb))} GB est. memory</span>` : '';
+          return [['Other ways', `${button({ tip: 'Split this model across multiple GPUs in GPU Pool instead', label: `Split ${poolModelDisplayName(split.repo)} across GPUs`, kind: 'inline', data: { splitInPool: split.repo } })}${est}`]];
+        })(),
       ]],
       ['License', model.local ? licenseFacts(model) : [['License', networkLicenseText(model)]]],
       ['Identity', identityFacts(model)],

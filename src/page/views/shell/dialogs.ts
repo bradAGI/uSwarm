@@ -4,6 +4,7 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { startPipeline } from '../../store/actions/gpu-pool.ts';
 import { changeSharing } from '../../store/actions/models.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
+import { confirmStartOrChatLive } from '../gpu-pool/pool-controls.ts';
 import { clearExternalLink, saveSettings } from '../../store/actions/settings.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
@@ -43,6 +44,7 @@ export function handlePendingLink() {
       btn.textContent = 'Starting…';
       try {
         await clearLink();
+        if (!await confirmStartOrChatLive(link.repo)) return;
         addPoolModel(link.repo, 'auto');
         update({ selectedPoolRepo: link.repo });
         await saveSettings({ pipeline_model_dir: link.repo, pipeline_swarm: 'auto' });
