@@ -136,15 +136,17 @@ test('Ctrl and Shift clicks on rows choose as a file manager does', { skip: awai
   const { page, errors } = await openLibrary(t, node, 3);
   const [first, second, third] = await shownKeys(page);
   // A click on a row's name cell, which holds no control, with the modifiers given.
-  const clickRow = (key: string, modifiers: ('Control' | 'Shift')[]) => rowOf(page, key).locator('td.name').click({ modifiers });
+  // On macOS, Control+Click opens the context menu; Cmd+Click toggles row selection.
+  const toggleKey: 'Meta' | 'Control' = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const clickRow = (key: string, modifiers: ('Meta' | 'Control' | 'Shift')[]) => rowOf(page, key).locator('td.name').click({ modifiers });
 
   // A plain click on a row only opens it; it chooses nothing.
   await clickRow(first, []);
   assert.deepEqual(await chosenKeys(page), []);
   assert.equal(await page.locator('#models-bulk').isHidden(), true);
 
-  // Ctrl chooses one row, and is where a Shift click counts from.
-  await clickRow(first, ['Control']);
+  // Ctrl/Cmd chooses one row, and is where a Shift click counts from.
+  await clickRow(first, [toggleKey]);
   assert.deepEqual(await chosenKeys(page), [first]);
   assert.equal(await bulkCount(page), '1 model chosen');
   // Shift chooses every row from there to here.
@@ -153,8 +155,8 @@ test('Ctrl and Shift clicks on rows choose as a file manager does', { skip: awai
   assert.equal(await bulkCount(page), '3 models chosen');
   const all = page.locator('#models-head input[data-select-all]');
   assert.equal(await all.isChecked(), true, 'the header box is ticked when every row is chosen');
-  // Ctrl takes one away again, and that row becomes the anchor.
-  await clickRow(second, ['Control']);
+  // Ctrl/Cmd takes one away again, and that row becomes the anchor.
+  await clickRow(second, [toggleKey]);
   assert.deepEqual(await chosenKeys(page), [first, third]);
   assert.equal(await all.isChecked(), false);
   assert.notEqual(await all.getAttribute('data-mixed'), null, 'the header box shows some are chosen');
@@ -162,8 +164,8 @@ test('Ctrl and Shift clicks on rows choose as a file manager does', { skip: awai
   await clickRow(first, ['Shift']);
   assert.deepEqual(await chosenKeys(page), [first, second]);
   assert.equal(await bulkCount(page), '2 models chosen');
-  // Ctrl and Shift together add the run to what is chosen: from the anchor (still the second row) to the third.
-  await clickRow(third, ['Control', 'Shift']);
+  // Ctrl/Cmd and Shift together add the run to what is chosen: from the anchor (still the second row) to the third.
+  await clickRow(third, [toggleKey, 'Shift']);
   assert.deepEqual(await chosenKeys(page), [first, second, third]);
   // Clear chooses none.
   await page.locator('#models-bulk [data-bulk-clear]').click();

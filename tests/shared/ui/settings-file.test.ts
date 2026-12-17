@@ -5,13 +5,14 @@ import { KEPT_SETTINGS, SETTINGS_FILE_FORMAT, SETTINGS_FILE_VERSION, changedValu
 
 const CURRENT = { nickname: 'ada', engines: ['http://127.0.0.1:8080'], own_machines: ['a'.repeat(32)], max_tokens: 512, model_base_prices: { b: { output: 2, input: 1 } }, peer_images: false };
 
-test('a file holds every setting but engine keys and paired machines', () => {
-  const file = settingsFile({ ...CURRENT, engine_keys: { 'http://x': 'sk-1' } }, Date.UTC(2026, 11, 16));
+test('a file holds every setting but engine keys, Hugging Face tokens and paired machines', () => {
+  const file = settingsFile({ ...CURRENT, engine_keys: { 'http://x': 'sk-1' }, hf_token: 'hf_secret' }, Date.UTC(2026, 11, 16));
   assert.equal(file.format, SETTINGS_FILE_FORMAT);
   assert.equal(file.version, SETTINGS_FILE_VERSION);
   assert.equal(file.exported_at, '2026-12-16T00:00:00.000Z');
   assert.deepEqual(Object.keys(file.settings).sort(), ['engines', 'max_tokens', 'model_base_prices', 'nickname', 'peer_images']);
   assert.ok(KEPT_SETTINGS.includes('engine_keys'));
+  assert.ok(KEPT_SETTINGS.includes('hf_token'));
 });
 
 test('a file read back keeps only settings this node has, names what it leaves out, and refuses what is not a settings file', () => {

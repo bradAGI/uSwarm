@@ -340,6 +340,7 @@ export class ModelFacts extends EventEmitter {
       if (!weights) return NOTHING;
       const real = await realpath(path);
       const fingerprint = await this.#fingerprintOf([path], real);
+      const hashing = !fingerprint && !this.#closed;
       if (fingerprint?.kind === 'sha256') this.#pathsBySha.set(fingerprint.value, real);
       const front = card && await readCardFile(card);
       const license = licenseOnCard(front);
@@ -357,7 +358,7 @@ export class ModelFacts extends EventEmitter {
         base_licenses: license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null,
         converted_from: quantizedFromOf(front, ''),
         fingerprint,
-        hashing: !fingerprint && this.#hashing.has(path),
+        hashing,
       });
     } catch (e) {
       if (!isUnreadable(e)) throw e;
@@ -387,6 +388,7 @@ export class ModelFacts extends EventEmitter {
       }
       if (safePaths.length < 2) return NOTHING;
       const fingerprint = await this.#fingerprintOf(safePaths, safePaths[0]);
+      const hashing = !fingerprint && !this.#closed;
       if (fingerprint?.kind === 'sha256-parts') {
         const realFiles = await Promise.all(safePaths.map(f => realpath(f)));
         this.#partsByHash.set(fingerprint.value, { kind: 'parts', files: realFiles, format: 'safetensors', partsSha256: fingerprint.value });
@@ -410,7 +412,7 @@ export class ModelFacts extends EventEmitter {
         base_licenses: license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null,
         converted_from: quantizedFromOf(front, ''),
         fingerprint,
-        hashing: !fingerprint && safePaths.some(file => this.#hashing.has(file)),
+        hashing,
       });
     } catch (e) {
       if (!isUnreadable(e)) throw e;
@@ -427,6 +429,7 @@ export class ModelFacts extends EventEmitter {
       const parameters = count(header.parameters);
       const real = await realpath(path);
       const fingerprint = await this.#fingerprintOf([path], real);
+      const hashing = !fingerprint && !this.#closed;
       if (fingerprint?.kind === 'sha256') this.#pathsBySha.set(fingerprint.value, real);
       const front = card && await readCardFile(card);
       const license = licenseOnCard(front);
@@ -447,7 +450,7 @@ export class ModelFacts extends EventEmitter {
         base_licenses: license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null,
         converted_from: header.converted_from ?? quantizedFromOf(front, ''),
         fingerprint,
-        hashing: !fingerprint && this.#hashing.has(path),
+        hashing,
       });
     } catch (e) {
       if (!isUnreadable(e)) throw e;
@@ -467,6 +470,7 @@ export class ModelFacts extends EventEmitter {
       const parameters = count(header.parameters);
       const real = await realpath(path);
       const fingerprint = await this.#fingerprintOf(header.files, real);
+      const hashing = !fingerprint && !this.#closed;
       if (fingerprint?.kind === 'sha256' && header.files.length === 1) {
         this.#pathsBySha.set(fingerprint.value, real);
       } else if (fingerprint?.kind === 'sha256-parts' && header.files.length > 1) {
@@ -482,7 +486,7 @@ export class ModelFacts extends EventEmitter {
         context_length: count(header.context_length),
         ...declaredInGguf(header.metadata, 'model-file'),
         fingerprint,
-        hashing: !fingerprint && header.files.some(file => this.#hashing.has(file)),
+        hashing,
       });
     } catch (e) {
       if (!isUnreadable(e)) throw e;

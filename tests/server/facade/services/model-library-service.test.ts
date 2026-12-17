@@ -112,7 +112,7 @@ test('a Hugging Face download is paused and resumed from its partial file', asyn
   const pull = await request(node, 'POST', '/api/models/pull-hf', { repo: 'org/model', file: 'model.gguf' });
   assert.equal(pull.status, 200);
   const id = pull.body.model_id;
-  await stateWhen(node, s => s.downloads.some(d => d.model_id === id && d.downloaded_bytes > 0));
+  await stateWhen(node, s => s.downloads.some(d => d.model_id === id && d.downloaded_bytes >= 128 * 1024));
   assert.equal((await request(node, 'POST', '/api/models/download/pause', { model_id: id })).status, 200);
   release();
   const paused = (await stateWhen(node, s => s.downloads.some(d => d.model_id === id && d.status === 'paused'))).downloads.find(d => d.model_id === id);

@@ -241,7 +241,15 @@ async function listShardDigests({ origin, repo, revision, fetchFn, signal, token
       });
     }
     const next = res.headers?.get?.('link')?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
-    url = next ? new URL(next, base).href : null;
+    if (next) {
+      const resolvedNext = new URL(next, base);
+      if (resolvedNext.origin !== new URL(base).origin) {
+        throw new Error(`Refused cross-origin file list page while reading ${repo}@${revision}`);
+      }
+      url = resolvedNext.href;
+    } else {
+      url = null;
+    }
   }
   return digests;
 }

@@ -7,10 +7,10 @@
 export const SETTINGS_FILE_FORMAT = 'uswarm-settings';
 export const SETTINGS_FILE_VERSION = 1;
 
-// Settings never written to a file, read from one or reset: engine keys are the only secrets among
-// the settings (the control token and the identity key are files of their own, never settings), and
-// the owner's paired machines are this machine's own trust, like its identity.
-export const KEPT_SETTINGS = ['engine_keys', 'own_machines'];
+// Settings never written to a file, read from one or reset: engine keys and Hugging Face tokens are
+// secrets among the settings (the control token and the identity key are files of their own, never
+// settings), and the owner's paired machines are this machine's own trust, like its identity.
+export const KEPT_SETTINGS = ['engine_keys', 'hf_token', 'own_machines'];
 const isKept = (key: string) => KEPT_SETTINGS.includes(key);
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
