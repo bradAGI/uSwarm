@@ -11,6 +11,13 @@ const WINDOW_SIZE = { width: 1240, height: 860, minWidth: 380, minHeight: 560 };
 const WINDOW_BACKGROUND = { dark: '#1f2225', light: '#f0f0f0' };
 const windowBackground = (dark: boolean) => (dark ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light);
 
+// The app's address with `route` as its fragment.
+function withRoute(appUrl: string, route: string) {
+  const url = new URL(appUrl);
+  url.hash = route;
+  return url.href;
+}
+
 export class MainWindow {
   #icon;
   #inBackground;
@@ -33,9 +40,12 @@ export class MainWindow {
     this.#quitting = true;
   }
 
-  // Shows the window on `appUrl`, opening it the first time.
-  show(appUrl) {
+  // Shows the window on `appUrl`, opening it the first time. `route` names a view or dialog for
+  // the page to show (src/shared/ui/page-route.ts): the window is given the address with it as its
+  // fragment, which the page follows without reloading.
+  show(appUrl, route = '') {
     const window = this.#window;
+    if (window && route) window.loadURL(withRoute(appUrl, route));
     if (window) {
       if (window.isMinimized()) window.restore();
       if (this.#inBackground) return window.showInactive();
@@ -43,10 +53,10 @@ export class MainWindow {
       window.focus();
       return;
     }
-    this.#open(appUrl);
+    this.#open(appUrl, route);
   }
 
-  #open(appUrl) {
+  #open(appUrl, route = '') {
     const window = new BrowserWindow({
       ...WINDOW_SIZE,
       show: !this.#inBackground,
@@ -68,7 +78,7 @@ export class MainWindow {
     window.on('closed', () => {
       this.#window = null;
     });
-    window.loadURL(appUrl);
+    window.loadURL(route ? withRoute(appUrl, route) : appUrl);
     if (this.#inBackground) window.showInactive();
   }
 }

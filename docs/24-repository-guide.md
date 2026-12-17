@@ -551,8 +551,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the one-time move of the earlier name's data folder |
 | `src/desktop/lifecycle/shutdown.ts` | `Shutdown`: the one way out, closing the node before the process ends |
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
+| `src/desktop/menus/tray-status.ts` | The tray's activity line: peers connected, requests served now and downloads under way |
 | `src/desktop/system/external-links.ts` | Receives `uswarm:` links from the OS and holds them until the node is ready |
 | `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, login item |
+| `src/desktop/system/desktop-notifications.ts` | Shows Electron notifications for the node's events while `desktop_notifications` is on |
+| `src/desktop/system/event-notices.ts` | Which notifications to show and when: first peer connection, finished download, content-check stop, group joined; coalesced and rate-limited |
 | `src/desktop/updates/app-updates.ts` | `AppUpdates`: auto-updates from GitHub Releases, only in a packaged app |
 | `src/desktop/updates/mac-updater.ts` | The macOS updater that works for unsigned builds: reads the release feed from allowed hosts, checks the download's SHA-512 and swaps the app bundle |
 | `src/desktop/window/main-window.ts` | `MainWindow`: the app's one window, hidden rather than closed |
@@ -789,6 +792,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
+| `tests/desktop/system/event-notices.test.ts` | Desktop notifications' coalescing and rate limit, and the tray's activity line |
 | `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |

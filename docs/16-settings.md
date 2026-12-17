@@ -95,6 +95,7 @@ The page puts them in these places:
 |---|---|---|
 | `start_at_login` | `false` | Start at login, in the menu bar or tray. Installed app on macOS and Windows only |
 | `auto_update` | `false` | Look for a new version at every launch. Off until release builds are signed |
+| `desktop_notifications` | `false` | Show desktop notifications for a peer's first connection this session, a finished download, serving stopped by the content check, and a group joined. Events close together are told as one, and each kind at most once a minute |
 
 ## Cluster
 

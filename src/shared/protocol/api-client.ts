@@ -882,6 +882,8 @@ export type SettingsUpdate = {
   start_at_login?: boolean;
   /** Desktop app only: look for a new version at every launch. */
   auto_update?: boolean;
+  /** Desktop app only: show notifications for a peer's first connection this session, a finished download, serving stopped by the content check and a group joined, coalesced and at most one of each kind a minute. */
+  desktop_notifications?: boolean;
   /** Lend this machine's memory to your other machines' llama.cpp RPC cluster. */
   cluster_helper?: boolean;
   /** The IP address of the one network interface a helper's tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. */
