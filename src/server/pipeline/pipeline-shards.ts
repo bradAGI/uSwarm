@@ -64,10 +64,8 @@ export function tensorNeededForStage(key: string, { startLayer, endLayer, numLay
   ) {
     return false;
   }
-  // Mistral 5 native MTP sublayers (`mtp_layers.*`, `mtp_linear.*`) are skipped in text-only pipeline splits.
-  if (low.startsWith('mtp_') || low.startsWith('mtp_layers.')) return false;
-  // Qwen3.5/Qwen4/GLM-4.5+ native MTP head weights (`mtp.*`) belong exclusively on the last stage.
-  if (low.startsWith('mtp.')) return isLast;
+  // Native MTP head weights (`mtp.*` for Qwen3.5/Qwen4/GLM-4.5+, `mtp_*` for Mistral 5) belong exclusively on the last stage.
+  if (low.startsWith('mtp.') || low.startsWith('mtp_')) return isLast;
   const rawIdx = parseLayerIndex(key);
   if (rawIdx !== null) {
     const layerIdx = sublayerBlocks && rawIdx < sublayerBlocks.length ? sublayerBlocks[rawIdx] : rawIdx;
@@ -100,7 +98,10 @@ export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers
   if (!weightMap || typeof weightMap !== 'object') {
     return { shards: ['model.safetensors'], totalShards: 1, savedRatio: 0 };
   }
-  const hasMtp = Object.keys(weightMap).some(k => k.toLowerCase().startsWith('mtp.'));
+  const hasMtp = Object.keys(weightMap).some(k => {
+    const low = k.toLowerCase();
+    return low.startsWith('mtp.') || low.startsWith('mtp_');
+  });
   const sublayerBlocks = typeof hybridLayerPattern === 'string' && hybridLayerPattern.length > 0 ? blocksOfSublayers(hybridLayerPattern) : null;
   const allShards = new Set<string>();
   const needed = new Set<string>();
@@ -806,7 +807,10 @@ async function tryRangeSlicedStage({
   if (localChecks.every(Boolean)) return false;
 
   const weightMap = resolvedIndex.weight_map as Record<string, string>;
-  const hasMtp = Object.keys(weightMap).some(k => k.toLowerCase().startsWith('mtp.'));
+  const hasMtp = Object.keys(weightMap).some(k => {
+    const low = k.toLowerCase();
+    return low.startsWith('mtp.') || low.startsWith('mtp_');
+  });
   const sublayerBlocks = blocksOfSublayers(hybridLayerPattern);
   const keysByShard = new Map<string, string[]>();
   for (const [key, shard] of Object.entries(weightMap)) {

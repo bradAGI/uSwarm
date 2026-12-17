@@ -666,6 +666,14 @@ class StageServer:
                     fwd_meta["privacy_noise_std"] = meta["privacy_noise_std"]
                 if use_tree and tree_parents and len(tree_parents) > 1:
                     fwd_meta["tree_parents"] = tree_parents
+                    if self.backend.model.is_last:
+                        fwd_meta["tree_tokens"] = tree_tokens
+                elif draft_ids and self.backend.model.is_last:
+                    fwd_meta["draft_ids"] = draft_ids
+                if self.backend.model.is_last:
+                    for sk in ("temperature", "top_p", "seed"):
+                        if sk in meta and meta[sk] is not None:
+                            fwd_meta[sk] = meta[sk]
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
 
                 if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
@@ -786,6 +794,12 @@ class StageServer:
                     fwd_meta["truncate_to"] = meta["truncate_to"]
                 if meta.get("privacy_noise_std") is not None:
                     fwd_meta["privacy_noise_std"] = meta["privacy_noise_std"]
+                if self.backend.model.is_last:
+                    if draft_ids:
+                        fwd_meta["draft_ids"] = draft_ids
+                    for sk in ("temperature", "top_p", "seed"):
+                        if sk in meta and meta[sk] is not None:
+                            fwd_meta[sk] = meta[sk]
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
 
                 if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):

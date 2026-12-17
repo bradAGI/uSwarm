@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { describeModelDir } from '../../../src/server/pipeline/cluster/model-dir.ts';
-import { POOL_SHARDS_MARKER, clearShardCache, enforceShardDiskCap, ensureStageShards, hasAllStageShards } from '../../../src/server/pipeline/pipeline-shards.ts';
+import { POOL_SHARDS_MARKER, clearShardCache, enforceShardDiskCap, ensureStageShards, hasAllStageShards, tensorNeededForStage } from '../../../src/server/pipeline/pipeline-shards.ts';
 import { scratchDir } from '../../support/helpers.ts';
 import { hubTree } from '../../support/hub-tree.ts';
 
@@ -306,4 +306,10 @@ test('Mistral 5 params.json models count hybrid blocks, flag MoE/MXFP4, and Rang
 
   const info = await describeModelDir(dir);
   assert.deepEqual([info.numLayers, info.hiddenSize, info.isMoe, info.onDiskBits], [4, 3072, true, 4]);
+
+  // Mistral 5 native MTP weights (`mtp_*`) and shared `tok_embeddings.weight` belong on the last stage.
+  assert.equal(tensorNeededForStage('mtp_linear.weight', { startLayer: 0, endLayer: 2, numLayers: 4, hasMtp: true }), false);
+  assert.equal(tensorNeededForStage('mtp_linear.weight', { startLayer: 2, endLayer: 4, numLayers: 4, hasMtp: true }), true);
+  assert.equal(tensorNeededForStage('mtp_layers.0.experts.0.w1.weight', { startLayer: 2, endLayer: 4, numLayers: 4, hasMtp: true }), true);
+  assert.equal(tensorNeededForStage('tok_embeddings.weight', { startLayer: 2, endLayer: 4, numLayers: 4, hasMtp: true }), true);
 });

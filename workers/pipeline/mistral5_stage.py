@@ -1,19 +1,17 @@
-"""Portable PyTorch Pipeline-Parallel Stage Backend for Mistral 5 (NemoChonk Nano & Flash).
+"""Portable PyTorch + Triton Pipeline-Parallel Stage Backend for Mistral 5 (NemoChonk Nano & Flash).
 
 Supports:
-  - AMD ROCm (e.g. Radeon AI PRO R9700 gfx1201)
-  - NVIDIA CUDA (Ampere RTX 3090 sm_86, Ada 4090, Hopper H100, Blackwell 5090/B200)
-  - Apple Silicon MPS & CPU
+  - AMD ROCm (e.g. Radeon AI PRO R9700 gfx1201) — fused Triton MXFP4 MoE kernels
+  - NVIDIA CUDA (RTX 3090 sm_86, 4090, 5090, H100) — fused Triton MXFP4 MoE kernels
+  - Apple Silicon MPS & CPU — zero-sync batched `torch.bmm` MXFP4 MoE fallback
 
-Key properties for multi-peer GPU Pool deployment (including Flash 422B across mixed GPUs):
-  - Keeps 512 routed MoE experts packed in 4-bit OCP MXFP4 (uint8 E2M1 + uint8 E8M0 scales)
-    and dequantizes ONLY the 10 active experts per token (~1.95% of weights) on the fly.
-  - Supports multi-GPU local splitting (e.g. 2x R9700) AND automatic pinned CPU RAM offload
-    for excess MXFP4 routed experts when a stage's blocks exceed available VRAM.
-  - Passes `[B, T, 3 * D]` wide-residual streams seamlessly across µSwarm's QUIC/TLS wire
-    (supporting bf16, int8, and mxfp8 wire compression).
-  - Loads either a local Range-sliced `stage-{start}-{end}.safetensors` bundle or full
-    `consolidated-*.safetensors` shards (reading only tensors belonging to `[start, end)`).
+Key optimizations:
+  - Fused Triton MXFP4 active-experts GEMV kernels read packed 4-bit uint8 weights + E8M0 scales
+    directly into registers (even/odd nibble split, zero BF16 materialization, zero CPU↔GPU syncs).
+  - Fused linear projections (`wqkv_gate`, `w_decay_beta`, `qkv_conv1d`, `wqkv`) cut GEMM launches 3x.
+  - Pre-allocated growable KV & indexer caches avoid per-token `torch.cat` reallocations.
+  - Direct matmul GDP recurrence (zero `einsum` dispatch overhead) with exact rollback checkpoints.
+  - Automatic pinned CPU RAM offload for excess MXFP4 routed experts when VRAM is tight.
 """
 
 from __future__ import annotations
@@ -21,7 +19,6 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -43,6 +40,17 @@ from wire import (
     verify_speculative_logits,
 )
 
+# Optional Triton for fused MXFP4 MoE GEMV on both NVIDIA CUDA (sm_86+) and AMD ROCm (gfx1201+).
+try:
+    import triton  # type: ignore
+    import triton.language as tl  # type: ignore
+
+    _HAS_TRITON = True
+except Exception:
+    triton = None
+    tl = None
+    _HAS_TRITON = False
+
 # OCP FP4 E2M1 lookup table (4-bit index 0..15 -> float32).
 _FP4_E2M1_TABLE = (
     0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0,
@@ -55,6 +63,351 @@ _CONN_RE = re.compile(
     r"(?:_connection\.(?:reader\.|writer\.|writer\.discount\.)|_reader\.)"
     r"(read|write|retention)_logit$"
 )
+
+
+# ---------------------------------------------------------------------------
+# Fused Triton MXFP4 Active-Experts GEMV Kernel (ROCm + CUDA portable)
+# ---------------------------------------------------------------------------
+
+if _HAS_TRITON:
+
+    @triton.jit
+    def _decode_e2m1(q):
+        # Register-only FP4 E2M1 decode (0..15 -> float32), zero global memory loads.
+        qi = q.to(tl.int32)
+        s = (qi >> 3) & 1
+        e = (qi >> 1) & 3
+        m = qi & 1
+        normal = (((e + 126) << 23) | (m << 22)).to(tl.float32, bitcast=True)
+        mag = tl.where(e == 0, m.to(tl.float32) * 0.5, normal)
+        return tl.where(s != 0, -mag, mag)
+
+    @triton.jit
+    def _mxfp4_active_gemv_kernel(
+        x_ptr,          # [N_x, K] bf16
+        wq_ptr,         # [E, N_out, K // 2] uint8
+        ws_ptr,         # [E, N_out, K // 32] uint8 (E8M0)
+        eids_ptr,       # [M] int64 expert id per (tok, slot)
+        weights_ptr,    # [M] float32 routing weight (used when APPLY_WEIGHT=True)
+        out_ptr,        # [M, N_out] bf16 (w1) or float32 (w2)
+        N_out,
+        K: tl.constexpr,
+        K_HALF: tl.constexpr,
+        K_SCALES: tl.constexpr,
+        TOPK: tl.constexpr,
+        X_PER_SLOT: tl.constexpr,
+        APPLY_RELU2: tl.constexpr,
+        CLAMP_SCALE: tl.constexpr,
+        APPLY_WEIGHT: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_KS: tl.constexpr,
+    ):
+        pid_n = tl.program_id(0)
+        m = tl.program_id(1)
+
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask_n = offs_n < N_out
+
+        eid = tl.load(eids_ptr + m).to(tl.int64)
+        x_row = m if X_PER_SLOT else (m // TOPK)
+        x_base = x_ptr + x_row * K
+        wq_base = wq_ptr + eid * (N_out * K_HALF)
+        ws_base = ws_ptr + eid * (N_out * K_SCALES)
+
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        ks_inner = tl.arange(0, BLOCK_KS)
+        b_inner = tl.arange(0, 16)
+
+        for ks0 in range(0, K_SCALES, BLOCK_KS):
+            ks = ks0 + ks_inner  # [BLOCK_KS]
+            mask_ks = ks < K_SCALES
+
+            # Load E8M0 scales: [BLOCK_N, BLOCK_KS]
+            s_u8 = tl.load(
+                ws_base + offs_n[:, None] * K_SCALES + ks[None, :],
+                mask=mask_n[:, None] & mask_ks[None, :],
+                other=0,
+            )
+            scale = (s_u8.to(tl.int32) << 23).to(tl.float32, bitcast=True)
+
+            # Load packed bytes: [BLOCK_N, BLOCK_KS, 16] (each byte = 2 FP4 values: lo=even, hi=odd)
+            byte_col = ks[:, None] * 16 + b_inner[None, :]  # [BLOCK_KS, 16]
+            b_u8 = tl.load(
+                wq_base + offs_n[:, None, None] * K_HALF + byte_col[None, :, :],
+                mask=mask_n[:, None, None] & mask_ks[None, :, None],
+                other=0,
+            )
+            lo_val = _decode_e2m1(b_u8 & 0x0F)
+            hi_val = _decode_e2m1((b_u8 >> 4) & 0x0F)
+
+            # Load matching even/odd x elements: [BLOCK_KS, 16]
+            x_even = tl.load(
+                x_base + byte_col * 2,
+                mask=mask_ks[:, None],
+                other=0.0,
+            ).to(tl.float32)
+            x_odd = tl.load(
+                x_base + byte_col * 2 + 1,
+                mask=mask_ks[:, None],
+                other=0.0,
+            ).to(tl.float32)
+
+            # Dot per 32-element block, then apply E8M0 block scale.
+            blk_dot = tl.sum(lo_val * x_even[None, :, :] + hi_val * x_odd[None, :, :], axis=2)
+            acc += tl.sum(blk_dot * scale, axis=1)
+
+        if APPLY_RELU2:
+            # Portable tanh(z) = sign(z) * (1 - exp(-2|z|)) / (1 + exp(-2|z|))
+            z = acc / CLAMP_SCALE
+            ez = tl.exp(-2.0 * tl.abs(z))
+            th = tl.where(z >= 0.0, (1.0 - ez) / (1.0 + ez), (ez - 1.0) / (1.0 + ez))
+            clamped = (CLAMP_SCALE * th).to(tl.bfloat16).to(tl.float32)
+            r = tl.maximum(clamped, 0.0)
+            out_val = (r * r).to(tl.bfloat16)
+            tl.store(out_ptr + m * N_out + offs_n, out_val, mask=mask_n)
+        elif APPLY_WEIGHT:
+            rw = tl.load(weights_ptr + m)
+            tl.store(out_ptr + m * N_out + offs_n, acc * rw, mask=mask_n)
+        else:
+            tl.store(out_ptr + m * N_out + offs_n, acc.to(tl.bfloat16), mask=mask_n)
+
+    @triton.jit
+    def _gdp_recurrent_kernel(
+        ssm_ptr,        # [B, H, V, K] float32 (in/out)
+        q_ptr,          # [B, T, H, K] float32
+        k_ptr,          # [B, T, H, NUM_H, K] float32
+        v_ptr,          # [B, T, H, NUM_H, V] float32
+        g_ptr,          # [B, T, H] float32
+        beta_ptr,       # [B, T, H, NUM_H] float32
+        out_ptr,        # [B, T, H, V] float32
+        ckpt_ptr,       # [T-1, B, H, V, K] float32 (unused when SAVE_CKPTS=False)
+        T,
+        H_DIM: tl.constexpr,
+        V_DIM: tl.constexpr,
+        K_DIM: tl.constexpr,
+        NUM_H: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+        SAVE_CKPTS: tl.constexpr,
+    ):
+        bh = tl.program_id(0)
+        pv = tl.program_id(1)
+        b = bh // H_DIM
+        head = bh % H_DIM
+
+        offs_v = pv * BLOCK_V + tl.arange(0, BLOCK_V)
+        offs_k = tl.arange(0, K_DIM)
+        mask_v = offs_v < V_DIM
+
+        ssm_base = ssm_ptr + bh * (V_DIM * K_DIM)
+        S = tl.load(
+            ssm_base + offs_v[:, None] * K_DIM + offs_k[None, :],
+            mask=mask_v[:, None],
+            other=0.0,
+        )
+
+        for t in range(0, T):
+            bt_h = (b * T + t) * H_DIM + head
+            g_val = tl.load(g_ptr + bt_h)
+            S = S * g_val
+
+            for h in tl.static_range(NUM_H):
+                step_idx = bt_h * NUM_H + h
+                kt = tl.load(k_ptr + step_idx * K_DIM + offs_k)
+                vt = tl.load(v_ptr + step_idx * V_DIM + offs_v, mask=mask_v, other=0.0)
+                bt = tl.load(beta_ptr + step_idx)
+                pred = tl.sum(S * kt[None, :], axis=1)
+                delta = (vt - pred) * bt
+                S = S + delta[:, None] * kt[None, :]
+
+            qt = tl.load(q_ptr + bt_h * K_DIM + offs_k)
+            out_t = tl.sum(S * qt[None, :], axis=1)
+            tl.store(out_ptr + bt_h * V_DIM + offs_v, out_t, mask=mask_v)
+
+            if SAVE_CKPTS:
+                if t < T - 1:
+                    c_base = ckpt_ptr + (t * tl.num_programs(0) + bh) * (V_DIM * K_DIM)
+                    tl.store(
+                        c_base + offs_v[:, None] * K_DIM + offs_k[None, :],
+                        S,
+                        mask=mask_v[:, None],
+                    )
+
+        tl.store(
+            ssm_base + offs_v[:, None] * K_DIM + offs_k[None, :],
+            S,
+            mask=mask_v[:, None],
+        )
+
+    @triton.jit
+    def _rms_norm_kernel(
+        x_ptr, w_ptr, out_ptr,
+        D: tl.constexpr, EPS: tl.constexpr, BLOCK_D: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        offs = tl.arange(0, BLOCK_D)
+        mask = offs < D
+        x = tl.load(x_ptr + row * D + offs, mask=mask, other=0.0).to(tl.float32)
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        var = tl.sum(x * x, axis=0) / D
+        y = x * tl.rsqrt(var + EPS) * w
+        tl.store(out_ptr + row * D + offs, y.to(tl.bfloat16), mask=mask)
+
+    @triton.jit
+    def _wide_read_rms_norm_kernel(
+        streams_ptr,    # [N, 3*D] bf16
+        f_ptr,          # [3] float32 precomputed sigmoid(read_logit)
+        w_ptr,          # [D] bf16 norm weight
+        out_ptr,        # [N, D] bf16
+        D: tl.constexpr, EPS: tl.constexpr, BLOCK_D: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        offs = tl.arange(0, BLOCK_D)
+        mask = offs < D
+        base = streams_ptr + row * (3 * D)
+        f0 = tl.load(f_ptr + 0)
+        f1 = tl.load(f_ptr + 1)
+        f2 = tl.load(f_ptr + 2)
+        s0 = tl.load(base + offs, mask=mask, other=0.0).to(tl.float32)
+        s1 = tl.load(base + D + offs, mask=mask, other=0.0).to(tl.float32)
+        s2 = tl.load(base + 2 * D + offs, mask=mask, other=0.0).to(tl.float32)
+        mix = (f0 * s0 + f1 * s1 + f2 * s2).to(tl.bfloat16).to(tl.float32)
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        var = tl.sum(mix * mix, axis=0) / D
+        y = mix * tl.rsqrt(var + EPS) * w
+        tl.store(out_ptr + row * D + offs, y.to(tl.bfloat16), mask=mask)
+
+    @triton.jit
+    def _wide_write_kernel(
+        streams_ptr,    # [N, 3*D] bf16 (updated in-place)
+        upd_ptr,        # [N, D] bf16
+        wf_ptr,         # [3] float32 precomputed 2*sigmoid(write_logit)
+        rf_ptr,         # [3] float32 precomputed 1 - max_forget*sigmoid(-retention_logit)
+        D: tl.constexpr, BLOCK_D: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        offs = tl.arange(0, BLOCK_D)
+        mask = offs < D
+        base = streams_ptr + row * (3 * D)
+        u = tl.load(upd_ptr + row * D + offs, mask=mask, other=0.0).to(tl.float32)
+        w0 = tl.load(wf_ptr + 0)
+        w1 = tl.load(wf_ptr + 1)
+        w2 = tl.load(wf_ptr + 2)
+        r0 = tl.load(rf_ptr + 0)
+        r1 = tl.load(rf_ptr + 1)
+        r2 = tl.load(rf_ptr + 2)
+        s0 = tl.load(base + offs, mask=mask, other=0.0).to(tl.float32)
+        s1 = tl.load(base + D + offs, mask=mask, other=0.0).to(tl.float32)
+        s2 = tl.load(base + 2 * D + offs, mask=mask, other=0.0).to(tl.float32)
+        tl.store(base + offs, (s0 * r0 + u * w0).to(tl.bfloat16), mask=mask)
+        tl.store(base + D + offs, (s1 * r1 + u * w1).to(tl.bfloat16), mask=mask)
+        tl.store(base + 2 * D + offs, (s2 * r2 + u * w2).to(tl.bfloat16), mask=mask)
+
+    @triton.jit
+    def _rms_norm_gated_kernel(
+        x_ptr, g_ptr, w_ptr, out_ptr,
+        D: tl.constexpr, G: tl.constexpr, EPS: tl.constexpr,
+    ):
+        # Grid: (N, D // G) where each program handles one group of size G (e.g. 64).
+        row = tl.program_id(0)
+        grp = tl.program_id(1)
+        offs = grp * G + tl.arange(0, G)
+        base = row * D + offs
+        x = tl.load(x_ptr + base).to(tl.float32)
+        g = tl.load(g_ptr + base).to(tl.float32)
+        w = tl.load(w_ptr + offs).to(tl.float32)
+        gated = x * (g * tl.sigmoid(g))
+        var = tl.sum(gated * gated, axis=0) / G
+        y = gated * tl.rsqrt(var + EPS) * w
+        tl.store(out_ptr + base, y.to(tl.bfloat16))
+
+
+def _triton_mxfp4_moe_forward(
+    latent: torch.Tensor,       # [N, D_lat] bf16
+    w1_q: torch.Tensor,         # [E, H_exp, D_lat // 2] uint8
+    w1_s: torch.Tensor,         # [E, H_exp, D_lat // 32] uint8
+    w2_q: torch.Tensor,         # [E, D_lat, H_exp // 2] uint8
+    w2_s: torch.Tensor,         # [E, D_lat, H_exp // 32] uint8
+    topk_ids: torch.Tensor,     # [N, K] int64
+    topk_w: torch.Tensor,       # [N, K] float32
+    lut: torch.Tensor,          # unused (kept for signature stability)
+    clamp_scale: float,
+) -> torch.Tensor:
+    del lut
+    N, D_lat = latent.shape
+    K_top = topk_ids.shape[1]
+    H_exp = w1_q.shape[1]
+    M = N * K_top
+    eids_flat = topk_ids.reshape(M).contiguous()
+    w_flat = topk_w.reshape(M).contiguous()
+    x_c = latent.contiguous()
+
+    # Bind Triton launch to the tensor's GPU (critical for multi-GPU stages like 2x R9700 / 2x 3090).
+    with torch.cuda.device(latent.device):
+        # Pass 1: w1 GEMV + fused clamped_relu2 -> [M, H_exp] bf16
+        h = torch.empty((M, H_exp), device=latent.device, dtype=torch.bfloat16)
+        block_n1 = 16
+        block_ks1 = 8 if (D_lat // 32) >= 8 else (4 if (D_lat // 32) >= 4 else 1)
+        grid1 = (triton.cdiv(H_exp, block_n1), M)
+        _mxfp4_active_gemv_kernel[grid1](
+            x_c, w1_q, w1_s, eids_flat, w_flat, h,
+            H_exp,
+            K=D_lat, K_HALF=D_lat // 2, K_SCALES=D_lat // 32,
+            TOPK=K_top, X_PER_SLOT=False,
+            APPLY_RELU2=True, CLAMP_SCALE=float(clamp_scale), APPLY_WEIGHT=False,
+            BLOCK_N=block_n1, BLOCK_KS=block_ks1,
+            num_warps=4,
+        )
+
+        # Pass 2: w2 GEMV + fused routing weight -> [N, K_top, D_lat] fp32 -> sum(dim=1)
+        out_slots = torch.empty((M, D_lat), device=latent.device, dtype=torch.float32)
+        block_n2 = 16
+        block_ks2 = 8 if (H_exp // 32) >= 8 else (4 if (H_exp // 32) >= 4 else 1)
+        grid2 = (triton.cdiv(D_lat, block_n2), M)
+        _mxfp4_active_gemv_kernel[grid2](
+            h, w2_q, w2_s, eids_flat, w_flat, out_slots,
+            D_lat,
+            K=H_exp, K_HALF=H_exp // 2, K_SCALES=H_exp // 32,
+            TOPK=K_top, X_PER_SLOT=True,
+            APPLY_RELU2=False, CLAMP_SCALE=float(clamp_scale), APPLY_WEIGHT=True,
+            BLOCK_N=block_n2, BLOCK_KS=block_ks2,
+            num_warps=4,
+        )
+    return out_slots.view(N, K_top, D_lat).sum(dim=1)
+
+
+def _triton_gdp_forward(
+    S: torch.Tensor,            # [B, H, V, K] float32 (mutated in-place)
+    q_h: torch.Tensor,          # [B, T, H, K] float32
+    k_h: torch.Tensor,          # [B, T, H, NUM_H, K] float32
+    v_h: torch.Tensor,          # [B, T, H, NUM_H, V] float32
+    g_exp: torch.Tensor,        # [B, T, H] float32
+    beta: torch.Tensor,         # [B, T, H, NUM_H] float32
+    save_ckpts: bool,
+) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    B, T, H_dim, K_dim = q_h.shape
+    num_h = k_h.shape[3]
+    V_dim = v_h.shape[4]
+    S_c = S if S.is_contiguous() else S.contiguous()
+    q_c = q_h.contiguous()
+    k_c = k_h.contiguous()
+    v_c = v_h.contiguous()
+    g_c = g_exp.contiguous()
+    b_c = beta.contiguous()
+    outs = torch.empty((B, T, H_dim, V_dim), device=S_c.device, dtype=torch.float32)
+    ckpts = torch.empty((max(1, T - 1), B, H_dim, V_dim, K_dim), device=S_c.device, dtype=torch.float32) if (save_ckpts and T > 1) else outs
+    block_v = 32 if V_dim >= 32 else 16
+    grid = (B * H_dim, triton.cdiv(V_dim, block_v))
+    with torch.cuda.device(S_c.device):
+        _gdp_recurrent_kernel[grid](
+            S_c, q_c, k_c, v_c, g_c, b_c, outs, ckpts,
+            T,
+            H_DIM=H_dim, V_DIM=V_dim, K_DIM=K_dim, NUM_H=num_h,
+            BLOCK_V=block_v, SAVE_CKPTS=bool(save_ckpts and T > 1),
+            num_warps=4,
+        )
+    if S_c is not S:
+        S.copy_(S_c)
+    return outs, (ckpts if (save_ckpts and T > 1) else None)
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +502,13 @@ class Mistral5Config:
     expert_latent_dim: int
     router_bias_space: str  # "score" or "logit"
     use_load_balancing_bias: bool
+    # MTP (Multi-Token Prediction native draft head)
+    has_mtp: bool
+    mtp_depth: int
+    mtp_norm_strategy: str
+    mtp_is_moe: bool
+    mtp_shortcut_moe: bool
+    mtp_has_dsa: bool
     # Derived
     sublayer_blocks: list[int]
     block_specs: list[BlockSpec]
@@ -170,7 +530,6 @@ class Mistral5Config:
             if isinstance(sharing_raw, str) and sharing_raw.strip()
             else None
         )
-        # Map per-sublayer DSA sharing mode to per-block mode.
         block_dsa_mode: list[str] = ["off"] * len(mixers)
         if sharing_by_sublayer is not None:
             for sub_i, mode in enumerate(sharing_by_sublayer):
@@ -195,6 +554,10 @@ class Mistral5Config:
         moe = raw.get("moe") or {}
         wr = (raw.get("residual") or {}).get("wide_residual") or {}
         ret = wr.get("retention") or {}
+
+        mtp = raw.get("mtp") or {}
+        has_mtp = bool(mtp and int(mtp.get("n_layers", 0)) >= 1)
+        mtp_dsa = mtp.get("dsa") or {}
 
         lb = decay_cfg.get("lower_bound")
         return cls(
@@ -230,6 +593,12 @@ class Mistral5Config:
             expert_latent_dim=int(moe.get("expert_latent_dim", 768)),
             router_bias_space=str(moe.get("router_bias_space", "logit")),
             use_load_balancing_bias=bool(moe.get("use_load_balancing_bias", True)),
+            has_mtp=has_mtp,
+            mtp_depth=int(mtp.get("depth", 3)) if has_mtp else 0,
+            mtp_norm_strategy=str(mtp.get("norm_strategy", "megatron")),
+            mtp_is_moe=bool(mtp.get("is_moe", True)),
+            mtp_shortcut_moe=bool(mtp.get("shortcut_moe", True)),
+            mtp_has_dsa=bool(mtp_dsa.get("topk")),
             sublayer_blocks=sub_blocks,
             block_specs=specs,
         )
@@ -271,7 +640,6 @@ class TekkenTokenizerAdapter:
         self._think_close = self.special_by_str.get("[/THINK]", 35)
         self.chat_template = "tekken-v15"
 
-        # Build vocab bytes table (id = rank + num_special).
         vocab = raw.get("vocab") or []
         self._id_to_bytes: dict[int, bytes] = {}
         mergeable_ranks: dict[bytes, int] = {}
@@ -294,7 +662,6 @@ class TekkenTokenizerAdapter:
             )
         except Exception:
             self._tiktoken_enc = None
-            # Build byte-level merge table for pure-Python BPE fallback.
             self._merge_ranks = mergeable_ranks
 
     def convert_tokens_to_ids(self, token: str) -> int:
@@ -305,7 +672,6 @@ class TekkenTokenizerAdapter:
             return []
         if self._tiktoken_enc is not None:
             return [r + self.num_special for r in self._tiktoken_enc.encode(text, disallowed_special=())]
-        # Pure-Python byte-pair fallback (works with zero external deps).
         data = text.encode("utf-8")
         tokens = [bytes([b]) for b in data]
         ranks = self._merge_ranks
@@ -385,10 +751,19 @@ class TekkenTokenizerAdapter:
 # ---------------------------------------------------------------------------
 
 def _rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    if _HAS_TRITON and x.device.type == "cuda" and x.dtype == torch.bfloat16:
+        D = x.shape[-1]
+        if D <= 8192:
+            x_c = x.contiguous()
+            N = x_c.numel() // D
+            out = torch.empty_like(x_c)
+            block_d = 1 << (D - 1).bit_length()
+            with torch.cuda.device(x_c.device):
+                _rms_norm_kernel[(N,)](x_c, weight, out, D=D, EPS=eps, BLOCK_D=block_d, num_warps=4)
+            return out
     orig = x.dtype
     xf = x.float()
-    var = xf.pow(2).mean(dim=-1, keepdim=True)
-    y = xf * torch.rsqrt(var + eps)
+    y = xf * torch.rsqrt(xf.pow(2).mean(dim=-1, keepdim=True) + eps)
     return (y * weight.float()).to(orig)
 
 
@@ -399,12 +774,19 @@ def _rms_norm_gated_mamba2(
     group_size: int,
     eps: float,
 ) -> torch.Tensor:
-    """Matches vLLM `RMSNormGated(group_size=head_v_dim, norm_before_gate=False, activation='silu')`."""
+    if _HAS_TRITON and x.device.type == "cuda" and x.dtype == torch.bfloat16 and (group_size & (group_size - 1)) == 0:
+        D = x.shape[-1]
+        x_c = x.contiguous()
+        g_c = gate.contiguous()
+        N = x_c.numel() // D
+        out = torch.empty_like(x_c)
+        with torch.cuda.device(x_c.device):
+            _rms_norm_gated_kernel[(N, D // group_size)](x_c, g_c, weight, out, D=D, G=group_size, EPS=eps, num_warps=2)
+        return out
     orig = x.dtype
     gated = x.float() * F.silu(gate.float())
     grouped = gated.unflatten(-1, (-1, group_size))
-    var = grouped.pow(2).mean(dim=-1, keepdim=True)
-    normed = (grouped * torch.rsqrt(var + eps)).flatten(-2)
+    normed = (grouped * torch.rsqrt(grouped.pow(2).mean(dim=-1, keepdim=True) + eps)).flatten(-2)
     return (normed * weight.float()).to(orig)
 
 
@@ -426,22 +808,20 @@ def _dequant_fp8_block_to_bf16(weight: torch.Tensor, scale: torch.Tensor) -> tor
     return deq.reshape_as(weight).to(torch.bfloat16)
 
 
-def _dequant_mxfp4_2d(
+def _dequant_mxfp4_batched(
     w_u8: torch.Tensor,
     s_u8: torch.Tensor,
     lut: torch.Tensor,
     out_dtype: torch.dtype,
 ) -> torch.Tensor:
-    """Dequantize one MXFP4 weight matrix `w_u8: [N, K//2]` + E8M0 `s_u8: [N, K//32]` -> `[N, K]`."""
-    n, k_half = w_u8.shape
-    # Unpack low nibble (even index) and high nibble (odd index).
-    lo = (w_u8 & 0x0F).to(torch.int64)
-    hi = ((w_u8 >> 4) & 0x0F).to(torch.int64)
-    unpacked = torch.stack((lut[lo], lut[hi]), dim=-1).reshape(n, k_half * 2)
-    # E8M0 unsigned exponent: value = 2^(e - 127) (exact bit-shift into FP32 exponent field).
+    """Vectorized MXFP4 dequant for `[..., N, K//2]` uint8 + `[..., N, K//32]` E8M0 -> `[..., N, K]`."""
+    prefix = w_u8.shape[:-1]
+    k_half = w_u8.shape[-1]
+    lo = lut[(w_u8 & 0x0F).to(torch.int64)]
+    hi = lut[((w_u8 >> 4) & 0x0F).to(torch.int64)]
+    unpacked = torch.stack((lo, hi), dim=-1).reshape(*prefix, s_u8.shape[-1], 32)
     scales = (s_u8.to(torch.int32) << 23).view(torch.float32)
-    deq = unpacked.view(n, s_u8.shape[1], 32) * scales.unsqueeze(-1)
-    return deq.reshape(n, k_half * 2).to(out_dtype)
+    return (unpacked * scales.unsqueeze(-1)).reshape(*prefix, k_half * 2).to(out_dtype)
 
 
 class WideResidualReadout(nn.Module):
@@ -449,12 +829,34 @@ class WideResidualReadout(nn.Module):
         super().__init__()
         self.num_residuals = num_residuals
         self.read_logit = nn.Parameter(torch.zeros(num_residuals, dtype=torch.float32), requires_grad=False)
+        self._read_f: Optional[torch.Tensor] = None
+
+    def finalize_factors(self) -> None:
+        self._read_f = torch.sigmoid(self.read_logit.float()).contiguous()
 
     def read(self, streams: torch.Tensor) -> torch.Tensor:
-        # streams: [..., num_residuals * D]
         r = streams.unflatten(-1, (self.num_residuals, -1))
-        factors = torch.sigmoid(self.read_logit.float()).to(r.dtype)
-        return torch.matmul(factors, r)
+        f = self._read_f if self._read_f is not None else torch.sigmoid(self.read_logit.float())
+        return torch.matmul(f.to(r.dtype), r)
+
+    def read_normed(self, streams: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+        if (
+            _HAS_TRITON
+            and self.num_residuals == 3
+            and self._read_f is not None
+            and streams.device.type == "cuda"
+            and streams.dtype == torch.bfloat16
+        ):
+            D = streams.shape[-1] // 3
+            if D <= 8192:
+                s_c = streams.contiguous()
+                N = s_c.numel() // (3 * D)
+                out = torch.empty((*streams.shape[:-1], D), device=s_c.device, dtype=torch.bfloat16)
+                block_d = 1 << (D - 1).bit_length()
+                with torch.cuda.device(s_c.device):
+                    _wide_read_rms_norm_kernel[(N,)](s_c, self._read_f, weight, out, D=D, EPS=eps, BLOCK_D=block_d, num_warps=4)
+                return out
+        return _rms_norm(self.read(streams), weight, eps)
 
 
 class WideResidualConnection(WideResidualReadout):
@@ -463,12 +865,36 @@ class WideResidualConnection(WideResidualReadout):
         self.max_forget = max_forget
         self.write_logit = nn.Parameter(torch.zeros(num_residuals, dtype=torch.float32), requires_grad=False)
         self.retention_logit = nn.Parameter(torch.zeros(num_residuals, dtype=torch.float32), requires_grad=False)
+        self._write_f: Optional[torch.Tensor] = None
+        self._ret_f: Optional[torch.Tensor] = None
+
+    def finalize_factors(self) -> None:
+        super().finalize_factors()
+        self._write_f = (2.0 * torch.sigmoid(self.write_logit.float())).contiguous()
+        self._ret_f = (1.0 - self.max_forget * torch.sigmoid(-self.retention_logit.float())).contiguous()
 
     def write(self, streams: torch.Tensor, update: torch.Tensor) -> torch.Tensor:
+        if (
+            _HAS_TRITON
+            and self.num_residuals == 3
+            and self._write_f is not None
+            and self._ret_f is not None
+            and streams.device.type == "cuda"
+            and streams.dtype == torch.bfloat16
+        ):
+            D = streams.shape[-1] // 3
+            if D <= 8192:
+                s_c = streams.contiguous()
+                u_c = update.contiguous()
+                N = s_c.numel() // (3 * D)
+                block_d = 1 << (D - 1).bit_length()
+                with torch.cuda.device(s_c.device):
+                    _wide_write_kernel[(N,)](s_c, u_c, self._write_f, self._ret_f, D=D, BLOCK_D=block_d, num_warps=4)
+                return s_c
         r = streams.unflatten(-1, (self.num_residuals, -1))
         shape = (1,) * (r.ndim - 2) + (self.num_residuals, 1)
-        w = (2.0 * torch.sigmoid(self.write_logit.float())).to(r.dtype).view(shape)
-        ret = (1.0 - self.max_forget * torch.sigmoid(-self.retention_logit.float())).to(r.dtype).view(shape)
+        w = (self._write_f if self._write_f is not None else 2.0 * torch.sigmoid(self.write_logit.float())).to(r.dtype).view(shape)
+        ret = (self._ret_f if self._ret_f is not None else (1.0 - self.max_forget * torch.sigmoid(-self.retention_logit.float()))).to(r.dtype).view(shape)
         return torch.addcmul(r * ret, update.to(r.dtype).unsqueeze(-2), w).flatten(-2)
 
 
@@ -488,12 +914,15 @@ class Mistral5GDPAttention(nn.Module):
         self.num_h = cfg.gdp_num_householder
         self.decay_lb = cfg.gdp_decay_lower_bound
         self.eps = cfg.norm_eps
+        self.q_scale = self.qk_dim ** -0.5
 
         self.q_total = self.n_qk_heads * self.qk_dim
         self.k_total = self.n_qk_heads * self.num_h * self.qk_dim
         self.v_total = self.n_v_heads * self.num_h * self.v_dim
+        self.qkv_total = self.q_total + self.k_total + self.v_total
         self.out_dim = self.n_v_heads * self.v_dim
 
+        # Raw weights populated during load, then fused by `finalize_weights()`.
         self.wq: Optional[torch.Tensor] = None
         self.wk: Optional[torch.Tensor] = None
         self.wv: Optional[torch.Tensor] = None
@@ -508,109 +937,127 @@ class Mistral5GDPAttention(nn.Module):
         self.dt_bias: Optional[torch.Tensor] = None
         self.o_norm: Optional[torch.Tensor] = None
 
-    def _conv1d_step(
-        self,
-        x: torch.Tensor,
-        weight: torch.Tensor,
-        state: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Causal depthwise conv1d + SiLU on `[B, T, C]` with rolling `state: [B, C, K-1]`."""
-        B, T, C = x.shape
-        K = self.conv_k
-        x_ct = x.transpose(1, 2)  # [B, C, T]
-        full = torch.cat([state, x_ct], dim=-1)  # [B, C, K-1+T]
-        new_state = full[:, :, -(K - 1) :].contiguous()
-        y = F.conv1d(full, weight.unsqueeze(1), groups=C)  # [B, C, T]
-        return F.silu(y.transpose(1, 2)), new_state
+        # Fused projections (cut 6 GEMMs -> 2 GEMMs and 3 conv1ds -> 1 conv1d).
+        self.wqkv_gate: Optional[torch.Tensor] = None
+        self.w_decay_beta: Optional[torch.Tensor] = None
+        self.qkv_conv1d: Optional[torch.Tensor] = None
+        self.neg_exp_A: Optional[torch.Tensor] = None
+
+    def finalize_weights(self) -> None:
+        assert self.wq is not None and self.wk is not None and self.wv is not None and self.wo_gate is not None
+        self.wqkv_gate = torch.cat([self.wq, self.wk, self.wv, self.wo_gate], dim=0).contiguous()
+        self.wq = self.wk = self.wv = self.wo_gate = None
+
+        assert self.w_decay is not None and self.w_beta is not None
+        self.w_decay_beta = torch.cat([self.w_decay, self.w_beta], dim=0).contiguous()
+        self.w_decay = self.w_beta = None
+
+        assert self.q_conv1d is not None and self.k_conv1d is not None and self.v_conv1d is not None
+        self.qkv_conv1d = torch.cat([self.q_conv1d, self.k_conv1d, self.v_conv1d], dim=0).unsqueeze(1).contiguous()
+        self.q_conv1d = self.k_conv1d = self.v_conv1d = None
+
+        assert self.A_log is not None
+        self.neg_exp_A = -torch.exp(self.A_log.float())
 
     def forward(self, x: torch.Tensor, state_slot: dict[str, Any], past_len: int = 0) -> torch.Tensor:
-        """x: `[B, T, D]`. Updates `state_slot` in-place with conv & FP32 recurrent states.
-        When `1 < T <= 16` (speculative verification window), saves exact per-token state
-        checkpoints so `truncate(sid, accepted_len)` rolls GDP recurrent state back cleanly.
-        """
         B, T, _ = x.shape
         dev = x.device
         dtype = x.dtype
+        K_prev = self.conv_k - 1
 
-        q = F.linear(x, self.wq)
-        k = F.linear(x, self.wk)
-        v = F.linear(x, self.wv)
-        gate = F.linear(x, self.wo_gate)
+        # 2 fused GEMMs instead of 6.
+        qkv_gate = F.linear(x, self.wqkv_gate)
+        qkv_raw, gate = qkv_gate.split([self.qkv_total, self.out_dim], dim=-1)
+        db = F.linear(x, self.w_decay_beta).float()
+        decay_raw, beta_raw = db.split([self.n_v_heads, self.n_v_heads * self.num_h], dim=-1)
 
-        # Lazy state allocation per session.
-        if "conv_q" not in state_slot:
-            state_slot["conv_q"] = torch.zeros(B, self.q_total, self.conv_k - 1, device=dev, dtype=dtype)
-            state_slot["conv_k"] = torch.zeros(B, self.k_total, self.conv_k - 1, device=dev, dtype=dtype)
-            state_slot["conv_v"] = torch.zeros(B, self.v_total, self.conv_k - 1, device=dev, dtype=dtype)
+        if "conv_qkv" not in state_slot:
+            state_slot["conv_qkv"] = torch.zeros(B, self.qkv_total, K_prev, device=dev, dtype=dtype)
             state_slot["ssm"] = torch.zeros(B, self.n_v_heads, self.v_dim, self.qk_dim, device=dev, dtype=torch.float32)
 
+        prev_conv = state_slot["conv_qkv"]
         save_ckpts = (1 < T <= 16)
-        prev_cq = state_slot["conv_q"]
-        prev_ck = state_slot["conv_k"]
-        prev_cv = state_slot["conv_v"]
-        full_q = torch.cat([prev_cq, q.transpose(1, 2)], dim=-1) if save_ckpts else None
-        full_k = torch.cat([prev_ck, k.transpose(1, 2)], dim=-1) if save_ckpts else None
-        full_v = torch.cat([prev_cv, v.transpose(1, 2)], dim=-1) if save_ckpts else None
 
-        q, state_slot["conv_q"] = self._conv1d_step(q, self.q_conv1d, prev_cq)
-        k, state_slot["conv_k"] = self._conv1d_step(k, self.k_conv1d, prev_ck)
-        v, state_slot["conv_v"] = self._conv1d_step(v, self.v_conv1d, prev_cv)
+        # Single fused causal depthwise conv1d + SiLU across all of Q, K, V.
+        x_ct = qkv_raw.transpose(1, 2)  # [B, C, T]
+        full = torch.cat([prev_conv, x_ct], dim=-1)  # [B, C, K_prev + T]
+        state_slot["conv_qkv"] = full[:, :, -K_prev:].contiguous()
+        if T == 1:
+            # Fast dot product across kernel=4 (avoids conv1d cuDNN/MIOpen launch overhead on T=1).
+            y = (full * self.qkv_conv1d.squeeze(1)).sum(dim=-1, keepdim=True)
+            qkv_conv = F.silu(y.transpose(1, 2))
+        else:
+            qkv_conv = F.silu(F.conv1d(full, self.qkv_conv1d, groups=self.qkv_total).transpose(1, 2))
 
-        # Decay & beta logits (float32).
-        decay_raw = F.linear(x, self.w_decay).float()  # [B, T, H_v]
-        beta_raw = F.linear(x, self.w_beta).float()    # [B, T, H_v * num_h]
-        sp = F.softplus(decay_raw + self.dt_bias.float())
-        log_g = -torch.exp(self.A_log.float()) * sp
+        q, k, v = qkv_conv.split([self.q_total, self.k_total, self.v_total], dim=-1)
+
+        # Decay & beta in FP32.
+        log_g = self.neg_exp_A * F.softplus(decay_raw + self.dt_bias)
         if self.decay_lb is not None:
             log_g = torch.clamp(log_g, min=self.decay_lb)
         g_exp = torch.exp(log_g)  # [B, T, H_v]
         beta = torch.sigmoid(beta_raw).view(B, T, self.n_v_heads, self.num_h)
 
-        # Reshape & L2-normalize Q, K (matching FLA `use_qk_l2norm_in_kernel=True`, scale = qk_dim^-0.5).
-        q_h = q.float().view(B, T, self.n_qk_heads, self.qk_dim)
-        k_h = k.float().view(B, T, self.n_qk_heads, self.num_h, self.qk_dim)
+        q_h = F.normalize(q.float().view(B, T, self.n_qk_heads, self.qk_dim), p=2, dim=-1, eps=1e-6) * self.q_scale
+        k_h = F.normalize(k.float().view(B, T, self.n_qk_heads, self.num_h, self.qk_dim), p=2, dim=-1, eps=1e-6)
         v_h = v.float().view(B, T, self.n_v_heads, self.num_h, self.v_dim)
-
-        q_h = F.normalize(q_h, p=2, dim=-1, eps=1e-6) * (self.qk_dim ** -0.5)
-        k_h = F.normalize(k_h, p=2, dim=-1, eps=1e-6)
 
         if self.n_qk_heads != self.n_v_heads:
             rep = self.n_v_heads // self.n_qk_heads
             q_h = q_h.repeat_interleave(rep, dim=2)
             k_h = k_h.repeat_interleave(rep, dim=2)
 
-        S = state_slot["ssm"]  # [B, H_v, V, K] float32
-        outs = torch.empty(B, T, self.n_v_heads, self.v_dim, device=dev, dtype=torch.float32)
-        ckpts: Optional[dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]] = {} if save_ckpts else None
-        K_prev = self.conv_k - 1
+        S = state_slot["ssm"]  # [B, H, V, K] float32
 
-        # Exact recurrent Gated Delta Product (num_householder rank-1 updates per token).
-        for t in range(T):
-            S = S * g_exp[:, t, :, None, None]
+        if _HAS_TRITON and dev.type == "cuda" and (self.qk_dim & (self.qk_dim - 1)) == 0:
+            outs, ckpt_ssm = _triton_gdp_forward(S, q_h, k_h, v_h, g_exp, beta, save_ckpts)
+            state_slot["ssm"] = S
+            if ckpt_ssm is not None:
+                ckpts: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+                for t in range(T - 1):
+                    end_col = K_prev + t + 1
+                    ckpts[past_len + t + 1] = (full[:, :, end_col - K_prev : end_col].clone(), ckpt_ssm[t])
+                state_slot["ckpts"] = ckpts
+            else:
+                state_slot.pop("ckpts", None)
+            out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+        elif T == 1:
+            # Fast T=1 decode path using direct batched matmul (no einsum overhead).
+            S = S * g_exp[:, 0, :, None, None]
             for h in range(self.num_h):
-                kt = k_h[:, t, :, h, :]  # [B, H, K]
-                vt = v_h[:, t, :, h, :]  # [B, H, V]
-                bt = beta[:, t, :, h]    # [B, H]
-                pred = torch.einsum("bhvk,bhk->bhv", S, kt)
-                delta = (vt - pred) * bt.unsqueeze(-1)
-                S = S + torch.einsum("bhv,bhk->bhvk", delta, kt)
-            outs[:, t] = torch.einsum("bhvk,bhk->bhv", S, q_h[:, t])
-            if ckpts is not None and t < T - 1:
-                assert full_q is not None and full_k is not None and full_v is not None
-                end_col = K_prev + t + 1
-                ckpts[past_len + t + 1] = (
-                    full_q[:, :, end_col - K_prev : end_col].clone(),
-                    full_k[:, :, end_col - K_prev : end_col].clone(),
-                    full_v[:, :, end_col - K_prev : end_col].clone(),
-                    S.clone(),
-                )
-
-        state_slot["ssm"] = S
-        if ckpts is not None:
-            state_slot["ckpts"] = ckpts
-        else:
+                kt = k_h[:, 0, :, h, :]  # [B, H, K]
+                vt = v_h[:, 0, :, h, :]  # [B, H, V]
+                bt = beta[:, 0, :, h].unsqueeze(-1)  # [B, H, 1]
+                pred = torch.matmul(S, kt.unsqueeze(-1)).squeeze(-1)
+                delta = (vt - pred) * bt
+                S = S + delta.unsqueeze(-1) * kt.unsqueeze(-2)
+            out_step = torch.matmul(S, q_h[:, 0].unsqueeze(-1)).squeeze(-1)  # [B, H, V]
+            state_slot["ssm"] = S
             state_slot.pop("ckpts", None)
-        out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+            out_flat = out_step.to(dtype).reshape(B, 1, self.out_dim)
+        else:
+            outs = torch.empty(B, T, self.n_v_heads, self.v_dim, device=dev, dtype=torch.float32)
+            ckpts = {} if save_ckpts else None
+            for t in range(T):
+                S = S * g_exp[:, t, :, None, None]
+                for h in range(self.num_h):
+                    kt = k_h[:, t, :, h, :]
+                    vt = v_h[:, t, :, h, :]
+                    bt = beta[:, t, :, h].unsqueeze(-1)
+                    pred = torch.matmul(S, kt.unsqueeze(-1)).squeeze(-1)
+                    delta = (vt - pred) * bt
+                    S = S + delta.unsqueeze(-1) * kt.unsqueeze(-2)
+                outs[:, t] = torch.matmul(S, q_h[:, t].unsqueeze(-1)).squeeze(-1)
+                if ckpts is not None and t < T - 1:
+                    end_col = K_prev + t + 1
+                    ckpts[past_len + t + 1] = (full[:, :, end_col - K_prev : end_col].clone(), S.clone())
+            state_slot["ssm"] = S
+            if ckpts is not None:
+                state_slot["ckpts"] = ckpts
+            else:
+                state_slot.pop("ckpts", None)
+            out_flat = outs.to(dtype).reshape(B, T, self.out_dim)
+
         normed = _rms_norm_gated_mamba2(out_flat, gate, self.o_norm, self.v_dim, self.eps)
         return F.linear(normed, self.wo)
 
@@ -640,36 +1087,42 @@ class Mistral5Indexer(nn.Module):
         state_slot: dict[str, Any],
         past_len: int,
     ) -> Optional[torch.Tensor]:
-        """Updates indexer K-cache and returns top-k indices `[B, T, topk]` when total_len > topk, else None."""
         B, T, D = x.shape
-        q_in = F.layer_norm(x.float(), (D,), self.q_input_norm_w.float(), self.q_input_norm_b.float(), self.eps).to(x.dtype)
-        q = F.linear(q_in, self.wq_b).view(B, T, self.n_heads, self.head_dim).float()
+        total_len = past_len + T
         k_raw = F.linear(x, self.wk)
         k = F.layer_norm(k_raw.float(), (self.head_dim,), self.k_norm_w.float(), self.k_norm_b.float(), self.eps).to(x.dtype)
-        w = F.linear(x, self.weights_proj).float() * self.weights_scale  # [B, T, H_idx]
 
-        prev_k = state_slot.get("idx_k")
-        k_all = k if prev_k is None else torch.cat([prev_k, k], dim=1)
-        state_slot["idx_k"] = k_all
-        total_len = k_all.shape[1]
+        # Pre-allocated growable indexer K-cache (no per-token torch.cat).
+        buf = state_slot.get("idx_k_buf")
+        if buf is None or buf.shape[1] < total_len:
+            new_cap = max(total_len, 256 if buf is None else buf.shape[1] * 2)
+            new_buf = torch.empty(B, new_cap, self.head_dim, device=x.device, dtype=x.dtype)
+            if buf is not None and past_len > 0:
+                new_buf[:, :past_len].copy_(buf[:, :past_len])
+            buf = new_buf
+            state_slot["idx_k_buf"] = buf
+        buf[:, past_len:total_len].copy_(k)
+        state_slot["idx_k_len"] = total_len
+
         if total_len <= self.topk:
             return None
 
-        # Lightning indexer score: sum_h w_{t,h} * ReLU(q_{t,h} . k_j) with causal mask.
-        # Compute in chunks of queries if T is large to bound memory.
-        k_f = k_all.float()  # [B, S, H_d]
+        q_in = F.layer_norm(x.float(), (D,), self.q_input_norm_w.float(), self.q_input_norm_b.float(), self.eps).to(x.dtype)
+        q = F.linear(q_in, self.wq_b).view(B, T, self.n_heads, self.head_dim).float()
+        w = F.linear(x, self.weights_proj).float() * self.weights_scale
+        k_f = buf[:, :total_len].float()
+
         out_indices = torch.empty(B, T, self.topk, device=x.device, dtype=torch.long)
         chunk = 64
         for start in range(0, T, chunk):
             end = min(T, start + chunk)
-            qc = q[:, start:end]  # [B, C, H, D]
-            wc = w[:, start:end]  # [B, C, H]
+            qc = q[:, start:end]
+            wc = w[:, start:end]
             dots = torch.einsum("bchd,bsd->bchs", qc, k_f)
             scores = torch.einsum("bch,bchs->bcs", wc, F.relu(dots))
             q_pos = torch.arange(past_len + start, past_len + end, device=x.device)
             k_pos = torch.arange(total_len, device=x.device)
-            causal = k_pos[None, :] <= q_pos[:, None]
-            scores = scores.masked_fill(~causal[None, :, :], float("-inf"))
+            scores = scores.masked_fill(~(k_pos[None, :] <= q_pos[:, None])[None, :, :], float("-inf"))
             _, topk_idx = torch.topk(scores, k=self.topk, dim=-1)
             out_indices[:, start:end] = topk_idx
         return out_indices
@@ -683,6 +1136,8 @@ class Mistral5SparseMQA(nn.Module):
         self.n_heads = cfg.n_heads
         self.n_kv_heads = cfg.n_kv_heads
         self.head_dim = cfg.head_dim
+        self.q_size = self.n_heads * self.head_dim
+        self.kv_size = self.n_kv_heads * self.head_dim
         self.scale = self.head_dim ** -0.5
         self.indexer = Mistral5Indexer(cfg) if has_indexer else None
 
@@ -690,25 +1145,46 @@ class Mistral5SparseMQA(nn.Module):
         self.wk: Optional[torch.Tensor] = None
         self.wv: Optional[torch.Tensor] = None
         self.wo: Optional[torch.Tensor] = None
+        self.wqkv: Optional[torch.Tensor] = None
+
+    def finalize_weights(self) -> None:
+        assert self.wq is not None and self.wk is not None and self.wv is not None
+        self.wqkv = torch.cat([self.wq, self.wk, self.wv], dim=0).contiguous()
+        self.wq = self.wk = self.wv = None
 
     def forward(self, x: torch.Tensor, state_slot: dict[str, Any]) -> torch.Tensor:
         B, T, _ = x.shape
-        q = F.linear(x, self.wq).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)  # [B, H, T, D]
-        k = F.linear(x, self.wk).view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
-        v = F.linear(x, self.wv).view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        qkv = F.linear(x, self.wqkv)
+        q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
+        q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        k = k.view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
 
-        prev_k = state_slot.get("k")
-        past_len = 0 if prev_k is None else prev_k.shape[2]
-        k_all = k if prev_k is None else torch.cat([prev_k, k], dim=2)
-        v_all = v if prev_k is None else torch.cat([state_slot["v"], v], dim=2)
-        state_slot["k"] = k_all
-        state_slot["v"] = v_all
+        past_len = int(state_slot.get("kv_len", 0))
+        total_len = past_len + T
+
+        # Pre-allocated growable KV cache (eliminates per-token torch.cat copies).
+        k_buf = state_slot.get("k_buf")
+        if k_buf is None or k_buf.shape[2] < total_len:
+            new_cap = max(total_len, 256 if k_buf is None else k_buf.shape[2] * 2)
+            new_k = torch.empty(B, self.n_kv_heads, new_cap, self.head_dim, device=x.device, dtype=x.dtype)
+            new_v = torch.empty(B, self.n_kv_heads, new_cap, self.head_dim, device=x.device, dtype=x.dtype)
+            if k_buf is not None and past_len > 0:
+                new_k[:, :, :past_len].copy_(k_buf[:, :, :past_len])
+                new_v[:, :, :past_len].copy_(state_slot["v_buf"][:, :, :past_len])
+            k_buf = new_k
+            state_slot["k_buf"] = k_buf
+            state_slot["v_buf"] = new_v
+        k_buf[:, :, past_len:total_len].copy_(k)
+        state_slot["v_buf"][:, :, past_len:total_len].copy_(v)
+        state_slot["kv_len"] = total_len
+
+        k_all = k_buf[:, :, :total_len]
+        v_all = state_slot["v_buf"][:, :, :total_len]
 
         topk_idx = self.indexer.score_and_select(x, state_slot, past_len) if self.indexer is not None else None
-        total_len = k_all.shape[2]
 
         if topk_idx is None:
-            # Dense causal MQA (exact when total_len <= topk=2048).
             k_exp = k_all.expand(B, self.n_heads, total_len, self.head_dim)
             v_exp = v_all.expand(B, self.n_heads, total_len, self.head_dim)
             if T == 1:
@@ -716,28 +1192,25 @@ class Mistral5SparseMQA(nn.Module):
             elif past_len == 0:
                 out = F.scaled_dot_product_attention(q, k_exp, v_exp, is_causal=True, scale=self.scale)
             else:
-                q_pos = torch.arange(past_len, past_len + T, device=x.device)
+                q_pos = torch.arange(past_len, total_len, device=x.device)
                 k_pos = torch.arange(total_len, device=x.device)
-                mask = k_pos[None, :] <= q_pos[:, None]
-                out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=mask, scale=self.scale)
+                out = F.scaled_dot_product_attention(q, k_exp, v_exp, attn_mask=(k_pos[None, :] <= q_pos[:, None]), scale=self.scale)
         else:
-            # Sparse top-k MQA (`n_kv_heads == 1`): gather top-k KV rows per query token.
-            k_flat = k_all[:, 0]  # [B, S, D]
-            v_flat = v_all[:, 0]  # [B, S, D]
+            k_flat = k_all[:, 0]
+            v_flat = v_all[:, 0]
             out = torch.empty(B, self.n_heads, T, self.head_dim, device=x.device, dtype=q.dtype)
             for b in range(B):
                 for t in range(T):
-                    idx = topk_idx[b, t]  # [topk]
-                    ks = k_flat[b, idx]   # [topk, D]
-                    vs = v_flat[b, idx]   # [topk, D]
-                    qt = q[b, :, t, :]    # [H, D]
+                    idx = topk_idx[b, t]
+                    ks = k_flat[b, idx]
+                    vs = v_flat[b, idx]
+                    qt = q[b, :, t, :]
                     logits = torch.matmul(qt.float(), ks.float().T) * self.scale
-                    # Mask any out-of-causal-range indices just in case.
                     logits = logits.masked_fill(idx[None, :] > (past_len + t), float("-inf"))
                     probs = F.softmax(logits, dim=-1).to(vs.dtype)
                     out[b, :, t, :] = torch.matmul(probs, vs)
 
-        out = out.transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
+        out = out.transpose(1, 2).reshape(B, T, self.q_size)
         return F.linear(out, self.wo)
 
 
@@ -757,7 +1230,7 @@ class Mistral5DenseFFN(nn.Module):
 
 
 class Mistral5LatentMoE(nn.Module):
-    """Shortcut Latent MoE with packed 4-bit MXFP4 routed experts (GPU or pinned CPU offload)."""
+    """Shortcut Latent MoE with fused Triton MXFP4 active-experts GEMV + zero-sync batched fallback."""
 
     def __init__(self, cfg: Mistral5Config) -> None:
         super().__init__()
@@ -780,7 +1253,6 @@ class Mistral5LatentMoE(nn.Module):
         self.shared_w1: Optional[torch.Tensor] = None
         self.shared_w2: Optional[torch.Tensor] = None
 
-        # Stacked packed MXFP4 tensors (either on GPU or pinned CPU RAM if offloaded).
         self.w1_q: Optional[torch.Tensor] = None  # [E, H_exp, D_lat // 2] uint8
         self.w1_s: Optional[torch.Tensor] = None  # [E, H_exp, D_lat // 32] uint8
         self.w2_q: Optional[torch.Tensor] = None  # [E, D_lat, H_exp // 2] uint8
@@ -808,35 +1280,80 @@ class Mistral5LatentMoE(nn.Module):
         topk_ids = torch.topk(keys, k=self.top_k, dim=-1).indices  # [N, K]
         topk_w = scores.gather(1, topk_ids)
         topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True)) * self.routed_scale  # [N, K]
-
         latent = F.linear(sc_flat, self.down_proj)  # [N, D_lat]
-        routed_acc = torch.zeros(N, self.latent_dim, device=dev, dtype=torch.float32)
 
-        # 3. Run ONLY the unique active experts (at most N * 10 out of 512).
-        unique_experts = torch.unique(topk_ids)
-        exp_indices = unique_experts.tolist()
-
-        if self.experts_offloaded:
-            idx_cpu = unique_experts.to("cpu")
-            w1_q_sub = self.w1_q.index_select(0, idx_cpu).to(dev, non_blocking=True)
-            w1_s_sub = self.w1_s.index_select(0, idx_cpu).to(dev, non_blocking=True)
-            w2_q_sub = self.w2_q.index_select(0, idx_cpu).to(dev, non_blocking=True)
-            w2_s_sub = self.w2_s.index_select(0, idx_cpu).to(dev, non_blocking=True)
-            for pos, e_id in enumerate(exp_indices):
-                tok_idx, slot_idx = torch.where(topk_ids == e_id)
-                w1 = _dequant_mxfp4_2d(w1_q_sub[pos], w1_s_sub[pos], fp4_lut, dtype)
-                w2 = _dequant_mxfp4_2d(w2_q_sub[pos], w2_s_sub[pos], fp4_lut, dtype)
-                h = _clamped_relu2(F.linear(latent[tok_idx], w1), self.clamp_scale)
-                out_e = F.linear(h, w2).float()
-                routed_acc.index_add_(0, tok_idx, out_e * topk_w[tok_idx, slot_idx].unsqueeze(-1))
+        # 3. Active experts dispatch (fast zero-sync Triton on CUDA/ROCm, zero-sync bmm on MPS/CPU).
+        if not self.experts_offloaded:
+            if _HAS_TRITON and dev.type == "cuda" and dtype == torch.bfloat16 and N <= 16:
+                routed_acc = _triton_mxfp4_moe_forward(
+                    latent, self.w1_q, self.w1_s, self.w2_q, self.w2_s,
+                    topk_ids, topk_w, fp4_lut, self.clamp_scale,
+                )
+            elif N <= 4:
+                # Zero-sync vectorized batched bmm (MPS / CPU / non-Triton GPUs).
+                e_flat = topk_ids.reshape(-1)  # [N*K]
+                w1 = _dequant_mxfp4_batched(self.w1_q[e_flat], self.w1_s[e_flat], fp4_lut, dtype)
+                w2 = _dequant_mxfp4_batched(self.w2_q[e_flat], self.w2_s[e_flat], fp4_lut, dtype)
+                x_exp = latent.unsqueeze(1).expand(N, self.top_k, self.latent_dim).reshape(N * self.top_k, 1, self.latent_dim)
+                h = _clamped_relu2(torch.bmm(x_exp, w1.transpose(1, 2)), self.clamp_scale)
+                out_e = torch.bmm(h, w2.transpose(1, 2)).reshape(N, self.top_k, self.latent_dim).float()
+                routed_acc = (out_e * topk_w.unsqueeze(-1)).sum(dim=1)
+            else:
+                # Longer prefill (N > 4): deduplicate active experts so each shared expert is dequantized once.
+                routed_acc = torch.zeros(N, self.latent_dim, device=dev, dtype=torch.float32)
+                if _HAS_TRITON and dev.type == "cuda" and dtype == torch.bfloat16:
+                    # Process in chunks of 16 tokens through fused Triton MXFP4 kernel.
+                    for s0 in range(0, N, 16):
+                        s1 = min(N, s0 + 16)
+                        routed_acc[s0:s1] = _triton_mxfp4_moe_forward(
+                            latent[s0:s1], self.w1_q, self.w1_s, self.w2_q, self.w2_s,
+                            topk_ids[s0:s1], topk_w[s0:s1], fp4_lut, self.clamp_scale,
+                        )
+                else:
+                    unique_experts = torch.unique(topk_ids)
+                    for e_id in unique_experts.tolist():
+                        tok_idx, slot_idx = torch.where(topk_ids == e_id)
+                        w1 = _dequant_mxfp4_batched(self.w1_q[e_id], self.w1_s[e_id], fp4_lut, dtype)
+                        w2 = _dequant_mxfp4_batched(self.w2_q[e_id], self.w2_s[e_id], fp4_lut, dtype)
+                        h = _clamped_relu2(F.linear(latent[tok_idx], w1), self.clamp_scale)
+                        out_e = F.linear(h, w2).float()
+                        routed_acc.index_add_(0, tok_idx, out_e * topk_w[tok_idx, slot_idx].unsqueeze(-1))
         else:
-            for e_id in exp_indices:
-                tok_idx, slot_idx = torch.where(topk_ids == e_id)
-                w1 = _dequant_mxfp4_2d(self.w1_q[e_id], self.w1_s[e_id], fp4_lut, dtype)
-                w2 = _dequant_mxfp4_2d(self.w2_q[e_id], self.w2_s[e_id], fp4_lut, dtype)
-                h = _clamped_relu2(F.linear(latent[tok_idx], w1), self.clamp_scale)
-                out_e = F.linear(h, w2).float()
-                routed_acc.index_add_(0, tok_idx, out_e * topk_w[tok_idx, slot_idx].unsqueeze(-1))
+            # Pinned CPU RAM offload path: gather ONLY active experts to GPU, then run fused Triton or batched bmm.
+            if N <= 4:
+                e_cpu = topk_ids.reshape(-1).to("cpu")
+                w1_q_sub = self.w1_q.index_select(0, e_cpu).to(dev, non_blocking=True)
+                w1_s_sub = self.w1_s.index_select(0, e_cpu).to(dev, non_blocking=True)
+                w2_q_sub = self.w2_q.index_select(0, e_cpu).to(dev, non_blocking=True)
+                w2_s_sub = self.w2_s.index_select(0, e_cpu).to(dev, non_blocking=True)
+                if _HAS_TRITON and dev.type == "cuda" and dtype == torch.bfloat16:
+                    local_ids = torch.arange(N * self.top_k, device=dev, dtype=torch.int64).view(N, self.top_k)
+                    routed_acc = _triton_mxfp4_moe_forward(
+                        latent, w1_q_sub, w1_s_sub, w2_q_sub, w2_s_sub,
+                        local_ids, topk_w, fp4_lut, self.clamp_scale,
+                    )
+                else:
+                    w1 = _dequant_mxfp4_batched(w1_q_sub, w1_s_sub, fp4_lut, dtype)
+                    w2 = _dequant_mxfp4_batched(w2_q_sub, w2_s_sub, fp4_lut, dtype)
+                    x_exp = latent.unsqueeze(1).expand(N, self.top_k, self.latent_dim).reshape(N * self.top_k, 1, self.latent_dim)
+                    h = _clamped_relu2(torch.bmm(x_exp, w1.transpose(1, 2)), self.clamp_scale)
+                    out_e = torch.bmm(h, w2.transpose(1, 2)).reshape(N, self.top_k, self.latent_dim).float()
+                    routed_acc = (out_e * topk_w.unsqueeze(-1)).sum(dim=1)
+            else:
+                routed_acc = torch.zeros(N, self.latent_dim, device=dev, dtype=torch.float32)
+                unique_experts = torch.unique(topk_ids)
+                idx_cpu = unique_experts.to("cpu")
+                w1_q_sub = self.w1_q.index_select(0, idx_cpu).to(dev, non_blocking=True)
+                w1_s_sub = self.w1_s.index_select(0, idx_cpu).to(dev, non_blocking=True)
+                w2_q_sub = self.w2_q.index_select(0, idx_cpu).to(dev, non_blocking=True)
+                w2_s_sub = self.w2_s.index_select(0, idx_cpu).to(dev, non_blocking=True)
+                for pos, e_id in enumerate(unique_experts.tolist()):
+                    tok_idx, slot_idx = torch.where(topk_ids == e_id)
+                    w1 = _dequant_mxfp4_batched(w1_q_sub[pos], w1_s_sub[pos], fp4_lut, dtype)
+                    w2 = _dequant_mxfp4_batched(w2_q_sub[pos], w2_s_sub[pos], fp4_lut, dtype)
+                    h = _clamped_relu2(F.linear(latent[tok_idx], w1), self.clamp_scale)
+                    out_e = F.linear(h, w2).float()
+                    routed_acc.index_add_(0, tok_idx, out_e * topk_w[tok_idx, slot_idx].unsqueeze(-1))
 
         # 4. Latent RMSNorm + up-projection back to hidden_size.
         routed_normed = _rms_norm(routed_acc.to(dtype), self.routed_norm, self.eps)
@@ -872,6 +1389,15 @@ class Mistral5DecoderBlock(nn.Module):
             else:
                 self.mlp = Mistral5DenseFFN(cfg.clamp_scale)
 
+    def finalize_weights(self) -> None:
+        self.attn_wr.finalize_factors()
+        if self.ffn_wr is not None:
+            self.ffn_wr.finalize_factors()
+        if isinstance(self.mlp, Mistral5LatentMoE):
+            self.mlp.shortcut_wide_residual.finalize_factors()
+        if isinstance(self.mixer, (Mistral5GDPAttention, Mistral5SparseMQA)):
+            self.mixer.finalize_weights()
+
     def forward(
         self,
         streams: torch.Tensor,
@@ -880,10 +1406,10 @@ class Mistral5DecoderBlock(nn.Module):
         past_len: int = 0,
     ) -> torch.Tensor:
         # 1. Pre-mixer wide reads (Shortcut MoE reads streams BEFORE mixer writes!).
-        attn_in = _rms_norm(self.attn_wr.read(streams), self.input_layernorm, self.eps)
+        attn_in = self.attn_wr.read_normed(streams, self.input_layernorm, self.eps)
         shortcut_in = None
         if isinstance(self.mlp, Mistral5LatentMoE):
-            shortcut_in = _rms_norm(self.mlp.shortcut_wide_residual.read(streams), self.mlp.shortcut_norm, self.eps)
+            shortcut_in = self.mlp.shortcut_wide_residual.read_normed(streams, self.mlp.shortcut_norm, self.eps)
 
         # 2. Mixer + write back to wide residual streams.
         if isinstance(self.mixer, Mistral5GDPAttention):
@@ -895,7 +1421,7 @@ class Mistral5DecoderBlock(nn.Module):
         # 3. FFN / Shortcut MoE + write back.
         if self.mlp is not None:
             assert self.ffn_wr is not None
-            ffn_in = _rms_norm(self.ffn_wr.read(streams), self.post_attn_layernorm, self.eps)
+            ffn_in = self.ffn_wr.read_normed(streams, self.post_attn_layernorm, self.eps)
             if isinstance(self.mlp, Mistral5LatentMoE):
                 assert shortcut_in is not None
                 ffn_out = self.mlp(ffn_in, shortcut_in, fp4_lut)
@@ -935,6 +1461,155 @@ def _map_subname(rest: str) -> str:
     return rest
 
 
+class Mistral5MTPHead(nn.Module):
+    """Mistral 5 native 1-layer sequential MTP draft head (SparseMQA + Shortcut Latent MXFP4 MoE).
+
+    Lives on the last stage, shares target `embed_tokens` and `lm_head`, and drafts `k` tokens
+    autoregressively with clean KV/indexer rollback so target verification accepts 2-3+ tokens/step.
+    """
+
+    def __init__(self, cfg: Mistral5Config, device: torch.device) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.eps = cfg.norm_eps
+        self.depth = max(1, cfg.mtp_depth)
+        self.device_obj = device
+        self.norm_strategy = cfg.mtp_norm_strategy
+
+        self.norm_e: Optional[torch.Tensor] = None
+        self.norm_h: Optional[torch.Tensor] = None
+        self.eh_proj: Optional[torch.Tensor] = None
+        self.input_layernorm: Optional[torch.Tensor] = None
+        self.post_attn_layernorm: Optional[torch.Tensor] = None
+        self.final_norm: Optional[torch.Tensor] = None
+        self.mixer = Mistral5SparseMQA(cfg, has_indexer=cfg.mtp_has_dsa)
+        self.mlp: nn.Module = Mistral5LatentMoE(cfg) if cfg.mtp_is_moe else Mistral5DenseFFN(cfg.clamp_scale)
+        self.sessions: dict[str, dict[str, Any]] = {}
+
+    def finalize_weights(self) -> None:
+        self.mixer.finalize_weights()
+
+    def is_ready(self) -> bool:
+        return (
+            self.eh_proj is not None
+            and self.input_layernorm is not None
+            and self.post_attn_layernorm is not None
+            and self.final_norm is not None
+            and self.mixer.wqkv is not None
+        )
+
+    def _get_sess(self, sid: str) -> dict[str, Any]:
+        s = self.sessions.get(sid)
+        if s is None:
+            s = {}
+            self.sessions[sid] = s
+        return s
+
+    def truncate(self, sid: str, length: int) -> None:
+        if length <= 0:
+            self.close_session(sid)
+            return
+        s = self.sessions.get(sid)
+        if s is None:
+            return
+        if "kv_len" in s and s["kv_len"] > length:
+            s["kv_len"] = length
+        if "idx_k_len" in s and s["idx_k_len"] > length:
+            s["idx_k_len"] = length
+
+    def close_session(self, sid: str) -> None:
+        self.sessions.pop(sid, None)
+
+    def clear(self) -> None:
+        self.sessions.clear()
+
+    @torch.inference_mode()
+    def _run_one(
+        self,
+        tok_ids: torch.Tensor,          # [1, L] long
+        h_in: torch.Tensor,             # [1, L, D] bf16 on self.device_obj
+        state_slot: dict[str, Any],
+        fp4_lut: torch.Tensor,
+        embed_tokens: torch.Tensor,
+        lm_head: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if embed_tokens.device != self.device_obj:
+            emb = F.embedding(tok_ids.to(embed_tokens.device), embed_tokens).to(self.device_obj, non_blocking=True)
+        else:
+            emb = F.embedding(tok_ids, embed_tokens)
+        if self.norm_e is not None:
+            emb = _rms_norm(emb, self.norm_e, self.eps)
+        if self.norm_h is not None:
+            h_in = _rms_norm(h_in, self.norm_h, self.eps)
+        x = F.linear(torch.cat((emb, h_in), dim=-1), self.eh_proj)
+        residual = x
+        attn_in = _rms_norm(x, self.input_layernorm, self.eps)
+        shortcut_in = (
+            _rms_norm(residual, self.mlp.shortcut_norm, self.eps)
+            if isinstance(self.mlp, Mistral5LatentMoE) and self.mlp.shortcut_norm is not None
+            else None
+        )
+        attn_out = self.mixer(attn_in, state_slot)
+        residual = residual + attn_out
+        ffn_in = _rms_norm(residual, self.post_attn_layernorm, self.eps)
+        if isinstance(self.mlp, Mistral5LatentMoE):
+            ffn_out = self.mlp(ffn_in, shortcut_in if shortcut_in is not None else ffn_in, fp4_lut)
+        else:
+            ffn_out = self.mlp(ffn_in)
+        h_out = _rms_norm(residual + ffn_out, self.final_norm, self.eps)
+        logits = F.linear(h_out[:, -1:, :], lm_head)
+        return h_out, logits
+
+    @torch.inference_mode()
+    def ingest_and_draft(
+        self,
+        sid: str,
+        h_normed: torch.Tensor,         # [1, L, D] bf16 on self.device_obj
+        shifted_token_ids: list[int],
+        k: int,
+        fp4_lut: torch.Tensor,
+        embed_tokens: torch.Tensor,
+        lm_head: torch.Tensor,
+        eos_token_ids: Optional[set[int]] = None,
+    ) -> list[int]:
+        if k <= 0 or h_normed.shape[1] == 0 or not shifted_token_ids:
+            return []
+        sess = self._get_sess(sid)
+        L_in = min(int(h_normed.shape[1]), len(shifted_token_ids))
+        tok_t = torch.tensor([shifted_token_ids[:L_in]], device=self.device_obj, dtype=torch.long)
+        h_out, logits = self._run_one(tok_t, h_normed[:, :L_in, :], sess, fp4_lut, embed_tokens, lm_head)
+        committed_len = int(sess.get("kv_len", 0))
+
+        first_tok = int(logits[0, 0].argmax().item())
+        drafts = [first_tok]
+        if k == 1 or (eos_token_ids and first_tok in eos_token_ids):
+            return drafts
+
+        cur_h = h_out[:, -1:, :]
+        cur_tok = first_tok
+        for _ in range(1, k):
+            t_i = torch.tensor([[cur_tok]], device=self.device_obj, dtype=torch.long)
+            cur_h, logits_i = self._run_one(t_i, cur_h, sess, fp4_lut, embed_tokens, lm_head)
+            nxt = int(logits_i[0, 0].argmax().item())
+            drafts.append(nxt)
+            cur_tok = nxt
+            if eos_token_ids and nxt in eos_token_ids:
+                break
+
+        # Roll back speculative rollout entries so MTP KV/indexer stays aligned with target.
+        sess["kv_len"] = committed_len
+        if "idx_k_len" in sess:
+            sess["idx_k_len"] = committed_len
+        return drafts
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "kind": "native_mtp",
+            "layout": "mistral5_mtp",
+            "depth": self.depth,
+        }
+
+
 class Mistral5StageModel(nn.Module):
     def __init__(
         self,
@@ -958,6 +1633,9 @@ class Mistral5StageModel(nn.Module):
         self.wide_readout = WideResidualReadout(cfg.num_residuals) if self.is_last else None
         self.final_norm: Optional[torch.Tensor] = None
         self.lm_head: Optional[torch.Tensor] = None
+        self.mtp_head: Optional[Mistral5MTPHead] = (
+            Mistral5MTPHead(cfg, devices[-1]) if (self.is_last and cfg.has_mtp) else None
+        )
         self.blocks = nn.ModuleList(
             [Mistral5DecoderBlock(cfg, cfg.block_specs[i]) for i in range(start_layer, end_layer)]
         )
@@ -975,7 +1653,6 @@ class Mistral5StageModel(nn.Module):
         n = len(self.blocks)
         if n == 0 or len(self.devices) == 1:
             return [self.primary_device] * n
-        # Split blocks proportionally to each local GPU's free VRAM.
         frees: list[int] = []
         for d in self.devices:
             if d.type == "cuda":
@@ -1024,50 +1701,36 @@ class Mistral5StageModel(nn.Module):
         for blk, dev in zip(self.blocks, block_devices):
             blk.device_obj = dev
 
-        # Pre-allocate stacked MXFP4 buffers on CPU (pinned if offload needed) before moving to GPU.
-        # Each MoE block has E * H_exp * D_lat bytes for packed w1+w2 + scales.
         E = self.cfg.num_experts
         H = self.cfg.expert_hidden_dim
         D_lat = self.cfg.expert_latent_dim
         per_moe_bytes = E * (H * (D_lat // 2) + H * (D_lat // 32) + D_lat * (H // 2) + D_lat * (H // 32))
 
-        # Track remaining free VRAM per local GPU (reserving ~2.5 GiB headroom for activations/KV/workspace).
-        vram_free: dict[torch.device, int] = {}
-        for d in self.devices:
-            if d.type == "cuda":
-                free_b, _ = torch.cuda.mem_get_info(d)
-                # Reserve non-expert weights (~0.45 GB per block on device) + 2.5 GB workspace.
-                n_on_d = sum(1 for bd in block_devices if bd == d)
-                reserve = int(2.5 * (1024 ** 3)) + n_on_d * int(0.45 * (1024 ** 3))
-                if self.is_first and d == self.devices[0]:
-                    reserve += self.cfg.vocab_size * self.cfg.dim * 2
-                if self.is_last and d == self.devices[-1]:
-                    reserve += self.cfg.vocab_size * self.cfg.dim * 2
-                vram_free[d] = max(0, int(free_b) - reserve)
-            else:
-                vram_free[d] = 1 << 50
-
-        moe_buffers: dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool, torch.device]] = {}
+        # Allocate MoE buffers in CPU RAM during single-pass load, then place onto GPU based on
+        # exact remaining VRAM after all dense/attention weights are finalized.
+        moe_buffers: dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.device]] = {}
         for local_i, blk in enumerate(self.blocks):
             if isinstance(blk.mlp, Mistral5LatentMoE):
                 dev = blk.device_obj
-                can_gpu = dev.type != "cuda" or vram_free[dev] >= per_moe_bytes
-                offload = (not can_gpu) and self.ram_offload
-                if can_gpu and dev.type == "cuda":
-                    vram_free[dev] -= per_moe_bytes
-                elif offload:
-                    self.offloaded_moe_blocks += 1
-                pin = offload and torch.cuda.is_available()
-                w1_q = torch.empty((E, H, D_lat // 2), dtype=torch.uint8, pin_memory=pin)
-                w1_s = torch.empty((E, H, D_lat // 32), dtype=torch.uint8, pin_memory=pin)
-                w2_q = torch.empty((E, D_lat, H // 2), dtype=torch.uint8, pin_memory=pin)
-                w2_s = torch.empty((E, D_lat, H // 32), dtype=torch.uint8, pin_memory=pin)
-                moe_buffers[local_i] = (w1_q, w1_s, w2_q, w2_s, offload, dev)
+                w1_q = torch.empty((E, H, D_lat // 2), dtype=torch.uint8)
+                w1_s = torch.empty((E, H, D_lat // 32), dtype=torch.uint8)
+                w2_q = torch.empty((E, D_lat, H // 2), dtype=torch.uint8)
+                w2_s = torch.empty((E, D_lat, H // 32), dtype=torch.uint8)
+                moe_buffers[local_i] = (w1_q, w1_s, w2_q, w2_s, dev)
+        if self.mtp_head is not None and isinstance(self.mtp_head.mlp, Mistral5LatentMoE):
+            dev = self.mtp_head.device_obj
+            moe_buffers[-1] = (
+                torch.empty((E, H, D_lat // 2), dtype=torch.uint8),
+                torch.empty((E, H, D_lat // 32), dtype=torch.uint8),
+                torch.empty((E, D_lat, H // 2), dtype=torch.uint8),
+                torch.empty((E, D_lat, H // 32), dtype=torch.uint8),
+                dev,
+            )
 
-        # Pair FP8 weights with `.qscale_weight` if any non-expert weight is stored in float8_e4m3fn.
         pending_fp8: dict[tuple[int, str], torch.Tensor] = {}
         pending_scale: dict[tuple[int, str], torch.Tensor] = {}
         fp8_dtype = getattr(torch, "float8_e4m3fn", None)
+        saw_mtp_weights = False
 
         for shard_path in shard_files:
             with safe_open(str(shard_path), framework="pt", device="cpu") as f:
@@ -1077,6 +1740,8 @@ class Mistral5StageModel(nn.Module):
                     if raw_key in ("tok_embeddings.weight", "mm_embeddings.tok_embeddings.weight"):
                         if self.is_first:
                             self.embed_tokens = f.get_tensor(raw_key).to(device=self.devices[0], dtype=torch.bfloat16)
+                        elif self.mtp_head is not None:
+                            self.embed_tokens = f.get_tensor(raw_key).to(device=self.devices[-1], dtype=torch.bfloat16)
                         continue
                     if raw_key == "norm.weight":
                         if self.is_last:
@@ -1089,6 +1754,86 @@ class Mistral5StageModel(nn.Module):
                     if raw_key == "wide_residual_readout.read_logit":
                         if self.is_last and self.wide_readout is not None:
                             self.wide_readout.read_logit.data = f.get_tensor(raw_key).to(device=self.devices[-1], dtype=torch.float32)
+                        continue
+
+                    if raw_key.startswith("mtp_") and self.mtp_head is not None:
+                        saw_mtp_weights = True
+                        mdev = self.mtp_head.device_obj
+                        if raw_key == "mtp_norm.weight":
+                            self.mtp_head.final_norm = f.get_tensor(raw_key).to(device=mdev, dtype=torch.bfloat16)
+                            continue
+                        if raw_key == "mtp_norm_e.weight":
+                            self.mtp_head.norm_e = f.get_tensor(raw_key).to(device=mdev, dtype=torch.bfloat16)
+                            continue
+                        if raw_key == "mtp_norm_h.weight":
+                            self.mtp_head.norm_h = f.get_tensor(raw_key).to(device=mdev, dtype=torch.bfloat16)
+                            continue
+                        if raw_key == "mtp_linear.qscale_act":
+                            continue
+                        if raw_key == "mtp_linear.qscale_weight":
+                            pk = (-1, "mtp_linear")
+                            if pk in pending_fp8:
+                                w = _dequant_fp8_block_to_bf16(pending_fp8.pop(pk), f.get_tensor(raw_key))
+                                self.mtp_head.eh_proj = w.to(device=mdev, dtype=torch.bfloat16)
+                            else:
+                                pending_scale[pk] = f.get_tensor(raw_key)
+                            continue
+                        if raw_key == "mtp_linear.weight":
+                            t = f.get_tensor(raw_key)
+                            pk = (-1, "mtp_linear")
+                            if fp8_dtype is not None and t.dtype == fp8_dtype:
+                                if pk in pending_scale:
+                                    w = _dequant_fp8_block_to_bf16(t, pending_scale.pop(pk))
+                                    self.mtp_head.eh_proj = w.to(device=mdev, dtype=torch.bfloat16)
+                                else:
+                                    pending_fp8[pk] = t
+                            else:
+                                pending_scale.pop(pk, None)
+                                self.mtp_head.eh_proj = t.to(device=mdev, dtype=torch.bfloat16)
+                            continue
+                        if raw_key.startswith("mtp_layers.0."):
+                            mapped = _map_subname(raw_key[len("mtp_layers.0.") :])
+                            if mapped.startswith("mlp.experts."):
+                                parts = mapped.split(".")
+                                if len(parts) == 5 and -1 in moe_buffers:
+                                    eid = int(parts[2])
+                                    proj = parts[3]
+                                    leaf = parts[4]
+                                    w1_q, w1_s, w2_q, w2_s, _ = moe_buffers[-1]
+                                    t = f.get_tensor(raw_key)
+                                    if proj == "w1" and leaf == "weight":
+                                        w1_q[eid].copy_(t)
+                                    elif proj == "w1" and leaf == "weight_scale":
+                                        w1_s[eid].copy_(t)
+                                    elif proj == "w2" and leaf == "weight":
+                                        w2_q[eid].copy_(t)
+                                    elif proj == "w2" and leaf == "weight_scale":
+                                        w2_s[eid].copy_(t)
+                                continue
+                            if mapped.endswith(".qscale_act"):
+                                continue
+                            if mapped.endswith(".qscale_weight"):
+                                stem = mapped[: -len(".qscale_weight")]
+                                pk = (-1, stem)
+                                if pk in pending_fp8:
+                                    w = _dequant_fp8_block_to_bf16(pending_fp8.pop(pk), f.get_tensor(raw_key))
+                                    self._assign_block_tensor(self.mtp_head, f"{stem}.weight", w.to(device=mdev, dtype=torch.bfloat16))
+                                else:
+                                    pending_scale[pk] = f.get_tensor(raw_key)
+                                continue
+                            t = f.get_tensor(raw_key)
+                            if mapped.endswith(".weight") and fp8_dtype is not None and t.dtype == fp8_dtype:
+                                stem = mapped[: -len(".weight")]
+                                pk = (-1, stem)
+                                if pk in pending_scale:
+                                    w = _dequant_fp8_block_to_bf16(t, pending_scale.pop(pk))
+                                    self._assign_block_tensor(self.mtp_head, mapped, w.to(device=mdev, dtype=torch.bfloat16))
+                                else:
+                                    pending_fp8[pk] = t
+                                continue
+                            if mapped.endswith(".weight"):
+                                pending_scale.pop((-1, mapped[: -len(".weight")]), None)
+                            self._assign_block_tensor(self.mtp_head, mapped, t)
                         continue
 
                     m = _SUBLAYER_RE.match(raw_key)
@@ -1105,15 +1850,13 @@ class Mistral5StageModel(nn.Module):
                     dev = blk.device_obj
                     mapped = _map_subname(m.group(2))
 
-                    # Routed MXFP4 experts -> copy straight into pre-allocated stacked uint8 buffer.
                     if mapped.startswith("mlp.experts."):
                         parts = mapped.split(".")
-                        # mlp.experts.<eid>.<w1|w2>.<weight|weight_scale>
                         if len(parts) == 5 and local_i in moe_buffers:
                             eid = int(parts[2])
                             proj = parts[3]
                             leaf = parts[4]
-                            w1_q, w1_s, w2_q, w2_s, _, _ = moe_buffers[local_i]
+                            w1_q, w1_s, w2_q, w2_s, _ = moe_buffers[local_i]
                             t = f.get_tensor(raw_key)
                             if proj == "w1" and leaf == "weight":
                                 w1_q[eid].copy_(t)
@@ -1125,11 +1868,9 @@ class Mistral5StageModel(nn.Module):
                                 w2_s[eid].copy_(t)
                         continue
 
-                    # Ignore runtime activation scale metadata.
                     if mapped.endswith(".qscale_act"):
                         continue
 
-                    # Handle FP8 weights + paired qscale_weight vs already-BF16 weights.
                     if mapped.endswith(".qscale_weight"):
                         stem = mapped[: -len(".qscale_weight")]
                         pk = (local_i, stem)
@@ -1151,18 +1892,56 @@ class Mistral5StageModel(nn.Module):
                             pending_fp8[pk] = t
                         continue
 
-                    # Non-FP8 weight (already BF16 or FP32): discard any unused qscale_weight and assign.
                     if mapped.endswith(".weight"):
                         pending_scale.pop((local_i, mapped[: -len(".weight")]), None)
                     self._assign_block_tensor(blk, mapped, t)
 
-        # Move non-offloaded MXFP4 expert buffers onto their target GPU.
-        for local_i, (w1_q, w1_s, w2_q, w2_s, offload, dev) in moe_buffers.items():
-            mlp = self.blocks[local_i].mlp
+        # Fuse QKV/GDP/conv1d projections first, then place MXFP4 experts onto GPU using exact free VRAM.
+        for blk in self.blocks:
+            blk.finalize_weights()
+        if self.wide_readout is not None:
+            self.wide_readout.finalize_factors()
+        if self.mtp_head is not None:
+            if saw_mtp_weights and self.mtp_head.mixer.wq is not None and self.embed_tokens is not None:
+                self.mtp_head.finalize_weights()
+                if not self.mtp_head.is_ready():
+                    self.mtp_head = None
+                    moe_buffers.pop(-1, None)
+            else:
+                self.mtp_head = None
+                moe_buffers.pop(-1, None)
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+        vram_free: dict[torch.device, int] = {}
+        kv_reserve = int(1.5 * (1024 ** 3))
+        for d in self.devices:
+            if d.type == "cuda":
+                free_b, _ = torch.cuda.mem_get_info(d)
+                vram_free[d] = max(0, int(free_b) - kv_reserve)
+            else:
+                vram_free[d] = 1 << 50
+
+        # Place main decoder blocks first, then MTP head experts if headroom allows.
+        ordered_keys = sorted(k for k in moe_buffers if k >= 0) + ([-1] if -1 in moe_buffers else [])
+        for local_i in ordered_keys:
+            w1_q, w1_s, w2_q, w2_s, dev = moe_buffers[local_i]
+            mlp = self.mtp_head.mlp if local_i == -1 else self.blocks[local_i].mlp
             assert isinstance(mlp, Mistral5LatentMoE)
+            can_gpu = dev.type != "cuda" or vram_free[dev] >= per_moe_bytes
+            offload = (not can_gpu) and self.ram_offload
+            if can_gpu and dev.type == "cuda":
+                vram_free[dev] -= per_moe_bytes
+            elif offload:
+                self.offloaded_moe_blocks += 1
             mlp.experts_offloaded = offload
             if offload:
-                mlp.w1_q, mlp.w1_s, mlp.w2_q, mlp.w2_s = w1_q, w1_s, w2_q, w2_s
+                if torch.cuda.is_available():
+                    mlp.w1_q, mlp.w1_s = w1_q.pin_memory(), w1_s.pin_memory()
+                    mlp.w2_q, mlp.w2_s = w2_q.pin_memory(), w2_s.pin_memory()
+                else:
+                    mlp.w1_q, mlp.w1_s, mlp.w2_q, mlp.w2_s = w1_q, w1_s, w2_q, w2_s
             else:
                 mlp.w1_q = w1_q.to(dev)
                 mlp.w1_s = w1_s.to(dev)
@@ -1170,12 +1949,14 @@ class Mistral5StageModel(nn.Module):
                 mlp.w2_s = w2_s.to(dev)
 
     def _want_raw_key(self, raw_key: str) -> bool:
-        if raw_key.startswith("mtp_") or ".image_tokens_fake_quantizer" in raw_key:
+        if ".image_tokens_fake_quantizer" in raw_key:
             return False
         if raw_key.startswith(("vision_encoder.", "patch_merger.", "pre_mm_projector_norm.", "mm_embeddings.vision_encoder.", "mm_embeddings.patch_merger.", "mm_embeddings.pre_mm_projector_norm.", "mm_embeddings.vision_language_projection.")):
             return False
+        if raw_key.startswith("mtp_"):
+            return self.mtp_head is not None
         if raw_key in ("tok_embeddings.weight", "mm_embeddings.tok_embeddings.weight"):
-            return self.is_first
+            return self.is_first or self.mtp_head is not None
         if raw_key in ("norm.weight", "output.weight", "wide_residual_readout.read_logit"):
             return self.is_last
         m = _SUBLAYER_RE.match(raw_key)
@@ -1189,7 +1970,6 @@ class Mistral5StageModel(nn.Module):
 
     def _assign_block_tensor(self, blk: Mistral5DecoderBlock, mapped: str, t: torch.Tensor) -> None:
         dev = blk.device_obj
-        # Wide residual logits & router biases stay in FP32.
         if mapped == "attn_wr.read_logit":
             blk.attn_wr.read_logit.data = t.to(dev, dtype=torch.float32)
         elif mapped == "attn_wr.write_logit":
@@ -1210,7 +1990,6 @@ class Mistral5StageModel(nn.Module):
             blk.post_attn_layernorm = t.to(dev, dtype=torch.bfloat16)
         elif mapped == "mlp.shortcut_norm.weight" and isinstance(blk.mlp, Mistral5LatentMoE):
             blk.mlp.shortcut_norm = t.to(dev, dtype=torch.bfloat16)
-        # GDP mixer weights
         elif isinstance(blk.mixer, Mistral5GDPAttention) and mapped.startswith("mixer."):
             sub = mapped.removeprefix("mixer.")
             gdp = blk.mixer
@@ -1240,7 +2019,6 @@ class Mistral5StageModel(nn.Module):
                 gdp.dt_bias = t.to(dev, dtype=torch.float32)
             elif sub == "o_norm.weight":
                 gdp.o_norm = t.to(dev, dtype=torch.bfloat16)
-        # Sparse MQA + Indexer weights
         elif isinstance(blk.mixer, Mistral5SparseMQA) and mapped.startswith("mixer."):
             sub = mapped.removeprefix("mixer.")
             mqa = blk.mixer
@@ -1269,14 +2047,12 @@ class Mistral5StageModel(nn.Module):
                     idx.k_norm_w = t.to(dev, dtype=torch.bfloat16)
                 elif isub == "k_norm.bias":
                     idx.k_norm_b = t.to(dev, dtype=torch.bfloat16)
-        # Dense FFN
         elif isinstance(blk.mlp, Mistral5DenseFFN) and mapped.startswith("mlp."):
             sub = mapped.removeprefix("mlp.")
             if sub == "w1.weight":
                 blk.mlp.w1 = t.to(dev, dtype=torch.bfloat16)
             elif sub == "w2.weight":
                 blk.mlp.w2 = t.to(dev, dtype=torch.bfloat16)
-        # Latent MoE non-expert weights
         elif isinstance(blk.mlp, Mistral5LatentMoE) and mapped.startswith("mlp."):
             sub = mapped.removeprefix("mlp.")
             moe = blk.mlp
@@ -1303,12 +2079,15 @@ class Mistral5StageModel(nn.Module):
         streams: Optional[torch.Tensor] = None,
         session_states: list[dict[str, Any]],
         past_len: int = 0,
-    ) -> torch.Tensor:
+        all_logits: bool = False,
+        sample_pos: Optional[int] = None,
+        return_hidden: bool = False,
+    ) -> Any:
         if self.is_first:
             assert token_ids is not None and self.embed_tokens is not None
             ids = torch.tensor([token_ids], dtype=torch.long, device=self.devices[0])
-            emb = F.embedding(ids, self.embed_tokens)  # [1, T, D]
-            streams = emb.repeat(1, 1, self.cfg.num_residuals)  # [1, T, 3*D]
+            emb = F.embedding(ids, self.embed_tokens)
+            streams = emb.repeat(1, 1, self.cfg.num_residuals)
         else:
             assert streams is not None
 
@@ -1322,9 +2101,18 @@ class Mistral5StageModel(nn.Module):
             out_dev = self.devices[-1]
             if streams.device != out_dev:
                 streams = streams.to(out_dev)
-            x = _rms_norm(self.wide_readout.read(streams), self.final_norm, self.cfg.norm_eps)
-            if self.cfg.unemb_logits_in_fp32:
-                return F.linear(x.float(), self.lm_head.float())
+            if return_hidden:
+                h_full = self.wide_readout.read_normed(streams, self.final_norm, self.cfg.norm_eps)
+                if all_logits:
+                    logits = F.linear(h_full, self.lm_head).float()
+                else:
+                    pos = sample_pos if sample_pos is not None else (h_full.shape[1] - 1)
+                    logits = F.linear(h_full[:, pos : pos + 1, :], self.lm_head).float()
+                return logits, h_full
+            if not all_logits:
+                pos = sample_pos if sample_pos is not None else (streams.shape[1] - 1)
+                streams = streams[:, pos : pos + 1, :]
+            x = self.wide_readout.read_normed(streams, self.final_norm, self.cfg.norm_eps)
             return F.linear(x, self.lm_head).float()
         return streams
 
@@ -1362,6 +2150,7 @@ class Mistral5StageBackend:
         self.session_lens: dict[str, int] = {}
 
     def info(self) -> dict[str, Any]:
+        mtp_info = self.model.mtp_head.info() if (self.model and self.model.mtp_head is not None) else None
         return {
             "backend": self.backend_name,
             "architecture": "mistral_large5",
@@ -1373,6 +2162,8 @@ class Mistral5StageBackend:
             "start_layer": self.model.start_layer if self.model else 0,
             "end_layer": self.model.end_layer if self.model else 0,
             "offloaded_moe_blocks": self.model.offloaded_moe_blocks if self.model else 0,
+            "triton_mxfp4": bool(_HAS_TRITON and self.devices[0].type == "cuda"),
+            "mtp_head": mtp_info,
         }
 
     def open(self, model_dir: str, start_layer: int, end_layer: int, **extra: Any) -> dict[str, Any]:
@@ -1391,6 +2182,30 @@ class Mistral5StageBackend:
         self.wire_hidden_size = cfg.dim * cfg.num_residuals
         self.sessions.clear()
         self.session_lens.clear()
+        # 1-token dummy warmup on CUDA/ROCm so Triton MXFP4 & GDP kernels compile at load time.
+        if self.devices[0].type == "cuda":
+            try:
+                dummy_states = [{} for _ in range(len(model.blocks))]
+                if model.is_first:
+                    res_w = model.forward_stage(token_ids=[1], session_states=dummy_states, past_len=0, return_hidden=(model.mtp_head is not None))
+                else:
+                    dummy_in = torch.zeros((1, 1, self.wire_hidden_size), device=self.devices[0], dtype=torch.bfloat16)
+                    res_w = model.forward_stage(streams=dummy_in, session_states=dummy_states, past_len=0, return_hidden=(model.mtp_head is not None))
+                if model.mtp_head is not None and isinstance(res_w, tuple) and model.embed_tokens is not None and model.lm_head is not None:
+                    _, h_w = res_w
+                    model.mtp_head.ingest_and_draft(
+                        "__warmup__",
+                        h_w,
+                        [1],
+                        k=1,
+                        fp4_lut=model._lut_for(model.mtp_head.device_obj),
+                        embed_tokens=model.embed_tokens,
+                        lm_head=model.lm_head,
+                    )
+                    model.mtp_head.close_session("__warmup__")
+                torch.cuda.synchronize()
+            except Exception:
+                pass
         return self.info()
 
     def _get_session(self, sid: str) -> list[dict[str, Any]]:
@@ -1410,28 +2225,31 @@ class Mistral5StageBackend:
             self.close_session(sid)
             return
         for slot in st:
-            if "k" in slot and slot["k"].shape[2] > length:
-                slot["k"] = slot["k"][:, :, :length, :].contiguous()
-                slot["v"] = slot["v"][:, :, :length, :].contiguous()
-            if "idx_k" in slot and slot["idx_k"].shape[1] > length:
-                slot["idx_k"] = slot["idx_k"][:, :length, :].contiguous()
+            if "kv_len" in slot and slot["kv_len"] > length:
+                slot["kv_len"] = length
+            if "idx_k_len" in slot and slot["idx_k_len"] > length:
+                slot["idx_k_len"] = length
             ckpts = slot.get("ckpts")
             if isinstance(ckpts, dict) and length in ckpts:
-                cq, ck, cv, ssm = ckpts[length]
-                slot["conv_q"] = cq
-                slot["conv_k"] = ck
-                slot["conv_v"] = cv
+                cqkv, ssm = ckpts[length]
+                slot["conv_qkv"] = cqkv
                 slot["ssm"] = ssm
                 slot.pop("ckpts", None)
         self.session_lens[sid] = min(self.session_lens.get(sid, 0), length)
+        if self.model is not None and self.model.mtp_head is not None:
+            self.model.mtp_head.truncate(sid, length)
 
     def close_session(self, sid: str) -> None:
         self.sessions.pop(sid, None)
         self.session_lens.pop(sid, None)
+        if self.model is not None and self.model.mtp_head is not None:
+            self.model.mtp_head.close_session(sid)
 
     def close(self) -> None:
         self.sessions.clear()
         self.session_lens.clear()
+        if self.model is not None and self.model.mtp_head is not None:
+            self.model.mtp_head.clear()
         self.model = None
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -1467,46 +2285,129 @@ class Mistral5StageBackend:
         states = self._get_session(sid)
         past_len = self.session_lens.get(sid, 0)
 
+        draft_ids = meta.get("draft_ids")
+        need_all_logits = isinstance(draft_ids, list) and len(draft_ids) > 0
+        raw_sample_pos = meta.get("sample_pos")
+        sample_pos = int(raw_sample_pos) if raw_sample_pos is not None else None
+        eagle_k = int(meta.get("eagle3_k") or 0)
+        lookahead_k = max(0, min(4, int(meta.get("eagle3_lookahead_k") or 0)))
+        want_mtp = (
+            self.model.is_last
+            and self.model.mtp_head is not None
+            and eagle_k > 0
+            and not bool(meta.get("prefill_only"))
+        )
+
         if self.model.is_first:
             token_ids = [int(x) for x in meta["token_ids"]]
             seq_len = len(token_ids)
-            out = self.model.forward_stage(token_ids=token_ids, session_states=states, past_len=past_len)
+            out = self.model.forward_stage(
+                token_ids=token_ids,
+                session_states=states,
+                past_len=past_len,
+                all_logits=need_all_logits,
+                sample_pos=sample_pos,
+                return_hidden=want_mtp,
+            )
         else:
             seq_len = int(meta["seq_len"])
             wire_dtype = str(meta.get("wire_dtype", "bf16"))
             streams = self._decode_payload(payload, seq_len, wire_dtype)
-            out = self.model.forward_stage(streams=streams, session_states=states, past_len=past_len)
+            out = self.model.forward_stage(
+                streams=streams,
+                session_states=states,
+                past_len=past_len,
+                all_logits=need_all_logits,
+                sample_pos=sample_pos,
+                return_hidden=want_mtp,
+            )
 
         self.session_lens[sid] = past_len + seq_len
 
         if self.model.is_last:
-            logits_np = out[0].detach().to("cpu", dtype=torch.float32).numpy()  # [T, V]
+            h_full: Optional[torch.Tensor] = None
+            if want_mtp and isinstance(out, tuple):
+                out, h_full = out
             temperature = float(meta.get("temperature", 0.0))
             top_p = float(meta.get("top_p", 1.0))
             seed = meta.get("seed")
-            draft_ids = meta.get("draft_ids")
-            if isinstance(draft_ids, list) and len(draft_ids) > 0:
-                res = verify_speculative_logits(
-                    logits_np,
-                    [int(x) for x in draft_ids],
-                    temperature=temperature,
-                    top_p=top_p,
-                    seed=seed,
-                    base_position=past_len,
+            if need_all_logits:
+                draft_ints = [int(x) for x in draft_ids]
+                if temperature <= 0.0:
+                    preds = [int(x) for x in out[0].argmax(dim=-1).tolist()]
+                    accepted = 0
+                    emitted = []
+                    for i, d_id in enumerate(draft_ints):
+                        if preds[i] == d_id:
+                            emitted.append(d_id)
+                            accepted += 1
+                        else:
+                            emitted.append(preds[i])
+                            break
+                    else:
+                        emitted.append(preds[len(draft_ints)])
+                    rep = {
+                        "accepted_count": accepted,
+                        "tokens": emitted,
+                        "seq_len": seq_len,
+                    }
+                else:
+                    logits_np = out[0].detach().to("cpu", dtype=torch.float32).numpy()
+                    res = verify_speculative_logits(
+                        logits_np,
+                        draft_ints,
+                        temperature=temperature,
+                        top_p=top_p,
+                        seed=seed,
+                        base_position=past_len,
+                    )
+                    emitted = res["tokens"]
+                    rep = {
+                        "accepted_count": res["accepted_count"],
+                        "tokens": emitted,
+                        "seq_len": seq_len,
+                    }
+            else:
+                if temperature <= 0.0:
+                    tok = int(out[0, -1].argmax().item())
+                else:
+                    logits_np = out[0, -1].detach().to("cpu", dtype=torch.float32).numpy()
+                    tok = sample_token_from_logits(
+                        logits_np,
+                        temperature=temperature,
+                        top_p=top_p,
+                        seed=seed,
+                        position=past_len + seq_len - 1,
+                    )
+                emitted = [tok]
+                rep = {"tokens": emitted, "seq_len": seq_len}
+
+            if want_mtp and h_full is not None and emitted and self.model.mtp_head is not None and self.model.embed_tokens is not None and self.model.lm_head is not None:
+                if past_len == 0 and meta.get("eagle3_prompt_tail") is not None:
+                    shifted = [int(x) for x in meta["eagle3_prompt_tail"]] + [int(emitted[0])]
+                else:
+                    shifted = [int(x) for x in emitted]
+                eos_raw = meta.get("eos_token_ids")
+                eos_set = set(int(x) for x in eos_raw) if eos_raw else None
+                eff_k = min(eagle_k, self.model.mtp_head.depth)
+                total_k = eff_k + lookahead_k
+                drafts = self.model.mtp_head.ingest_and_draft(
+                    sid,
+                    h_full[:, : len(shifted), :],
+                    shifted,
+                    k=total_k,
+                    fp4_lut=self.model._lut_for(self.model.mtp_head.device_obj),
+                    embed_tokens=self.model.embed_tokens,
+                    lm_head=self.model.lm_head,
+                    eos_token_ids=eos_set,
                 )
-                return {
-                    "accepted_count": res["accepted_count"],
-                    "tokens": res["tokens"],
-                    "seq_len": seq_len,
-                }, b""
-            tok = sample_token_from_logits(
-                logits_np[-1],
-                temperature=temperature,
-                top_p=top_p,
-                seed=seed,
-                position=past_len + seq_len - 1,
-            )
-            return {"tokens": [tok], "seq_len": seq_len}, b""
+                if drafts:
+                    if lookahead_k > 0 and len(drafts) > eff_k:
+                        rep["next_draft_ids"] = drafts[:eff_k]
+                        rep["next_lookahead_ids"] = drafts[eff_k:]
+                    else:
+                        rep["next_draft_ids"] = drafts
+            return rep, b""
 
         out_wire = str(meta.get("out_wire_dtype", meta.get("wire_dtype", "bf16")))
         out_bytes, actual_wire = self._encode_payload(out, out_wire)
