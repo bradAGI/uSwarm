@@ -45,6 +45,14 @@ The built-in check is text-only, lowers risk, and guarantees nothing: the word f
 - INHOPE lists other countries' hotlines: https://www.inhope.org/
 - Whether an individual peer-to-peer operator has a statutory duty to report is fact-dependent; consult a lawyer if unsure.
 
+## Peers you add or block
+
+**Block** a peer (Peers, or `blocked_peers`) and your node lets it go at once, never serves, asks or dials it, and refuses it each time it returns. **Add peer** dials an address another owner sends you (`POST /api/peers/add`); the peer is kept only once it authenticates. **My address** holds your network addresses: send it only to people you would show your IP address.
+
+## Logs, tokens and the built-in engine
+
+The node keeps its last 1,000 log lines in memory (`GET /api/logs`, Settings → General → **View log**), behind the same guards as the rest of the API; they are what it wrote to stderr, never a key or what the content check read. `hf_token` reaches huggingface.co only, is sealed like engine keys, and is never shown back or exported with the settings. `managed_ctx_size` and `managed_gpu_layers` set the built-in llama-server's context and GPU layers; a longer context needs more memory.
+
 ## API keys
 
 A key lets someone use your engines, then peers on your credit, within its limits. The keyed listener does not encrypt; put TLS in front of it ([Run on a server](12-server.md#letting-others-use-your-node)). Revoke a key that leaks.

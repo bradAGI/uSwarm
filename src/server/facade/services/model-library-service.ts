@@ -1,6 +1,6 @@
 // The model files this node holds and fetches: downloads from peers over iroh QUIC and Hugging Face,
 // the local models found on disk, and deleting what lies in the models folder.
-import { readdir, realpath, rm } from 'node:fs/promises';
+import { open, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { listHfRepoFiles, validateRevision } from '../../models/hf-download.ts';
@@ -10,6 +10,10 @@ import { TransferError } from '../../transfer/model-transfers.ts';
 import { discoverLocalModels } from '../../models/local-models.ts';
 import { MODEL_ID_PATTERN } from '../model-id-pattern.ts';
 import { log } from '../../core/logger.ts';
+import { FeatureUnavailableError } from '../feature-unavailable-error.ts';
+
+// The most of a model card the page is sent: as much as the node reads of one for its license.
+export const MAX_CARD_TEXT_BYTES = 256 * 1024;
 
 // The model files this node holds and fetches: P2P downloads from peers over iroh QUIC, Hugging
 // Face pulls (swarm first, then HTTPS), starting a GGUF once it is downloaded when asked to, and
@@ -24,6 +28,7 @@ export class ModelLibraryService {
   #library;
   #managedEngine;
   #hubUrl;
+  #shell;
   #state;
   #refreshEngines;
   #updateSettings;
@@ -32,7 +37,7 @@ export class ModelLibraryService {
   #autoStartDownloads = new Map();
 
   constructor({
-    settings, registry, network, licenses, transfers, library, managedEngine, hubUrl, state, refreshEngines, updateSettings, startManagedEngine, changed,
+    settings, registry, network, licenses, transfers, library, managedEngine, hubUrl, shell = null, state, refreshEngines, updateSettings, startManagedEngine, changed,
   }) {
     this.#settings = settings;
     this.#registry = registry;
@@ -42,6 +47,7 @@ export class ModelLibraryService {
     this.#library = library;
     this.#managedEngine = managedEngine;
     this.#hubUrl = hubUrl;
+    this.#shell = shell;
     this.#state = state;
     this.#refreshEngines = refreshEngines;
     this.#updateSettings = updateSettings;
@@ -93,6 +99,7 @@ export class ModelLibraryService {
           repo: hfRepo,
           revision: hfRev,
           hubUrl: this.#hubUrl,
+          token: this.#hfToken(),
           name: chosen.repository ?? chosen.declared_name ?? chosen.name,
         });
         return this.#state();
@@ -115,7 +122,7 @@ export class ModelLibraryService {
 
   // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection.
   async listHfFiles(repo, revision = 'main', { signal }: { signal?: AbortSignal } = {}) {
-    return listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal });
+    return listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, token: this.#hfToken(), signal });
   }
 
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a µSwarm peer already seeds this
@@ -167,6 +174,7 @@ export class ModelLibraryService {
       revision: cleanRev,
       file: cleanFile,
       hubUrl: this.#hubUrl,
+      token: this.#hfToken(),
     });
     return { source: 'huggingface', model_id: id, state: this.#state() };
   }
@@ -339,6 +347,71 @@ export class ModelLibraryService {
     ]);
     this.#changed();
     return { deleted: basename(deleteTarget), path: deleteTarget, state: this.#state() };
+  }
+
+  // The owner's Hugging Face token, read at each use so that a change takes effect at once; null for none.
+  #hfToken() {
+    return this.#settings.get('hf_token') || null;
+  }
+
+  // The file or folder in `models_dir` that holds the weights of the model `modelId`, of an
+  // engine here or of the library alone; null when the node holds none of it there.
+  #ownPathOf(modelId) {
+    if (typeof modelId !== 'string' || !MODEL_ID_PATTERN.test(modelId)) {
+      throw new TransferError(400, 'model_id must be a 64-character hexadecimal model id');
+    }
+    const model = this.#registry.models().find(m => m.model_id === modelId) ?? this.#library?.find(modelId) ?? null;
+    return model ? this.managedPathOf(model) : null;
+  }
+
+  // Shows the model's own file or folder in the desktop app's file manager. Only a path the node
+  // found for that model inside `models_dir` is ever handed over, never one a request named.
+  async revealModel(modelId) {
+    if (!this.#shell?.revealPath) throw new FeatureUnavailableError('Showing files is only available in the desktop app');
+    const path = this.#ownPathOf(modelId);
+    if (!path) throw new TransferError(404, 'This model has no files in µSwarm\'s models folder');
+    try {
+      await stat(path);
+    } catch {
+      throw new TransferError(404, 'Model files were not found on disk');
+    }
+    this.#shell.revealPath(path);
+    return { revealed: true };
+  }
+
+  // The model card (README.md) in the model's own folder, as text for the page to draw; the
+  // same card the node reads the license from. Cut at MAX_CARD_TEXT_BYTES.
+  async modelCard(modelId) {
+    const path = this.#ownPathOf(modelId);
+    const card = path && (await stat(path).catch(() => null))?.isDirectory() ? join(path, 'README.md') : null;
+    const file = card && await open(card, 'r').catch(() => null);
+    if (!file) throw new TransferError(404, 'No model card is kept with this model\'s files');
+    try {
+      if (!(await file.stat()).isFile()) throw new TransferError(404, 'No model card is kept with this model\'s files');
+      const { bytesRead, buffer } = await file.read(Buffer.alloc(MAX_CARD_TEXT_BYTES + 1), 0, MAX_CARD_TEXT_BYTES + 1, 0);
+      const truncated = bytesRead > MAX_CARD_TEXT_BYTES;
+      // Cut on a whole character: a UTF-8 sequence split at the end is dropped.
+      const text = buffer.subarray(0, Math.min(bytesRead, MAX_CARD_TEXT_BYTES)).toString('utf8').replace(/\uFFFD$/, '');
+      return { model_id: modelId, source: 'local-card', text, truncated };
+    } finally {
+      await file.close();
+    }
+  }
+
+  async pauseDownload(modelId) {
+    if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
+    if (!this.#transfers) throw new TransferError(409, 'Model downloads are not enabled');
+    await this.#transfers.pause(modelId);
+    return this.#state();
+  }
+
+  // Goes on with a paused download: a Hugging Face file from the bytes it holds (an HTTP Range
+  // request), a peer download from the pieces it holds, each checked whole at the end as ever.
+  async resumeDownload(modelId) {
+    if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
+    if (!this.#transfers) throw new TransferError(409, 'Model downloads are not enabled');
+    await this.#transfers.resume(modelId, { token: this.#hfToken() });
+    return this.#state();
   }
 
   async cancelDownload(modelId) {

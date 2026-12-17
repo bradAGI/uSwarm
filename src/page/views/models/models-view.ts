@@ -20,7 +20,7 @@ import { showSettingsSection } from '../settings/settings-form.ts';
 import { MODEL_FILTERS, switchView } from '../shell/sidebar.ts';
 import { licenseName, quantText } from './model-facts.ts';
 import { MODEL_TABS, rangeText, selectedRow } from './model-pane.ts';
-import { fmtSize } from '../../lib/format.ts';
+import { fmtSize, plural } from '../../lib/format.ts';
 import {
   commonText, modelFacts, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn, shownColumns, shownName, sortedModels,
 } from './model-table.ts';
@@ -29,6 +29,9 @@ import { mountModelList } from './model-list-controls.ts';
 import { mountModelPane } from './model-pane-controls.ts';
 import { mountStarter, needsStarter, starterPanel } from './starter.ts';
 import { SHARD_ONLY_POOL_PRESETS } from '../gpu-pool/pool-models.ts';
+import { diskUsage } from '../../shared/ui/disk-usage.ts';
+import { isChosen, noteShownRows, renderBulkBar, selectCell } from './model-bulk.ts';
+import { cardPanel } from './model-card.ts';
 
 const GET_MODELS_ICON = icon('download');
 
@@ -116,13 +119,17 @@ export function renderModels() {
   }
   const shown = rows.flatMap(row => [{ row }, ...(openListings.has(row.key) ? sortedModels(row.copies).map(copy => ({ row: copy, parent: row.key })) : [])]);
   if (!shown.some(({ row }) => rowKey(row) === getState().selectedKey)) update({ selectedKey: '' });
+  noteShownRows(shown.map(({ row }) => row));
   renderModelColumns();
   const columns = shownColumns();
   part('models-tbody').html = shown.map(({ row, parent }) => {
     const ids = row.listing ? `data-listing-id="${esc(row.listing.listing_id)}"` : `data-model-id="${esc(row.model_id)}"`;
     const entryAttr = row.entryId ? ` data-entry="${esc(row.entryId)}"` : '';
-    return `<tr data-key="${esc(rowKey(row))}" ${ids}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}>${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
+    const chosen = isChosen(row) ? ' data-chosen="true"' : '';
+    return `<tr data-key="${esc(rowKey(row))}" ${ids}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}${chosen}>${selectCell(row)}${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
   }).join('');
+  renderBulkBar();
+  renderModelsDisk();
   for (const box of $('models-tbody').querySelectorAll<HTMLInputElement>('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
   const isStarter = rows.length === 0 && needsStarter();
   $('models-empty').hidden = rows.length > 0;
@@ -138,18 +145,38 @@ export function renderModels() {
   renderModelSelection();
 }
 
+// What the models of this device take on disk, and what the disk that holds the models folder has
+// left (`models_disk`, read by the node with statfs). Shown under the list in both designs.
+function renderModelsDisk() {
+  const node = getState().node;
+  const local = [...node.engines.flatMap(engine => engine.models), ...(node.seeded_models ?? [])];
+  const usage = diskUsage(local.map(model => ({ model_id: model.model_id, local_path: model.local_path, file_bytes: model.file_bytes ?? model.facts?.file_bytes })));
+  const disk = node.models_disk;
+  const parts = [
+    usage.count ? `Models on this device: ${fmtSize(usage.bytes)} in ${plural(usage.count, 'model')}` : '',
+    usage.unsized ? `${usage.unsized.toLocaleString()} more of unknown size` : '',
+    disk ? `${fmtSize(disk.free_bytes) || '0 B'} free of ${fmtSize(disk.total_bytes)} on the models folder's disk` : '',
+  ].filter(Boolean);
+  const el = $('models-disk');
+  el.hidden = !parts.length || getState().modelFilter === 'network';
+  el.title = disk?.path ?? '';
+  el.textContent = parts.join(' · ');
+}
+
 // Marks the selected row and fills the pane under the list. The rows themselves are left
 // in place, so a double-click still lands on the row its first click selected.
 export function renderModelSelection() {
   for (const row of $('models-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.key === getState().selectedKey));
   ($('chat-selected') as HTMLButtonElement).disabled = !canChatRow(selectedRow());
-  if (!['general', 'pricing', 'providers', 'api'].includes(getState().modelTab)) update({ modelTab: 'general' });
+  if (!['general', 'pricing', 'providers', 'api', 'card'].includes(getState().modelTab)) update({ modelTab: 'general' });
   for (const tab of $('model-tabs').querySelectorAll<HTMLElement>('[role="tab"]')) {
     const selected = tab.dataset.tab === getState().modelTab;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
-  part('model-pane').html = MODEL_TABS[getState().modelTab]();
+  part('model-pane').html = getState().modelTab === 'card' ? cardPanel(selectedRow(), () => {
+    if (getState().modelTab === 'card') renderModelSelection();
+  }) : MODEL_TABS[getState().modelTab]();
   part('model-inspector-head').html = inspectorHead(selectedRow());
   part('model-inspector-actions').html = inspectorActions(selectedRow());
   for (const control of $('model-pane').querySelectorAll<HTMLInputElement>('[data-public-override], [data-unshare]')) control.disabled = getState().sharingBusy;

@@ -13,6 +13,7 @@ import { renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { fillSettings } from '../settings/settings-form.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
+import { advanceTheme, currentTheme, onThemeChange, themeIcon, themeName } from '../shell/theme.ts';
 
 // The model the second step offers: the file as its repository lists it (size read 2026-12-11).
 const FIRST_MODEL = {
@@ -135,7 +136,19 @@ export function renderWelcomeEngine() {
   }
 }
 
+// The theme is the page's own preference, kept in this browser, so it changes at once rather than on
+// Continue. Its button is the toolbar's: each press moves system → light → dark, and both stay in step.
+const welcomeThemeRow = () => `<div class="welcome-toggle welcome-theme"><span><strong id="w-theme-title">Appearance</strong><small id="w-theme-hint">Light, dark, or follow your system. The same as the theme button in the toolbar.</small></span><button type="button" class="btn welcome-theme__button" id="w-theme" aria-describedby="w-theme-hint" data-tip="Switch between light, dark and the system’s theme"></button></div>`;
+const fillWelcomeTheme = () => {
+  const theme = currentTheme();
+  const control = $('w-theme');
+  into(control).html = `${icon(themeIcon(theme))}<span class="btn__label">${esc(themeName(theme))}</span>`;
+  control.setAttribute('aria-label', `Theme: ${themeName(theme)}`);
+  control.dataset.tip = `Theme: ${themeName(theme)}. Switch between light, dark and the system’s theme`;
+};
+
 export function fillWelcomeToggles() {
+  fillWelcomeTheme();
   for (const t of WELCOME_TOGGLES) {
     $(t.id).closest<HTMLElement>('.welcome-toggle').hidden = !getState().node || !t.shown();
     $<HTMLInputElement>(t.id).checked = Boolean(getState().node?.settings[t.setting]);
@@ -236,7 +249,10 @@ export function mountWelcomeScreen() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;
   into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
-  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => trailingSwitch({ tip: t.tip, label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
+  into($('welcome-toggles')).html = welcomeThemeRow() + WELCOME_TOGGLES.map(t => trailingSwitch({ tip: t.tip, label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
+  $('w-theme').addEventListener('click', advanceTheme);
+  fillWelcomeTheme();
+  onThemeChange(fillWelcomeTheme);
 
   $('disclaimer-accept-btn').addEventListener('click', () => {
     storage.write(DISCLAIMER_KEY, 1);

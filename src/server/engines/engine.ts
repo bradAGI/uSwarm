@@ -13,20 +13,24 @@ const PROBE_TEXT = 'Hello';
 // A 1x1 PNG: the smallest image a vision model is asked to look at.
 const PROBE_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const PROBE_TOOL = { type: 'function', function: { name: 'get_time', description: 'The current time', parameters: { type: 'object', properties: {} } } };
+// Enough tokens for a model that reasons to begin its reasoning: an engine keeps back the tag that opens it.
+const THINKING_PROBE_TOKENS = 16;
 const probeChat = (content, extra = {}) => ({ path: '/chat/completions', body: { messages: [{ role: 'user', content }], max_tokens: 1, stream: true, ...extra } });
 // What a model is asked, one token at most, to find out what it can do. An engine lists chat,
 // embedding, speech and vision models side by side, and nothing it says about a model tells
 // them apart; whether it takes tools or images depends on its template and on how the engine
 // was started. So each is asked of the model itself, and a refusal is a no. Tools and images
-// are asked only of a model that chats.
+// are asked only of a model that chats. `thinking` is whether the model's first words are
+// reasoning written apart from its answer (REASONING_FIELDS).
 const PROBES = {
   chat: probeChat(PROBE_TEXT),
   completions: { path: '/completions', body: { prompt: PROBE_TEXT, max_tokens: 1, stream: true } },
   embeddings: { path: '/embeddings', body: { input: PROBE_TEXT } },
   tools: probeChat(PROBE_TEXT, { tools: [PROBE_TOOL] }),
   images: probeChat([{ type: 'text', text: PROBE_TEXT }, { type: 'image_url', image_url: { url: PROBE_IMAGE } }]),
+  thinking: probeChat(PROBE_TEXT, { max_tokens: THINKING_PROBE_TOKENS }),
 };
-const CHAT_ONLY = ['tools', 'images'];
+const CHAT_ONLY = ['tools', 'images', 'thinking'];
 // Answers that say the engine cannot answer yet rather than that it refuses: llama-server
 // answers 503 while it loads a model, and a proxy in front of an engine 502 or 504 while it is down.
 const NOT_YET_STATUSES = [408, 429, 502, 503, 504];
@@ -48,6 +52,7 @@ export interface Capabilities {
   embeddings: boolean;
   tools: boolean;
   images: boolean;
+  thinking: boolean;
 }
 
 export class EngineError extends UswarmError {
@@ -136,18 +141,19 @@ export class Engine {
     return data.map(model => model?.id).filter(id => typeof id === 'string');
   }
 
-  // What `model` can do, as { chat, completions, embeddings, tools, images }, each found out by
+  // What `model` can do, as { chat, completions, embeddings, tools, images, thinking }, each found out by
   // asking it (PROBES). Rejects with an EngineError when the engine could not be asked, which
   // says nothing about the model.
   async capabilities(model: string): Promise<Capabilities> {
     const found = {} as Capabilities;
     for (const [capability, { path, body }] of Object.entries(PROBES)) {
-      found[capability] = CHAT_ONLY.includes(capability) && !found.chat ? false : await this.#answers(path, { model, ...body });
+      found[capability] = CHAT_ONLY.includes(capability) && !found.chat ? false : await this.#answers(path, { model, ...body }, capability === 'thinking');
     }
     return found;
   }
 
-  async #answers(path, body) {
+  // Whether the engine answered `body` at `path`; with `reasoning`, whether the answer began with reasoning.
+  async #answers(path, body, reasoning = false) {
     const heard = new AbortController();
     const signal = AbortSignal.any([heard.signal, AbortSignal.timeout(PROBE_TIMEOUT_MS)]);
     try {
@@ -155,7 +161,12 @@ export class Engine {
       if (!body.stream) return Array.isArray((await response.json()).data);
       for await (const chunk of sseEvents(response.body)) {
         if (chunk.error) return false;
-        if (Array.isArray(chunk.choices) && chunk.choices.length) return true;
+        if (!Array.isArray(chunk.choices) || !chunk.choices.length) continue;
+        if (!reasoning) return true;
+        // Whichever the model writes first, reasoning or answer, tells whether it reasons.
+        const delta = chunk.choices[0]?.delta;
+        if (REASONING_FIELDS.some(field => typeof delta?.[field] === 'string' && delta[field])) return true;
+        if (typeof delta?.content === 'string' && delta.content) return false;
       }
       return false;
     } catch (e) {

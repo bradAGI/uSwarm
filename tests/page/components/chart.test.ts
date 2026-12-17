@@ -35,3 +35,14 @@ test('an empty run of days still draws a chart with nothing in it', () => {
   assert.doesNotMatch(html, /<rect /);
   assert.match(html, /viewBox="0 0 10 100"/);
 });
+
+test('a line over the bars shares their scale, may fall below zero, and is named in the legend and the words', () => {
+  const html = barChart({ label: 'Points', series, points, format: String, line: { key: 'balance', label: 'Balance', values: [-30, 30] } });
+  // The plot spans -30 to 60, so zero is two thirds of the way down.
+  assert.match(html, /<line class="chart-bars__base" x1="0" x2="20" y1="66\.66+\d*" y2="66\.66+\d*"\/>/);
+  assert.match(html, /<polyline class="chart-bars__line chart-bars__line--balance" points="5,(100|99\.9+\d*) 15,33\.33+\d*"\/>/);
+  assert.match(html, /class="chart-bars__key chart-bars__key--balance">Balance</);
+  assert.match(html, /<li>2026-12-14: 0 shared, 30 used, -30 balance<\/li>/);
+  // A bar of 60 reaches the top: the plot's whole height less the part under zero.
+  assert.match(html, /<rect class="chart-bars__bar chart-bars__bar--served" x="11.5" y="0" width="3.5" height="66.6/);
+});

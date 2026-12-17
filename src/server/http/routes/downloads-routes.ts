@@ -10,6 +10,10 @@ export const downloadsRoutes = (facade): Routes => ({
   },
   'POST /api/models/download/cancel': async request => facade.cancelDownload((await readJson(request)).model_id),
   'POST /api/models/download/dismiss': async request => facade.dismissDownload((await readJson(request)).model_id),
+  'POST /api/models/download/pause': async request => facade.pauseDownload((await readJson(request)).model_id),
+  'POST /api/models/download/resume': async request => facade.resumeDownload((await readJson(request)).model_id),
+  'POST /api/models/reveal': async request => facade.revealModel((await readJson(request)).model_id),
+  'GET /api/models/card': (request, response, url) => facade.modelCard(url.searchParams.get('model_id') ?? ''),
   'POST /api/models/delete': async request => {
     const body = await readJson(request);
     return facade.deleteLocalModel({

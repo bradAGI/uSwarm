@@ -25,7 +25,7 @@ A node has two listeners:
 | `POST /v1/completions` | OpenAI | `prompt` (one text), `max_tokens` (default 16), the sampling fields above, `stream`. `echo`, `suffix`, `best_of` and `n` above 1 are refused |
 | `POST /v1/embeddings` | OpenAI | `input` as a text or a list of up to 256 texts, `encoding_format` `float` or `base64`. Token arrays, `dimensions` and `stream: true` are refused. 502 when the answer stopped before every input was embedded |
 | `POST /v1/messages` | Anthropic | `system`, `messages` with `text`, `image` (base64 source), `tool_use` and `tool_result` blocks, `tools` (custom tools only; a server tool is refused), `tool_choice` (`auto`, `any`, `tool`, `none`, `disable_parallel_tool_use`), `max_tokens` (required), `temperature` (0 to 2), `top_p`, `stop_sequences`, `thinking: {"type": "disabled"}`, `stream` with Anthropic's event sequence. `top_k` and `metadata` are ignored. `stop_reason` is `end_turn`, `max_tokens` or `tool_use`; a matched stop sequence reads as `end_turn`, because OpenAI-compatible engines do not say which stop ended a reply. `x-api-key` and `anthropic-version` are accepted and ignored on the control listener |
-| `GET /v1/models` | both | OpenAI's list, with `uswarm.capabilities` per model (`chat`, `completions`, `embeddings`, `tools`, `images`, found by asking the engine once; `null` for a model of yours not asked yet, which happens once you share it). A request with an `anthropic-version` header gets Anthropic's list |
+| `GET /v1/models` | both | OpenAI's list, with `uswarm.capabilities` per model (`chat`, `completions`, `embeddings`, `tools`, `images`, `thinking`, found by asking the engine once, `thinking` also from its chat template or Ollama; `null` for a model of yours not asked yet, which happens once you share it). A request with an `anthropic-version` header gets Anthropic's list |
 
 Unknown fields are ignored and never passed on. Images travel inside the request as `data:` URLs; a
 node fetches no URLs. What an engine can do depends on how it was started: llama-server needs
@@ -348,6 +348,7 @@ it. `GET /` and the files it loads serve the page.
 | Route | What it does |
 |---|---|
 | `PUT /api/settings` | Changes the settings named and returns the state. An unknown setting or a bad value is 400 (`invalid_settings`), nothing saved, with `errors` naming each setting at fault ([Settings](16-settings.md)). |
+| `GET /api/settings/defaults` | Every setting's default, as a new node starts with it, never `engine_keys`; changes nothing. |
 | `GET /api/engines` | Looks for inference servers at their default addresses on this machine, and their models. |
 | `POST /api/refresh` | Asks every engine again which models it serves, and returns the state. |
 | `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |
@@ -363,11 +364,15 @@ takes no code or pickle files. The state carries `downloads`, `models_dir`, `see
 | Route | What it does |
 |---|---|
 | `POST /api/models/download` | Starts a verified download of one model (`model_id`, 64 hex digits) from peers; `allow_hf_fallback: true` pulls it from Hugging Face when no peer has it. 400 for a malformed id or a format that cannot be verified; 404 when no peer advertises it; 409 while it downloads, when no connected peer shares it, or when downloads are off. |
-| `POST /api/models/download/cancel` | Cancels a download (`model_id`) and removes its partial files. |
+| `POST /api/models/download/cancel` | Cancels a running or paused download (`model_id`) and removes its partial files. |
+| `POST /api/models/download/pause` | Stops a download that is fetching (`model_id`) and keeps its partial files; its status becomes `paused`. 404 when none is fetching. |
+| `POST /api/models/download/resume` | Starts a paused download again from what it holds: a Hugging Face file by an HTTP Range request, a peer download from its saved pieces, each still checked by SHA-256 at the end. 404 when none is paused; 409 when no peer shares a peer download now. |
 | `POST /api/models/download/dismiss` | Removes a finished, canceled or failed download from `downloads`. 409 for one still running. |
+| `POST /api/models/reveal` | Shows a model's own file or folder in `models_dir` (`model_id`) in the file manager. Desktop app only (`shell.can_reveal_path`; 409 elsewhere); 404 when the model has no files there. Never takes a path. |
+| `GET /api/models/card` | The model card (`README.md`) kept in a model's own folder (`model_id`), as `{ model_id, source, text, truncated }`, cut at 256 KiB. 404 when there is none. |
 | `POST /api/models/find` | Looks up seeders of a model id or a Hugging Face repository (`query`) on the DHT and Nostr. |
 | `GET /api/models/discover` | Searches peers and Hugging Face (`source`: `all`, `swarm` or `hf`; `format`; `sort`; `dir`; `limit` up to 200; `offset`), with peer counts beside each. |
-| `GET /api/models/hf-files` | The files of a Hugging Face repository (`repo`, `revision`) that may be downloaded, with sizes and SHA-256 digests. |
+| `GET /api/models/hf-files` | The files of a Hugging Face repository (`repo`, `revision`) that may be downloaded, with sizes and SHA-256 digests. A gated repository is listed with `hf_token`, sent to huggingface.co only. |
 | `POST /api/models/pull-hf` | Pulls a Hugging Face repository into `models_dir`: from a peer that seeds it over iroh QUIC, else over HTTPS from Hugging Face. `auto_start` runs a GGUF when it lands; `auto_share` shares it. 409 for a repository of several GGUF files when `file` names none. |
 | `POST /api/models/delete` | Deletes a model's files from `models_dir`, by `model_id` or `path`. 403 for a path outside it, 404 when nothing is there. |
 | `GET /api/local-models` | The model files in `models_dir`, served or not. |
@@ -389,7 +394,7 @@ without the managed engine.
 | Route | What it does |
 |---|---|
 | `POST /api/managed-engine/install` | Uses an installed `llama-server`, or downloads the official release and checks its published SHA-256. |
-| `POST /api/managed-engine/start` | Starts it on a `.gguf` in `models_dir` (`model_path`, or the first found), installing first if needed, and adds it to the engines. 400 for a file that is not `.gguf` or is outside `models_dir`; 409 when no GGUF is downloaded. |
+| `POST /api/managed-engine/start` | Starts it on a `.gguf` in `models_dir` (`model_path`, or the first found), installing first if needed, and adds it to the engines. `ctx_size` and `gpu_layers` override `managed_ctx_size` and `managed_gpu_layers` for this run. 400 for a file that is not `.gguf` or is outside `models_dir`, or a value out of range; 409 when no GGUF is downloaded. |
 | `POST /api/managed-engine/stop` | Stops it. |
 | `POST /api/managed-engine/cancel` | Cancels the download and removes partial files. |
 | `POST /api/managed-engine/uninstall` | Removes a `llama-server` µSwarm downloaded. 409 for one it did not. |
@@ -402,10 +407,12 @@ without the managed engine.
 | `POST /api/cluster/pair` | Pairs with a connected machine (`peer_id`) by the `code` it shows. 403 when the code is wrong. |
 | `POST /api/cluster/start` | Starts the [cluster](14-cluster.md): `llama-server` here, with your other machines' memory. 409 until it has a model, helpers and your word that the network is trusted. |
 | `POST /api/cluster/stop` | Stops the cluster. |
-| `POST /api/pipeline/start` | Starts a [GPU Pool](15-pipeline-cluster.md). 409 on a node without GPU Pools, as for the three below. |
+| `POST /api/pipeline/start` | Starts a [GPU Pool](15-pipeline-cluster.md). 409 on a node without GPU Pools, as for the other pipeline routes below. |
 | `POST /api/pipeline/stop` | Stops the GPU Pool. |
 | `POST /api/pipeline/env/install` | Installs the Python runtime the GPU Pool's workers run in. |
 | `POST /api/pipeline/env/uninstall` | Removes that runtime. |
+| `GET /api/pipeline/log` | Downloads the GPU Pool's log (the latest 1,000 events) as a text file. |
+| `POST /api/pipeline/shards/clear` | Deletes the layer shards cached in the models folder, except those a running, starting or helped pool uses; returns what was removed, kept and freed. |
 
 ### Groups
 
@@ -421,6 +428,12 @@ characters; a group lists at most 256 members.
 | `POST /api/groups/leave` | Leaves a group (`group_id`). |
 | `PUT /api/groups/models` | Replaces the models shared with one group (`shared_models`). |
 
+### Peers
+
+| Route | What it does |
+|---|---|
+| `POST /api/peers/add` | Dials a peer at the `address` its owner handed on (its `state.swarm_address`) and waits up to 15 seconds: `{ connected, peer_id }`. 400 (`peer_address_refused`) for something that is no address, or this node's own. |
+
 ### API keys
 
 | Route | What it does |
@@ -432,7 +445,9 @@ characters; a group lists at most 256 members.
 
 | Route | What it does |
 |---|---|
-| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits. |
+| `GET /api/activity/requests` | This node's own requests of the last `days` (7, 30 or 90), one per receipt, newest first, at most `limit` (500): peer, model, direction, tokens read and written, price and points in base units, with `total` and `truncated`. |
+| `GET /api/activity/export` | The activity of the last `days` (7, 30 or 90) as CSV, by UTC day, peer and model; `served_credits` and `used_credits` in credits, `prompt_tokens` and `reply_tokens` both ways together. |
+| `GET /api/logs` | The newest lines the node logged (kept in memory, at most 1,000), oldest first, at `level` (`error`, `warn`, `info`, `debug`) or more severe, at most `limit`. |
 
 ### Desktop
 

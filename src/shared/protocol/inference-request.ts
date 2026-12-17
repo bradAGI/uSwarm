@@ -70,6 +70,9 @@ const SAMPLING: Record<string, [(v: any) => boolean, string]> = {
   presence_penalty: [v => Number.isFinite(v) && v >= -2 && v <= 2, 'a number from -2 to 2'],
   seed: [Number.isSafeInteger, 'an integer'],
 };
+// Every sampling field a request may carry, `stop` included: what an engine may say it honors
+// (src/server/engines/engine-kind.ts) and a catalog entry's `sampling` is drawn from.
+export const SAMPLING_PARAMETERS = [...Object.keys(SAMPLING), 'stop'];
 
 // The sampling fields a completion or chat request may carry, as OpenAI names them.
 export interface Sampling {

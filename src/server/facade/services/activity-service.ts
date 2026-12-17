@@ -1,13 +1,14 @@
 // What this node shared and used, as the Activity view and its CSV export show it, worked out
 // from its receipts.
-import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../../../shared/economy/activity.ts';
+import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart, requestLog } from '../../../shared/economy/activity.ts';
 import { CREDIT_DECIMALS, fromBaseUnits } from '../../../shared/economy/money.ts';
 
 const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
 
 // The activity rows, in the order the export writes them.
-// Credit served and used is in credits, as a person reads it in a spreadsheet (exact decimal text).
-const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served_credits', 'used_credits'];
+// Credit served and used is in credits, as a person reads it in a spreadsheet (exact decimal text);
+// tokens read and written are those of the requests both ways together.
+const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served_credits', 'used_credits', 'prompt_tokens', 'reply_tokens'];
 
 // What this node shared and used, worked out from the receipts it is a party to
 // (src/shared/economy/activity.ts), kept until the books change (`invalidate`).
@@ -45,6 +46,14 @@ export class ActivityService {
       };
     }
     return this.#activity;
+  }
+
+  // This node's own requests of the `days` days up to today, newest first, at most `limit`
+  // (src/shared/economy/activity.ts), with how many there were in all.
+  requests(days, limit) {
+    const now = Date.now();
+    const { requests, total } = requestLog({ selfId: this.#identity.peerId, receipts: this.#accounting.ownReceipts(), since: periodStart(days, now), limit });
+    return { days, requests, total, truncated: total > requests.length };
   }
 
   // The activity of the `days` days up to today as CSV, one row per day, peer and model.

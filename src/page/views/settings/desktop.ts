@@ -8,7 +8,7 @@ import { showSettingsSection, showSettingsStatus } from './settings-form.ts';
 
 // Only the desktop app can do these, so a node run on its own shows none of them.
 // Each takes effect as soon as it is changed.
-const DESKTOP_TOGGLES = ['share_when_idle', 'share_on_ac_only', 'auto_update', 'start_at_login'];
+const DESKTOP_TOGGLES = ['share_when_idle', 'share_on_ac_only', 'auto_update', 'start_at_login', 'desktop_notifications'];
 const UPDATE_NOTES = {
   disabled: () => 'Updates are off when run from source.',
   idle: () => 'Up to date.',

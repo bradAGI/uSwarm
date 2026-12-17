@@ -44,6 +44,7 @@
   :root[data-design="studio"] .context-menu .ctx-item:focus-visible { background: var(--studio-hover); outline: 2px solid var(--studio-blue); outline-offset: -2px; }
   :root[data-design="studio"] .context-menu .ctx-item.primary { color: var(--studio-text); font-weight: 500; }
   :root[data-design="studio"] .context-menu .ctx-kbd { margin-left: auto; padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
+  :root[data-design="studio"] .context-menu .ctx-hint { font-size: var(--studio-text-11); color: var(--studio-text-3); }
   :root[data-design="studio"] .context-menu .ctx-sep { margin: var(--studio-space-4) 0; background: var(--studio-line); }
   /* Dialogs: a 16 px title, 24 px padding, the actions right-aligned in a footer, a blurred backdrop. */
   :root[data-design="studio"] .modal { gap: var(--studio-space-16); padding: var(--studio-space-24); }
@@ -241,6 +242,10 @@
     :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] > #swarms-tb-connect .btn__label, :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] > #swarms-tb-create .btn__label { display: inline; }
     :root[data-design="studio"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) { width: 100%; justify-content: flex-start; }
     :root[data-design="studio"] #toolbar > #peers-top-tabs { position: fixed; top: calc(var(--studio-list-top)); left: calc(var(--studio-nav-width) + var(--studio-space-12)); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); height: auto; }
+    /* Peers' Add peer action heads the section list too, under its three tabs, as Friends & Devices' actions do. */
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="peers"]:has(#peers-tb-add) { position: fixed; top: calc(var(--studio-list-top) + 3 * var(--studio-h-32) + 2 * var(--studio-space-2) + var(--studio-space-16)); left: calc(var(--studio-nav-width) + var(--studio-space-12)); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="peers"] > #peers-tb-add { width: 100%; justify-content: flex-start; padding: 0 var(--studio-space-12); }
+    :root[data-design="studio"] #toolbar > .toolbar-item[data-views="peers"] > #peers-tb-add .btn__label { display: inline; }
     /* The section list's items: 32 px, a small square that lights blue on the one shown, counts in mono. */
     :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) { display: flex; flex-direction: column; width: 100%; gap: var(--studio-space-2); padding: 0; border: 0; background: none; }
     :root[data-design="studio"] :is(#model-filters, #peers-top-tabs) button { display: flex; align-items: center; gap: var(--studio-space-8); width: 100%; height: var(--studio-h-32); padding: 0 var(--studio-space-8); border: 0; border-radius: var(--studio-radius-8); background: none; box-shadow: none; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-2); text-align: left; }
@@ -304,6 +309,13 @@
     :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .pool-lend-wrap select { width: auto; max-width: 112px; }
     :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) .btn__label { display: none; }
     :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="swarms"] > :is(#swarms-tb-connect, #swarms-tb-create) { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="peers"]:has(#peers-tb-add) { position: static; width: auto; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="peers"] > #peers-tb-add .btn__label { display: none; }
+    :root[data-design="studio"][data-sidebar="collapsed"] #toolbar > .toolbar-item[data-views="peers"] > #peers-tb-add { width: var(--studio-h-32); padding: 0; justify-content: center; }
+    /* Peers' three sections name the view in a header too narrow for its name as well; the name stays for assistive technology. */
+    @media (max-width: 1279px) {
+      :root[data-design="studio"][data-sidebar="collapsed"] #toolbar:has(> #peers-top-tabs:not([hidden])) > :is(.toolbar-title, .toolbar-count) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    }
     :root[data-design="studio"][data-sidebar="collapsed"] #activity-periods::before { display: none; }
     :root[data-design="studio"][data-sidebar="collapsed"] #activity-tabs { margin: var(--studio-space-16) var(--studio-space-32) var(--studio-space-8); }
   }

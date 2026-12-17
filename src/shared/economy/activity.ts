@@ -11,15 +11,20 @@ export const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
 // The first moment of the period of `days` days that ends on the day of `now`.
 export const periodStart = (days, now) => Date.parse(dayOf(now - (days - 1) * DAY_MS));
 
-const emptyTotals = () => ({ served: 0, used: 0 });
+// Swarm Points served and used, and the tokens read (`prompt_tokens`) and written
+// (`reply_tokens`) of those requests, both ways together.
+const emptyTotals = () => ({ served: 0, used: 0, prompt_tokens: 0, reply_tokens: 0 });
 
-function add(totals, { served, used }) {
+function add(totals, { served, used, prompt_tokens = 0, reply_tokens = 0 }) {
   totals.served += served;
   totals.used += used;
+  totals.prompt_tokens += prompt_tokens;
+  totals.reply_tokens += reply_tokens;
 }
 
 // One row per day, peer and model, from `since` (milliseconds) on, ordered by day, then peer,
-// then model: { day, peer_id, model_id, served, used }. Receipts are those `selfId` is a party to.
+// then model: { day, peer_id, model_id, served, used, prompt_tokens, reply_tokens }. Receipts are
+// those `selfId` is a party to.
 export function activityRows({ selfId, receipts, since }) {
   const rows = new Map();
   const rowOf = (time, peerId, modelId) => {
@@ -32,6 +37,8 @@ export function activityRows({ selfId, receipts, since }) {
     const provided = receipt.provider === selfId;
     const row = rowOf(receipt.timestamp, provided ? receipt.consumer : receipt.provider, receipt.model_id);
     row[provided ? 'served' : 'used'] += receipt.credits;
+    row.prompt_tokens += receipt.prompt_tokens ?? 0;
+    row.reply_tokens += receipt.completion_tokens ?? 0;
   }
   const order = row => [row.day, row.peer_id, row.model_id].join(' ');
   return [...rows.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1));
@@ -63,4 +70,57 @@ export function summarize(rows, days, now) {
     by_model: busiest(byModel, 'model_id'),
     by_peer: busiest(byPeer, 'peer_id'),
   };
+}
+
+// The rows of one peer, of one model, or of both; an empty or missing choice keeps every row.
+// What the Activity view's peer and model choices narrow its chart, totals and tables to.
+export function filteredRows(rows, { peer = '', model = '' } = {}) {
+  return rows.filter(row => (!peer || row.peer_id === peer) && (!model || row.model_id === model));
+}
+
+// The peers and the models the rows of the period name, each once, in the order first seen: what
+// the Activity view offers to narrow by.
+export function rowChoices(rows, days, now) {
+  const from = dayOf(periodStart(days, now));
+  const inPeriod = rows.filter(row => row.day >= from && row.day <= dayOf(now));
+  return {
+    peers: [...new Set(inPeriod.map(row => row.peer_id))],
+    models: [...new Set(inPeriod.map(row => row.model_id).filter(Boolean))],
+  };
+}
+
+// The running balance over the days given (oldest first), in base units: each day's points
+// shared less those used, added to every day before it. The Activity chart's balance line.
+export function balanceLine(byDay) {
+  let balance = 0;
+  return byDay.map(({ day, served, used }) => {
+    balance += served - used;
+    return { day, balance };
+  });
+}
+
+// The most requests the log of requests answers with at once: a busy node's 90 days hold far more.
+export const MAX_REQUEST_ROWS = 500;
+
+// This node's own requests from `since` on, one per receipt, newest first, at most `limit`:
+// { time, peer_id, model_id, direction ('served' or 'used'), prompt_tokens, reply_tokens,
+// credits, input_price, output_price }. `total` is how many there were in all.
+export function requestLog({ selfId, receipts, since, limit = MAX_REQUEST_ROWS }) {
+  const rows = receipts.filter(receipt => receipt.timestamp >= since && (receipt.provider === selfId || receipt.consumer === selfId))
+    .map(receipt => {
+      const served = receipt.provider === selfId;
+      return {
+        time: receipt.timestamp,
+        peer_id: served ? receipt.consumer : receipt.provider,
+        model_id: receipt.model_id,
+        direction: served ? 'served' : 'used',
+        prompt_tokens: receipt.prompt_tokens ?? 0,
+        reply_tokens: receipt.completion_tokens ?? 0,
+        credits: receipt.credits,
+        input_price: receipt.input_price ?? 0,
+        output_price: receipt.output_price ?? 0,
+      };
+    })
+    .sort((a, b) => b.time - a.time);
+  return { requests: rows.slice(0, Math.max(0, limit)), total: rows.length };
 }

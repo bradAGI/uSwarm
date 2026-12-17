@@ -55,6 +55,7 @@ escapes every value it writes.
 | `state-chip.ts`, `badge.ts` | Statuses, badges, tags and chips, in words | [Use of color](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color) |
 | `alert-strip.ts`, `toast.ts` | Failure and notice strips, status lines | [Alert](https://www.w3.org/WAI/ARIA/apg/patterns/alert/) |
 | `empty-state.ts` | What an empty list says | — |
+| `qr-figure.ts` | A QR code of a text (an invite, a peer ID, an address), drawn as SVG from `shared/ui/qr-code.ts`, with its caption | [Non-text content](https://www.w3.org/WAI/WCAG22/Understanding/non-text-content) |
 | `download-strip.ts` | Progress bars and a running download | [progressbar](https://www.w3.org/TR/wai-aria-1.2/#progressbar) |
 | `computed-styles.ts` | Sizes from data, set through the CSSOM | — |
 | `dom.ts` | Finding elements, escaped attributes, and the page's one HTML sink | [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) |

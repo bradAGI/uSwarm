@@ -137,17 +137,40 @@ License can be added; the choice is kept in this browser. **⚠ Needs attention*
 All, lists shared models whose license does not clearly allow public sharing, shared models that
 cannot be shared, and engines that cannot be reached.
 
-The details pane under the list has four tabs: **General** (names, source repository, format,
+The details pane under the list has five tabs: **General** (names, source repository, format,
 size, license, fingerprint; for a listing, its copies and its `hf:` id), **Price** (your prices
 for reading and writing, the suggested and typical prices), **Providers** (each provider of each
 copy, with its price, speed, reliability and spot checks; **Minimum quality** leaves out copies
-below a bits-per-weight floor) and **API** (a snippet for the model). The row menu also offers
-**Download P2P**, P2P file seeding controls, and deleting a downloaded model's files.
+below a bits-per-weight floor), **API** (a snippet for the model) and **Card** (the `README.md`
+kept in the model's folder, drawn as escaped Markdown). The row menu also offers **Download P2P**,
+P2P file seeding controls, and deleting a downloaded model's files. A GGUF in the models folder can
+be **loaded in the built-in engine** (and unloaded) from its row menu or its General tab, which also
+takes a context window and GPU layers for that load; models of engines the node does not manage
+are never offered it. In the desktop app, **Open containing folder** shows a model's own file or
+folder in the file manager.
+
+Each model of this device has a box in the list's first column: Shift chooses a run of rows and
+Ctrl (Cmd on a Mac) one more. The bar over the list then shares the chosen models (**Off**,
+**Swarms** or **Public**: Public skips those whose license is unclear or that are kept to groups,
+and says so), sets one price on them all, or deletes their files after one question naming how
+many. Under the list, the line says what the models on this device take on disk and how much the
+disk holding the models folder has free.
 
 **On the network** filters by capability, quantization, price, size, license, verified copies and
 provider count, and sorts by **Popular** (answers on the receipts your node holds), **Cheapest** or
 **Fastest** (as measured by your node). **Get Models** searches connected peers and Hugging
 Face for models to download ([Install](03-install.md#first-engine-and-model)).
+
+In Get Models, a repository's files table names each GGUF file's quantization as its name states
+it (marked **guess**, since the file itself is not read until it is downloaded) and, where the
+node knows the machine's memory, whether the file **Fits**, is **Tight** or is **Too large**: a
+model needs about a fifth more than its file for its context and runtime, and runs from whichever
+is larger, the GPU's memory or system memory (three quarters of it on Apple Silicon's unified
+memory). It fits within 80% of that, is tight within all of it, and is too large beyond. A
+download shows its speed and time left, and can be **paused** and **resumed**: a Hugging Face file
+goes on from the bytes it holds with an HTTP Range request, a peer download from its saved pieces,
+and either is still checked whole by SHA-256. A gated repository downloads with the Hugging Face
+token set in Settings → General, which goes to huggingface.co only.
 
 ## The chat
 
@@ -156,9 +179,35 @@ Face for models to download ([Install](03-install.md#first-engine-and-model)).
 Each conversation keeps its own messages, model, route and system prompt. A reply can be stopped,
 which cancels it at the engine, and the last one regenerated. A thinking model's reasoning is folded
 above its answer and never sent back. **Options**, in the message box, holds **Thinking** and **Max tokens** (2048 by
-default); a reply that hit the limit while thinking offers a retry with twice the tokens or without
-thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
+default); **Thinking** shows only for a model known to reason (its chat template or Ollama says so,
+or its first words when asked were reasoning), and only then is it asked not to think. A reply
+that hit the limit while thinking offers a retry with twice the tokens or without thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
 before it deletes a conversation's messages.
+
+**Edit** works on any of your messages. Sending the edit starts a new branch of the conversation
+from that message and keeps the old one: a **‹ 1/2 ›** switcher under the message moves between
+them, and only the branch shown is sent to the model (each message keeps at most 10 versions).
+**Export**, under the conversations, opens a menu: **JSON** saves every conversation, and
+**Markdown** saves the open one as a `.md` file, without notices or reasoning.
+
+**Options** also holds sampling for the conversation: **Temperature**, **Top P**, **Frequency
+penalty**, **Presence penalty**, **Seed** and **Stop sequences**. Empty uses the model's default,
+and only what you set is sent. A field shows only when the chosen model's engine is known to
+honor it: the node tells llama-server, vLLM, Ollama, LM Studio, MLX and radiance apart by what they
+say of themselves, each of which reads all six, while a GPU Pool model reads only temperature,
+Top P and seed. An engine of another kind, or a peer's model whose providers do not all say, shows
+none, and a listing shows what all its copies honor. When no field is shown, the Sampling group is hidden.
+
+**Image** attaches pictures (PNG, JPEG, GIF or WebP, at most 8 per message) and shows only for
+a model that showed it takes images (or, on the network, whose providers offer it). A large
+picture is scaled down before it is kept, so that the history still fits the browser's storage.
+Redaction scans the text; images are sent as they are.
+
+The search box above **Conversations** finds a chat by its title or the text of its messages
+(press **/** in the chat to go there, **Enter** to open the first match, **Escape** to clear it).
+The pin on each row keeps that conversation at the top. Under **System prompt**, **Save as
+preset** keeps the prompt under a name in this browser (at most 30), **Apply** puts a preset into
+the open conversation and **Delete** removes one.
 
 Check the destination beside the model. Chat pins a local selection to the node's engines,
 including any configured LAN engines or pools. If no eligible local copy is available, the
@@ -191,8 +240,51 @@ a separate copy without prior peer approval. Recovery depends on available brows
 If recovery cannot finish saving, export the recovered copy before closing the page.
 A crash or forced quit can prevent the browser from recording pending edits.
 
+## Peers and Friends & Devices
+
+**Peers** has three tabs. **Connected peers** lists the peers connected now; a peer's details offer
+**Block this peer**, which lets it go at once and refuses it each time it comes back. **Leaderboard**
+ranks peers by standing. **Seen before** lists peers you met before and are not connected to now:
+those your node remembers (with when it last met them and the nickname they last announced) and
+those on your leaderboard, with **Unblock** for a blocked one. When connections were turned away
+since the node started, a note under the list says how many and why.
+
+**Add peer…** in the toolbar shows **My address**, this node's address as text and as a QR code, to
+send to another owner, and dials an address another owner sent you, waiting up to 15 seconds. The
+peer is kept only once it says who it is and is admitted ([Network](08-network.md#adding-a-peer-by-its-address)).
+
+In **Friends & Devices**, a group's members table has an **Online** column, and an invite shows a
+QR code beside its copy field, to scan on the invited device. **QR code** beside your peer ID (here
+and in Settings → General) shows it the same way.
+
+## Activity
+
+**Activity** totals what you served and used over 7, 30 or 90 days, with a chart by day and a dashed
+running balance, and narrows everything to one peer, one model or both. **By model**, **By peer** and
+**By day** show tokens read and written; **Requests** lists each request with its tokens and points
+([Economy](10-economy.md#activity)).
+
+## Settings and the window
+
+The box at the top of **Settings** shows only the settings whose label or help holds every word
+typed. Settings → General holds **Settings file** (export, import and reset) and **Help**:
+**Server log** → **View log** shows the node's last log lines (at most 1,000, kept in memory only)
+with a level filter, **Refresh**, **Copy** and **Download**, and **Keyboard shortcuts** lists every
+shortcut ([Settings](16-settings.md)). Each API key in Settings → API says when it was made and when a
+request last came through it. Settings → Privacy lists your blocked peers and holds **Answer peers'
+requests that carry images** (`peer_images`, off by default; the content check reads text only).
+
+Press **?** outside a text field for the keyboard shortcuts; **Ctrl+1** to **8** (**⌘1** to **8** on a
+Mac) switch to the sidebar's views, in order. The page also follows its address fragment: `#chat`,
+`#library`, `#peers`, `#settings`, `#settings/<section>`, `#shortcuts` or `#logs` opens that view,
+section or dialog, which is how the desktop app's tray opens Chat and Settings.
+
+The welcome screen's **Preferences & privacy** step has an **Appearance** row with the toolbar's
+theme button: each press moves between System, Light and Dark, at once. The desktop app's tray,
+menus and notifications are in [Install](03-install.md#background-and-tray).
+
 At 50 conversations, 200 messages per conversation or four million characters in total,
-further changes that exceed the limit stay in memory. Use **Export chats as JSON** in
+further changes that exceed the limit stay in memory. Use **Export** › **JSON** in
 Conversations before choosing **Trim oldest and save**. Trimming takes effect only after a successful save. If another tab changes the history
 after the warning, review the updated export before trying again. Chat sends at most
 the latest 200 nonempty user and assistant messages plus the system prompt.

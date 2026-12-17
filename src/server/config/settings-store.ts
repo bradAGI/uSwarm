@@ -35,6 +35,8 @@ const MAX_AMOUNT = 1e12;
 // a bound on a lone provider that claims a huge model.
 const DEFAULT_PRICE_CAP_PER_MILLION = 20_000_000;
 const MAX_OWN_MACHINES = 64;
+// Enough for every peer an owner could mean to turn away by hand, and a bound on the file.
+const MAX_BLOCKED_PEERS = 1024;
 const PEER_ID = /^[0-9a-f]{32}$/;
 // Addresses that mean every interface at once, which a cluster helper never listens on.
 // Canonicalized via WHATWG URL parsing so non-canonical IPv6 zeros (::0, 0:0:..., ::ffff:0.0.0.0) are caught too.
@@ -66,6 +68,9 @@ const MAX_SPOT_CHECKS_PER_MINUTE = 60;
 const MAX_ENGINE_KEY_LENGTH = 4096;
 // What an Authorization header can carry after "Bearer ": visible ASCII, no spaces.
 const ENGINE_KEY = /^[\x21-\x7e]*$/;
+// The longest context the built-in engine may be asked for, and the most layers it may be told to offload.
+export const MAX_MANAGED_CTX_SIZE = 4 * 1024 * 1024;
+export const MAX_MANAGED_GPU_LAYERS = 999;
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
@@ -152,6 +157,8 @@ export const DEFAULT_SETTINGS = {
   // Whether this node is in the public network as well as in its private groups (src/server/network/groups.ts).
   // Off, it announces itself only to its groups and refuses every peer that is not a member.
   public_network: true,
+  // Peer ids this node never admits, serves, asks, or tells others of, whatever its groups say.
+  blocked_peers: [],
   // Relay-only privacy mode: strips direct IP addresses from announcements and dials, disables
   // Mainline DHT IP announcements, and hides your nickname from peers.
   privacy_relay_only: false,
@@ -166,6 +173,16 @@ export const DEFAULT_SETTINGS = {
   seed_models_dir: false,
   // Folder where P2P-downloaded model files are saved; empty uses `<data-dir>/models`.
   models_dir: '',
+  // A Hugging Face access token, for downloading from and listing the files of gated repositories.
+  // It is sent to huggingface.co only (never to a download's CDN redirect, and never by the license
+  // lookup), is never shown back (the state carries `has_hf_token`), and is kept sealed where the
+  // desktop app can seal it. Empty for none.
+  hf_token: '',
+  // The context window, in tokens, the built-in llama-server is started with (`-c`); 0 leaves it to
+  // llama-server, which takes the model's own.
+  managed_ctx_size: 0,
+  // How many layers the built-in llama-server puts on the GPU (`-ngl`); -1 leaves it to llama-server.
+  managed_gpu_layers: -1,
   // The rest take effect only in the desktop app, which can register itself with the system,
   // tell how long the owner has been away, and update itself.
   start_at_login: false,
@@ -177,6 +194,9 @@ export const DEFAULT_SETTINGS = {
   // Look for a new version at every launch.
   // Off by default until release builds are cryptographically signed.
   auto_update: false,
+  // Show desktop notifications for a peer's first connection this session, a finished download,
+  // serving stopped by the content check and a group joined, a few at a time (src/desktop/system/).
+  desktop_notifications: false,
   // The address, as host:port, of a second listener that serves the inference API alone, to
   // whoever holds one of the owner's API keys (src/server/http/api-keys.ts). Empty: none. It does not
   // encrypt: anything beyond this machine reaches it through TLS in front of it.
@@ -243,8 +263,9 @@ function isHostAndPort(value) {
   return Number(port) >= 1 && Number(port) <= MAX_PORT;
 }
 
-const isPeerIdList = v => Array.isArray(v) && v.length <= MAX_OWN_MACHINES
+const peerIdList = most => v => Array.isArray(v) && v.length <= most
   && v.every(id => typeof id === 'string' && PEER_ID.test(id)) && new Set(v).size === v.length;
+const isPeerIdList = peerIdList(MAX_OWN_MACHINES);
 const isNameList = most => v => Array.isArray(v) && v.length <= most && v.every(name => typeof name === 'string');
 const isModelList = isNameList(MAX_SHARED_MODELS);
 const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -289,6 +310,7 @@ const RULES = {
   max_price: positiveNumber,
   price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, `Must be a ${WHOLE_CREDIT} per million tokens, 1 or more`],
   public_network: boolean,
+  blocked_peers: [peerIdList(MAX_BLOCKED_PEERS), `Must be a list of at most ${MAX_BLOCKED_PEERS} different peer ids, each 32 lowercase hexadecimal characters`],
   privacy_relay_only: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
@@ -307,6 +329,7 @@ const RULES = {
   idle_minutes: [v => Number.isInteger(v) && v >= 0, 'Must be a whole number of minutes, zero or more'],
   share_on_ac_only: boolean,
   auto_update: boolean,
+  desktop_notifications: boolean,
   api_listen: [v => v === '' || listenAddressOf(v) !== null, 'Must be host:port, the host an address of this machine (127.0.0.1, [::1], 0.0.0.0 for every interface...) or localhost, and the port 1 to 65535; or empty for none'],
   own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   cluster_helper: boolean,
@@ -316,6 +339,9 @@ const RULES = {
   share_model_files: boolean,
   seed_models_dir: boolean,
   models_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute folder path, or empty for the default models folder'],
+  hf_token: [v => typeof v === 'string' && v.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(v), `Must be a token of up to ${MAX_ENGINE_KEY_LENGTH} visible characters without spaces, or "" to remove it`],
+  managed_ctx_size: [v => Number.isInteger(v) && v >= 0 && v <= MAX_MANAGED_CTX_SIZE, `Must be a whole number of tokens up to ${MAX_MANAGED_CTX_SIZE}, or 0 for the model's own`],
+  managed_gpu_layers: [v => Number.isInteger(v) && v >= -1 && v <= MAX_MANAGED_GPU_LAYERS, `Must be a whole number of layers from 0 to ${MAX_MANAGED_GPU_LAYERS}, or -1 to leave it to llama-server`],
   cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
   pipeline_helper: boolean,
   pipeline_public_helper: boolean,
@@ -429,6 +455,7 @@ export class SettingsStore {
     if (current.engine_keys && typeof current.engine_keys === 'object' && !Array.isArray(current.engine_keys)) {
       current.engine_keys = unsealMap(current.engine_keys, secretBox);
     }
+    if (typeof current.hf_token === 'string') current.hf_token = unsealMap({ hf_token: current.hf_token }, secretBox).hf_token ?? '';
     if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettingsError({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
     if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettingsError({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
     // A file written by another version may hold settings this one does not have. Those are
@@ -495,6 +522,7 @@ export class SettingsStore {
     const stored = {
       ...next,
       engine_keys: sealMap(next.engine_keys, this.#secretBox),
+      ...sealMap({ hf_token: next.hf_token }, this.#secretBox),
       ...(nextListed.length && { [LISTED_MODELS]: nextListed }),
       ...(nextLegacyPrivate && { [LEGACY_PRIVATE_MODELS]: nextLegacyPrivate }),
     };

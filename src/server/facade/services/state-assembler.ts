@@ -11,6 +11,7 @@ import { isUnseeded } from '../../models/is-unseeded.ts';
 import { mayShare } from '../../models/licenses.ts';
 import type { LocalModelState, NodeState } from '../../../shared/protocol/node-state.ts';
 import type { EngineModel } from '../../engines/engine-registry.ts';
+import { thinks } from '../../engines/engine-registry.ts';
 
 const APP_VERSION = JSON.parse(readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8')).version;
 
@@ -39,13 +40,14 @@ export class StateAssembler {
   #transfers;
   #library;
   #managedEngine;
+  #modelsDisk;
   #activity;
   #modelLibrary;
   #links;
 
   constructor({
     identity, settings, accounting, registry, network, moderator, licenses, sharing, cluster, pipeline, groups, shell, loaded, apiKeys, keyListener,
-    transfers, library, managedEngine, activity, modelLibrary, links,
+    transfers, library, managedEngine, modelsDisk = null, activity, modelLibrary, links,
   }) {
     this.#identity = identity;
     this.#settings = settings;
@@ -65,6 +67,7 @@ export class StateAssembler {
     this.#transfers = transfers;
     this.#library = library;
     this.#managedEngine = managedEngine;
+    this.#modelsDisk = modelsDisk;
     this.#activity = activity;
     this.#modelLibrary = modelLibrary;
     this.#links = links;
@@ -72,7 +75,7 @@ export class StateAssembler {
 
   state(): NodeState {
     const local = new Set(this.#registry.models().map(model => model.model_id));
-    const { engine_keys: keys, ...settings } = this.#settings.all();
+    const { engine_keys: keys, hf_token: hfToken, ...settings } = this.#settings.all();
     const onNetwork = this.#network.models();
     const networkModels = onNetwork.filter(model => !local.has(model.model_id));
     const connectedDownloadable = new Set(onNetwork.filter(m => m.downloadable).map(m => m.model_id));
@@ -102,6 +105,9 @@ export class StateAssembler {
     return {
       peer_id: this.#identity.peerId,
       settings,
+      // Whether a Hugging Face token is set; the token itself never leaves the node.
+      has_hf_token: Boolean(hfToken),
+      models_disk: this.#modelsDisk?.state() ?? null,
       engines: this.#registry.status().map(engine => ({
         ...engine,
         // Whether the engine has a key of its own; the key itself never leaves the node.
@@ -125,8 +131,12 @@ export class StateAssembler {
           is_self: peerId === this.#identity.peerId,
         })),
       })),
-      // Connections from peers that are in none of this node's groups, closed while it is out of the public network.
+      // Connections closed because their peer was not admitted: blocked, or in none of this node's groups while it is out of the public network.
       refused_peers: this.#network.refused,
+      // Peers met before that are not connected now (`PeerNetwork.seenPeers`).
+      seen_peers: this.#network.seenPeers(),
+      // This node's own iroh address, which a peer's owner can add it by; null until it has joined.
+      swarm_address: this.#network.address(),
       totals: this.#accounting.totals(),
       receipts_held: this.#accounting.receiptsHeld,
       // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.
@@ -154,6 +164,7 @@ export class StateAssembler {
       shell: this.#shell && {
         version: this.#shell.version,
         can_start_at_login: Boolean(this.#shell.setLoginItem),
+        can_reveal_path: Boolean(this.#shell.revealPath),
         updates: this.#shell.updates(),
       },
     };
@@ -167,7 +178,9 @@ export class StateAssembler {
   // peers are offered the model: not when its license forbids sharing (`shareable`) or it
   // showed it can do nothing a peer could ask of it (`capabilities`, null until it was asked).
   // `shared_publicly` is whether strangers on the public network are, which also needs a license
-  // known to allow sharing or the owner's `public_override`.
+  // known to allow sharing or the owner's `public_override`. `thinking` is whether it reasons
+  // apart from its answer (`thinks`), null while nothing has said, and `sampling` the sampling
+  // fields its engine honors.
   #localModel({ former_id, ...model }: EngineModel, onNetwork): LocalModelState {
     const license = this.#licenses(model);
     const price = this.#network.price(model);
@@ -178,6 +191,7 @@ export class StateAssembler {
     const sourcePath = localPath || model.facts?.source?.path || null;
     return {
       ...model,
+      thinking: thinks(model),
       loaded: this.#loaded.of(model),
       share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),

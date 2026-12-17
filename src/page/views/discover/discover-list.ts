@@ -13,7 +13,8 @@ import { icon } from '../../components/icon.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { $, into, part } from '../../components/dom.ts';
 import { headerCells, plainHeaderCells } from '../../components/data-table.ts';
-import { isActiveDownload } from '../models/model-pane.ts';
+import { downloadPace, isActiveDownload, isUnfinishedDownload } from '../models/model-pane.ts';
+import { pauseButton } from '../../components/download-strip.ts';
 import { renderWanted } from '../models/wanted.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 import { renderDiscoverDetail } from './discover-detail.ts';
@@ -334,20 +335,22 @@ export function renderDiscover() {
     const sourceBadge = item.swarm_downloadable
       ? stateChip(plural(item.swarm_peers || 1, 'peer'), 'ok', { title: 'Seeded by connected peers over iroh QUIC' })
       : item.gated
-        ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
+        ? `<span class="muted" title="${esc(getState().node?.has_hf_token ? 'Gated: your Hugging Face token is used' : 'Requires approval on Hugging Face and a token in Settings')}">Gated</span>`
         : '<span class="muted" title="Downloads verified files from Hugging Face">Hugging Face</span>';
     const formatBadge = chip(FORMAT_LABELS[item.format] ?? item.format ?? 'Other', { modifier: 'format' });
     let action;
-    if (isActiveDownload(dl)) {
+    const gatedBlocked = item.gated && !getState().node?.has_hf_token;
+    if (isUnfinishedDownload(dl)) {
       const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
-      const lbl = dl.status === 'verifying' ? 'Verifying…' : dl.phase === 'metadata' ? 'Finding peers…' : `${pct}%`;
-      action = `<span class="mono">${esc(lbl)}</span> ${button({ tip: 'Stop this download', label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
+      const lbl = dl.status === 'verifying' ? 'Verifying…' : dl.status === 'paused' ? `Paused ${pct}%` : dl.phase === 'metadata' ? 'Finding peers…' : `${pct}%`;
+      const pace = downloadPace(dl);
+      action = `<span class="mono"${pace ? ` title="${esc(pace)}"` : ''}>${esc(pace && dl.bytes_per_second ? `${lbl} · ${pace}` : lbl)}</span> ${pauseButton(dl.model_id, dl.status)} ${button({ tip: 'Stop this download and delete what arrived', label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
     } else if (item.local || dl?.status === 'completed') {
       action = button({ tip: 'Show this model in the Library', label: 'Open in Library', html: icon('library'), small: true, className: 'btn-row', data: { discoverLibrary: item.repo ?? item.name ?? '' } });
     } else if (item.swarm_downloadable) {
       action = button({ tip: 'Download it from peers, checked against its fingerprint', label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverP2p: item.swarm_model_id, discoverRepo: item.repo ?? '' } });
-    } else if (item.gated) {
-      action = '<span class="muted">Gated</span>';
+    } else if (gatedBlocked) {
+      action = '<span class="muted" title="Accept its terms on Hugging Face, then add a Hugging Face token in Settings">Gated: needs a token</span>';
     } else if (item.format === 'gguf') {
       action = button({ tip: 'Choose which of its files to download', label: 'Files…', html: `<span class="row-action__icon">${icon('folder')}</span>`, small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
     } else if (item.repo) {

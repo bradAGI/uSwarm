@@ -3,7 +3,8 @@ import { TRUST_SCOPES, trustAllows, trustRank } from '../../shared/protocol/trus
 import type { TrustScope } from '../../shared/protocol/trust-scope.ts';
 import { isListingId } from '../../shared/models/listings.ts';
 import { engineHost, shareState } from '../../shared/models/model-status.ts';
-import { conversationModel, revokeChatApproval } from '../../shared/ui/conversations.ts';
+import { acceptedSampling, acceptsImages, acceptsThinking, conversationModel, revokeChatApproval, typedSampling } from '../../shared/ui/conversations.ts';
+import type { SamplingField } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, plural, priceText } from '../../lib/format.ts';
 import { currentChat, saveChats } from '../../store/conversations.ts';
@@ -20,6 +21,7 @@ import { hideRowMenu } from '../models/row-menu.ts';
 import { closeFilterPopovers } from '../models/network-filters.ts';
 import { hidePeerColumnMenu } from '../peers/peers-view.ts';
 import { discoverPaneControl, modelsPaneControl, peersPaneControl } from '../shell/sidebar.ts';
+import { renderAttachments } from './attachments.ts';
 import { NO_MODEL_NOTICE, showConversationList } from './conversation-list.ts';
 
 // --- The model ---
@@ -153,6 +155,51 @@ export function renderModelPicker() {
   ($('chat-route') as HTMLSelectElement).disabled = here;
   $('chat-route').parentElement.hidden = here;
   $('chat-route').dataset.tip = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
+  // Images can be attached only for a model that takes them (src/shared/ui/conversations.ts, acceptsImages).
+  const images = acceptsImages(selected);
+  $('chat-attach').hidden = !images;
+  renderAttachments(images);
+  // The Thinking switch only for a model known to reason (acceptsThinking).
+  const thinks = acceptsThinking(selected);
+  $('chat-thinking').closest('label').hidden = !thinks;
+  $('chat-thinking-hint').hidden = !thinks;
+  renderSampling();
+}
+
+// The field of each sampling setting in the Options popover.
+const SAMPLING_INPUTS: Record<SamplingField, string> = {
+  temperature: 'chat-temperature', top_p: 'chat-top-p', frequency_penalty: 'chat-frequency-penalty',
+  presence_penalty: 'chat-presence-penalty', seed: 'chat-seed', stop: 'chat-stop-sequences',
+};
+
+// Shows the sampling settings the chosen model honors (acceptedSampling), each with what the open
+// conversation set; a field being typed in is left as it is.
+export function renderSampling() {
+  const conversation = currentChat();
+  const accepted = acceptedSampling(chatModel());
+  $('chat-sampling').hidden = !accepted.length;
+  for (const [field, id] of Object.entries(SAMPLING_INPUTS)) {
+    const input = $<HTMLInputElement>(id);
+    input.closest('label').hidden = !accepted.includes(field as SamplingField);
+    if (document.activeElement === input) continue;
+    const value = conversation.sampling?.[field];
+    input.value = value === undefined ? '' : field === 'stop' ? value.join('\n') : String(value);
+    input.removeAttribute('aria-invalid');
+  }
+}
+
+// Keeps what is typed into a sampling field on the open conversation; empty, or out of range, sets nothing.
+function storeSampling(field: SamplingField, input: HTMLInputElement | HTMLTextAreaElement) {
+  const conversation = currentChat();
+  const value = typedSampling(field, input.value);
+  const sampling = { ...conversation.sampling };
+  if (value === undefined) delete sampling[field];
+  else sampling[field] = value;
+  if (Object.keys(sampling).length) conversation.sampling = sampling;
+  else delete conversation.sampling;
+  if (value === undefined && input.value.trim() !== '') input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+  saveChats();
 }
 
 // Has the open conversation talk to a model or a listing (`target`, its id). A listing is asked
@@ -190,7 +237,7 @@ function showOptions(open, { focus = false } = {}) {
   if (!open) sanitizeMaxTokens();
   pop.hidden = !open;
   $('chat-options-btn').setAttribute('aria-expanded', String(open));
-  if (open && focus) $('chat-thinking').focus();
+  if (open && focus) $($('chat-thinking').closest('label').hidden ? 'chat-max-tokens' : 'chat-thinking').focus();
   if (!open && focus) $('chat-options-btn').focus();
 }
 
@@ -224,6 +271,10 @@ export function mountModelPicker() {
     } else if (e.key === 'Tab') showModelMenu(false);
   });
   $('chat-max-tokens').addEventListener('change', sanitizeMaxTokens);
+  for (const [field, id] of Object.entries(SAMPLING_INPUTS)) {
+    $(id).addEventListener('input', (e: Event & { target: HTMLInputElement }) => storeSampling(field as SamplingField, e.target));
+    $(id).addEventListener('blur', renderSampling);
+  }
   $('chat-max-tokens').addEventListener('blur', sanitizeMaxTokens);
   $('chat-options-btn').addEventListener('click', e => {
     e.stopPropagation();
@@ -268,6 +319,13 @@ export function mountModelPicker() {
     if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') && ['models', 'peers', 'discover', 'swarms', 'pool'].includes(getState().currentView)) {
       e.preventDefault();
       ({ models: modelsPaneControl, discover: discoverPaneControl, peers: peersPaneControl, swarms: groupsPaneControl, pool: poolPaneControl })[getState().currentView].toggle();
+    }
+    // In the chat, / goes to the search box of the conversations, opening the list over a narrow chat.
+    if (e.key === '/' && getState().currentView === 'chat' && !e.target.closest('input, textarea, select, [contenteditable]')) {
+      e.preventDefault();
+      if (matchMedia('(max-width: 1023px)').matches) showConversationList(true);
+      else if ($('chat-list').classList.contains('collapsed')) $('chat-list-toggle').click();
+      ($('chat-search') as HTMLInputElement).focus();
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n' && getState().currentView === 'chat') {
       e.preventDefault();

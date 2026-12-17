@@ -1,6 +1,6 @@
 // The Models view's details pane: its tabs, and the controls its tabs draw (downloads, seeding,
 // prices and the facts an owner states). Wired once, on the pane.
-import { cancelModelDownload, dismissModelDownload, downloadModel } from '../../store/actions/models.ts';
+import { cancelModelDownload, dismissModelDownload, downloadModel, pauseModelDownload, resumeModelDownload } from '../../store/actions/models.ts';
 import { startManagedEngine } from '../../store/actions/settings.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
@@ -13,8 +13,9 @@ import { AS_SOME_CREDITS } from '../settings/setting-readers.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { BYTES_PER_GB, PRICE_PARTS } from './model-facts.ts';
 import { numberIn, setPerModel, typedPrice } from './model-entries.ts';
-import { leastBits } from './model-pane.ts';
-import { modelDownloadAction, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
+import { leastBits, selectedRow } from './model-pane.ts';
+import { loadModel, revealRow, typedRunOption, unloadModel } from './model-loading.ts';
+import { modelDownloadAction, renderModelSelection, renderModelsAlert, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 
 // Wires the pane's tabs and controls; mountModelsView calls it once.
 export function mountModelPane() {
@@ -67,6 +68,16 @@ export function mountModelPane() {
     if (splitRepo) return void escalateModelToPool(splitRepo);
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
+    const load = e.target.closest<HTMLElement>('[data-model-load]');
+    if (load) {
+      return loadModel(selectedRow(), load, renderModelsAlert, {
+        ...(typedRunOption($('model-load-ctx') as HTMLInputElement) !== undefined && { ctx_size: typedRunOption($('model-load-ctx') as HTMLInputElement) }),
+        ...(typedRunOption($('model-load-ngl') as HTMLInputElement) !== undefined && { gpu_layers: typedRunOption($('model-load-ngl') as HTMLInputElement) }),
+      });
+    }
+    const unload = e.target.closest<HTMLElement>('[data-model-unload]');
+    if (unload) return unloadModel(unload, renderModelsAlert);
+    if (e.target.closest('[data-model-reveal]')) return revealRow(selectedRow(), renderModelsAlert);
     const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');
     if (startManaged) return managedEngineAction(startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
     const startDl = e.target.closest<HTMLElement>('[data-download-model]');
@@ -75,6 +86,10 @@ export function mountModelPane() {
     if (startHf) return modelDownloadAction(downloadModel, startHf.dataset.downloadHf, startHf, { allow_hf_fallback: true });
     const cancelDl = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancelDl) return modelDownloadAction(cancelModelDownload, cancelDl.dataset.downloadCancel, cancelDl);
+    const pauseDl = e.target.closest<HTMLElement>('[data-download-pause]');
+    if (pauseDl) return modelDownloadAction(pauseModelDownload, pauseDl.dataset.downloadPause, pauseDl);
+    const resumeDl = e.target.closest<HTMLElement>('[data-download-resume]');
+    if (resumeDl) return modelDownloadAction(resumeModelDownload, resumeDl.dataset.downloadResume, resumeDl);
     const dlSeed = e.target.closest<HTMLElement>('[data-dl-toggle-seed]');
     if (dlSeed) {
       const key = dlSeed.dataset.dlToggleSeed;

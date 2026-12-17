@@ -14,7 +14,9 @@ import { apiKindOf, apiSnippet } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { sortableTable } from '../../components/data-table.ts';
 import { numberSort, rankSort, textSort, timeSort } from '../../shared/ui/table-sort.ts';
-import { downloadStrip, progressBar } from '../../components/download-strip.ts';
+import { downloadStrip, pauseButton, progressBar } from '../../components/download-strip.ts';
+import { downloadEta, durationText } from '../../shared/ui/download-eta.ts';
+import { canReveal, loadFact } from './model-loading.ts';
 import { fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
 import { allModels, copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
@@ -120,17 +122,32 @@ export function rangeText(range, part, local) {
 // P2P model file download state for a model id.
 export const downloadOf = modelId => (getState().node?.downloads ?? []).find(d => d.model_id === modelId) ?? null;
 export const isActiveDownload = dl => dl && (dl.status === 'downloading' || dl.status === 'verifying');
+// A download still under way, running or paused: it is drawn with its bar and its controls.
+export const isUnfinishedDownload = dl => isActiveDownload(dl) || dl?.status === 'paused';
+
+// How fast a download goes and the time it has left, as one line ("12.0 MB/s · 3 min left"); empty while not known.
+export function downloadPace(dl) {
+  if (dl?.status !== 'downloading' || !dl.bytes_per_second) return '';
+  const left = durationText(downloadEta(dl).secondsLeft);
+  return `${fmtSize(dl.bytes_per_second)}/s${left ? ` · ${left} left` : ''}`;
+}
+
+// A running or paused download in words: how far, how fast, how long left, and from where.
+export function downloadDetail(dl) {
+  if (dl.status === 'verifying') return 'Verifying SHA-256…';
+  const { pct } = downloadEta(dl);
+  const sizes = `${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'}`;
+  if (dl.status === 'paused') return `Paused at ${pct}% · ${sizes}`;
+  const via = dl.source === 'huggingface' ? 'Hugging Face' : plural(dl.peers, 'peer');
+  const pace = downloadPace(dl);
+  return `${pct}% · ${sizes}${pace ? ` · ${pace}` : ''} · ${via}`;
+}
 const downloadablePeersCount = model => (model.offers ?? []).filter(offer => offer.downloadable).length;
 
 function downloadControl(model) {
   const dl = downloadOf(model.model_id);
-  if (isActiveDownload(dl)) {
-    const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
-    const via = dl.source === 'huggingface' ? 'HF HTTPS' : plural(dl.peers, 'peer');
-    const detail = dl.status === 'verifying'
-      ? 'Verifying SHA-256…'
-      : `${pct}% · ${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'}${dl.bytes_per_second ? ` · ${fmtSize(dl.bytes_per_second)}/s` : ''} · ${via}`;
-    return downloadStrip({ modelId: model.model_id, pct, status: dl.status, detail });
+  if (isUnfinishedDownload(dl)) {
+    return downloadStrip({ modelId: model.model_id, pct: downloadEta(dl).pct, status: dl.status, detail: downloadDetail(dl) });
   }
   if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
@@ -208,9 +225,12 @@ export function rowTransferTag(row) {
   }
   const dls = downloadsOfRow(row);
   const running = dls.find(isActiveDownload);
+  const paused = dls.find(dl => dl.status === 'paused');
   if (running) {
     const pct = running.total_bytes ? Math.min(100, Math.round(100 * running.downloaded_bytes / running.total_bytes)) : 0;
     tags.push(tag(running.status === 'verifying' ? 'Verifying…' : `${pct}%`, { tone: 'live' }));
+  } else if (paused) {
+    tags.push(tag(`Paused ${downloadEta(paused).pct}%`));
   } else if (dls.some(d => d.status === 'completed')) {
     tags.push(tag('Saved', { tone: 'ok' }));
   }
@@ -272,6 +292,7 @@ export function transfersPanel(row, scope = 'model') {
     { key: 'source', label: 'Source', head: 'fit', sort: dl => SOURCE_ORDER(dl.source) },
     { key: 'progress', label: 'Progress', head: 'fit', sort: dl => [DOWNLOAD_ORDER(dl.status), dl.total_bytes ? dl.downloaded_bytes / dl.total_bytes : 0] },
     { key: 'speed', label: 'Speed', head: 'fit num', sort: dl => numberSort(dl.bytes_per_second || null) },
+    { key: 'left', label: 'Time left', head: 'fit num', title: 'At the present speed', sort: dl => numberSort(dl.status === 'downloading' ? downloadEta(dl).secondsLeft : null) },
     { key: 'peers', label: 'Peers', head: 'fit num', sort: dl => (dl.source === 'huggingface' ? null : numberSort(dl.peers)) },
     { key: 'action', label: 'Action', head: 'fit', plain: true },
   ];
@@ -283,10 +304,10 @@ export function transfersPanel(row, scope = 'model') {
     let progress;
     let action;
     const dlKey = dl.repo || dl.name || '';
-    if (isActiveDownload(dl)) {
-      const label = dl.status === 'verifying' ? 'Verifying…' : `${pct}%`;
-      progress = progressBar({ value: dl.status === 'verifying' ? 100 : pct, label, tone: dl.status === 'verifying' ? 'warn' : undefined });
-      action = button({ tip: 'Stop this download', label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } });
+    if (isUnfinishedDownload(dl)) {
+      const label = dl.status === 'verifying' ? 'Verifying…' : dl.status === 'paused' ? `Paused ${pct}%` : `${pct}%`;
+      progress = progressBar({ value: dl.status === 'verifying' ? 100 : pct, label, tone: dl.status === 'downloading' ? undefined : 'warn' });
+      action = `${pauseButton(dl.model_id, dl.status)} ${button({ tip: 'Stop this download and delete what arrived', label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
     } else if (dl.status === 'completed') {
       const canLoad = typeof dl.path === 'string' && dl.path.toLowerCase().endsWith('.gguf');
       const unseededList = (getState().node?.settings?.unseeded_models ?? []).map(v => String(v).toLowerCase());
@@ -311,7 +332,8 @@ export function transfersPanel(row, scope = 'model') {
       <td title="${esc(dl.model_id)}">${esc(dl.name)}</td>
       <td class="fit">${sourceBadge}</td>
       <td class="fit">${progress}</td>
-      <td class="fit num"${dl.bytes_per_second ? '' : ' data-empty'}>${dl.bytes_per_second ? `${fmtSize(dl.bytes_per_second)}/s` : '—'}</td>
+      <td class="fit num"${dl.bytes_per_second ? '' : ' data-empty'}>${dl.bytes_per_second ? esc(`${fmtSize(dl.bytes_per_second)}/s`) : '—'}</td>
+      <td class="fit num"${downloadPace(dl).includes('left') ? '' : ' data-empty'}>${esc(durationText(dl.status === 'downloading' ? downloadEta(dl).secondsLeft : null)) || '—'}</td>
       <td class="fit num"${peerVal.includes('>—<') ? ' data-empty' : ''}>${peerVal}</td>
       <td class="fit">${action}</td>
     </tr>`;
@@ -325,9 +347,12 @@ export const MODEL_TABS = {
     if (!model) return NO_SELECTION;
     if (model.listing) return listingFacts(model);
     let sharing = '';
-    const deleteBtn = model.deletable
-      ? button({ label: `Delete files${model.file_bytes ? ` (${fmtSize(model.file_bytes)})` : ''}`, small: true, kind: 'danger', tip: 'Delete this model\'s files from this device (asks first)', data: { deleteModelId: model.model_id, deleteModelPath: model.local_path ?? '', deleteModelLabel: modelName(model).full || model.name, deleteModelSize: model.file_bytes || 0 } })
+    const revealBtn = canReveal(model)
+      ? button({ label: 'Open containing folder', small: true, html: icon('folder'), tip: 'Show its file or folder in your file manager', data: { modelReveal: true } })
       : '';
+    const deleteBtn = (model.deletable
+      ? button({ label: `Delete files${model.file_bytes ? ` (${fmtSize(model.file_bytes)})` : ''}`, small: true, kind: 'danger', tip: 'Delete this model\'s files from this device (asks first)', data: { deleteModelId: model.model_id, deleteModelPath: model.local_path ?? '', deleteModelLabel: modelName(model).full || model.name, deleteModelSize: model.file_bytes || 0 } })
+      : '') + (revealBtn ? ` ${revealBtn}` : '');
     if (model.seeded_only) {
       const seedNote = !model.shareable
         ? `Stored in your models folder. Its license (${esc(model.license.license)}) does not allow sharing.`
@@ -376,6 +401,7 @@ export const MODEL_TABS = {
         ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
         ['Peers', `${model.peers.toLocaleString()} ${model.swarm_only ? 'seed' : 'serve'}${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
         ...(model.seeded_only || model.swarm_only ? [] : [loadedFact(model)]),
+        ...(loadFact(model) ? [loadFact(model)] : []),
         ...(() => {
           const split = !model.cluster ? splitRepoForModel(model) : null;
           if (!split) return [];

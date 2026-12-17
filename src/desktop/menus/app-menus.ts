@@ -6,6 +6,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { SHARING } from '../../server/network/sharing-gate.ts';
 import { UPDATES } from '../updates/app-updates.ts';
 import { TRAY_ICON } from '../lifecycle/environment.ts';
+import { nodeActivityLabel } from './tray-status.ts';
 
 // The name people know the app by. `app.name` is the package name, which also names the profile folder.
 const APP_TITLE = 'µSwarm';
@@ -34,8 +35,6 @@ function updateItem({ status, version, progress }, { checkForUpdates, restartToU
   return { label, enabled: status !== UPDATES.DISABLED, click: checkForUpdates };
 }
 
-const peersLabel = count => `${count} ${count === 1 ? 'peer' : 'peers'} connected`;
-
 // Windows and Linux have no app menu, so the version and the docs are in a Help menu there, as
 // those desktops expect; macOS keeps About in the app menu.
 function helpMenu(commands): MenuItemConstructorOptions {
@@ -43,6 +42,7 @@ function helpMenu(commands): MenuItemConstructorOptions {
     role: 'help',
     submenu: [
       { id: 'docs', label: `${APP_TITLE} documentation`, click: commands.openDocs },
+      { id: 'shortcuts', label: 'Keyboard shortcuts', click: commands.showShortcuts },
       { type: 'separator' },
       { id: 'about', label: `About ${APP_TITLE}`, click: commands.showAbout },
     ],
@@ -50,8 +50,8 @@ function helpMenu(commands): MenuItemConstructorOptions {
 }
 
 // Shows the tray icon and keeps both menus in step with the node. `commands` are what the
-// items do: openWindow, toggleSharing, checkForUpdates, restartToUpdate, quit, and for the Help
-// menu openDocs and showAbout.
+// items do: openWindow, openChat, openSettings, copyPeerId, toggleSharing, checkForUpdates,
+// restartToUpdate, quit, and for the Help menu openDocs, showShortcuts and showAbout.
 // Returns the tray, which the caller must keep: an icon whose object is collected disappears.
 export function createAppMenus(node, commands) {
   const tray = new Tray(TRAY_ICON);
@@ -60,23 +60,29 @@ export function createAppMenus(node, commands) {
 
   let drawn = null;
   const draw = () => {
-    const { peers, sharing, shell } = node.state();
+    const state = node.state();
+    const { sharing, shell } = state;
+    const activity = nodeActivityLabel(state);
     // The node reports every change; the menus are rebuilt only when what they show changes,
     // since replacing a menu closes it under the owner's pointer.
-    const facts = JSON.stringify([peers.length, sharing, shell.updates]);
+    const facts = JSON.stringify([activity, sharing, shell.updates]);
     if (facts === drawn) return;
     drawn = facts;
     const items: MenuItemConstructorOptions[] = [
-      { label: peersLabel(peers.length), enabled: false },
+      { label: activity, enabled: false },
       { label: SHARING_LABELS[sharing.status], enabled: false },
       { type: 'separator' },
       { id: 'open', label: `Open ${APP_TITLE}`, click: commands.openWindow },
+      { id: 'open-chat', label: 'Open Chat', click: commands.openChat },
+      { id: 'open-settings', label: 'Open Settings', click: commands.openSettings },
+      { id: 'copy-peer-id', label: 'Copy my peer ID', click: commands.copyPeerId },
+      { type: 'separator' },
       { id: 'toggle-sharing', label: toggleLabel(sharing), click: commands.toggleSharing },
       { id: 'update', ...updateItem(shell.updates, commands) },
       { type: 'separator' },
       { id: 'quit', label: `Quit ${APP_TITLE}`, click: commands.quit },
     ];
-    tray.setToolTip(`${APP_TITLE}: ${SHARING_LABELS[sharing.status]}`);
+    tray.setToolTip(`${APP_TITLE}: ${SHARING_LABELS[sharing.status]} · ${activity}`);
     tray.setContextMenu(Menu.buildFromTemplate(items));
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),

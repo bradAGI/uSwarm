@@ -18,7 +18,7 @@ const EXPLORE_SORT_NAMES = {
   cheapest: ['Lowest cost', 'Lowest rate in Swarm Points per million tokens written, then read'],
   fastest: ['Fastest', 'Most tokens per second any provider wrote for you, then the quickest first token'],
 };
-const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images' };
+const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images', thinking: 'Thinking' };
 
 const levelName = level => ({ [OTHER_LEVEL]: 'Other', [UNKNOWN_LEVEL]: 'Not stated' })[level] ?? level.toUpperCase();
 const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;

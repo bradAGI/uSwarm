@@ -32,6 +32,7 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['an Anthropic message for a model nobody serves', 'POST', '/v1/messages', { ...CHAT, model: 'nobody-serves-this' }, ANTHROPIC],
   ['a setting that is valid', 'PUT', '/api/settings', { nickname: 'contract' }],
   ['a setting that is not', 'PUT', '/api/settings', { nickname: 'x'.repeat(40) }],
+  ['every setting\'s default', 'GET', '/api/settings/defaults'],
   ['the starter\'s status', 'GET', '/api/starter'],
   ['the models on disk', 'GET', '/api/local-models'],
   ['a group made', 'POST', '/api/groups', { name: 'contract' }],
@@ -40,6 +41,10 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['a download cancelled that does not exist', 'POST', '/api/models/download/cancel', { model_id: 'nope' }],
   ['an update check outside the desktop app', 'POST', '/api/updates/check', {}],
   ['the activity export for a period it does not offer', 'GET', '/api/activity/export?days=3'],
+  ['the requests of a period', 'GET', '/api/activity/requests?days=7'],
+  ['the recent log lines', 'GET', '/api/logs?level=info&limit=50'],
+  ['the log lines at a level that does not exist', 'GET', '/api/logs?level=loud'],
+  ['the requests of a period it does not offer', 'GET', '/api/activity/requests?days=3'],
   ['a group invite with a body that is not JSON', 'POST', '/api/groups/invite', 'not json'],
   ['a state request from another site\'s page', 'GET', '/api/state', undefined, { 'sec-fetch-site': 'cross-site' }],
   ['a refresh posted by another site\'s page', 'POST', '/api/refresh', {}, { origin: 'http://example.com' }],
@@ -49,6 +54,10 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['an Anthropic message with a body that is not JSON', 'POST', '/v1/messages', { ...CHAT, model: 'm' }, { ...ANTHROPIC, 'content-type': 'text/plain' }],
   ['the managed engine started on a path that is not a string', 'POST', '/api/managed-engine/start', { model_path: 7 }],
   ['a cluster pairing with no code', 'POST', '/api/cluster/pair', { peer_id: 'nope' }],
+  ['a peer added by something that is no address', 'POST', '/api/peers/add', { address: 'not an address' }],
+  ['a peer blocked by an id that is none', 'PUT', '/api/settings', { blocked_peers: ['nope'] }],
+  ['the GPU Pool\'s log', 'GET', '/api/pipeline/log'],
+  ['the GPU Pool\'s shard cache cleared', 'POST', '/api/pipeline/shards/clear', {}],
 ];
 
 test('the node answers as its OpenAPI spec says, status and body', async t => {

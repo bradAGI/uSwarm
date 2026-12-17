@@ -55,4 +55,20 @@
   }
   /* The starter's error, under its panels. */
   .starter-error { padding: var(--space-3) var(--space-6); }
+  /* Choosing several models: a box per row and the bar over the list (views/models/model-bulk.ts). */
+  th.col-select, td.col-select { width: 28px; max-width: none; padding: 0; text-align: center; }
+  .row-select { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 24px; cursor: pointer; }
+  .row-select input { margin: 0; accent-color: var(--accent); }
+  tbody tr[data-chosen="true"]:not([aria-selected="true"]) { background: var(--accent-glow); }
+  .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--border); background: var(--accent-glow); font-size: var(--text-12); }
+  .bulk-bar[hidden] { display: none; }
+  .bulk-bar__count { font-weight: 600; color: var(--text-primary); }
+  /* What the models on this device take on disk, and what the disk has left. */
+  .library-disk { margin: 0; padding: var(--space-3) var(--space-5); color: var(--text-muted); font-size: var(--text-12); }
+  /* The context and GPU layers to load a model with, in its details. */
+  .load-options { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+  .load-options__field { width: 96px; }
+  /* A model's card, in its details. */
+  .model-card { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; }
+  .model-card img { max-width: 100%; }
 }

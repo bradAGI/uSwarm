@@ -24,6 +24,8 @@ export interface StateCapabilities {
   embeddings: boolean;
   tools: boolean;
   images: boolean;
+  // Whether its first words, when asked, were reasoning written apart from its answer.
+  thinking: boolean;
 }
 
 // A model an engine on this device serves, as the page shows it.
@@ -35,6 +37,12 @@ export interface LocalModelState {
   hashing: boolean;
   facts: Record<string, any>;
   capabilities: StateCapabilities | null;
+  // Whether it reasons apart from its answer, as its engine states it (`facts.thinking`) or as it
+  // showed when asked (`capabilities.thinking`); null while neither has said.
+  thinking: boolean | null;
+  // The sampling fields its engine honors (temperature, top_p, frequency_penalty, presence_penalty,
+  // seed, stop); empty when the engine's kind is not known.
+  sampling: string[];
   loaded: boolean | null;
   share_requested: boolean;
   shared: boolean;
@@ -102,6 +110,8 @@ export interface NetworkModelState {
   license_terms: Record<string, any>;
   answered: number;
   capabilities: string[];
+  // The sampling fields every provider says its engine honors.
+  sampling: string[];
   downloadable: boolean;
   peers: number;
   price: StatePrice;
@@ -150,6 +160,16 @@ export interface GroupMemberState {
   nickname: string;
   connected: boolean;
   is_self: boolean;
+}
+
+// A peer met before and not connected now: when it was last met (null when only the leaderboard
+// knows it), and where this node knows it from.
+export interface SeenPeerState {
+  peer_id: string;
+  nickname: string;
+  last_seen: number | null;
+  remembered: boolean;
+  on_leaderboard: boolean;
 }
 
 // A private group this node is in.
@@ -220,10 +240,19 @@ export interface ApiKeysState {
 export interface ShellState {
   version: string;
   can_start_at_login: boolean;
+  // Whether the app can show a model's file or folder in the system's file manager.
+  can_reveal_path: boolean;
   updates: Record<string, any> | null;
 }
 
-// The settings in force, with `engine_keys` left out.
+// The space on the disk that holds the models folder, read with `statfs` now and then.
+export interface ModelsDiskState {
+  path: string;
+  free_bytes: number;
+  total_bytes: number;
+}
+
+// The settings in force, with `engine_keys` and `hf_token` left out.
 export interface StateSettings {
   nickname: string;
   engines: string[];
@@ -238,6 +267,10 @@ export interface StateSettings {
 export interface NodeState {
   peer_id: string;
   settings: StateSettings;
+  // Whether a Hugging Face token is set; the token itself never leaves the node.
+  has_hf_token: boolean;
+  // The space on the disk that holds `models_dir`; null when downloads are off or it cannot be read.
+  models_disk: ModelsDiskState | null;
   engines: EngineState[];
   network_models: NetworkModelState[];
   network_listings: ListingState[];
@@ -245,6 +278,8 @@ export interface NodeState {
   peers: PeerState[];
   groups: GroupState[];
   refused_peers: number;
+  seen_peers: SeenPeerState[];
+  swarm_address: string | null;
   totals: CreditTotals;
   receipts_held: number;
   unsigned_receipt_limit: number;

@@ -110,18 +110,27 @@ managed llama-server is installed), **Choose what to share** and **Meet peers**.
    starts Ollama if it is installed and pulls a small model under a permissive license.
 2. **A model.** **Get Models** searches connected peers and Hugging Face, filtered by source
    and format. A download comes from peers over encrypted iroh QUIC or from Hugging Face over
-   HTTPS, and is saved to `models_dir` (`<data folder>/models` by default). What is checked on the
-   way is in [Safety and licenses](11-safety-and-licenses.md).
+   HTTPS, and is saved to `models_dir` (`<data folder>/models` by default); it can be paused and
+   resumed. A gated repository needs its terms accepted on Hugging Face and a token in Settings →
+   General (`hf_token`, or `USWARM_HF_TOKEN`). What is checked on the way is in
+   [Safety and licenses](11-safety-and-licenses.md).
 3. **Sharing.** Every model starts private. Tick **Sharing** on its row to offer it to peers
    ([How it works](01-how-it-works.md#sharing-and-credit)).
 
 ## Background and tray
 
 Closing the window keeps the node running in the menu bar (macOS) or tray (Windows, Linux). The tray
-menu shows the peer count and sharing status, and offers **Open µSwarm**, **Pause sharing** (or
-**Share now**, **Resume sharing**, **Follow the sharing rules again**), **Check for updates** and
-**Quit**. Linux desktops without a tray have the same items under the **Node** menu. On Windows and
-Linux a **Help** menu has the documentation and **About µSwarm** with the version.
+menu shows the peer count, the requests being served and the downloads under way, and the sharing
+status, and offers **Open µSwarm**, **Open Chat**, **Open Settings**, **Copy my peer ID**, **Pause
+sharing** (or **Share now**, **Resume sharing**, **Follow the sharing rules again**), **Check for
+updates** and **Quit**. Linux desktops without a tray have the same items under the **Node** menu. On
+Windows and Linux a **Help** menu has the documentation, **Keyboard shortcuts** and **About µSwarm**
+with the version.
+
+Settings → General → Desktop app → **Notifications** (`desktop_notifications`, off by default) shows a
+notification when a peer connects for the first time this session, a download finishes, serving peers
+stops for the content check, or you join a group or someone joins one of yours. Events close together are told as
+one, and each kind at most once a minute.
 
 Settings → Sharing & seeding holds two rules:
 

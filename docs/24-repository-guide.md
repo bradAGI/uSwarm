@@ -136,6 +136,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/read-json.ts` | Reads a request body that must be a JSON object, which keeps other websites from posting to the node |
 | `src/server/http/read-page-file.ts` | Reads a page file, stripping a `.ts` file's types so the browser can run it |
 | `src/server/http/routes/activity-routes.ts` | Activity routes: CSV exports of the owner's records |
+| `src/server/http/routes/logs-routes.ts` | The Logs tag: `GET /api/logs`, the recent log lines kept in memory |
 | `src/server/http/routes/anthropic-routes.ts` | Anthropic route: `/v1/messages` |
 | `src/server/http/routes/api-keys-routes.ts` | API key routes: list, create (the only time a secret is shown) and revoke |
 | `src/server/http/routes/clusters-routes.ts` | Cluster routes: the llama.cpp RPC cluster and the GPU pipeline |
@@ -144,6 +145,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/routes/groups-routes.ts` | Private group routes, including the invite that carries a group's secret |
 | `src/server/http/routes/managed-engine-routes.ts` | Managed engine routes: download, start on a local GGUF, stop |
 | `src/server/http/routes/metrics-routes.ts` | `/metrics`, behind the same guards as `/api/*` |
+| `src/server/http/routes/peers-routes.ts` | Peer routes: adding a peer by the address its owner handed on |
 | `src/server/http/routes/models-routes.ts` | `/v1/models`, answered in OpenAI's or Anthropic's shape |
 | `src/server/http/routes/openai-routes.ts` | OpenAI routes: chat completions, completions and embeddings |
 | `src/server/http/routes/route.ts` | What a route is, the type every routes file exports |
@@ -174,6 +176,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `src/server/engines/engine-detection.ts` | Finds engines already running on this machine so the owner picks from a list |
+| `src/server/engines/engine-kind.ts` | Which software an engine is, from what it says of itself, and the sampling fields each kind honors |
 | `src/server/engines/engine-paths.ts` | Maps a file path an engine in a container names to the folder on this machine, and refuses paths outside it |
 | `src/server/engines/engine-registry.ts` | The engines and their models: listing, capability probes, `modelIdOf` and which models are loaded |
 | `src/server/engines/engine.ts` | The client for one OpenAI-compatible engine: list models, probe capabilities, stream a reply |
@@ -196,7 +199,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/models/local-models.ts` | A bounded scan for GGUF files and safetensors snapshots already on this machine |
 | `src/server/models/model-facts.ts` | `ModelFacts`: the one place that reads a model's facts and fingerprint from the model itself, cached in `model-facts.json` |
 | `src/server/models/model-library.ts` | Scans `models_dir` so files no engine has loaded can still be verified and seeded |
+| `src/server/models/models-disk.ts` | `ModelsDisk`: the free and total space of the disk that holds `models_dir`, read with `statfs` now and then |
 | `src/server/models/rad-header.ts` | Reads a radiance `.rad` container's header, metadata and weight directory, never its weights |
+| `src/server/models/thinking-signs.ts` | Whether a model reasons, as its engine states it: llama-server's chat template, Ollama's capabilities |
 
 ### src/server/network: peers and the swarm
 
@@ -360,13 +365,22 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `src/shared/ui/conversations.ts` | The chat's conversations in `localStorage`: shape, limits, and the messages sent to a model |
+| `src/shared/ui/conversations.ts` | The chat's conversations in `localStorage`: shape, limits, branches, images, sampling, search, pinning, Markdown export, and the messages sent to a model |
 | `src/shared/ui/escape-html.ts` | `esc`, through which every value written into the page's HTML goes |
 | `src/shared/ui/explore.ts` | The catalog of network listings: search, filters, sorting and the API snippet |
+| `src/shared/ui/memory-fit.ts` | Whether a model file fits this device's memory (fits, tight, too large), for Get Models |
+| `src/shared/ui/row-selection.ts` | Choosing several rows with clicks, Ctrl clicks and Shift clicks |
+| `src/shared/ui/disk-usage.ts` | What the models on this device take on disk, each counted once |
+| `src/shared/ui/download-eta.ts` | A download's share done and time left at its present speed |
 | `src/shared/ui/markdown.ts` | Renders a reply's Markdown with a fixed set of tags, escaping every character |
+| `src/shared/ui/system-presets.ts` | The chat's named system-prompt presets: limits, saving, replacing and reading them from storage |
+| `src/shared/ui/qr-code.ts` | QR codes (byte mode, level M, versions 1 to 40) for text another device reads, drawn as SVG |
 | `src/shared/ui/prompt-redaction.ts` | Scans outgoing chat prompts locally for secrets and PII and replaces them with reversible placeholders |
 | `src/shared/ui/model-view.ts` | Restores which Models columns a viewer sees, showing columns added since |
 | `src/shared/ui/table-sort.ts` | How every table in the page sorts: the one comparator, a stable sort with empty values last, the ascending, descending, natural cycle of a header, the values a column sorts by (number, text, time, status), and the columns of Discover, Files, Wanted, the leaderboard and Activity |
+| `src/shared/ui/settings-file.ts` | A settings file: the settings as JSON without engine keys or paired machines, read back against the settings in force, the defaults a reset puts back, and what either would change |
+| `src/shared/ui/settings-search.ts` | What Settings' search box matches: every word typed in a setting's label or help text |
+| `src/shared/ui/page-route.ts` | The page's address fragment as a route (a view, a Settings section or a dialog), as the page and the desktop app's tray name them |
 
 ## src/page: the page
 
@@ -389,11 +403,14 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | File | What it is |
 |---|---|
 | `src/page/lib/format.ts` | Pure text formatting of numbers, sizes, prices, credit and times |
+| `src/page/lib/save-file.ts` | Offers text the page made as a file to download |
+| `src/page/lib/peer-notes.ts` | What the Peers view says of peers turned away and seen before, and the blocked list after a change |
 | `src/page/node-api/client.ts` | The only code that asks the node over HTTP, through the typed API client |
 | `src/page/node-api/events.ts` | The streams the page reads: the pushed state, a starter download, a chat reply |
 | `src/page/store/actions/chat.ts` | Chat actions: re-exports the streamed chat reply |
 | `src/page/store/actions/gpu-pool-models.ts` | Adding models to and removing them from the GPU Pool list |
 | `src/page/store/actions/gpu-pool.ts` | Starting and stopping the pipeline, its runtime and the RPC cluster, and pairing machines |
+| `src/page/store/actions/peers.ts` | Peers reached by hand: adding one by address, blocking and unblocking |
 | `src/page/store/actions/groups.ts` | Private groups: making, joining, leaving, inviting, removing members and sharing models with them |
 | `src/page/store/actions/models.ts` | Finding, downloading, deleting and sharing models, model downloads, and the starter model |
 | `src/page/store/actions/node.ts` | Receiving the node's state and sending commands that answer with it |
@@ -424,6 +441,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/form-field.ts` | Labelled inputs with their hints |
 | `src/page/components/icon.ts` | The page's one set of line icons, as inline SVG hidden from assistive technology |
 | `src/page/components/splitter.ts` | The bar between a list and its detail pane, by drag or keyboard (Window splitter pattern) |
+| `src/page/components/qr-figure.ts` | A QR code of an invite, peer id or address, with its caption |
 | `src/page/components/state-chip.ts` | A status as a word with a colored dot that only repeats it |
 | `src/page/components/switch.ts` | On/off settings as switches, a switch after its words, and checkbox rows for a choice among several (Switch pattern) |
 | `src/page/components/tabs.ts` | Tab lists tied to their panels, horizontal or vertical, with arrow keys (Tabs pattern) |
@@ -437,8 +455,10 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 |---|---|
 | `src/page/views/activity/activity-view.ts` | Activity: credit earned and spent, by period, with its chart and table |
 | `src/page/views/chat/composer.ts` | Chat: sending a message, streaming the reply, message actions |
-| `src/page/views/chat/conversation-list.ts` | Chat: the list of conversations |
+| `src/page/views/chat/attachments.ts` | Chat: the images attached to the message being written, scaled to fit storage |
+| `src/page/views/chat/conversation-list.ts` | Chat: the list of conversations, its search and pins |
 | `src/page/views/chat/messages.ts` | Chat: a conversation's messages, replies as they arrive, setup steps of an empty chat |
+| `src/page/views/chat/presets.ts` | Chat: applying, saving and deleting system-prompt presets |
 | `src/page/views/chat/model-picker.ts` | Chat: choosing the model or listing and the chat's options |
 | `src/page/views/cluster/pairing.ts` | Pairing the owner's machines with codes, and starting and stopping the RPC cluster |
 | `src/page/views/discover/discover-controls.ts` | Get Models: search, filters, sorting, tabs and panes |
@@ -459,6 +479,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/models/model-facts.ts` | Models: what is said about a model (where it runs, size, format, license, source, price) |
 | `src/page/views/models/model-list-controls.ts` | Models: the list's controls (selection, row menu, keyboard, sharing and seeding switches) |
 | `src/page/views/models/model-entries.ts` | Models: what the owner states about a model in its details pane (size, source, quantization, price), saved per model |
+| `src/page/views/models/model-bulk.ts` | Models: choosing several models and the bar that shares, prices or deletes them at once |
+| `src/page/views/models/model-card.ts` | Models: the Card tab, a model's README drawn as escaped Markdown |
+| `src/page/views/models/model-loading.ts` | Models: loading a model into the built-in llama-server and unloading it, and showing its files |
 | `src/page/views/models/model-pane-controls.ts` | Models: the details pane's tabs and controls |
 | `src/page/views/models/model-pane.ts` | Models: the side pane of a selected model (providers, downloads, API snippet) |
 | `src/page/views/models/model-table.ts` | Models: `MODEL_COLUMNS`, sorting, the column menu and sharing cells |
@@ -474,7 +497,12 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/settings/path-pickers.ts` | Settings: choosing files and folders through the app's dialog |
 | `src/page/views/settings/setting-readers.ts` | How a setting is shown in a field and read back, including credit |
 | `src/page/views/settings/settings-form.ts` | Settings: sections, the form's fields and saving them |
+| `src/page/views/settings/settings-file.ts` | Settings › General › Settings file: export, import and reset to defaults, each asking first with every change |
+| `src/page/views/settings/settings-search.ts` | Settings' search box: hides settings, cards, sections and section-list entries that do not match |
+| `src/page/views/settings/node-logs.ts` | The node log dialog: the recent lines from `GET /api/logs`, a level filter, copy and download |
 | `src/page/views/shell/dialogs.ts` | The window's dialogs, one at a time, and links handed over from outside |
+| `src/page/views/shell/hash-route.ts` | Shows the view, Settings section or dialog the address fragment names, then clears it |
+| `src/page/views/shell/shortcuts.ts` | Keyboard shortcuts: Ctrl/Cmd+1 to 9 for the sidebar's views, and the list of every shortcut, opened with ? |
 | `src/page/views/shell/node-state.ts` | What is redrawn on every state push, and what shows while the node is gone |
 | `src/page/views/shell/page-tabs.ts` | Ties every tab list of the page to the panels it controls |
 | `src/page/views/shell/sidebar.ts` | The sidebar, switching views, the toolbar search and resizable panes |
@@ -511,6 +539,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/components/toolbar.css` | The toolbar and its search and select controls |
 | `src/page/styles/components/tooltip.css` | The tooltip bubble, in the theme's surface colours |
 | `src/page/styles/components/chart.css` | The bar chart hidden, for Classic; Studio's design stylesheets draw it |
+| `src/page/styles/components/qr-figure.css` | A QR code's size, its dark-on-light modules in both themes, and its caption |
 | `src/page/styles/components/update-banner.css` | The banner offering an app update |
 | `src/page/styles/components/utilities.css` | Small shared utilities (monospace numbers, muted text) |
 | `src/page/styles/views/activity.css` | The Activity view |
@@ -541,8 +570,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/desktop/lifecycle/process-setup.ts` | What must happen before the app is ready: stdio guard, renderer settings, the one-time move of the earlier name's data folder |
 | `src/desktop/lifecycle/shutdown.ts` | `Shutdown`: the one way out, closing the node before the process ends |
 | `src/desktop/menus/app-menus.ts` | The tray menu and the application menu, built from the same items |
+| `src/desktop/menus/tray-status.ts` | The tray's activity line: peers connected, requests served now and downloads under way |
 | `src/desktop/system/external-links.ts` | Receives `uswarm:` links from the OS and holds them until the node is ready |
-| `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, login item |
+| `src/desktop/system/shell-bridge.ts` | Builds the `NodeShell` the app hands the node: idle time, power, updates, keychain, file picker, showing a model's files, login item |
+| `src/desktop/system/desktop-notifications.ts` | Shows Electron notifications for the node's events while `desktop_notifications` is on |
+| `src/desktop/system/event-notices.ts` | Which notifications to show and when: first peer connection, finished download, content-check stop, group joined; coalesced and rate-limited |
 | `src/desktop/updates/app-updates.ts` | `AppUpdates`: auto-updates from GitHub Releases, only in a packaged app |
 | `src/desktop/updates/mac-updater.ts` | The macOS updater that works for unsigned builds: reads the release feed from allowed hosts, checks the download's SHA-512 and swaps the app bundle |
 | `src/desktop/window/main-window.ts` | `MainWindow`: the app's one window, hidden rather than closed |
@@ -670,13 +702,22 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/protocol/inference-request.test.ts` | Request normalization, routing fields and deeply nested input |
 | `tests/shared/protocol/protocol.test.ts` | Wire pieces reassemble, messages survive parsing, hostile messages are refused |
 | `tests/shared/protocol/sse-events.test.ts` | Server-sent events read the same however the bytes are split |
-| `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits |
+| `tests/shared/ui/conversations.test.ts` | Conversations: migration, titles, cut-short replies, limits, branches, images, sampling, search, pins, Markdown export |
 | `tests/shared/ui/escape-html.test.ts` | `esc` leaves nothing that breaks out of text or an attribute |
 | `tests/shared/ui/explore.test.ts` | Catalog entries, naming, search and every filter and sort |
+| `tests/shared/ui/memory-fit.test.ts` | The memory a model can run from and whether a file fits it |
+| `tests/shared/ui/row-selection.test.ts` | Choosing rows with clicks, Ctrl clicks and Shift clicks |
+| `tests/shared/ui/disk-usage.test.ts` | Models counted once by their file, folder or id |
+| `tests/shared/ui/download-eta.test.ts` | A download's time left, and how it reads |
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
+| `tests/shared/ui/system-presets.test.ts` | System-prompt presets: saving, replacing, limits and reading what was stored |
+| `tests/shared/ui/qr-code.test.ts` | The QR encoder against the standard's vectors and a reference encoder's symbols |
 | `tests/shared/ui/prompt-redaction.test.ts` | Secret/PII detection, consistent multi-turn placeholder redaction, and local restoration |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
+| `tests/shared/ui/settings-file.test.ts` | The settings file: what it leaves out, reading it back, the changes and the reset |
+| `tests/shared/ui/settings-search.test.ts` | Settings' search: query words and matching |
+| `tests/shared/ui/page-route.test.ts` | The address fragment as a route |
 
 ### tests/page
 
@@ -698,14 +739,17 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/form-field.test.ts` | Fields are named by their labels and described by their hints |
 | `tests/page/components/icon.test.ts` | Icons are decorative SVG from one set, in the text color |
 | `tests/page/components/splitter.test.ts` | Detail panes keep between their smallest height and room for the list |
+| `tests/page/components/qr-figure.test.ts` | A QR figure holds its text as a code, escaped, and is nothing when too long |
 | `tests/page/components/state-chip.test.ts` | A status is carried by its word |
 | `tests/page/components/switch.test.ts` | Switches are role=switch checkboxes inside their labels |
 | `tests/page/components/tabs.test.ts` | Tab lists move with the arrow keys and name their panels |
 | `tests/page/components/toast.test.ts` | Status lines write text, never markup |
 | `tests/page/components/tooltip.test.ts` | Tooltips: placement inside the window, hover delay, focus, Escape and blur, and every control in the page's markup having one |
 | `tests/page/components/chart.test.ts` | The bar chart: bar heights, a titled bar per figure, the figures in words, an empty run |
+| `tests/page/views/models/model-card.test.ts` | The Card tab: front matter left out, and which models carry a card |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
+| `tests/page/lib/peer-notes.test.ts` | The Peers view's notes on peers turned away and seen before, the blocked list, and how many log entries show |
 | `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |
 
 ### tests/server
@@ -734,11 +778,15 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/economy/receipt-store.test.ts` | The receipt store: once per receipt, restarts, floods, nothing unverified |
 | `tests/server/economy/spot-checks.test.ts` | Spot checks on real nodes, and an impostor caught |
 | `tests/server/engines/engine-paths.test.ts` | Mapping engine paths to this machine with real folders and links |
+| `tests/server/engines/engine-kind.test.ts` | Telling engines apart by what they say of themselves, and the sampling table |
+| `tests/server/engines/engine.test.ts` | What a model shows it can do when asked, reasoning included |
 | `tests/server/engines/loaded.test.ts` | Whether a model is loaded, as real engines report it, and how askers use it |
+| `tests/server/engines/managed-engine.test.ts` | How the built-in llama-server is started: its context window and GPU layers settings |
 | `tests/server/engines/managed-privacy.test.ts` | The managed engine's release choice and install, and relay-only mode |
 | `tests/server/engines/radiance.test.ts` | A radiance model served from a `.rad` container, end to end |
 | `tests/server/engines/starter.test.ts` | The starter where no Ollama answers |
 | `tests/server/facade/node-events.test.ts` | Download progress and finished events from the downloads list |
+| `tests/server/facade/services/model-library-service.test.ts` | A model's card, showing its folder, the Hugging Face token kept unseen, the models disk, and pausing and resuming a download on a real node |
 | `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
@@ -748,14 +796,18 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/http/keyed-api.test.ts` | The keyed listener through both SDKs |
 | `tests/server/http/node-metrics.test.ts` | The Prometheus text `/metrics` answers |
 | `tests/server/models/gguf-header.test.ts` | The GGUF reader against real and damaged files |
+| `tests/server/models/hf-download.test.ts` | Hugging Face downloads: the token sent to the hub only, and a paused file gone on from by a Range request |
 | `tests/server/models/hf-hub.test.ts` | License lookups against replayed Hugging Face answers |
 | `tests/server/models/licenses.test.ts` | What a license allows, and the owner's overrides |
 | `tests/server/models/local-models.test.ts` | The scan for local snapshots and GGUF files |
 | `tests/server/models/model-facts.test.ts` | Facts and fingerprints from real files, engines and the Hugging Face cache |
 | `tests/server/models/rad-header.test.ts` | The `.rad` reader against real, damaged and hostile containers |
+| `tests/server/models/thinking-signs.test.ts` | Reasoning read from real chat templates, a real llama-server and Ollama's capabilities |
 | `tests/server/network/groups.test.ts` | Private groups, alone and between real nodes |
 | `tests/server/network/network-memory.test.ts` | What a node remembers of peers and demand, bounded and saved |
 | `tests/server/network/dht.test.ts` | A node whose identity-derived DHT port cannot be bound takes another one |
+| `tests/server/network/network-catalog.test.ts` | What a network model says of reasoning and sampling across its providers |
+| `tests/server/network/peer-network.test.ts` | Peers blocked by hand, added by address, and seen before, between real nodes |
 | `tests/server/network/routes.test.ts` | Routes between real nodes: sorts, named peers, price limits, fallback models |
 | `tests/server/network/sharing-gate.test.ts` | The idle and power rules for serving peers |
 | `tests/server/network/swarm.test.ts` | Connections over real QUIC endpoints, a local relay and a private DHT |
@@ -776,6 +828,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
+| `tests/desktop/system/event-notices.test.ts` | Desktop notifications' coalescing and rate limit, and the tray's activity line |
 | `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |

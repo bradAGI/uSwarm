@@ -9,7 +9,7 @@ import { columns } from '../terminal-style.ts';
 import type { TerminalStyle } from '../terminal-style.ts';
 
 // Settings that hold a secret: set only from stdin.
-const SECRET_SETTINGS = new Set(['engine_keys']);
+const SECRET_SETTINGS = new Set(['engine_keys', 'hf_token']);
 // How an engine's key is shown: that there is one, never what it is.
 const KEY_SHOWN = '(set)';
 
@@ -26,7 +26,8 @@ keeps them.
   get <key>         One setting's value: text as it is, anything else as JSON
   set <key> <value> Change one setting. The value is read as JSON when it is JSON (5, true,
                     ["a","b"], {"x":1}), and as text otherwise: '"123"' is the text 123. With -,
-                    the value is read from stdin, which is the only way to set engine_keys.
+                    the value is read from stdin, which is the only way to set engine_keys
+                    and hf_token.
                     The node checks the change and refuses it whole, naming
                     the setting at fault
 
@@ -36,7 +37,7 @@ ${NODE_OPTIONS_USAGE}`;
 // in `engine_keys`, never with the key.
 export function shownSettings(state: any): Record<string, unknown> {
   const keyed = (state.engines ?? []).filter(e => e.has_key).map(e => [e.url, KEY_SHOWN]);
-  return { ...state.settings, engine_keys: Object.fromEntries(keyed) };
+  return { ...state.settings, engine_keys: Object.fromEntries(keyed), hf_token: state.has_hf_token ? KEY_SHOWN : '' };
 }
 
 // A value as one line of text: JSON, so that text, numbers and lists read apart.

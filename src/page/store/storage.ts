@@ -42,6 +42,8 @@ export const CONVERSATIONS_KEY = 'uswarm_conversations';
 export const EARLIER_CONVERSATIONS_KEY = 'sidecar_conversations';
 export const EARLIER_RECOVERY_PREFIX = 'sidecar_conversations:closing:';
 export const LEGACY_HISTORY_KEY = 'mt_chat_history';
+// The chat's named system prompts (src/shared/ui/system-presets.ts).
+export const SYSTEM_PRESETS_KEY = 'uswarm_system_presets';
 // Which columns this viewer shows and how the list is sorted: kept in this browser only.
 export const MODEL_VIEW_KEY = 'uswarm_models_view_v2';
 export const DISCOVER_VIEW_KEY = 'uswarm_discover_view';

@@ -36,6 +36,7 @@
 <link rel="stylesheet" href="/styles/components/toast.css">
 <link rel="stylesheet" href="/styles/components/tooltip.css">
 <link rel="stylesheet" href="/styles/components/chart.css">
+<link rel="stylesheet" href="/styles/components/qr-figure.css">
 <link rel="stylesheet" href="/styles/views/chat.css">
 <link rel="stylesheet" href="/styles/views/models.css">
 <link rel="stylesheet" href="/styles/views/discover.css">
@@ -88,7 +89,9 @@
   <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
     <button type="button" role="tab" data-peers-view="list" aria-selected="true" aria-controls="peers-list-panel" id="peers-tab-list" data-tip="The peers you are connected to now">Connected peers</button>
     <button type="button" role="tab" data-peers-view="leaderboard" aria-selected="false" aria-controls="peers-leaderboard-panel" id="peers-tab-leaderboard" tabindex="-1" data-tip="Peers ranked by the service they gave you">Leaderboard</button>
+    <button type="button" role="tab" data-peers-view="seen" aria-selected="false" aria-controls="peers-seen-panel" id="peers-tab-seen" tabindex="-1" data-tip="Peers you met before that are not connected now">Seen before</button>
   </div>
+  <span class="toolbar-item" data-views="peers"><button type="button" class="btn" id="peers-tb-add" aria-label="Add peer" data-tip="Add a peer by the address its owner sends you, or share yours"><span data-icon="plus"></span><span class="btn__label">Add peer…</span></button></span>
   <span class="toolbar-item" data-views="peers"><button type="button" class="btn" id="peers-tb-connect" aria-label="Connect or join" data-tip="Pair one of your devices, or join a group with an invite"><span data-icon="link"></span><span class="btn__label">Connect or join</span></button></span>
   <span class="toolbar-item" data-views="pool"><button type="button" class="btn btn-primary" id="pool-add-btn" aria-label="Add model" data-tip="Add a model to run across the pooled GPUs"><span data-icon="plus"></span><span class="btn__label">Add model</span></button></span>
   <span class="toolbar-item" data-views="pool"><button type="button" class="btn" id="pipeline-start" aria-label="Start" data-tip="Run the selected model across the pool"><span data-icon="play"></span><span class="btn__label">Start</span></button></span>
@@ -137,8 +140,10 @@
   <section class="view" id="view-chat">
     <aside class="chat-list" id="chat-list" aria-label="Conversations">
       <div class="chat-list-head"><h3>Conversations</h3><button type="button" class="btn" id="chat-new" data-tip="Start a new conversation"><span data-icon="plus"></span>New</button></div>
+      <div class="chat-search"><span data-icon="search"></span><input type="search" id="chat-search" aria-label="Search conversations" aria-controls="conversations" placeholder="Search chats" autocomplete="off" data-tip="Find a conversation by its title or a message in it (Enter opens the first, Escape clears)"></div>
       <ul id="conversations"></ul>
-      <button type="button" class="btn" id="chat-export" data-tip="Save every conversation to a JSON file"><span data-icon="download"></span>Export chats as JSON</button>
+      <button type="button" class="btn" id="chat-export" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-export-menu" data-tip="Save your chats as a file: every conversation as JSON, or this one as Markdown"><span data-icon="download"></span>Export</button>
+      <div class="context-menu" id="chat-export-menu" role="menu" aria-label="Export as" hidden></div>
     </aside>
     <div class="chat-main">
       <div class="strip chat-strip">
@@ -152,11 +157,20 @@
       </div>
       <div class="chat-system" id="chat-system-row" hidden>
         <textarea id="chat-system" rows="2" maxlength="8000" aria-label="System prompt for this conversation" placeholder="Optional. Instructions the model is given before this conversation, such as a role or a tone."></textarea>
+        <div class="chat-presets">
+          <label class="field chat-presets__field"><span>Preset</span><select id="chat-preset" aria-label="Saved system prompts"></select></label>
+          <button type="button" class="btn btn-sm" id="chat-preset-apply" data-tip="Replace this conversation's system prompt with the chosen preset">Apply</button>
+          <button type="button" class="btn btn-sm" id="chat-preset-delete" data-tip="Delete the chosen preset from this browser">Delete</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" id="chat-preset-save" data-tip="Save this system prompt under a name, to apply to other conversations"><span data-icon="plus"></span>Save as preset</button>
+        </div>
       </div>
       <div class="chat-messages" id="chat-messages" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
       <div class="chat-announce" id="chat-announce" role="status" aria-live="polite"></div>
-      <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel" data-tip="Stop editing and keep the message as it was">Cancel</button></div>
+      <div class="chat-editing" id="chat-editing" hidden><span>Editing a message. Sending starts a new branch from it; the current one is kept.</span><button type="button" class="chat-action" id="chat-edit-cancel" data-tip="Stop editing and keep the message as it was">Cancel</button></div>
       <form class="composer" id="composer" novalidate>
+        <div class="composer__images" id="chat-attachments" hidden></div>
+        <p class="status-msg" id="chat-attach-status" role="status" hidden></p>
         <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
         <div class="composer__bar">
           <div class="picker">
@@ -164,14 +178,26 @@
             <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" tabindex="-1" hidden></div>
           </div>
           <div class="composer-opt-wrap">
-            <button type="button" class="btn btn-sm composer__chip" id="chat-options-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-options-pop" data-tip="Thinking, reply length and how peers are chosen"><span data-icon="sliders"></span>Options</button>
+            <button type="button" class="btn btn-sm composer__chip" id="chat-options-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-options-pop" data-tip="Thinking, reply length and sampling for this chat"><span data-icon="sliders"></span>Options</button>
             <div class="composer-pop" id="chat-options-pop" role="dialog" aria-label="Chat options" hidden>
               <label for="chat-thinking"><span>Thinking</span><input type="checkbox" role="switch" class="switch" id="chat-thinking" checked aria-describedby="chat-thinking-hint" data-tip="Let the model think before it answers"></label>
               <p class="composer-pop__hint" id="chat-thinking-hint">Lets a thinking model think before it answers.</p>
               <label for="chat-max-tokens"><span>Max tokens</span><input type="number" id="chat-max-tokens" value="2048" min="1" aria-describedby="chat-max-tokens-hint"></label>
               <p class="composer-pop__hint" id="chat-max-tokens-hint">The longest reply, in tokens.</p>
+              <div class="composer-pop__sampling" id="chat-sampling" role="group" aria-labelledby="chat-sampling-title" aria-describedby="chat-sampling-hint">
+                <p class="composer-pop__title" id="chat-sampling-title">Sampling for this chat</p>
+                <label for="chat-temperature" data-sampling="temperature"><span>Temperature</span><input type="number" id="chat-temperature" min="0" max="2" step="0.1" placeholder="Default"></label>
+                <label for="chat-top-p" data-sampling="top_p"><span>Top P</span><input type="number" id="chat-top-p" min="0" max="1" step="0.05" placeholder="Default"></label>
+                <label for="chat-frequency-penalty" data-sampling="frequency_penalty"><span>Frequency penalty</span><input type="number" id="chat-frequency-penalty" min="-2" max="2" step="0.1" placeholder="Default"></label>
+                <label for="chat-presence-penalty" data-sampling="presence_penalty"><span>Presence penalty</span><input type="number" id="chat-presence-penalty" min="-2" max="2" step="0.1" placeholder="Default"></label>
+                <label for="chat-seed" data-sampling="seed"><span>Seed</span><input type="number" id="chat-seed" step="1" placeholder="Random"></label>
+                <label for="chat-stop-sequences" data-sampling="stop" class="composer-pop__stack"><span>Stop sequences</span><textarea id="chat-stop-sequences" rows="2" placeholder="One per line"></textarea></label>
+                <p class="composer-pop__hint" id="chat-sampling-hint">Empty uses the model's default. Only what this model honors is shown and sent.</p>
+              </div>
             </div>
           </div>
+          <button type="button" class="btn btn-sm composer__chip" id="chat-attach" hidden aria-controls="chat-attachments" data-tip="Attach images for this model to look at"><span data-icon="paperclip"></span>Image</button>
+          <input type="file" id="chat-attach-input" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
           <label class="field composer__trust" data-tip="Lock where messages in this chat may be sent (enforced by the node)"><span data-icon="lock"></span><select id="chat-trust" aria-label="Where this conversation may run">
             <option value="public">Anyone</option>
             <option value="groups">Friends &amp; Groups</option>
@@ -236,6 +262,7 @@
     <div class="scroll">
       <div class="strip strip-alert" id="models-alert" hidden></div>
       <div class="strip" id="models-note" hidden></div>
+      <div class="bulk-bar" id="models-bulk" role="toolbar" aria-label="Chosen models" hidden></div>
       <table id="models-table">
         <thead id="models-head"><tr id="models-columns"></tr></thead>
         <tbody id="models-tbody" tabindex="0" aria-label="Models"></tbody>
@@ -243,6 +270,7 @@
       <div class="context-menu" id="column-menu" role="menu" aria-label="Columns to show" hidden></div>
       <div class="context-menu" id="row-menu" role="menu" aria-label="Model actions" hidden></div>
       <div class="empty" id="models-empty" hidden></div>
+      <p class="library-disk" id="models-disk" role="status" hidden></p>
       <div class="list-foot" id="models-foot"></div>
     </div>
     <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" ></div>
@@ -253,6 +281,7 @@
         <button type="button" role="tab" data-tab="pricing" data-tip="What it costs to use, and what you charge"><span data-icon="activity"></span>Price</button>
         <button type="button" role="tab" data-tab="providers" data-tip="The peers that serve it"><span data-icon="peers"></span>Providers</button>
         <button type="button" role="tab" data-tab="api" data-tip="How to call it through the API"><span data-icon="key"></span>API</button>
+        <button type="button" role="tab" data-tab="card" data-tip="The model card kept with its files"><span data-icon="edit"></span>Card</button>
         <button type="button" class="pane-toggle" id="models-pane-toggle" aria-expanded="true" data-tip="Hide the details pane">Hide</button>
       </div>
       <div class="scroll" id="model-pane"></div>
@@ -345,6 +374,7 @@
         <span>Peer ID</span>
         <code id="g-own-id-short"></code>
         <button type="button" class="btn btn-sm" id="g-copy-id" data-tip="Copy your peer ID, for an invite">Copy</button>
+        <button type="button" class="btn btn-sm" id="g-qr-id" data-tip="Show your peer ID as a QR code, to scan on another device">QR code</button>
       </span>
       <button type="button" class="btn btn-sm" id="cluster-pair-close" data-tip="Close this">Done</button>
     </div>
@@ -423,6 +453,11 @@
           <span id="pipeline-engine-note"></span>
           <button type="button" class="btn btn-sm btn-primary" id="pool-restart-apply" hidden data-tip="Restart the pool so the new settings take effect">Restart to apply</button>
           <button type="button" class="btn btn-sm" id="pool-remove-model" hidden data-tip="Take this model out of the pool">Remove</button>
+        </div>
+        <div class="pool-pane-foot pool-cache-foot">
+          <span id="pool-cache-summary"></span>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" id="pool-clear-cache" data-tip="Delete the layer shards cached on this device that no running pool uses (asks first)">Clear shard cache now</button>
         </div>
       </div>
       <div class="scroll form" id="pool-memory-panel" hidden>
@@ -531,6 +566,11 @@
         </details>
       </div>
       <div class="scroll" id="pool-logger-panel" hidden>
+        <div class="strip pool-logger-strip">
+          <span class="muted" id="pool-logger-count"></span>
+          <span class="spacer"></span>
+          <a class="btn btn-sm" id="pool-logger-export" download data-tip="Save the pool's whole log (up to 1,000 events) as a text file"><span data-icon="download"></span>Export (.txt)</a>
+        </div>
         <table id="pool-logger-table">
           <thead><tr id="pool-logger-columns"></tr></thead>
           <tbody id="pool-logger-tbody"></tbody>
@@ -550,6 +590,7 @@
         <div class="context-menu" id="peer-column-menu" role="menu" aria-label="Peer columns to show" hidden></div>
         <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
         <p class="empty" id="moderation-note" hidden></p>
+        <p class="empty peers-refused" id="peers-refused-note" hidden></p>
         <div class="list-foot" id="peers-foot"></div>
       </div>
       <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" ></div>
@@ -575,6 +616,12 @@
         <p class="note" id="leaderboard-note"></p>
       </div>
     </div>
+    <div class="panel-box" id="peers-seen-panel" hidden>
+      <div class="scroll">
+        <div id="peers-seen"></div>
+        <p class="note" id="peers-seen-note">Peers your node remembers where to find, with when it last met them, and peers on your leaderboard. Remembered peers are dialed first at every start, and forgotten 30 days after they were last met.</p>
+      </div>
+    </div>
   </section>
 
   <section class="view" id="view-credits" hidden>
@@ -586,6 +633,7 @@
     <div class="panel-box" id="credits-activity-panel">
       <div class="strip">
         <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
+        <div class="activity-filters" id="activity-filters" role="group" aria-label="Narrow the activity"></div>
         <span class="spacer"></span>
         <a class="btn" id="activity-export" download data-tip="Save this activity as a spreadsheet file"><span data-icon="download"></span>Export CSV</a>
       </div>
@@ -596,6 +644,7 @@
           <button type="button" role="tab" data-group="model" aria-controls="activity-table" data-tip="Group the activity by model">By model</button>
           <button type="button" role="tab" data-group="peer" aria-controls="activity-table" data-tip="Group the activity by peer">By peer</button>
           <button type="button" role="tab" data-group="day" aria-controls="activity-table" data-tip="Group the activity by day">By day</button>
+          <button type="button" role="tab" data-group="requests" aria-controls="activity-table" data-tip="List each request, with its tokens and points">Requests</button>
         </div>
         <table id="activity-table" role="tabpanel"></table>
         <p class="note" id="activity-note"></p>
@@ -626,7 +675,12 @@
             <option value="keys">API</option>
           </select>
         </label>
+        <div class="settings__search" role="search">
+          <label class="visually-hidden" for="settings-search">Search settings</label>
+          <input type="search" id="settings-search" placeholder="Search settings" autocomplete="off" spellcheck="false" aria-controls="settings-form" aria-describedby="settings-search-empty" data-tip="Show only the settings whose name or help holds these words">
+        </div>
         <form id="settings-form" class="settings__form scroll" novalidate>
+          <p class="settings__search-empty" id="settings-search-empty" role="status" hidden></p>
           <div class="settings__section" data-section="general" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
             <h2 class="settings__title">General</h2>
             <div class="settings-card">
@@ -636,7 +690,7 @@
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-peer-id">Peer ID</label><p class="setting-row__hint" id="s-peer-id-hint">Permanent for this device — kept across restarts and app updates.</p></div>
-                <div class="setting-row__control setting-row__control--wide"><input type="text" id="s-peer-id" readonly aria-describedby="s-peer-id-hint"><button type="button" class="btn" id="s-copy-id" data-tip="Copy your peer ID"><span data-icon="copy"></span>Copy</button></div>
+                <div class="setting-row__control setting-row__control--wide"><input type="text" id="s-peer-id" readonly aria-describedby="s-peer-id-hint"><button type="button" class="btn" id="s-copy-id" data-tip="Copy your peer ID"><span data-icon="copy"></span>Copy</button><button type="button" class="btn" id="s-qr-id" data-tip="Show your peer ID as a QR code, to scan on another device">QR code</button></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><span class="setting-row__label" id="s-models_dir-label">Downloaded models folder</span><p class="setting-row__hint">Where verified downloaded model files are saved. Leave default unless you want them on another drive.</p></div>
@@ -655,6 +709,38 @@
                 <div class="setting-row__text"><label class="setting-row__label" for="s-license_lookup">Look up licenses on Hugging Face</label><p class="setting-row__hint" id="s-license_lookup-hint">Sends only a cached model's repository name and revision, never anything about you.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-license_lookup" aria-describedby="s-license_lookup-hint" data-tip="Read license details from Hugging Face"></div>
               </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-hf_token">Hugging Face token</label><p class="setting-row__hint" id="s-hf_token-hint">For gated repositories whose terms you accepted on Hugging Face. Sent to huggingface.co only, never shown back, and never used for license lookups.</p></div>
+                <div class="setting-row__control setting-row__control--wide">
+                  <input type="password" id="s-hf_token" spellcheck="false" autocomplete="off" placeholder="hf_…" aria-describedby="s-hf_token-hint">
+                  <span class="hf-token__status" id="hf-token-status" role="status"></span>
+                  <button type="button" class="btn" id="hf-token-save" data-tip="Keep this token for gated downloads">Save</button>
+                  <button type="button" class="btn" id="hf-token-remove" data-tip="Forget the token kept here">Remove</button>
+                </div>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3 class="settings-card__title">Settings file</h3>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label" id="settings-file-label">Export, import or reset settings</span><p class="setting-row__hint" id="settings-file-hint">Export saves these settings as JSON, without engine keys or paired devices. Import and reset first show every setting they would change. Your identity, Swarm Points ledger, groups, paired devices and API keys are never touched.</p></div>
+                <div class="setting-row__control" role="group" aria-labelledby="settings-file-label" aria-describedby="settings-file-hint">
+                  <button type="button" class="btn" id="settings-export" data-tip="Save these settings as a JSON file, without secrets"><span data-icon="download"></span>Export</button>
+                  <button type="button" class="btn" id="settings-import" data-tip="Read settings from a JSON file, and see what would change first"><span data-icon="upload"></span>Import…</button>
+                  <button type="button" class="btn btn-danger" id="settings-reset" data-tip="Put every setting back to its default, after showing what would change"><span data-icon="refresh"></span>Reset…</button>
+                  <input type="file" id="settings-import-file" accept="application/json,.json" hidden>
+                </div>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3 class="settings-card__title">Help</h3>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label">Server log</span><p class="setting-row__hint" id="settings-open-logs-hint">The server's most recent log lines, with a level filter, copy and download. Kept in memory only.</p></div>
+                <div class="setting-row__control"><button type="button" class="btn" id="settings-open-logs" aria-describedby="settings-open-logs-hint" data-tip="Show the server's most recent log lines"><span data-icon="info"></span>View log</button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><span class="setting-row__label">Keyboard shortcuts</span><p class="setting-row__hint" id="settings-open-shortcuts-hint">Every shortcut the page answers to. Press ? anywhere outside a text field to see them.</p></div>
+                <div class="setting-row__control"><button type="button" class="btn" id="settings-open-shortcuts" aria-describedby="settings-open-shortcuts-hint" data-tip="List the keyboard shortcuts"><span data-icon="help"></span>Show shortcuts</button></div>
+              </div>
             </div>
             <div class="settings-card shell-only" hidden>
               <h3 class="settings-card__title">Desktop app</h3>
@@ -665,6 +751,10 @@
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="d-auto_update">Check and download updates automatically</label><p class="setting-row__hint" id="d-auto_update-hint">Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="d-auto_update" aria-describedby="d-auto_update-hint" data-tip="Download new versions of µSwarm by itself"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="d-desktop_notifications">Notifications</label><p class="setting-row__hint" id="d-desktop_notifications-hint">Tells you when a peer connects for the first time this session, a download finishes, serving peers stops for the content check, or someone joins one of your groups. A few at a time, at most one of each kind a minute.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="d-desktop_notifications" aria-describedby="d-desktop_notifications-hint" data-tip="Show desktop notifications for what the node does"></div>
               </div>
               <div class="setting-row">
                 <div class="setting-row__text"><span class="setting-row__label">Version</span><p class="setting-row__hint" id="app-version"></p></div>
@@ -718,6 +808,14 @@
             <div class="settings-card">
               <h3 class="settings-card__title">Built-in GGUF engine (optional)</h3>
               <div class="engine-card-wrap" id="managed-engine-box"></div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-managed_ctx_size">Context window</label><p class="setting-row__hint" id="s-managed_ctx_size-hint">Tokens llama-server starts with (-c). Empty uses the model's own.</p></div>
+                <div class="setting-row__control"><input type="number" id="s-managed_ctx_size" min="0" step="1" inputmode="numeric" placeholder="Model's own" aria-describedby="s-managed_ctx_size-hint"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-managed_gpu_layers">GPU layers</label><p class="setting-row__hint" id="s-managed_gpu_layers-hint">Layers put on the GPU (-ngl); 0 runs on the CPU. Empty leaves it to llama-server. Takes effect at the next start.</p></div>
+                <div class="setting-row__control"><input type="number" id="s-managed_gpu_layers" min="0" max="999" step="1" inputmode="numeric" placeholder="Auto" aria-describedby="s-managed_gpu_layers-hint"></div>
+              </div>
             </div>
             <div class="settings-card" id="engine-folders-folded">
               <div class="setting-row">
@@ -783,6 +881,14 @@
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT IP announcements, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-peer_images">Answer peers' requests that carry images</label><p class="setting-row__hint" id="s-peer_images-hint">Off by default. The built-in content check reads text only, so an image a stranger sends reaches your engine unchecked. Turn this on only with a safety model (Limits &amp; rates) that reads images too. Your own chats always carry images.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-peer_images" aria-describedby="s-peer_images-hint" data-tip="Serve peers' image requests, which the text-only content check cannot read"></div>
+              </div>
+              <div class="setting-row setting-row--stacked">
+                <div class="setting-row__text"><span class="setting-row__label" id="blocked-peers-label">Blocked peers</span><p class="setting-row__hint" id="blocked-peers-hint">Never admitted, served, asked or told of to other peers. Block a peer from its details in Peers.</p></div>
+                <div class="setting-row__control setting-row__control--wide" id="blocked-peers-list" role="group" aria-labelledby="blocked-peers-label" aria-describedby="blocked-peers-hint"></div>
               </div>
             </div>
           </div>

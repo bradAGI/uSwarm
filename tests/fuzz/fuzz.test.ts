@@ -149,7 +149,7 @@ async function wireSamples() {
       type: 'catalog',
       models: [{
         model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, quantization: { label: 'Q4_K_M', bits: 4, scheme: 'int' }, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', source_stated: false, repository: null, file_bytes, active_bytes: file_bytes, context_length: 32_768,
-        declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES, downloadable: false,
+        declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES, sampling: ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty', 'seed', 'stop'], downloadable: false,
       }],
     },
     { type: 'wanted', models: [{ model_id, name: 'qwen2.5:0.5b', fingerprint, ollama_tag: 'hf.co/org/model:Q4_K_M' }] },

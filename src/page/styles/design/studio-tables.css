@@ -56,6 +56,9 @@
     /* The list's foot: its filter key and what it holds, held at the bottom of the list. */
     :root[data-design="studio"] .scroll > .list-foot { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-16); height: var(--studio-h-40); margin-top: var(--studio-space-16); padding: 0 var(--studio-space-24); background: var(--studio-bg); border-top: 1px solid var(--studio-line); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); white-space: nowrap; }
     :root[data-design="studio"] .list-foot__counts { overflow: hidden; text-overflow: ellipsis; }
+    /* The bar over the list while models are chosen, and the disk line under it, at the list's 24 px inset. */
+    :root[data-design="studio"] .bulk-bar { gap: var(--studio-space-8); padding: var(--studio-space-8) var(--studio-space-24); border-bottom: 1px solid var(--studio-line); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font); }
+    :root[data-design="studio"] .library-disk { padding: var(--studio-space-8) var(--studio-space-24); font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
     :root[data-design="studio"] .list-foot__key { display: inline-block; height: 16px; margin-right: var(--studio-space-4); padding: 0 var(--studio-space-4); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-4); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-2); }
     :root[data-design="studio"] .filter-pill { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-full); background: transparent; }
   }

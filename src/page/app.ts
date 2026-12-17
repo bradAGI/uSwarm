@@ -35,11 +35,16 @@ import { mountDesktop } from './views/settings/desktop.ts';
 import { mountEngines } from './views/settings/engines.ts';
 import { mountPathPickers } from './views/settings/path-pickers.ts';
 import { mountSettingsForm } from './views/settings/settings-form.ts';
+import { mountSettingsFile } from './views/settings/settings-file.ts';
+import { mountSettingsSearch } from './views/settings/settings-search.ts';
 import { mountSidebar, switchView } from './views/shell/sidebar.ts';
 import { mountStatusBar } from './views/shell/status-bar.ts';
 import { mountGroups, renderGroups } from './views/groups/groups-view.ts';
 import { mountTheme } from './views/shell/theme.ts';
 import { mountDesign } from './views/shell/design.ts';
+import { followHashRoute, mountHashRoute } from './views/shell/hash-route.ts';
+import { mountShortcuts } from './views/shell/shortcuts.ts';
+import { mountNodeLogs } from './views/settings/node-logs.ts';
 
 // Sizes computed from data are set through the CSSOM (components/computed-styles.ts) from the first draw on.
 watchComputedStyles();
@@ -75,6 +80,9 @@ mountConversationList();
 mountModelPicker();
 mountComposer();
 mountSettingsForm();
+mountSettingsSearch();
+mountSettingsFile();
+mountNodeLogs();
 mountEngines();
 mountPoolModels();
 mountPoolControls();
@@ -86,13 +94,17 @@ mountDesktop();
 mountDialogs();
 mountTheme();
 mountDesign();
+mountShortcuts();
+mountHashRoute();
 mountWelcomeScreen();
 
-// The node pushes its state from now on, and the page starts on the chat.
+// The node pushes its state from now on.
 connectNodeEvents({ onState: receiveNodeState, onError: showNodeOffline });
 
 initResizableTables();
 mountSortControls();
+// The page starts on the chat, unless its address names another view (views/shell/hash-route.ts).
 switchView('chat');
+followHashRoute();
 renderChat();
 showDisclaimer();

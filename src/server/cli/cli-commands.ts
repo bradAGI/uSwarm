@@ -17,7 +17,7 @@ import { keysCommand } from './commands/keys-command.ts';
 import { modelsCommand } from './commands/models-command.ts';
 import { DEFAULT_NODE_URL, NodeClientError } from './node-client.ts';
 import type { AnsweredBy, ChatTurn } from './node-client.ts';
-import { ENGINE_KEYS, readStartOptions, START_USAGE } from './start-options.ts';
+import { ENGINE_KEYS, HF_TOKEN, readStartOptions, START_USAGE } from './start-options.ts';
 import { columns } from './terminal-style.ts';
 import type { TerminalStyle } from './terminal-style.ts';
 import { createLogger, log, setDefaultLogger } from '../core/logger.ts';
@@ -65,6 +65,7 @@ export const COMMANDS: Record<string, CliCommand> = {
       const options = readStartOptions({ args, env: io.env });
       // Engine keys must not reach the programs the node starts.
       deleteEnv(ENGINE_KEYS, io.env);
+      deleteEnv(HF_TOKEN, io.env);
       if (options.help !== false) {
         println(io.stdout, START_USAGE);
         return 0;

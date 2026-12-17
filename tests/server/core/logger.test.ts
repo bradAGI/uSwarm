@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as tick } from 'node:timers/promises';
 
-import { createLogger, log, runWithLogger } from '../../../src/server/core/logger.ts';
+import { LogRing, createLogger, log, recordingLogger, runWithLogger } from '../../../src/server/core/logger.ts';
 
 const capture = (options = {}) => {
   const lines: string[] = [];
@@ -61,4 +61,21 @@ test('log writes through the logger of the node whose work it is part of, timers
   ]);
   assert.deepEqual(a.lines, ['warn [a] one\n']);
   assert.deepEqual(b.lines, ['warn [b] two\n']);
+});
+
+test('a recording logger keeps the lines it writes, with their fields, at its own level, and the ring keeps the newest', () => {
+  const written = [];
+  const ring = new LogRing(3);
+  const logger = recordingLogger(createLogger({ level: 'info', write: line => written.push(line) }), ring);
+  logger.debug('[p2p] not kept');
+  logger.info('[p2p] hello', 7);
+  logger.child({ request_id: 'r1' }).warn('slow');
+  logger.error(new Error('boom'));
+  logger.info('fourth');
+  assert.equal(written.length, 4, 'every line still reaches the logger it wraps');
+  assert.deepEqual(ring.recent().map(line => [line.level, line.text]), [['warn', 'slow request_id=r1'], ['error', ring.recent()[1].text], ['info', 'fourth']]);
+  assert.match(ring.recent()[1].text, /^Error: boom/);
+  assert.deepEqual(ring.recent({ level: 'warn' }).map(line => line.level), ['warn', 'error']);
+  assert.deepEqual(ring.recent({ limit: 1 }).map(line => line.text), ['fourth']);
+  assert.ok(ring.recent().every(line => Number.isSafeInteger(line.time)));
 });

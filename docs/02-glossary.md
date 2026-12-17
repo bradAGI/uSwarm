@@ -24,6 +24,8 @@ The words µSwarm uses, each with the page that explains it in full.
 | **API key** | A secret the owner makes for someone else. It opens the keyed listener only, within its limits: requests per minute, tokens per day, a price cap, a list of models. | [API keys](06-api.md#api-keys) |
 | **Asker** | The node that sends a request to a peer. The peer that answers is the provider. | [Choosing a peer](09-choosing-peers.md) |
 | **Base unit** | One ten-thousandth of a credit. Every amount of credit the node stores, signs and sends, and the API takes or gives, is a whole number of base units. | [Economy](10-economy.md) |
+| **Blocked peer** | A peer id in `blocked_peers`: let go at once, and never admitted, served, asked, dialed or told of to other peers, whatever your groups say. Block it in its details in Peers; unblock it in Seen before or Settings → Privacy. | [Network](08-network.md#blocking-a-peer) |
+| **Branch** | One version of a conversation from a message you edited onward. The old version is kept; a ‹ 1/2 › switcher under the message moves between them, and only the branch shown is sent to the model. | [How it works](01-how-it-works.md#the-chat) |
 | **Catalog** | The message in which a node tells its peers which models it serves, at what price, and what it read from their weights. All of it is the sender's claim. | [Peer protocol](17-protocol.md) |
 | **Classic** | The page's first design, a compact torrent-client layout: a dense list, details in a pane under it, a status bar. The default. Compare Studio. | [Settings](16-settings.md) |
 | **Cluster** | One GGUF model run across the owner's own paired machines with llama.cpp's `rpc-server`, through an authenticated tunnel that does not encrypt. Compare GPU Pool. | [Cluster](14-cluster.md) |
@@ -55,9 +57,11 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Node** | One running µSwarm: the CLI (`uswarm start`) or the desktop app. | [How it works](01-how-it-works.md) |
 | **Own machines** | Peers you paired as your own (`own_machines`), by an 8-character code shown on the other machine. They may use your Cluster and are served with no credit limit. | [Cluster](14-cluster.md) |
 | **Pause sharing** | The tray's switch that stops serving peers, beside the rules "only while I am away" and "only on AC power". A paused node refuses peers as busy; your own chats go on. | [Install](03-install.md#background-and-tray) |
+| **Peer address** | Where a node can be dialed now, as an iroh endpoint ticket with its direct addresses and relay (`state.swarm_address`): Peers → Add peer… → My address. A peer id alone is no address. | [Network](08-network.md#adding-a-peer-by-its-address) |
 | **Peer id** | A node's identity on the network: 32 hexadecimal digits derived from its key. | [Network](08-network.md) |
 | **Posted price** | What a node asks for a model now: its base price (the owner's, or the suggested price) times the demand multiplier, in base units per million tokens read and written. | [Economy](10-economy.md) |
 | **Private group** | An invite-only set of peers whose roster its owner signs. Members are served with no credit limit. Shown under Friends & Devices. | [Network](08-network.md) |
+| **Preset** | A system prompt saved under a name in this browser (at most 30), applied to a conversation from under System prompt in Chat. | [How it works](01-how-it-works.md#the-chat) |
 | **Probe** | One spot-check request. It is billed and receipted like any other. | [Choosing a peer](09-choosing-peers.md) |
 | **Protocol name** | The name peers connect under, `uswarm_v1`. Nodes on different names do not connect; a change older peers would misread needs a new name. | [Versioning](18-reference.md#versioning) |
 | **Provider** | The node that answers a request. The node that sent it is the asker. | [Choosing a peer](09-choosing-peers.md) |
@@ -67,6 +71,8 @@ The words µSwarm uses, each with the page that explains it in full.
 | **Relay** | An iroh relay helps two nodes connect when they cannot reach each other directly. A Nostr relay helps nodes find each other. Neither sees a request's text. | [Network](08-network.md) |
 | **Relay-only mode** | `privacy_relay_only`: the node announces and dials no direct address and hides its nickname, at the cost of speed. | [Settings](16-settings.md) |
 | **Studio** | The page's second design, chosen in Settings → General: an icon rail with a folding panel of the view's sections, roomy rows, details on the right and a system card, in the bundled Geist fonts. It changes the page's styles, never its views or data. Compare Classic. | [Settings](16-settings.md) |
+| **Seen before** | Peers → Seen before: peers you met before and are not connected to now, from the peers your node remembers and from your leaderboard (`state.seen_peers`). | [Network](08-network.md#peers-seen-before) |
+| **Server log** | The node's last log lines (at most 1,000), the same text it writes to stderr, kept in memory only: `GET /api/logs`, or Settings → General → Help → View log. | [How it works](01-how-it-works.md#settings-and-the-window) |
 | **Shell** | What a program around an embedded node tells it about the machine (`NodeShell`): its version, idle time, battery, updates. The desktop app is one; a CLI node has none. | [Build on µSwarm](07-build-on-uswarm.md#a-program-that-embeds-a-node) |
 | **Split processing (Head + Tail)** | In a GPU Pool (`pipeline_shielded`), the head keeps the first and last layers and sampling, so helpers receive intermediate activations rather than plaintext directly; helpers can still reconstruct text from activations, so use trusted helpers for sensitive chats. | [GPU Pool](15-pipeline-cluster.md) |
 | **Spot check** | Asking another copy of a model the same question, to check that a peer serves what it claims. A peer that fails is no longer asked. | [Choosing a peer](09-choosing-peers.md) |

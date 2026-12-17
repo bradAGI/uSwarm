@@ -2,6 +2,7 @@
 // and a model shown by what most of its providers claim.
 import { cheaperFirst, farAboveTypical, median, typicalPrice } from '../../shared/economy/pricing.ts';
 import { CAPABILITIES } from '../../shared/protocol/protocol.ts';
+import { SAMPLING_PARAMETERS } from '../../shared/protocol/inference-request.ts';
 import { firstTokenMs, successRate, tokensPerSecond } from '../../shared/economy/provider-score.ts';
 import { termsOf } from '../models/license-terms.ts';
 
@@ -64,6 +65,7 @@ export interface NetworkModel {
   license_terms: { license: any; sharing: any; paid_serving: any };
   answered: number;
   capabilities: string[];
+  sampling: string[];
   downloadable: boolean;
   peers: number;
   price: { input: number; output: number };
@@ -96,6 +98,8 @@ export function networkModels(sessions, { accounting, memory, spotChecks }): Net
       answered: accounting.answered(model_id),
       // What at least one of them says it does with the model.
       capabilities: CAPABILITIES.filter(capability => served.some(({ model }) => model.capabilities.includes(capability))),
+      // What every one of them says its engine honors: any of them may answer, and each engine reads its own.
+      sampling: SAMPLING_PARAMETERS.filter(field => served.every(({ model }) => model.sampling.includes(field))),
       downloadable: served.some(({ model }) => model.downloadable && Boolean(model.fingerprint?.kind)),
       peers: served.length,
       price: [...prices].sort(cheaperFirst)[0],

@@ -15,6 +15,14 @@ const THEME_ICONS: Record<string, IconName> = { system: 'monitor', light: 'sun',
 
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
 let chosenTheme = 'system';
+const themeListeners: Array<() => void> = [];
+
+// The theme chosen (`system`, `light` or `dark`), its name and its icon, for another control that shows it.
+export const currentTheme = () => chosenTheme;
+export const themeName = (theme: string) => THEMES[theme];
+export const themeIcon = (theme: string) => THEME_ICONS[theme];
+// Called after every change of the theme shown, so another control can follow it.
+export const onThemeChange = (listener: () => void) => { themeListeners.push(listener); };
 
 // The theme the root shows: the one chosen, or for `system` the device's.
 export const shownTheme = (theme: string, deviceIsDark: boolean) => (theme === 'system' ? (deviceIsDark ? 'dark' : 'light') : theme);
@@ -29,6 +37,7 @@ function applyTheme(theme) {
   rail.setAttribute('aria-label', `Theme: ${THEMES[theme]}`);
   rail.dataset.tip = `Theme: ${THEMES[theme]}. Switch between light, dark and the system’s theme`;
   part('rail-theme').html = icon(THEME_ICONS[theme]);
+  for (const listener of themeListeners) listener();
 }
 
 interface ThemeChanger {
@@ -49,17 +58,25 @@ const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const showRailTheme = () => { $('rail-theme').hidden = currentDesign() !== 'studio'; };
 const savedTheme = storage.read(THEME_KEY, 'system');
 
+// Saves and shows `theme` (`system`, `light` or `dark`), with the cross-fade.
+function chooseTheme(theme: string) {
+  if (!Object.hasOwn(THEMES, theme)) return;
+  storage.write(THEME_KEY, theme);
+  themeChange(() => applyTheme(theme), {
+    startViewTransition: document.startViewTransition?.bind(document),
+    lessMotion: lessMotion.matches,
+  });
+}
+
+// Moves to the next theme, system to light to dark and round again: what every theme button does.
+export function advanceTheme() {
+  const names = Object.keys(THEMES);
+  chooseTheme(names[(names.indexOf(chosenTheme) + 1) % names.length]);
+}
+
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountTheme() {
-  const advance = (e: Event) => {
-    const names = Object.keys(THEMES);
-    const next = names[(names.indexOf((e.currentTarget as HTMLElement).dataset.theme) + 1) % names.length];
-    storage.write(THEME_KEY, next);
-    themeChange(() => applyTheme(next), {
-      startViewTransition: document.startViewTransition?.bind(document),
-      lessMotion: lessMotion.matches,
-    });
-  };
+  const advance = () => advanceTheme();
   $('theme-toggle').addEventListener('click', advance);
   // The device switched between light and dark: the page follows it, with the same cross-fade.
   deviceDark.addEventListener('change', () => {

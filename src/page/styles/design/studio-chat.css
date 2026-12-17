@@ -39,6 +39,11 @@
     :root[data-design="studio"] #composer .composer__trust option::checkmark { color: var(--studio-blue-hi); }
     :root[data-design="studio"] #composer .composer__trust option:disabled { color: var(--studio-text-3); cursor: default; }
   }
+  /* The conversations' search box, a well like Studio's other search fields. */
+  :root[data-design="studio"] .chat-search { border-color: var(--studio-line); border-radius: var(--studio-radius-8); background: var(--studio-well); color: var(--studio-text-3); }
+  :root[data-design="studio"] .chat-search:focus-within { border-color: var(--studio-blue); box-shadow: var(--studio-glow); }
+  :root[data-design="studio"] .chat-search input { height: var(--studio-h-32); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text); }
+  :root[data-design="studio"] :is(.chat-images__thumb, .composer__thumb) { border-color: var(--studio-line); border-radius: var(--studio-radius-8); }
   :root[data-design="studio"] .composer__status { font: 400 var(--studio-text-12)/var(--studio-leading-16) var(--studio-font-mono); color: var(--studio-text-3); }
   :root[data-design="studio"] #chat-send { height: var(--studio-h-32); }
   :root[data-design="studio"] .chat-welcome h2 { font: 600 var(--studio-text-20)/var(--studio-leading-28) var(--studio-font); letter-spacing: var(--studio-track-tight); }
@@ -70,6 +75,11 @@
   :root[data-design="studio"] .chart-bars__key--used::before { background: var(--chart-base); }
   :root[data-design="studio"] .chart-bars__bar--served { fill: var(--chart-highlight); }
   :root[data-design="studio"] .chart-bars__bar--used { fill: var(--chart-base); }
+  /* The running balance over the bars: a dashed line in the success colour, its key a dash. */
+  :root[data-design="studio"] .chart-bars__line--balance { fill: none; stroke: var(--green); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  :root[data-design="studio"] .chart-bars__key--balance::before { height: 0; border-top: 2px dashed var(--green); border-radius: 0; }
+  :root[data-design="studio"] .settings__search input { height: var(--studio-h-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-panel); color: var(--studio-text); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
+  :root[data-design="studio"] .activity-filters select { height: var(--studio-h-32); padding: 0 var(--studio-space-8); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); background: var(--studio-panel); color: var(--studio-text); font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); }
   :root[data-design="studio"] .chart-bars__span { margin-left: auto; }
   :root[data-design="studio"] .chart-bars__plot { display: block; width: 100%; height: 150px; overflow: visible; }
   :root[data-design="studio"] .chart-bars__base { stroke: var(--studio-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -85,6 +95,9 @@
   @media (min-width: 1024px) {
     /* Settings' crumb names the section in the header line; the heading above the cards gives way. */
     :root[data-design="studio"] .settings__title { display: none; }
+    /* While searching, several sections show at once: each keeps its heading. */
+    :root[data-design="studio"] #view-settings[data-searching="true"] .settings__title { display: block; }
+    :root[data-design="studio"] .settings__search { padding: var(--studio-space-16) var(--studio-space-24) 0; }
     /* Activity: the four totals in one row, and its grouping and period in the section list, held
        where the list's items start (the header line is out of the grid's reach). */
     :root[data-design="studio"] #credits-kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -94,7 +107,7 @@
     :root[data-design="studio"] #credits-kpi-strip .kpi[data-total="served"] strong { color: var(--studio-blue-hi); }
     :root[data-design="studio"] :is(#activity-tabs, #activity-periods) { position: fixed; left: calc(var(--studio-nav-width) + var(--studio-space-12)); z-index: 2; display: flex; flex-direction: column; gap: var(--studio-space-2); width: calc(var(--studio-sections) - 2 * var(--studio-space-12)); height: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
     :root[data-design="studio"] #activity-tabs { top: calc(var(--studio-list-top)); }
-    :root[data-design="studio"] #activity-periods { top: calc(var(--studio-list-top) + 3 * var(--studio-h-32) + 2 * var(--studio-space-2) + var(--studio-space-24) + var(--studio-leading-16) + var(--studio-space-8)); }
+    :root[data-design="studio"] #activity-periods { top: calc(var(--studio-list-top) + 4 * var(--studio-h-32) + 3 * var(--studio-space-2) + var(--studio-space-24) + var(--studio-leading-16) + var(--studio-space-8)); }
     :root[data-design="studio"] #activity-periods::before { content: 'Period'; position: absolute; bottom: calc(100% + var(--studio-space-8)); left: var(--studio-space-8); font: 500 var(--studio-text-11)/var(--studio-leading-16) var(--studio-font-mono); letter-spacing: var(--studio-track-caps); text-transform: uppercase; color: var(--studio-text-3); }
     :root[data-design="studio"] :is(#activity-tabs [role="tab"], #activity-periods button) { display: flex; align-items: center; gap: var(--studio-space-8); width: 100%; height: var(--studio-h-32); padding: 0 var(--studio-space-8); border: 0; border-radius: var(--studio-radius-8); background: none; box-shadow: none; font: 400 var(--studio-text-13)/var(--studio-leading-20) var(--studio-font); color: var(--studio-text-2); text-align: left; }
     :root[data-design="studio"] :is(#activity-tabs [role="tab"], #activity-periods button)::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--studio-text-4); }
@@ -109,6 +122,7 @@
     :root[data-design="studio"] .chat-list ul { flex: none; gap: var(--studio-space-2); padding: 0; }
     :root[data-design="studio"] .chat-list li > :first-child { min-height: var(--studio-h-32); border-radius: var(--studio-radius-8); }
     :root[data-design="studio"] #chat-export { margin: var(--studio-space-8) 0 0; }
+    :root[data-design="studio"] .chat-search { margin: 0 0 var(--studio-space-8); }
     :root[data-design="studio"] .chat-list-toggle { display: none; }
     /* Settings: its sections in the section list, the form beside it. */
     :root[data-design="studio"] .view > .settings { display: contents; }

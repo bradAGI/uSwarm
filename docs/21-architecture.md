@@ -349,14 +349,14 @@ screens, what each holds, the files that draw it, and the components the plan gi
 
 | Screen (sidebar label) | Root element | Parts | View files | Components it will use |
 |---|---|---|---|---|
-| Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
-| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `model-list-controls.ts`, `row-menu.ts`, `model-pane.ts`, `model-pane-controls.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
+| Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`, `attachments.ts`, `presets.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
+| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API, Card), bulk bar, loading in the built-in engine, wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `model-list-controls.ts`, `row-menu.ts`, `model-pane.ts`, `model-pane-controls.ts`, `model-bulk.ts`, `model-card.ts`, `model-loading.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
 | Get Models | `#view-discover` | Search and filters, results list, detail pane, downloads | `views/discover/discover-controls.ts`, `discover-list.ts`, `discover-detail.ts` | `data-table`, `badge`, `download-strip`, `alert-strip` |
 | GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-snapshot.ts`, `pool-table.ts`, `pool-general.ts`, `pool-gpus.ts`, `pool-memory.ts`, `pool-tuning.ts`, `pool-logger.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
-| Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/groups/groups-view.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
-| Peers | `#view-peers` | Connected peers and Leaderboard tabs; peers table with connection, credit and speed; column menu; peer pane with tabs (General, Models offered, Spot checks, Exchanges) | `views/peers/peers-view.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
-| Activity | `#view-credits` | Totals, Swarm Activity (periods, chart, export) | `views/activity/activity-view.ts` | `tabs`, `data-table` |
-| Settings | `#view-settings` | General, Engines, Sharing & seeding, Privacy, Limits & rates, Discovery, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
+| Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites with QR codes | `views/groups/groups-view.ts` | `tabs`, `state-chip`, `copy-button`, `qr-figure`, `empty-state` |
+| Peers | `#view-peers` | Connected peers, Leaderboard and Seen before tabs; Add peer dialog; peers table with connection, credit and speed; column menu; peer pane with tabs (General, Models offered, Spot checks, Exchanges) | `views/peers/peers-view.ts`, `views/models/network-filters.ts`; `store/actions/peers.ts`, `lib/peer-notes.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
+| Activity | `#view-credits` | Totals, Swarm Activity (periods, peer and model filters, chart, export), Requests tab | `views/activity/activity-view.ts` | `tabs`, `data-table` |
+| Settings | `#view-settings` | General, Engines, Sharing & seeding, Privacy, Limits & rates, Discovery, API (keys and listener); the desktop app's own settings; search, settings file, server log | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts`, `settings-search.ts`, `settings-file.ts`, `node-logs.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
 
 Around every screen (the window frame, in `views/shell/`, and the welcome screen):
 
@@ -367,6 +367,8 @@ Around every screen (the window frame, in `views/shell/`, and the welcome screen
 | Welcome screens (first run) | `#welcome-screen` | `views/welcome/welcome-screen.ts` | `dialog` |
 | Dialogs | `#modal` | `views/shell/dialogs.ts` | `dialog`, `confirm-dialog` |
 | Theme | `<html data-theme>` | `views/shell/theme.ts` | `styles/tokens.css` |
+| Keyboard shortcuts | `#modal` | `views/shell/shortcuts.ts` | `dialog` |
+| Address fragment (`#settings/keys`, `#logs`) | `location.hash` | `views/shell/hash-route.ts` | — |
 
 ## File map
 

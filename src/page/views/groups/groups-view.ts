@@ -28,6 +28,8 @@ import { switchView } from '../shell/sidebar.ts';
 import { checkbox } from '../../components/switch.ts';
 import { textInput } from '../../components/form-field.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
+import { qrFigure } from '../../components/qr-figure.ts';
+import { openDialog } from '../../components/dialog.ts';
 
 // The list of the public network, the owner's devices and each group. Status sorts what is
 // connected first; Models counts "All" (your own devices) above any number.
@@ -157,6 +159,7 @@ function renderSwarmDetail() {
         ${button({ tip: 'Make an invite code for this peer', label: 'Make invite', small: true, kind: 'primary', data: { groupInviteMake: true } })}
         ${inviteVal ? `${textInput({ data: { groupInviteOut: true }, readOnly: true, value: inviteVal, className: 'strip-input swarm-invite__code', ariaLabel: 'Invite code' })}${button({ tip: 'Copy the invite code to send to the peer', label: 'Copy invite', small: true, data: { groupInviteCopy: true } })}` : ''}
         <span class="muted text-11-5">Single-peer invite — send privately</span>
+        ${inviteVal ? qrFigure({ text: inviteVal, label: 'QR code of the invite', caption: 'Or scan it on the invited device', className: 'swarm-invite__qr' }) : ''}
       </div>`
     : '';
   const leave = leavingGroup === group.group_id
@@ -165,6 +168,7 @@ function renderSwarmDetail() {
   const memberColumns = [
     { key: 'member', label: 'Member', sort: member => (member.is_self ? [0, ''] : [1, textSort(peerName(member)) ?? '']) },
     { key: 'peer_id', label: 'Peer ID', sort: member => textSort(member.peer_id) },
+    { key: 'online', label: 'Online', head: 'fit', title: 'Whether the member is connected to you now', sort: member => (member.is_self || member.connected ? 0 : 1) },
     { key: 'action', label: 'Action', head: 'fit', plain: true },
   ];
   const memberRow = member => {
@@ -175,6 +179,7 @@ function renderSwarmDetail() {
     return `<tr>
       <td>${stateChip(who, tone, { title: member.peer_id, after: role })}</td>
       <td class="mono muted">${esc(member.peer_id.slice(0, 12))}…</td>
+      <td class="fit" data-online="${member.is_self || member.connected}">${member.is_self ? stateChip('You', 'ok') : stateChip(member.connected ? 'Online' : 'Offline', member.connected ? 'ok' : '')}</td>
       <td class="fit">${remove}</td>
     </tr>`;
   };
@@ -256,6 +261,19 @@ export function renderGroups() {
   renderSwarmDetail();
 }
 
+// Shows text another device should read (this node's peer id or address) as a QR code, with the
+// text itself to copy beside it.
+export function showQrDialog({ title, text, label, caption }: { title: string; text: string; label: string; caption: string }) {
+  const figure = qrFigure({ text, label, caption });
+  openDialog({
+    title,
+    titleTag: 'h3',
+    body: `<div class="qr-dialog">${figure || '<p class="muted">Too long for a QR code: copy it instead.</p>'}<code class="qr-dialog__text">${esc(text)}</code>
+      <div class="modal-actions">${button({ tip: 'Copy it', label: 'Copy', data: { action: 'copy' } })}${button({ tip: 'Close this', label: 'Done', kind: 'primary', data: { close: true } })}</div></div>`,
+    actions: { copy: control => copyText(control, text) },
+  });
+}
+
 async function groupAction(endpoint, body, done) {
   try {
     const result = await sendRequest(endpoint, body);
@@ -320,6 +338,9 @@ export function mountGroups() {
 
   $('s-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget as HTMLElement, getState().node.peer_id));
   $('g-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget as HTMLElement, getState().node.peer_id));
+  for (const id of ['g-qr-id', 's-qr-id']) {
+    $(id).addEventListener('click', () => getState().node && showQrDialog({ title: 'Your peer ID', text: getState().node.peer_id, label: 'QR code of your peer ID', caption: 'Scan it on the device that invites or pairs you' }));
+  }
   $('g-create').addEventListener('click', async () => {
     const created = await groupAction(createGroup, { name: $<HTMLInputElement>('g-new-name').value }, 'Group created — invite peers from its details below');
     if (created) {

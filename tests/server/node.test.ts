@@ -625,6 +625,24 @@ test('the activity export writes credit as exact decimal credits, from one base 
   assert.deepEqual(Object.fromEntries(rows.map(row => [column(row, 'model_id'), column(row, 'served_credits')])),
     Object.fromEntries(Object.entries(served).map(([modelId, [, text]]) => [modelId, text])));
   assert.ok(rows.every(row => column(row, 'used_credits') === '0'));
+  assert.ok(rows.every(row => column(row, 'prompt_tokens') === '0' && column(row, 'reply_tokens') === '1'), 'each row carries the tokens of its requests');
+
+  const log = await (await fetch(`${node.url}/api/activity/requests?days=7&limit=2`)).json();
+  assert.deepEqual([log.days, log.total, log.truncated, log.requests.length], [7, 4, true, 2]);
+  assert.ok(log.requests.every(row => row.direction === 'served' && row.peer_id === peer.peerId && row.reply_tokens === 1));
+  assert.equal((await fetch(`${node.url}/api/activity/requests?days=7&limit=0`)).status, 400);
+});
+
+test('the settings\' defaults are every setting but engine keys, and putting them back is a valid change', { timeout: TIMEOUT_MS }, async t => {
+  const node = await startNode(t, ALONE);
+  const defaults = await (await fetch(`${node.url}/api/settings/defaults`)).json();
+  assert.ok(!Object.hasOwn(defaults, 'engine_keys'));
+  assert.equal(defaults.peer_images, false);
+  assert.deepEqual(Object.keys(defaults).sort(), Object.keys(DEFAULT_SETTINGS).filter(key => key !== 'engine_keys').sort());
+  // What the page's reset sends: the defaults of the settings in force, own machines left alone.
+  const { own_machines: _own, ...reset } = defaults;
+  const saved = await request(node, 'PUT', '/api/settings', { ...reset, nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {

@@ -4,8 +4,15 @@ import { button } from '../../components/button.ts';
 import { copyButton } from '../../components/copy-button.ts';
 import { emptyState } from '../../components/empty-state.ts';
 import { stateChip } from '../../components/state-chip.ts';
-import { downloadStrip } from '../../components/download-strip.ts';
-import { FILES_COLUMNS, FORMAT_LABELS, textSort } from '../../shared/ui/table-sort.ts';
+import { downloadStrip, pauseButton } from '../../components/download-strip.ts';
+import { tag } from '../../components/badge.ts';
+import { quantizationNamedIn } from '../../shared/models/quantization.ts';
+import { MEMORY_FIT_TEXT, memoryFit, memoryRoom } from '../../shared/ui/memory-fit.ts';
+import { downloadEta } from '../../shared/ui/download-eta.ts';
+import { FILES_COLUMNS, FORMAT_LABELS, rankSort, textSort } from '../../shared/ui/table-sort.ts';
+
+// The memory column sorts what fits first, then what is tight, then what is too large.
+const FIT_ORDER = rankSort(['fits', 'tight', 'too-large']);
 import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
 import { icon } from '../../components/icon.ts';
@@ -13,7 +20,7 @@ import { $, part } from '../../components/dom.ts';
 import { sortableTable } from '../../components/data-table.ts';
 import { facts } from '../models/model-facts.ts';
 import { findLivePoolMatch } from '../gpu-pool/pool-models.ts';
-import { isActiveDownload, transfersPanel } from '../models/model-pane.ts';
+import { downloadDetail, isActiveDownload, isUnfinishedDownload, transfersPanel } from '../models/model-pane.ts';
 import { discoverDownloadFor, discoverFilesCache, selectedDiscoverItem } from './discover-list.ts';
 
 export function renderDiscoverDetail() {
@@ -48,9 +55,23 @@ export function renderDiscoverDetail() {
     ? button({ label: 'Split across GPUs', html: icon('pool'), small: true, tip: 'Split this model across multiple GPUs in GPU Pool with shard-only downloads', data: { discoverPool: item.repo } })
     : '';
   const label = item.repo ?? item.name;
+  const hasToken = Boolean(getState().node?.has_hf_token);
+  // A gated repository opens with the owner's token once its terms were accepted on Hugging Face.
+  const gatedBlocked = Boolean(item.gated) && !hasToken && !item.swarm_downloadable;
+  const updated = item.last_modified && !Number.isNaN(Date.parse(item.last_modified)) ? new Date(item.last_modified).toLocaleDateString() : '';
+  const about = [
+    item.pipeline_tag ? tag(item.pipeline_tag, { title: 'The task its Hugging Face page names' }) : '',
+    updated ? `<span class="muted" title="${esc(item.last_modified)}">${esc(`Updated ${updated}`)}</span>` : '',
+  ].filter(Boolean).join(' ');
+  const gatedNote = !item.gated || item.swarm_downloadable
+    ? ''
+    : hasToken
+      ? `<div class="strip"><span class="muted">${esc('Gated: downloads and file lists use your Hugging Face token, sent to huggingface.co only.')}</span></div>`
+      : `<div class="strip strip--warn"><span class="strip__icon">${icon('alert')}</span><span>${esc('Gated: accept its terms on its Hugging Face page, then add a Hugging Face token in Settings to download it.')}</span><span class="spacer"></span>${button({ label: 'Add token', small: true, tip: 'Open Settings at the Hugging Face token', data: { discoverHfToken: true } })}</div>`;
   const header = `<div class="strip">
       <strong>${esc(label)}</strong>
       ${copyButton(label)}
+      ${about}
       ${swarmNote}
       <span class="spacer"></span>
       ${liveChatBtn}
@@ -59,13 +80,8 @@ export function renderDiscoverDetail() {
     </div>`;
 
   let dlStrip = '';
-  if (isActiveDownload(dl)) {
-    const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
-    const via = dl.source === 'huggingface' ? 'Hugging Face' : plural(dl.peers, 'peer');
-    const detail = dl.status === 'verifying'
-      ? 'Verifying files…'
-      : `${pct}% · ${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'}${dl.bytes_per_second ? ` · ${fmtSize(dl.bytes_per_second)}/s` : ''} · ${via}`;
-    dlStrip = `<div class="strip">${downloadStrip({ modelId: dl.model_id, pct, status: dl.status, detail })}</div>`;
+  if (isUnfinishedDownload(dl)) {
+    dlStrip = `<div class="strip">${downloadStrip({ modelId: dl.model_id, pct: downloadEta(dl).pct, status: dl.status, detail: downloadDetail(dl) })}</div>`;
   } else if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
     const serveBtn = mlxCmd ? copyButton(mlxCmd, { label: 'Copy MLX command' }) : '';
@@ -92,7 +108,7 @@ export function renderDiscoverDetail() {
       ['License', esc(item.license ?? 'Not stated')],
       ['Fingerprint', `<span class="mono">${esc(item.swarm_model_id.slice(0, 16))}…</span> ${copyButton(item.swarm_model_id, { label: 'Copy ID' })}`],
     ]);
-    part('discover-detail').html = header + dlStrip + p2pStrip + swarmFacts;
+    part('discover-detail').html = header + gatedNote + dlStrip + p2pStrip + swarmFacts;
     return;
   }
 
@@ -101,14 +117,14 @@ export function renderDiscoverDetail() {
     return;
   }
   if (!entry || entry.loading) {
-    part('discover-detail').html = `${header}${dlStrip}${emptyState(`Loading verified files for ${item.repo}…`)}`;
+    part('discover-detail').html = `${header}${gatedNote}${dlStrip}${emptyState(`Loading verified files for ${item.repo}…`)}`;
     return;
   }
   if (entry.error) {
     const fallbackP2p = item.swarm_downloadable && !isActiveDownload(dl)
       ? `<div class="strip">${button({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P (${fmtSize(item.file_bytes) || 'verified'})`, html: icon('download'), small: true, kind: 'primary', data: { discoverP2p: item.swarm_model_id } })}<span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
       : emptyState('', { html: `${stateChip(entry.error, 'err')} ${button({ tip: 'Ask Hugging Face again', label: 'Retry', small: true, data: { discoverRetry: item.repo } })}` });
-    part('discover-detail').html = header + dlStrip + fallbackP2p;
+    part('discover-detail').html = header + gatedNote + dlStrip + fallbackP2p;
     return;
   }
   const { data } = entry;
@@ -118,8 +134,10 @@ export function renderDiscoverDetail() {
   const multiPick = (data.kind === 'gguf' && ggufs.length > 1) || (data.kind === 'rad' && rads.length > 1);
   const rawRows = multiPick ? (data.kind === 'gguf' ? ggufs : rads) : data.files;
   const rows: any[] = rawRows;
+  // A bundle of several files loads as one model: its weights files together are what must fit.
+  const totalWeights = data.files.filter(f => /\.(?:gguf|safetensors|rad)$/i.test(f.name)).reduce((sum, f) => sum + (f.size || 0), 0);
 
-  const bundleAction = !multiPick && !item.gated
+  const bundleAction = !multiPick && !gatedBlocked
     ? `<div class="strip">
         ${button({ tip: 'Download every verified file of this repository', label: `Download (${fmtSize(totalBytes) || '—'})`, html: icon('download'), small: true, kind: 'primary', data: { discoverPull: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}
         <span class="muted">${plural(data.files.length, 'safe static file')} · verified by SHA-256.</span>
@@ -128,8 +146,13 @@ export function renderDiscoverDetail() {
       ? `<div class="strip"><span class="muted">Pick a quantization file below to download (${plural(rows.length, 'file')} available; verified by official LFS SHA-256).</span></div>`
       : '';
 
+  const room = memoryRoom(getState().node?.pipeline);
+  const isWeights = f => /\.(?:gguf|safetensors|rad)$/i.test(f.name);
+  const hasGguf = rows.some(f => f.name.toLowerCase().endsWith('.gguf'));
   const filesColumns = [
     ...FILES_COLUMNS,
+    ...(hasGguf ? [{ key: 'quant', label: 'Quant', head: 'fit', title: 'As the file name states it: a guess until the file itself is read', sort: f => textSort(quantizationNamedIn(f.name)?.label ?? '') }] : []),
+    ...(room ? [{ key: 'fits', label: 'Memory', head: 'fit', title: 'Whether it fits this device\'s memory with room for its context (about a fifth more than the file)', sort: f => FIT_ORDER(isWeights(f) ? memoryFit(multiPick ? f.size : totalWeights, room) : null) }] : []),
     { key: 'sha256', label: 'SHA-256', head: 'fit wide', sort: f => textSort(f.sha256) },
     ...(multiPick ? [{ key: 'action', label: 'Action', head: 'fit', plain: true }] : []),
   ];
@@ -138,9 +161,9 @@ export function renderDiscoverDetail() {
     let fileAct = '';
     if (multiPick) {
       const existingLocal = (getState().node?.managed_engine?.available_models ?? []).find(m => m.name === f.name);
-      if (isActiveDownload(fileDl)) {
-        const pct = fileDl.total_bytes ? Math.min(100, Math.round(100 * fileDl.downloaded_bytes / fileDl.total_bytes)) : 0;
-        fileAct = `<td class="fit"><span class="mono">${esc(pct)}%</span> ${button({ tip: 'Stop downloading this file', label: 'Cancel', small: true, data: { downloadCancel: fileDl.model_id } })}</td>`;
+      if (isUnfinishedDownload(fileDl)) {
+        const { pct } = downloadEta(fileDl);
+        fileAct = `<td class="fit"><span class="mono">${esc(fileDl.status === 'paused' ? `Paused ${pct}%` : fileDl.status === 'verifying' ? 'Verifying…' : `${pct}%`)}</span> ${pauseButton(fileDl.model_id, fileDl.status)} ${button({ tip: 'Stop downloading this file and delete what arrived', label: 'Cancel', small: true, data: { downloadCancel: fileDl.model_id } })}</td>`;
       } else if (fileDl?.status === 'completed' || existingLocal) {
         const localPath = fileDl?.path || existingLocal?.path;
         const isGguf = f.name.toLowerCase().endsWith('.gguf');
@@ -151,19 +174,29 @@ export function renderDiscoverDetail() {
           : `<td class="fit">${stateChip('Saved', 'ok')}${delFileBtn}</td>`;
       } else {
         const btnLabel = f.name.toLowerCase().endsWith('.gguf') ? 'Download & Run' : 'Download';
-        fileAct = `<td class="fit">${button({ tip: 'Download this verified file', label: btnLabel, html: icon('download'), small: true, kind: 'primary', data: { discoverPullFile: f.name, discoverRepo: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}</td>`;
+        fileAct = `<td class="fit">${button({ tip: gatedBlocked ? 'Gated: add a Hugging Face token in Settings first' : 'Download this verified file', label: btnLabel, html: icon('download'), small: true, kind: 'primary', disabled: gatedBlocked, data: { discoverPullFile: f.name, discoverRepo: item.repo, discoverRev: data.commit ?? getState().discoverRevision } })}</td>`;
       }
     }
     const shaCell = f.sha256
       ? `<span class="copyable"><span class="mono muted" title="${esc(f.sha256)}">${esc(`${f.sha256.slice(0, 12)}…`)}</span>${copyButton(f.sha256, { kind: 'inline' })}</span>`
       : '<span class="muted">—</span>';
+    const guessed = hasGguf ? quantizationNamedIn(f.name) : null;
+    const quantCell = hasGguf
+      ? `<td class="fit"${guessed ? ' title="Read from the file name, not from the file: a guess"' : ' data-empty'}>${guessed ? `${esc(guessed.label)} <span class="muted">${esc('guess')}</span>` : '—'}</td>`
+      : '';
+    const fit = room && isWeights(f) ? memoryFit(multiPick ? f.size : totalWeights, room) : null;
+    const fitCell = room
+      ? `<td class="fit"${fit ? '' : ' data-empty'}>${fit ? stateChip(MEMORY_FIT_TEXT[fit].label, MEMORY_FIT_TEXT[fit].tone, { title: `${multiPick ? 'This file' : 'The model\'s weights'} (${fmtSize(multiPick ? f.size : totalWeights)}) with about a fifth more for context, against ${fmtSize(room)} of memory` }) : '—'}</td>`
+      : '';
     return `<tr>
       <td title="${esc(f.name)}"><code>${esc(f.name)}</code></td>
       <td class="fit num">${esc(fmtSize(f.size) || '—')}</td>
+      ${quantCell}
+      ${fitCell}
       <td class="fit wide">${shaCell}</td>
       ${fileAct}
     </tr>`;
   } }) : emptyState('No supported static GGUF, RAD, or safetensors files found at the top level of this repository.');
 
-  part('discover-detail').html = header + dlStrip + bundleAction + filesTable;
+  part('discover-detail').html = header + gatedNote + dlStrip + bundleAction + filesTable;
 }

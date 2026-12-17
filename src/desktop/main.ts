@@ -7,15 +7,16 @@
 //                way out, closing the node first)
 //   window/      main-window.ts (the window), window-security.ts (what it may do)
 //   system/      external-links.ts (uswarm: links), shell-bridge.ts (what the node
-//                may ask of the desktop)
-//   menus/       app-menus.ts (tray and application menu)
+//                may ask of the desktop), desktop-notifications.ts and event-notices.ts
+//                (notifications for what the node does, when the owner turned them on)
+//   menus/       app-menus.ts (tray and application menu), tray-status.ts (its activity line)
 //   updates/     app-updates.ts (the app's own updates), mac-updater.ts
 //
 // No top-level await here: Playwright's Electron loader deadlocks on it.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
+import { app, clipboard, powerMonitor, powerSaveBlocker, shell } from 'electron';
 
 import { startApp } from '../server/app.ts';
 import { APP_USER_MODEL_ID, ICON, IN_BACKGROUND, PORT, POWER_EVENTS, startsHidden } from './lifecycle/environment.ts';
@@ -23,6 +24,7 @@ import { guardBrokenStdio, moveEarlierDataFolder, keepRendererAwake } from './li
 import { Shutdown } from './lifecycle/shutdown.ts';
 import { createAppMenus } from './menus/app-menus.ts';
 import { ExternalLinks, extractProtocolUrl, registerProtocolClient } from './system/external-links.ts';
+import { notifyNodeEvents } from './system/desktop-notifications.ts';
 import { createShellBridge } from './system/shell-bridge.ts';
 import { AppUpdates } from './updates/app-updates.ts';
 import { MainWindow } from './window/main-window.ts';
@@ -54,7 +56,7 @@ async function run() {
   await app.whenReady();
   const appNapBlockerId = powerSaveBlocker.start('prevent-app-suspension');
   const mainWindow = new MainWindow({ icon: ICON, inBackground: IN_BACKGROUND });
-  let openWindow = () => {};
+  let openWindow = (_route?: string) => {};
   let shutdown = null;
   const updates = new AppUpdates({ onNotifyClick: () => openWindow() });
 
@@ -88,7 +90,7 @@ async function run() {
   updates.on('changed', () => facade.shellChanged());
 
   shutdown = new Shutdown({ node, updates, mainWindow, appNapBlockerId });
-  openWindow = () => mainWindow.show(node.url);
+  openWindow = (route = '') => mainWindow.show(node.url, route);
 
   registerProtocolClient(app);
   links.handleWith(url => {
@@ -102,18 +104,23 @@ async function run() {
 
   app.setAboutPanelOptions({ applicationName: 'µSwarm', applicationVersion: app.getVersion(), website: DOCS_URL, iconPath: ICON });
   tray = createAppMenus(facade, {
-    openWindow,
+    openWindow: () => openWindow(),
+    openChat: () => openWindow('chat'),
+    openSettings: () => openWindow('settings'),
+    copyPeerId: () => clipboard.writeText(facade.state().peer_id),
     toggleSharing: () => facade.toggleSharing(),
     checkForUpdates: () => updates.check(),
     restartToUpdate: () => shutdown.installUpdate(),
     quit: () => app.quit(),
     openDocs: () => shell.openExternal(DOCS_URL),
+    showShortcuts: () => openWindow('shortcuts'),
     showAbout: () => app.showAboutPanel(),
   });
+  notifyNodeEvents(facade, { icon: ICON, onClick: () => openWindow() });
   // A packaged app carries its icon; run from source, macOS would show Electron's.
   if (process.platform === 'darwin' && IN_BACKGROUND) app.setActivationPolicy('accessory');
   else if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
-  app.on('activate', openWindow);
+  app.on('activate', () => openWindow());
   app.on('second-instance', (_event, argv) => {
     const url = extractProtocolUrl(argv);
     if (url) links.dispatch(url);

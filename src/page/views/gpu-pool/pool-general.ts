@@ -9,7 +9,8 @@ import { emptyState } from '../../components/empty-state.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { facts } from '../models/model-facts.ts';
-import { findLivePoolMatch, swarmDisplayName } from './pool-models.ts';
+import { findLivePoolMatch, machineName, swarmDisplayName } from './pool-models.ts';
+import { getState } from '../../store/store.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
 
 export function renderPoolGeneral(view: PoolSnapshot) {
@@ -125,6 +126,30 @@ export function renderPoolGeneral(view: PoolSnapshot) {
         ? `${stateChip('Live', 'ok')} <span>${esc(liveMatch.name)} on ${esc(liveMatch.source)}${liveMatch.tps ? ` · ${esc(String(liveMatch.tps))} tok/s` : ''}</span> ${button({ tip: `Open ${liveMatch.name} in Chat without downloading`, label: 'Open in Chat', kind: 'inline', data: { poolOpenChat: liveMatch.modelId } })}`
         : null;
 
+      // While a pool runs: how its work is split for payout, how many replicas serve it, how often a
+      // helper was replaced, and what the tuner measured of the links and the speculation.
+      const runFacts: [string, string][] = [];
+      if (selRunning) {
+        const selfId = getState().node?.peer_id;
+        const shares = Array.isArray(pipeline.payout_shares) ? pipeline.payout_shares : [];
+        runFacts.push(['Payout split', shares.length
+          ? shares.map(s => `${esc(s.peer_id === selfId ? 'This device' : machineName(s.peer_id))} <span class="mono">${esc(String(s.share_pct))}%</span> <span class="muted">(${esc(plural(Number(s.layers) || 0, 'layer'))})</span>`).join(' · ')
+          : '<span class="muted">This device alone</span>']);
+        runFacts.push(['Replicas', esc(plural(Number(pipeline.replicas) || 1, 'replica'))]);
+        runFacts.push(['Failovers', Number(pipeline.failover_count) > 0
+          ? `<span class="mono">${esc(String(pipeline.failover_count))}</span> <span class="muted">helpers replaced since the pool started</span>`
+          : '<span class="muted">None</span>']);
+        const tuner = pipeline.tuner;
+        runFacts.push(['Tuner', tuner
+          ? `<span class="mono">${esc([
+              tuner.link_mbps ? `${tuner.link_mbps} Mbit/s link` : '',
+              tuner.accept_rate !== null && tuner.accept_rate !== undefined ? `${Math.round(tuner.accept_rate * 100)}% drafts accepted` : '',
+              tuner.spec_k ? `${tuner.spec_k} draft tokens` : '',
+              tuner.microbatch_depth_b16 ? `micro-batch ${tuner.microbatch_depth_b16}` : '',
+            ].filter(Boolean).join(' · ') || 'Measuring…')}</span>`
+          : '<span class="muted">—</span>']);
+      }
+
       part('pool-general-facts').html = facts([
         ['Status', statusFact],
         ...(liveFact ? [['Also live', liveFact] as [string, string]] : []),
@@ -139,6 +164,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
         ['Speculative', esc(specFact)],
         ['Wire format', `<span class="mono">${esc(wireFact)}</span>`],
         ['Local endpoint', endpointFact],
+        ...runFacts,
         ['Runtime', esc(pipeline.env?.label || 'Auto')],
       ]);
     }

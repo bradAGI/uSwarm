@@ -27,6 +27,7 @@ import { rangeText, rowTransferTag } from './model-pane.ts';
 import { renderModels } from './models-view.ts';
 import { hideRowMenu } from './row-menu.ts';
 import { checkbox } from '../../components/switch.ts';
+import { selectHeadCell } from './model-bulk.ts';
 
 const sharingRequested = model => model.share_requested || getState().node.groups.some(group => group.shared_models.includes(model.name));
 
@@ -257,7 +258,7 @@ export function sortedModels(models) {
 }
 
 export function renderModelColumns() {
-  part('models-columns').html = headerCells(shownColumns(), getState().modelView) + columnsGearCell('models-col-gear', 'Choose columns', 'column-menu');
+  part('models-columns').html = selectHeadCell() + headerCells(shownColumns(), getState().modelView) + columnsGearCell('models-col-gear', 'Choose columns', 'column-menu');
 }
 
 // The header's menu of columns, opened by a right-click, the gear button, or from the keyboard at `x`, `y` in the

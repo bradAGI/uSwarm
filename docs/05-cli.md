@@ -85,7 +85,8 @@ These five are not settings; give them at each start:
 | `--log-format <format>` | `text` (default), or `json`: one object per line with `time`, `level`, `scope`, `msg`, and `request_id` and `err` where they apply |
 
 An engine's key is never an option: give it in `USWARM_ENGINE_KEYS`
-([Keys](04-engines.md#keys)). The node removes it from the environment before starting anything.
+([Keys](04-engines.md#keys)), and a Hugging Face token for gated repositories in `USWARM_HF_TOKEN`.
+The node removes both from the environment before starting anything.
 
 **Output.** On a terminal, `start` prints a banner and a summary: the page, the OpenAI and Anthropic
 base URLs, the peer id, the data directory and the engines. When stdout is a program, its first
@@ -178,8 +179,8 @@ The node refused the change (HTTP 400):
   JSON.
 - `set` reads the value as JSON when it is JSON (`5`, `true`, `["a","b"]`), and as text otherwise;
   `'"123"'` is the text 123. A refused change saves nothing and names each setting at fault.
-- Secrets never appear: `engine_keys` shows `(set)` for engines that have a key, and is set only from stdin:
-  `uswarm config set engine_keys - < keys.json`.
+- Secrets never appear: `engine_keys` shows `(set)` for engines that have a key, and `hf_token` shows
+  `(set)` when there is one. Both are set only from stdin: `uswarm config set engine_keys - < keys.json`.
 
 ## keys
 

@@ -1,5 +1,5 @@
 // Chat: asking for a reply and writing it as it streams in, and the composer and message actions.
-import { needsChatApproval, requestMessages, requestRouting, revokeChatApproval } from '../../shared/ui/conversations.ts';
+import { acceptedSampling, acceptsImages, acceptsThinking, branchAt, needsChatApproval, requestRouting, requestSampling, requestTurns, revokeChatApproval, switchBranch, withImageParts } from '../../shared/ui/conversations.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { redactMessages, restoreRedactedText } from '../../shared/ui/prompt-redaction.ts';
 import type { RedactionFinding } from '../../shared/ui/prompt-redaction.ts';
@@ -9,6 +9,8 @@ import { confirmStartOrChatLive } from '../gpu-pool/pool-controls.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
 import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conversations.ts';
+import { attachments, clearAttachments, mountAttachments, renderAttachments } from './attachments.ts';
+import { mountPresets } from './presets.ts';
 import { getState, update } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { button } from '../../components/button.ts';
@@ -82,8 +84,12 @@ function confirmRedactionDialog(findings: RedactionFinding[], destination: strin
 // conversation in place and redraws the messages as it goes, all in this one function. A framework
 // would keep the reply being written in the store and let the message list draw it.
 // Has the conversation's model answer its messages as they stand.
-async function requestReply(conversation, prompt = '') {
+// `prompt` and `images` are a new message (sent in place of the one being edited, if any); with
+// neither, the conversation is answered again from its last message of the owner's.
+async function requestReply(conversation, prompt = '', images: string[] = []) {
   const model = chatModel(conversation);
+  const editing = editedIndex(conversation);
+  const message = (prompt || images.length > 0) && { role: 'user', content: prompt, ...(images.length > 0 && acceptsImages(model) && { images: [...images] }) };
   const destination = model && offDeviceDestination(model);
   if (model && needsChatApproval(conversation, model.model_id, destination)) {
     const recipient = model.local ? destination : 'any peer serving this model';
@@ -103,12 +109,13 @@ async function requestReply(conversation, prompt = '') {
 
   // Scan outgoing messages locally for secrets / PII whenever sending off-device.
   let redactionMap: Map<string, string> | null = null;
-  let redactedOutgoing: { role: string; content: string }[] | null = null;
+  let redactedOutgoing: ReturnType<typeof requestTurns> | null = null;
   if (model && destination) {
-    const previewMsgs = prompt
-      ? [...(getState().editingLastMessage ? conversation.messages.slice(0, lastUserIndex(conversation)) : conversation.messages), { role: 'user', content: prompt }]
+    const previewMsgs = message
+      ? [...(editing !== null ? conversation.messages.slice(0, editing) : conversation.messages), message]
       : conversation.messages.slice(0, lastUserIndex(conversation) + 1);
-    const scanned = redactMessages(requestMessages({ system: conversation.system, messages: previewMsgs }));
+    // Only text is scanned; images go beside the redacted text (withImageParts) as they are.
+    const scanned = redactMessages(requestTurns({ system: conversation.system, messages: previewMsgs }));
     if (scanned.findings.length > 0) {
       const decision = await confirmRedactionDialog(scanned.findings, destination);
       if (decision === 'cancel') return;
@@ -125,11 +132,13 @@ async function requestReply(conversation, prompt = '') {
   }
 
   // Canceling must leave the draft and any reply being edited or regenerated intact.
-  if (prompt) {
-    if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
-    update({ editingLastMessage: false });
-    conversation.messages.push({ role: 'user', content: prompt });
+  if (message) {
+    // An edit keeps what it replaces as another version of the conversation from that message on.
+    if (editing !== null) branchAt(conversation, editing, message);
+    else conversation.messages.push(message);
+    update({ editingIndex: null });
     ($('chat-prompt') as HTMLTextAreaElement).value = '';
+    clearAttachments();
   } else conversation.messages.length = lastUserIndex(conversation) + 1;
   update({ pinnedToEnd: true });
   if (destination && model.model_id) {
@@ -143,12 +152,16 @@ async function requestReply(conversation, prompt = '') {
   // The name goes with the id: a model keeps its name when its file has been read and its id changes.
   Object.assign(conversation, { model_id: model.model_id, model_name: model.name });
   const maxTokens = sanitizeMaxTokens();
+  // Only a model known to reason is asked not to; the switch is hidden for any other.
+  const thinks = acceptsThinking(model);
   const body = {
-    model: model.model_id, messages: redactedOutgoing ?? requestMessages(conversation), max_tokens: maxTokens,
-    ...(conversation.thinking === false && { reasoning_effort: 'none' }),
+    model: model.model_id, messages: withImageParts(redactedOutgoing ?? requestTurns(conversation), { images: acceptsImages(model) }), max_tokens: maxTokens,
+    ...(thinks && conversation.thinking === false && { reasoning_effort: 'none' }),
+    // Only the sampling the owner set for this conversation, and only what the model honors.
+    ...requestSampling(conversation, acceptedSampling(model)),
     ...requestRouting(conversation, getState().node.route_sorts, model),
   };
-  const reply: ReplyMessage = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, thinking: conversation.thinking !== false, pending: true };
+  const reply: ReplyMessage = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, thinking: thinks && conversation.thinking !== false, pending: true };
   conversation.messages.push(reply);
   const stop = new AbortController();
   inFlight.set(conversation.id, stop);
@@ -190,16 +203,24 @@ async function requestReply(conversation, prompt = '') {
   if (conversation === currentChat()) $('chat-announce').textContent = reply.stopped ? 'Reply stopped' : reply.content;
 }
 
+// The user message being edited in `conversation`, or null: an index that no longer names one is let go.
+function editedIndex(conversation) {
+  const index = getState().editingIndex;
+  return index !== null && conversation.messages[index]?.role === 'user' ? index : null;
+}
+
 function sendChat() {
   const conversation = currentChat();
   const prompt = ($('chat-prompt') as HTMLTextAreaElement).value.trim();
-  if (!prompt || inFlight.has(conversation.id)) return;
-  requestReply(conversation, prompt);
+  const images = acceptsImages(chatModel(conversation)) ? attachments : [];
+  if ((!prompt && !images.length) || inFlight.has(conversation.id)) return;
+  requestReply(conversation, prompt, images);
 }
 
 function stopEditing() {
-  update({ editingLastMessage: false });
+  update({ editingIndex: null });
   ($('chat-prompt') as HTMLTextAreaElement).value = '';
+  clearAttachments();
   renderComposer();
 }
 
@@ -225,13 +246,30 @@ const MESSAGE_ACTIONS = {
     renderThinkingSwitch();
     MESSAGE_ACTIONS.regenerate(conversation);
   },
+  // Any message of the owner's can be edited: sending starts a new branch from it (branchAt).
   edit(conversation, message) {
-    update({ editingLastMessage: true });
+    update({ editingIndex: conversation.messages.indexOf(message) });
     ($('chat-prompt') as HTMLTextAreaElement).value = message.content;
+    attachments.splice(0, Infinity, ...(message.images ?? []));
+    renderAttachments(acceptsImages(chatModel(conversation)));
     renderComposer();
     $('chat-prompt').focus();
   },
+  'branch-prev': (conversation, message) => showBranch(conversation, message, -1),
+  'branch-next': (conversation, message) => showBranch(conversation, message, 1),
 };
+
+// Shows the version before or after the one shown at `message`'s fork.
+function showBranch(conversation, message, step) {
+  const index = conversation.messages.indexOf(message);
+  switchBranch(conversation, index, message.fork.at + step);
+  update({ editingIndex: null });
+  conversationChanged(conversation);
+  // The keyboard stays on the switcher, which was drawn again.
+  const act = step < 0 ? 'branch-prev' : 'branch-next';
+  const switcher = $('chat-messages').querySelector<HTMLElement>(`[data-index="${index}"] [data-act="${act}"]`);
+  (switcher && !(switcher as HTMLButtonElement).disabled ? switcher : $('chat-messages').querySelector<HTMLElement>(`[data-index="${index}"] .chat-branch [data-act]:not([disabled])`))?.focus();
+}
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountComposer() {
@@ -243,9 +281,11 @@ export function mountComposer() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendChat();
-    } else if (e.key === 'Escape' && getState().editingLastMessage) stopEditing();
+    } else if (e.key === 'Escape' && getState().editingIndex !== null) stopEditing();
   });
   $('chat-edit-cancel').addEventListener('click', stopEditing);
+  mountAttachments(() => acceptsImages(chatModel()));
+  mountPresets();
   $('chat-stop').addEventListener('click', () => {
     inFlight.get(chats.current)?.abort();
     $('chat-prompt').focus();
@@ -264,7 +304,7 @@ export function mountComposer() {
     inFlight.get(conversation.id)?.abort();
     conversation.messages = [];
     revokeChatApproval(conversation);
-    update({ editingLastMessage: false });
+    update({ editingIndex: null });
     conversationChanged(conversation);
   });
   $('chat-messages').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
@@ -314,7 +354,7 @@ export function mountComposer() {
       ($('chat-prompt') as HTMLTextAreaElement).value = sample.textContent;
       sendChat();
     } else if (codeCopy) copyText(codeCopy, codeCopy.closest('.md-code').querySelector('code').textContent);
-    else if (action) MESSAGE_ACTIONS[action.dataset.act](conversation, conversation.messages[action.closest<HTMLElement>('[data-index]').dataset.index], action);
+    else if (action && !(action as HTMLButtonElement).disabled) MESSAGE_ACTIONS[action.dataset.act](conversation, conversation.messages[action.closest<HTMLElement>('[data-index]').dataset.index], action);
   });
   $('chat-messages').addEventListener('scroll', (e: Event & { currentTarget: HTMLElement }) => {
     const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;

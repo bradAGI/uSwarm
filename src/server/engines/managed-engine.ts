@@ -42,6 +42,27 @@ const LLAMA_SERVER_INFO = OTHER_ENGINES.find(e => e.binary === 'llama-server') ?
   },
 };
 
+// How llama-server is started, beside its model: the context window in tokens (`-c`, 0 for the
+// model's own) and the layers put on the GPU (`-ngl`, -1 to leave it to llama-server). Each is the
+// owner's setting (`managed_ctx_size`, `managed_gpu_layers`) unless a start names its own.
+export interface ManagedStartOptions {
+  ctxSize?: number;
+  gpuLayers?: number;
+}
+
+// The arguments llama-server is started with for `modelPath` on `port`.
+export function llamaServerArgs(modelPath: string, port: number, { ctxSize = 0, gpuLayers = -1 }: ManagedStartOptions = {}): string[] {
+  return [
+    '-m', modelPath,
+    '--host', '127.0.0.1',
+    '--port', String(port),
+    '--jinja',
+    '--metrics',
+    ...(ctxSize > 0 ? ['-c', String(ctxSize)] : []),
+    ...(gpuLayers >= 0 ? ['-ngl', String(gpuLayers)] : []),
+  ];
+}
+
 export class ManagedEngineError extends UswarmError {
   static code = 'managed_engine_refused' as const;
 
@@ -85,7 +106,7 @@ export function pickLlamaCppRelease(releases, platform = process.platform, arch 
   return null;
 }
 
-async function freeLoopbackPort() {
+async function freeLoopbackPort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer();
     srv.once('error', reject);
@@ -177,6 +198,8 @@ export class ManagedEngine extends EventEmitter {
   #env;
   #homeDir;
   #detectSystem;
+  #options: () => ManagedStartOptions;
+  #running: ManagedStartOptions | null = null;
   #status = 'not_installed';
   #source = null;
   #binaryPath = null;
@@ -201,6 +224,17 @@ export class ManagedEngine extends EventEmitter {
     env = process.env,
     homeDir = homedir(),
     detectSystem = true,
+    options = () => ({}),
+  }: {
+    dataDir: string;
+    modelsDir: string | (() => string | null);
+    releaseApiUrl?: string;
+    platform?: NodeJS.Platform;
+    arch?: string;
+    env?: NodeJS.ProcessEnv;
+    homeDir?: string;
+    detectSystem?: boolean;
+    options?: () => ManagedStartOptions;
   }) {
     super();
     this.#installDir = join(dataDir, 'engines', 'llama-cpp');
@@ -211,6 +245,7 @@ export class ManagedEngine extends EventEmitter {
     this.#env = env;
     this.#homeDir = homeDir;
     this.#detectSystem = detectSystem;
+    this.#options = options;
   }
 
   get #binaryName() {
@@ -240,6 +275,9 @@ export class ManagedEngine extends EventEmitter {
       url: this.#url,
       model_path: this.#modelPath,
       model_name: this.#modelName,
+      // The context window and GPU layers the running engine was started with (0 and -1: llama-server's own); null while stopped.
+      ctx_size: this.#running?.ctxSize ?? null,
+      gpu_layers: this.#running?.gpuLayers ?? null,
       error: this.#error,
       available_models: this.#availableModels,
     };
@@ -392,7 +430,7 @@ export class ManagedEngine extends EventEmitter {
   }
 
   // Starts `llama-server` on `modelPath` (which must be a `.gguf` inside `models_dir`), or the first downloaded `.gguf`.
-  async start(modelPath = null) {
+  async start(modelPath = null, overrides: ManagedStartOptions = {}) {
     const modelsDir = this.#modelsDirFn();
     this.#availableModels = modelsDir ? await scanGgufFiles(modelsDir) : [];
 
@@ -424,13 +462,13 @@ export class ManagedEngine extends EventEmitter {
     this.#error = null;
     this.emit('changed');
 
-    const child = spawn(binary, [
-      '-m', chosen,
-      '--host', '127.0.0.1',
-      '--port', String(port),
-      '--jinja',
-      '--metrics',
-    ], {
+    const configured = this.#options();
+    const options = {
+      ctxSize: overrides.ctxSize ?? configured.ctxSize ?? 0,
+      gpuLayers: overrides.gpuLayers ?? configured.gpuLayers ?? -1,
+    };
+    this.#running = options;
+    const child = spawn(binary, llamaServerArgs(chosen, port, options), {
       env: childEnv(this.#env),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -453,6 +491,7 @@ export class ManagedEngine extends EventEmitter {
         this.#status = this.#binaryPath ? 'ready' : 'not_installed';
         this.#modelPath = null;
         this.#modelName = null;
+        this.#running = null;
       }
       this.emit('engines');
       this.emit('changed');
@@ -506,6 +545,7 @@ export class ManagedEngine extends EventEmitter {
         this.#status = this.#binaryPath ? 'ready' : 'not_installed';
         this.#modelPath = null;
         this.#modelName = null;
+        this.#running = null;
         this.emit('engines');
         this.emit('changed');
       }
@@ -525,6 +565,7 @@ export class ManagedEngine extends EventEmitter {
       this.#url = null;
       this.#modelPath = null;
       this.#modelName = null;
+      this.#running = null;
       this.#status = this.#binaryPath ? 'ready' : 'not_installed';
       this.emit('engines');
       this.emit('changed');

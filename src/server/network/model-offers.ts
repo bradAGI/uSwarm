@@ -3,7 +3,7 @@
 import { basePrice, boundedMultiplier, postedPrice, samePrice, steppedMultiplier, suggestedPrice } from '../../shared/economy/pricing.ts';
 import { CAPABILITIES } from '../../shared/protocol/protocol.ts';
 import { SERVICES } from '../../shared/models/model-status.ts';
-import { publicName } from '../engines/engine-registry.ts';
+import { publicName, thinks } from '../engines/engine-registry.ts';
 import { licenseKey } from '../models/license-terms.ts';
 import { mayShare, maySharePublicly } from '../models/licenses.ts';
 import { isUnseeded } from '../models/is-unseeded.ts';
@@ -46,10 +46,12 @@ export class ModelOffers {
   }
 
   // What peers are offered a local model for: what it showed it can do, but images only when
-  // the owner takes them from peers, since the content check cannot see them.
+  // the owner takes them from peers, since the content check cannot see them, and `thinking`
+  // when it reasons as its engine states it or as it showed (`thinks`). Only a model that was asked is offered anything.
   capabilitiesOffered(model) {
     const takesImages = this.#settings.get('peer_images');
-    return CAPABILITIES.filter(capability => model.capabilities?.[capability] === true && (capability !== 'images' || takesImages));
+    const can = capability => (capability === 'thinking' ? thinks(model) === true : model.capabilities?.[capability] === true);
+    return model.capabilities ? CAPABILITIES.filter(capability => can(capability) && (capability !== 'images' || takesImages)) : [];
   }
 
   // Whether strangers on the public network are offered a local model, as `offers` says for anyone.
@@ -196,6 +198,7 @@ export class ModelOffers {
       loaded: this.#loaded.of(model),
       ollama_tag: model.facts.source === OLLAMA_SOURCE ? model.name : null,
       capabilities: this.capabilitiesOffered(model),
+      sampling: model.sampling ?? [],
       downloadable: Boolean(sharingFiles && !this.isUnseeded(model) && this.transferSourceOf(model)),
     }));
     const seededOnly = this.seededModels(session).map(model => ({
@@ -208,6 +211,7 @@ export class ModelOffers {
       loaded: null,
       ollama_tag: null,
       capabilities: [],
+      sampling: [],
       downloadable: true,
     }));
     return [...engineModels, ...seededOnly];

@@ -121,7 +121,8 @@ export class ModelLibrary extends EventEmitter {
         fingerprint: facts.fingerprint,
         verified: Boolean(facts.fingerprint),
         hashing: facts.hashing,
-        capabilities: { chat: false, completions: false, embeddings: false, tools: false, images: false },
+        capabilities: { chat: false, completions: false, embeddings: false, tools: false, images: false, thinking: false },
+        sampling: [],
         seeded_only: true,
       });
     }

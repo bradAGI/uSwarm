@@ -1,5 +1,5 @@
 // Discover's controls: search, filters, sorting, tabs, the list and the detail pane.
-import { cancelModelDownload, dismissModelDownload, findModels } from '../../store/actions/models.ts';
+import { cancelModelDownload, dismissModelDownload, findModels, pauseModelDownload, resumeModelDownload } from '../../store/actions/models.ts';
 import { startManagedEngine } from '../../store/actions/settings.ts';
 import { nextSort } from '../../shared/ui/table-sort.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
@@ -14,6 +14,7 @@ import { wireTableSorts } from '../../components/data-table.ts';
 import { modelDownloadAction, setModelSeeding } from '../models/models-view.ts';
 import { findOnDht, renderWanted } from '../models/wanted.ts';
 import { managedEngineAction } from '../settings/engines.ts';
+import { showSettingsSection } from '../settings/settings-form.ts';
 import { discoverPaneControl, switchView } from '../shell/sidebar.ts';
 import { renderDiscoverDetail } from './discover-detail.ts';
 import {
@@ -82,6 +83,10 @@ export function mountDiscoverControls() {
   $('discover-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    const pause = e.target.closest<HTMLElement>('[data-download-pause]');
+    if (pause) return modelDownloadAction(pauseModelDownload, pause.dataset.downloadPause, pause);
+    const resume = e.target.closest<HTMLElement>('[data-download-resume]');
+    if (resume) return modelDownloadAction(resumeModelDownload, resume.dataset.downloadResume, resume);
     // A model already on this device is opened in the Library, not downloaded again.
     if (e.target.closest('[data-discover-library]')) return switchView('models', 'local');
     const p2p = e.target.closest<HTMLButtonElement>('[data-discover-p2p]');
@@ -154,6 +159,11 @@ export function mountDiscoverControls() {
     renderDiscoverDetail();
   });
   $('discover-detail').addEventListener('click', async (e: MouseEvent & { target: HTMLElement }) => {
+    if (e.target.closest('[data-discover-hf-token]')) {
+      switchView('settings');
+      showSettingsSection('general');
+      return $('s-hf_token').focus();
+    }
     const openChatId = e.target.closest<HTMLElement>('[data-discover-open-chat]')?.dataset.discoverOpenChat;
     if (openChatId) return openLiveChatModel(openChatId);
     const poolRepo = e.target.closest<HTMLElement>('[data-discover-pool]')?.dataset.discoverPool;
@@ -164,6 +174,10 @@ export function mountDiscoverControls() {
     if (startManaged) return managedEngineAction(startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    const pause = e.target.closest<HTMLElement>('[data-download-pause]');
+    if (pause) return modelDownloadAction(pauseModelDownload, pause.dataset.downloadPause, pause);
+    const resume = e.target.closest<HTMLElement>('[data-download-resume]');
+    if (resume) return modelDownloadAction(resumeModelDownload, resume.dataset.downloadResume, resume);
     const dlSeed = e.target.closest<HTMLElement>('[data-dl-toggle-seed]');
     if (dlSeed) {
       const key = dlSeed.dataset.dlToggleSeed;

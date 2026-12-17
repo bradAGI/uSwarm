@@ -58,6 +58,8 @@ export const ICONS = {
   folder: '<path d="M2 4.5v8h12v-6.5H7.5L6 4.5z"/>',
   cpu: '<rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6h2.5M1.5 10h2.5M12 6h2.5M12 10h2.5"/>',
   plug: '<path d="M6 2v3M10 2v3M4.5 5h7v3a3.5 3.5 0 0 1-7 0zM8 11.5V14"/>',
+  pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>',
+  paperclip: '<path d="M12.5 7.5l-4.8 4.8a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5a1 1 0 0 1-1.4-1.4L9.5 4.9"/>',
   offline: '<path d="M2 2l12 12M5.2 7.8a4.5 4.5 0 0 1 5.6 0M3 5.6A7.6 7.6 0 0 1 6 4.2M13 5.6a7.6 7.6 0 0 0-2.4-1.3M7 10.3a1.8 1.8 0 0 1 2 0"/>',
 } as const;
 

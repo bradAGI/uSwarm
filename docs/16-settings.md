@@ -6,10 +6,10 @@ The page puts them in these places:
 
 | Place | What is there |
 |---|---|
-| Settings → General | nickname, models folder, the page's design, license lookup, desktop start and updates |
+| Settings → General | nickname, models folder, the page's design, license lookup, export, import and reset of the settings, the server log and keyboard shortcuts, the Hugging Face token, desktop start, updates and notifications |
 | Settings → Engines | engines, their keys and folders, the built-in engine, the GPU Pool backend |
 | Settings → Sharing & seeding | sharing switches, desktop sharing rules |
-| Settings → Privacy | relay-only mode, the prompt and output shield |
+| Settings → Privacy | relay-only mode, serving peers' image requests (`peer_images`), blocked peers, the prompt and output shield |
 | Settings → Limits & rates | limits, spot checks, rates and Swarm Points |
 | Settings → Discovery | Nostr relays, DHT entry points, relay servers |
 | Settings → API | the keyed listener and API keys |
@@ -18,6 +18,10 @@ The page puts them in these places:
 | GPU Pool | pool, lending and cluster settings (cluster under **Tuning**) |
 
 **The page's design.** Settings → General → **Design** picks how the window is laid out: **Classic**, a compact torrent-client layout with details under each list and a status bar, or **Studio**, roomier, with an icon rail and the view's panel beside it (folded away by the chevron at its top right, a choice kept in this browser under `uswarm_sidebar`), a section list, details on the right and a system card in place of the status bar. It applies at once, is kept in this browser or desktop window only (like the theme, under `uswarm_design` in `localStorage`), and is not a node setting: it is never saved in `settings.json` or sent to the API. Studio uses the Geist fonts, bundled with the page under the SIL Open Font License (`src/page/fonts/OFL.txt`); nothing is fetched from the web.
+
+**Search.** The box at the top of Settings shows only the settings whose label or help holds every word typed, with the sections they are in, and says when nothing matches. Escape clears it.
+
+**Settings file.** Settings → General → Settings file → **Export** saves the settings as JSON, without `engine_keys` or `own_machines`. **Import** reads such a file (or a bare object of settings), and **Reset** puts back the defaults (`GET /api/settings/defaults`); both first list every setting they would change and ask, then save through `PUT /api/settings`, which checks the change as it checks any other. Settings this node does not have, `engine_keys` and `own_machines` are left out. Your identity, ledger, groups and API keys are files of their own and are never touched.
 
 **Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). The defaults below are in stored units, with credits in parentheses.
 
@@ -33,6 +37,9 @@ The page puts them in these places:
 | `engine_keys` | `USWARM_ENGINE_KEYS` in the environment | none | Bearer keys by engine URL; each URL must be in `engines`, and each key goes to its own engine only. A change names only the keys it sets, and `""` removes one: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_key` |
 | `engine_paths` | — | none | For an engine in a container, where the folders it names model files by are on this machine: `{"http://127.0.0.1:8000/v1": {"/models": "/data/models/rad"}}`. Each engine must be in `engines`, with at most 8 folders, full paths without `.`, `..` or a trailing slash. A file is read only if it lies inside the mapped folder once links are followed ([Engines in a container](04-engines.md#engines-in-a-container)) |
 | `models_dir` | — | (empty: `models` in the data directory) | Absolute folder where downloaded model files are saved |
+| `hf_token` | `USWARM_HF_TOKEN` in the environment | none | A Hugging Face access token, for listing and downloading gated repositories. Sent to huggingface.co only: never to the CDN a download is redirected to, and never by the license lookup. `""` removes it. Stored readable by the owner only, and encrypted with the system keychain (`enc:v1:`) in the desktop app. Never shown back: the state says only `has_hf_token` |
+| `managed_ctx_size` | — | `0` | The context window in tokens the built-in llama-server starts with (`-c`); `0` leaves it to llama-server, which takes the model's own. Up to 4,194,304 |
+| `managed_gpu_layers` | — | `-1` | How many layers the built-in llama-server puts on the GPU (`-ngl`), 0 to 999; `-1` leaves it to llama-server |
 | `license_lookup` | `--license-lookup` / `--no-license-lookup` | `true` | For a Hugging Face model whose card is not on this device, ask huggingface.co what license the repository declares, and for a conversion what its base declares. Only repository names and revisions are sent ([Model licenses](11-safety-and-licenses.md#model-licenses)) |
 | `model_sizes` | — | none | Size of a model's weights in bytes, by the name its engine reports: `{"llama3.3:70b": 66000000000}`. The page takes GB. The suggested price follows from it |
 | `model_sources` | — | none | The Hugging Face repository (`org/name`, not a URL) a model was converted from: `{"flashnext": "Qwen/Qwen3-0.6B"}`. The model joins that repository's listing, and is still billed, receipted and spot-checked as itself. It never gives the model a license |
@@ -78,6 +85,7 @@ The page puts them in these places:
 |---|---|---|---|
 | `nickname` | `--nickname` | (empty) | Your display name, visible to peers; 24 characters at most |
 | `public_network` | `--public-network` / `--no-public-network` | `true` | Be in the public network as well as your groups. Off, announce only to your groups and refuse every peer that is not a member |
+| `blocked_peers` | — | (empty) | Peer ids you block (at most 1,024): never admitted, served, asked, dialed or told of to other peers, whatever your groups say. A connected peer you block is let go at once. Peers › Block, and Settings › Privacy to unblock |
 | `privacy_relay_only` | — | `false` | Relay-only mode: no direct addresses in announcements or dials, no DHT announcements of your address, no torrent seeding or downloads, and your nickname hidden. Needs at least one `iroh_relays` entry. Slower |
 | `nostr_relays` | `--nostr-relays` | nine public relays | Nostr relays (`ws`/`wss`, at most 16) where nodes find each other; `""` for none ([Network](08-network.md)) |
 | `dht_bootstrap` | `--dht-bootstrap` | two public entry points | BitTorrent DHT entry points (`host:port`, IPv4, at most 16); `""` stays out of the DHT |
@@ -95,6 +103,7 @@ The page puts them in these places:
 |---|---|---|
 | `start_at_login` | `false` | Start at login, in the menu bar or tray. Installed app on macOS and Windows only |
 | `auto_update` | `false` | Look for a new version at every launch. Off until release builds are signed |
+| `desktop_notifications` | `false` | Show desktop notifications for a peer's first connection this session, a finished download, serving stopped by the content check, and a group joined. Events close together are told as one, and each kind at most once a minute |
 
 ## Cluster
 

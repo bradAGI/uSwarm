@@ -2,7 +2,7 @@
 import { createApiKey, revokeApiKey, writeSettings } from '../../store/actions/settings.ts';
 import { formatCredits, typedCount, typedCredits } from '../../shared/economy/money.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import { plural } from '../../lib/format.ts';
+import { fmtRelativeTime, plural } from '../../lib/format.ts';
 import { reloadNodeState, sendRequest } from '../../store/actions/node.ts';
 import { getState } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
@@ -31,10 +31,17 @@ function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay,
   return limits.length ? limits.join(' · ') : 'No limits';
 }
 
+// When a key was made, and when a request last came through it.
+function keyDatesText({ created_at: created, last_used_at: lastUsed }) {
+  const used = lastUsed ? `last used ${fmtRelativeTime(lastUsed)}` : 'never used';
+  return `Created ${new Date(created).toLocaleDateString()} · ${used}`;
+}
+
 function keyCard(key) {
   const action = key.revoked ? '<span class="muted">Revoked</span>' : button({ tip: 'Stop this key working (asks first)', label: 'Revoke', data: { keyRevoke: key.id } });
   return `<section class="group-card" data-key="${esc(key.id)}">
       <div class="group-head"><strong>${esc(key.name)}</strong><span class="muted mono">${esc(key.prefix)}</span><span class="spacer"></span>${action}</div>
+      <p class="hint">${esc(keyDatesText(key))}</p>
       <p class="hint">${esc(keyLimitsText(key.limits))}</p>
       <p class="hint">Today: ${esc(usageText(key.today))}. Last 30 days: ${esc(usageText(key.last_30_days))}.</p>
     </section>`;

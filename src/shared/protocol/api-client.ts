@@ -20,6 +20,48 @@ export type ModelId = string;
 // A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
 export type PeerId = string;
 
+// The recent lines the node logged.
+export type LogLines = {
+  /** The most lines the node keeps in memory. */
+  capacity: number;
+  /** The lines, oldest first. */
+  lines: {
+    /** When it was written, in milliseconds since the Unix epoch. */
+    time: number;
+    /** Its level. */
+    level: "error" | "warn" | "info" | "debug";
+    /** The line as written to stderr in the text format, with its fields (such as `request_id=`), without the level. */
+    text: string;
+  }[];
+};
+
+// This node's own requests of a period, one per receipt, newest first.
+export type ActivityRequests = {
+  /** The period asked for, in days. */
+  days: number;
+  /** How many requests the period holds in all. */
+  total: number;
+  /** Whether older requests were left out to keep within `limit`. */
+  truncated: boolean;
+  /** The requests, newest first. */
+  requests: {
+    /** When the receipt was made, in milliseconds since the Unix epoch. */
+    time: number;
+    peer_id: PeerId;
+    /** The model's id as the receipt names it (64 hexadecimal digits for every model this version serves). */
+    model_id: string;
+    /** `served`: this node answered the peer; `used`: the peer answered this node. */
+    direction: "served" | "used";
+    /** Tokens read, as billed. */
+    prompt_tokens: number;
+    /** Tokens written, as billed. */
+    reply_tokens: number;
+    credits: BaseUnits;
+    input_price: BaseUnits;
+    output_price: BaseUnits;
+  }[];
+};
+
 // Whole base units of credit (10,000 to a credit).
 export type BaseUnits = number;
 
@@ -32,7 +74,7 @@ export type Price = {
 };
 
 // Something a model has shown it can do when its engine was asked: `chat`, legacy `completions`, `embeddings`, calling `tools`, or reading `images`.
-export type Capability = "chat" | "completions" | "embeddings" | "tools" | "images";
+export type Capability = "chat" | "completions" | "embeddings" | "tools" | "images" | "thinking";
 
 // µSwarm's and OpenRouter's routing fields.
 export type RoutingFields = {
@@ -724,7 +766,7 @@ export type ReadinessChecks = {
 };
 
 // A stable code for why a request failed (`src/server/core/error-codes.ts` is the one list).
-export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "unsupported_media_type" | "payload_too_large" | "not_found" | "host_not_local" | "foreign_origin" | "control_token_required" | "invalid_api_key" | "model_not_allowed" | "rate_limited" | "too_many_keys" | "invalid_settings" | "feature_unavailable" | "too_many_streams" | "not_ready" | "internal_error" | "cluster_refused" | "pipeline_env_refused" | "transfer_refused" | "managed_engine_refused" | "starter_refused" | "group_refused" | "model_not_found" | "content_declined" | "insufficient_credit" | "upstream_failed" | "peers_busy" | "engine_failed" | "engine_refused" | "peer_failed" | "peer_unavailable" | "peer_repriced" | "peer_declined_content" | "peer_excluded" | "peer_incapable" | "peer_short_of_credit" | "invalid_gguf" | "invalid_rad" | "invalid_license_overrides" | "release_download_failed" | "program_failed" | "tunnel_closed" | "cli_usage" | "node_client_failed";
+export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "unsupported_media_type" | "payload_too_large" | "not_found" | "host_not_local" | "foreign_origin" | "control_token_required" | "invalid_api_key" | "model_not_allowed" | "rate_limited" | "too_many_keys" | "invalid_settings" | "feature_unavailable" | "too_many_streams" | "not_ready" | "internal_error" | "cluster_refused" | "pipeline_env_refused" | "transfer_refused" | "managed_engine_refused" | "starter_refused" | "group_refused" | "peer_address_refused" | "model_not_found" | "content_declined" | "insufficient_credit" | "upstream_failed" | "peers_busy" | "engine_failed" | "engine_refused" | "peer_failed" | "peer_unavailable" | "peer_repriced" | "peer_declined_content" | "peer_excluded" | "peer_incapable" | "peer_short_of_credit" | "invalid_gguf" | "invalid_rad" | "invalid_license_overrides" | "release_download_failed" | "program_failed" | "tunnel_closed" | "cli_usage" | "node_client_failed";
 
 // The limits of an API key.
 export type ApiKeyLimits = {
@@ -779,6 +821,8 @@ export type SettingsUpdate = {
   share_new_models?: boolean;
   /** Be in the public network as well as in private groups. */
   public_network?: boolean;
+  /** Peer ids this node never admits, serves, asks, dials or tells other peers of, whatever its groups say; a connected peer that is added is let go at once. */
+  blocked_peers?: PeerId[];
   /** The owner's base price by model name, `{ input, output }` in base units of credit per million tokens, each 1 to 10^12. */
   model_base_prices?: { [key: string]: {
     /** Base units of credit per million tokens read. */
@@ -840,6 +884,8 @@ export type SettingsUpdate = {
   start_at_login?: boolean;
   /** Desktop app only: look for a new version at every launch. */
   auto_update?: boolean;
+  /** Desktop app only: show notifications for a peer's first connection this session, a finished download, serving stopped by the content check and a group joined, coalesced and at most one of each kind a minute. */
+  desktop_notifications?: boolean;
   /** Lend this machine's memory to your other machines' llama.cpp RPC cluster. */
   cluster_helper?: boolean;
   /** The IP address of the one network interface a helper's tunnel listens on, never every interface (`0.0.0.0`, `::`); empty for none. */
@@ -856,6 +902,12 @@ export type SettingsUpdate = {
   seed_models_dir?: boolean;
   /** The absolute folder downloads go to and the library is read from; empty for `<data dir>/models`. */
   models_dir?: string;
+  /** A Hugging Face access token for downloading from and listing the files of gated repositories, up to 4096 visible characters without spaces; `""` removes it. */
+  hf_token?: string;
+  /** The context window in tokens the built-in llama-server starts with (`-c`); 0 leaves it to llama-server, which takes the model's own. */
+  managed_ctx_size?: number;
+  /** How many layers the built-in llama-server puts on the GPU (`-ngl`); -1 leaves it to llama-server. */
+  managed_gpu_layers?: number;
   /** Peer ids of the owner's other machines, normally added by pairing (`POST /api/cluster/pair`). */
   own_machines?: PeerId[];
   /** As the main machine: the helpers to spread the cluster's model across. */
@@ -944,6 +996,9 @@ export type GetStateAnswer = State;
 export type UpdateSettingsBody = SettingsUpdate;
 export type UpdateSettingsAnswer = State;
 
+// GET /api/settings/defaults: Get every setting's default
+export type GetDefaultSettingsAnswer = { [key: string]: any };
+
 // GET /api/engines: Detect local engines
 export type DetectEnginesAnswer = { [key: string]: any }[];
 
@@ -966,6 +1021,31 @@ export type CancelModelDownloadBody = {
   model_id: ModelId;
 };
 export type CancelModelDownloadAnswer = { [key: string]: any };
+
+// POST /api/models/download/pause: Pause a download
+export type PauseModelDownloadBody = {
+  model_id: ModelId;
+};
+export type PauseModelDownloadAnswer = { [key: string]: any };
+
+// POST /api/models/download/resume: Resume a paused download
+export type ResumeModelDownloadBody = {
+  model_id: ModelId;
+};
+export type ResumeModelDownloadAnswer = { [key: string]: any };
+
+// POST /api/models/reveal: Show a model's files
+export type RevealModelBody = {
+  model_id: ModelId;
+};
+export type RevealModelAnswer = { [key: string]: any };
+
+// GET /api/models/card: Read a model's card
+export interface GetModelCardQuery {
+  /** The 64-hex id of a model on this device. */
+  model_id: string;
+}
+export type GetModelCardAnswer = { [key: string]: any };
 
 // POST /api/models/download/dismiss: Dismiss a finished download
 export type DismissModelDownloadBody = {
@@ -1058,6 +1138,10 @@ export type InstallManagedEngineAnswer = State;
 export type StartManagedEngineBody = {
   /** The `.gguf` file inside `models_dir` to load, as `GET /api/local-models` lists it. */
   model_path?: string | null;
+  /** The context window in tokens for this run (`-c`); 0 for the model's own. */
+  ctx_size?: number;
+  /** Layers put on the GPU for this run (`-ngl`); -1 leaves it to llama-server. */
+  gpu_layers?: number;
 };
 export type StartManagedEngineAnswer = State;
 
@@ -1099,6 +1183,19 @@ export type InstallPipelineEnvAnswer = State;
 
 // POST /api/pipeline/env/uninstall: Remove the GPU Pool's Python environment
 export type UninstallPipelineEnvAnswer = State;
+
+// GET /api/pipeline/log: Export the GPU Pool's log
+
+// POST /api/pipeline/shards/clear: Clear the GPU Pool's shard cache
+export type ClearShardCacheAnswer = {
+  /** The repositories (or folder names) whose cached shards were deleted. */
+  removed: string[];
+  /** The repositories kept because a pool uses them. */
+  kept: string[];
+  /** Bytes deleted. */
+  freed_bytes: number;
+  state: State;
+};
 
 // POST /api/groups: Create a group
 export type CreateGroupBody = {
@@ -1149,6 +1246,18 @@ export type ShareWithGroupBody = {
 };
 export type ShareWithGroupAnswer = State;
 
+// POST /api/peers/add: Add a peer by its address
+export type AddPeerBody = {
+  /** The peer's address, as its page shows it (`state.swarm_address`). */
+  address: string;
+};
+export type AddPeerAnswer = {
+  /** Whether the peer authenticated and was admitted within the wait. */
+  connected: boolean;
+  /** The peer's id once it authenticated; null otherwise. */
+  peer_id: PeerId | null;
+};
+
 // POST /api/keys: Create an API key
 export type CreateApiKeyBody = {
   /** A label for the key, to tell keys apart, 1 to 64 characters. */
@@ -1169,11 +1278,29 @@ export type RevokeApiKeyBody = {
 };
 export type RevokeApiKeyAnswer = State;
 
+// GET /api/activity/requests: List this node's own requests
+export interface ListActivityRequestsQuery {
+  /** The period in days, up to today: 7, 30 or 90. */
+  days: 7 | 30 | 90;
+  /** The most requests to list, newest first: 1 to 500. */
+  limit?: number;
+}
+export type ListActivityRequestsAnswer = ActivityRequests;
+
 // GET /api/activity/export: Export activity as CSV
 export interface ExportActivityQuery {
   /** The period in days, up to today: 7, 30 or 90. */
   days: 7 | 30 | 90;
 }
+
+// GET /api/logs: Read the recent log lines
+export interface GetLogsQuery {
+  /** The least severe level to include: error, warn, info or debug. */
+  level?: "error" | "warn" | "info" | "debug";
+  /** The most lines to answer with, newest kept: 1 to 1000. */
+  limit?: number;
+}
+export type GetLogsAnswer = LogLines;
 
 // POST /api/updates/check: Check for an update
 export type CheckForUpdatesAnswer = { [key: string]: any };
@@ -1223,11 +1350,16 @@ export const OPERATIONS = {
   getState: { method: 'GET', path: '/api/state' },
   streamState: { method: 'GET', path: '/api/events' },
   updateSettings: { method: 'PUT', path: '/api/settings' },
+  getDefaultSettings: { method: 'GET', path: '/api/settings/defaults' },
   detectEngines: { method: 'GET', path: '/api/engines' },
   refreshEngines: { method: 'POST', path: '/api/refresh' },
   toggleSharing: { method: 'POST', path: '/api/sharing/toggle' },
   downloadModel: { method: 'POST', path: '/api/models/download' },
   cancelModelDownload: { method: 'POST', path: '/api/models/download/cancel' },
+  pauseModelDownload: { method: 'POST', path: '/api/models/download/pause' },
+  resumeModelDownload: { method: 'POST', path: '/api/models/download/resume' },
+  revealModel: { method: 'POST', path: '/api/models/reveal' },
+  getModelCard: { method: 'GET', path: '/api/models/card' },
   dismissModelDownload: { method: 'POST', path: '/api/models/download/dismiss' },
   findModel: { method: 'POST', path: '/api/models/find' },
   discoverModels: { method: 'GET', path: '/api/models/discover' },
@@ -1252,15 +1384,20 @@ export const OPERATIONS = {
   stopPipeline: { method: 'POST', path: '/api/pipeline/stop' },
   installPipelineEnv: { method: 'POST', path: '/api/pipeline/env/install' },
   uninstallPipelineEnv: { method: 'POST', path: '/api/pipeline/env/uninstall' },
+  exportPipelineLog: { method: 'GET', path: '/api/pipeline/log' },
+  clearShardCache: { method: 'POST', path: '/api/pipeline/shards/clear' },
   createGroup: { method: 'POST', path: '/api/groups' },
   inviteToGroup: { method: 'POST', path: '/api/groups/invite' },
   removeFromGroup: { method: 'POST', path: '/api/groups/remove' },
   joinGroup: { method: 'POST', path: '/api/groups/join' },
   leaveGroup: { method: 'POST', path: '/api/groups/leave' },
   shareWithGroup: { method: 'PUT', path: '/api/groups/models' },
+  addPeer: { method: 'POST', path: '/api/peers/add' },
   createApiKey: { method: 'POST', path: '/api/keys' },
   revokeApiKey: { method: 'POST', path: '/api/keys/revoke' },
+  listActivityRequests: { method: 'GET', path: '/api/activity/requests' },
   exportActivity: { method: 'GET', path: '/api/activity/export' },
+  getLogs: { method: 'GET', path: '/api/logs' },
   checkForUpdates: { method: 'POST', path: '/api/updates/check' },
   installUpdate: { method: 'POST', path: '/api/updates/install' },
   pickPath: { method: 'POST', path: '/api/dialog/pick' },
@@ -1405,6 +1542,11 @@ export class ApiClient {
     return this.#json('updateSettings', { body: body, ...options });
   }
 
+  // GET /api/settings/defaults: Get every setting's default
+  getDefaultSettings(options?: CallOptions): Promise<GetDefaultSettingsAnswer> {
+    return this.#json('getDefaultSettings', { ...options });
+  }
+
   // GET /api/engines: Detect local engines
   detectEngines(options?: CallOptions): Promise<DetectEnginesAnswer> {
     return this.#json('detectEngines', { ...options });
@@ -1428,6 +1570,26 @@ export class ApiClient {
   // POST /api/models/download/cancel: Cancel a download
   cancelModelDownload(body: CancelModelDownloadBody, options?: CallOptions): Promise<CancelModelDownloadAnswer> {
     return this.#json('cancelModelDownload', { body: body, ...options });
+  }
+
+  // POST /api/models/download/pause: Pause a download
+  pauseModelDownload(body: PauseModelDownloadBody, options?: CallOptions): Promise<PauseModelDownloadAnswer> {
+    return this.#json('pauseModelDownload', { body: body, ...options });
+  }
+
+  // POST /api/models/download/resume: Resume a paused download
+  resumeModelDownload(body: ResumeModelDownloadBody, options?: CallOptions): Promise<ResumeModelDownloadAnswer> {
+    return this.#json('resumeModelDownload', { body: body, ...options });
+  }
+
+  // POST /api/models/reveal: Show a model's files
+  revealModel(body: RevealModelBody, options?: CallOptions): Promise<RevealModelAnswer> {
+    return this.#json('revealModel', { body: body, ...options });
+  }
+
+  // GET /api/models/card: Read a model's card
+  getModelCard(query: GetModelCardQuery, options?: CallOptions): Promise<GetModelCardAnswer> {
+    return this.#json('getModelCard', { query, ...options });
   }
 
   // POST /api/models/download/dismiss: Dismiss a finished download
@@ -1550,6 +1712,16 @@ export class ApiClient {
     return this.#json('uninstallPipelineEnv', { body: {}, ...options });
   }
 
+  // GET /api/pipeline/log: Export the GPU Pool's log
+  exportPipelineLog(options?: CallOptions): Promise<Response> {
+    return this.send('exportPipelineLog', { ...options });
+  }
+
+  // POST /api/pipeline/shards/clear: Clear the GPU Pool's shard cache
+  clearShardCache(options?: CallOptions): Promise<ClearShardCacheAnswer> {
+    return this.#json('clearShardCache', { body: {}, ...options });
+  }
+
   // POST /api/groups: Create a group
   createGroup(body: CreateGroupBody, options?: CallOptions): Promise<CreateGroupAnswer> {
     return this.#json('createGroup', { body: body, ...options });
@@ -1580,6 +1752,11 @@ export class ApiClient {
     return this.#json('shareWithGroup', { body: body, ...options });
   }
 
+  // POST /api/peers/add: Add a peer by its address
+  addPeer(body: AddPeerBody, options?: CallOptions): Promise<AddPeerAnswer> {
+    return this.#json('addPeer', { body: body, ...options });
+  }
+
   // POST /api/keys: Create an API key
   createApiKey(body: CreateApiKeyBody, options?: CallOptions): Promise<CreateApiKeyAnswer> {
     return this.#json('createApiKey', { body: body, ...options });
@@ -1590,9 +1767,19 @@ export class ApiClient {
     return this.#json('revokeApiKey', { body: body, ...options });
   }
 
+  // GET /api/activity/requests: List this node's own requests
+  listActivityRequests(query: ListActivityRequestsQuery, options?: CallOptions): Promise<ListActivityRequestsAnswer> {
+    return this.#json('listActivityRequests', { query, ...options });
+  }
+
   // GET /api/activity/export: Export activity as CSV
   exportActivity(query: ExportActivityQuery, options?: CallOptions): Promise<Response> {
     return this.send('exportActivity', { query, ...options });
+  }
+
+  // GET /api/logs: Read the recent log lines
+  getLogs(query?: GetLogsQuery, options?: CallOptions): Promise<GetLogsAnswer> {
+    return this.#json('getLogs', { query, ...options });
   }
 
   // POST /api/updates/check: Check for an update

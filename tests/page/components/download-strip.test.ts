@@ -26,3 +26,15 @@ test('a download strip is a full bar while verifying, its words and Cancel', () 
   assert.match(html, /data-download-cancel="m1"/);
   assert.doesNotMatch(html, /<img/);
 });
+
+test('a fetching download offers Pause, a paused one Resume, and one being verified neither', () => {
+  const fetching = downloadStrip({ modelId: 'm1', pct: 40, status: 'downloading', detail: '40%' });
+  assert.match(fetching, /data-download-pause="m1"/);
+  assert.doesNotMatch(fetching, /data-download-resume/);
+  const paused = downloadStrip({ modelId: 'm1', pct: 40, status: 'paused', detail: 'Paused at 40%' });
+  assert.match(paused, /data-download-resume="m1"/);
+  assert.match(paused, /data-tone="warn"/);
+  assert.match(paused, /data-download-cancel="m1"/);
+  const verifying = downloadStrip({ modelId: 'm1', pct: 100, status: 'verifying', detail: 'Verifying' });
+  assert.doesNotMatch(verifying, /data-download-(pause|resume)/);
+});
