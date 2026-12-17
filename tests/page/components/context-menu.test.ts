@@ -2,16 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pageModule } from '../../support/page-imports.ts';
+import { HOSTILE, assertEscaped } from '../../support/escaping.ts';
 
 // components/context-menu.ts: menus that float over the page.
 const { menuItem, menuSeparator, menuCheckbox, menuPosition, nextMenuIndex } = await pageModule('components/context-menu.ts');
 
 test('a menu item is a menuitem button, its label escaped, with an optional icon and key', () => {
-  const html = menuItem({ label: '"><img src=x onerror=alert(1)>', html: '<svg></svg>', shortcut: 'Enter', tone: 'danger', data: { rowAct: 'x' } });
+  const html = menuItem({ label: HOSTILE, html: '<svg></svg>', shortcut: 'Enter', tone: 'danger', data: { rowAct: 'x' } });
   assert.match(html, /^<button type="button" class="ctx-item danger" role="menuitem" data-row-act="x">/);
   assert.match(html, /<svg><\/svg> /);
   assert.match(html, /<span class="ctx-kbd">Enter<\/span>/);
-  assert.doesNotMatch(html, /<img/);
+  assertEscaped(html);
   assert.match(menuItem({ label: 'Docs', href: 'https://x' }), /^<a [^>]*rel="noopener noreferrer"/);
   assert.match(menuSeparator(), /role="separator"/);
   assert.match(menuCheckbox({ label: 'Size', checked: true, data: { col: 'size' } }), /data-col="size" checked/);

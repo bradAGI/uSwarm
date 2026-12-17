@@ -186,5 +186,8 @@ test('privacy_relay_only strips direct addresses and requires an iroh relay', as
   const node = await startNode(t, { ...ALONE, iroh_relays: ['https://relay.example/'], privacy_relay_only: true });
   const state = await (await fetch(`${node.url}/api/state`)).json();
   assert.equal(state.settings.privacy_relay_only, true);
-  assert.ok(state.managed_engine && typeof state.managed_engine.installed === 'boolean');
+  // A fresh node starts no engine of its own: the built-in llama-server is installed or not,
+  // depending on this machine, and either way ready or absent, never running unasked.
+  assert.equal(typeof state.managed_engine.installed, 'boolean');
+  assert.equal(state.managed_engine.status, state.managed_engine.installed ? 'ready' : 'not_installed');
 });

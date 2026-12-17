@@ -41,6 +41,7 @@ import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, s
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../../src/server/pipeline/pipeline-env.ts';
 import { discoverRunningEngineCandidates } from '../../../src/server/engines/engine-detection.ts';
 import { ALONE, request, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
+import { hubTree, isTreeRequest } from '../../support/hub-tree.ts';
 import { absent, requirement } from '../../support/requirements.ts';
 
 // Starts a pool, as the owner would by pressing Start again: a helper listed as a peer can take a
@@ -50,7 +51,9 @@ async function startPool(node, body) {
   const { own_machines: own = [], pipeline_helpers: helpers = [] } = node.facade.state().settings;
   const paired = helpers.filter(id => own.includes(id));
   if (paired.length) await stateWhen(node, s => paired.every(id => s.cluster.machines.some(m => m.peer_id === id && m.connected)));
-  const until = Date.now() + 15_000;
+  // Under the whole suite's load a link can take longer than alone; 30 s is still far short of the
+  // test's own timeout, and a refusal that outlasts it is returned for the test to report.
+  const until = Date.now() + 30_000;
   for (;;) {
     const answer = await request(node, 'POST', '/api/pipeline/start', body);
     const notYet = answer.status === 409 && answer.body?.code === 'cluster_refused' && /not connected/.test(answer.body?.detail ?? '');
@@ -374,6 +377,7 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
     'model-00004-of-00004.safetensors': minimalSafetensors,
   };
   const srv = createServer((req, res) => {
+    if (isTreeRequest(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(hubTree(files))); return; }
     const name = req.url.split('/').pop();
     fetched.push(name);
     if (!files[name]) { res.writeHead(404); res.end(); return; }
@@ -495,9 +499,11 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   const cacheDir = await mkdtemp(join(tmpdir(), 'uswarm-shielded-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true }));
   const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Private-70B', 'abcd1234567890ef', 28);
+  // The helper's worker writes a line for every frame it forwards as a middle stage.
+  const helperRecord = join(cacheDir, 'helper-frames.txt');
 
   const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShieldHelper', pipeline_helper: true }, undefined, {
-    pipelineWorkerCommand: MOCK_WORKER,
+    pipelineWorkerCommand: [...MOCK_WORKER, '--record', helperRecord],
     hfCacheDir: cacheDir,
   });
   const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShieldHead', pipeline_model_dir: snapshotDir }, undefined, {
@@ -538,6 +544,11 @@ test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exac
   for (const r of headReplies) {
     assert.equal(r.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   }
+  // The helper ran the middle layers for every one of those replies, and was only ever sent
+  // activations: no prompt token, draft or token tree reached it.
+  const helperFrames = (await readFile(helperRecord, 'utf8')).trim().split('\n');
+  assert.ok(helperFrames.length >= 4, `the helper forwarded ${helperFrames.length} frames`);
+  assert.deepEqual([...new Set(helperFrames)], ['activations']);
 
   // Verify Symmetric Co-op Access: Helper's OWN EngineRegistry automatically discovers the pooled model!
   const helperHelping = helper.facade.state().pipeline.helping[0];
@@ -1109,6 +1120,7 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
   }
   const requestedFiles = [];
   const hfServer = createServer((req, res) => {
+    if (isTreeRequest(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(hubTree(files))); return; }
     const file = decodeURIComponent(req.url.split('/').pop());
     requestedFiles.push(file);
     if (!Object.hasOwn(files, file)) {
@@ -1634,6 +1646,9 @@ test('resumable shard downloads preserve .part on abort and resume via HTTP 206 
     const fetchFn = async (url, init: any = {}) => {
       const path = String(url);
       const method = (init.method || 'GET').toUpperCase();
+      if (isTreeRequest(path)) {
+        return Response.json(hubTree({ 'config.json': cfgBuf, 'model.safetensors.index.json': idxBuf, 'model-00001-of-00002.safetensors': fullShard }));
+      }
       if (path.endsWith('/config.json')) {
         return new Response(cfgBuf, { status: 200, headers: { 'content-length': String(cfgBuf.length) } });
       }

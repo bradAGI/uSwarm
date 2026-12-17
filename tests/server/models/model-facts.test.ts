@@ -460,6 +460,33 @@ async function cachedWeights(cacheDir, repoId, config, tensors) {
   await writtenSafetensors(join(snapshot, 'model.safetensors'), tensors);
 }
 
+// A folder of several files is fingerprinted only once all of them are hashed, and each finishes at its
+// own moment. Until then the facts must say a fingerprint is coming: a description with neither a
+// fingerprint nor `hashing` is taken for settled, and the model for one that will never be verified.
+test('a model folder whose files are still being hashed says so until its fingerprint is ready', async () => {
+  const dir = await scratchDir();
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ model_type: 'qwen2' }));
+  await writeFile(join(dir, 'tokenizer.json'), JSON.stringify({ version: '1.0' }));
+  // Large enough that the parts finish hashing at different reads of the folder.
+  await writtenSafetensors(join(dir, 'model.safetensors'), [['w', 'F32', 4 * 1024 * 1024]]);
+  const facts = await openFacts();
+  const seen = [];
+  // Many reads at once, again and again, so that some read is under way at the moment a part finishes.
+  for (let fingerprinted = false; !fingerprinted;) {
+    for (const described of await Promise.all(Array.from({ length: 16 }, () => facts.ofModelDir(dir)))) {
+      seen.push([Boolean(described.fingerprint), described.hashing]);
+      assert.ok(described.fingerprint || described.hashing, `read ${seen.length}: no fingerprint, and not hashing either`);
+      if (described.fingerprint) {
+        assert.equal(described.hashing, false);
+        assert.equal(described.fingerprint.kind, 'sha256-parts');
+        fingerprinted = true;
+      }
+    }
+  }
+  assert.ok(seen.length > 1, 'the folder was read at least once before its fingerprint was ready');
+  await facts.close();
+});
+
 test('weights in the Hugging Face cache are the quantization their config states, or else the type most of their bytes are stored as', async () => {
   const hubCache = await scratchDir();
   // Each config.json is the repository's own, saved in tests/fixtures/hf-config at the revision named; the

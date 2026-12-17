@@ -221,9 +221,10 @@ test('standing is worked out once per peer and kept until a receipt or a booking
   // The first request after a change pays for the flow; the ones after it, from any peer already seen, do not.
   const cold = peers.slice(0, 50).map(peer => timed(() => reserve(peer)));
   const warm = peers.slice(0, 50).map(peer => timed(() => reserve(peer)));
-  const mean = times => times.reduce((sum, time) => sum + time, 0) / times.length;
-  t.diagnostic(`deciding whether to serve, ${node.accounting.receiptsHeld} receipts held: ${mean(cold).toFixed(3)} ms the first time for a peer (worst ${Math.max(...cold).toFixed(3)} ms), ${mean(warm).toFixed(4)} ms after that`);
-  assert.ok(mean(warm) < mean(cold));
+  // Medians, so that one pause of the machine's (a garbage collection) in either loop decides nothing.
+  const median = times => [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)];
+  t.diagnostic(`deciding whether to serve, ${node.accounting.receiptsHeld} receipts held: ${median(cold).toFixed(3)} ms the first time for a peer (worst ${Math.max(...cold).toFixed(3)} ms), ${median(warm).toFixed(4)} ms after that`);
+  assert.ok(median(warm) < median(cold), `warm ${median(warm)} ms, cold ${median(cold)} ms`);
 
   // A new receipt is seen by the very next decision.
   const [newcomer] = await newIdentities(1);

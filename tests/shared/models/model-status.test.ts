@@ -65,6 +65,44 @@ test('a model public only on its owner\'s word reads as such, one kept to groups
   }
 });
 
+// The exact words for each case, so that the wrong state with a plausible text cannot pass.
+const CHATS = { chat: true, completions: true, embeddings: false, tools: false, images: false };
+const NOTHING = { chat: false, completions: false, embeddings: false, tools: false, images: false };
+const model = (fields = {}) => ({
+  share_requested: true, shared: false, shared_publicly: false, public_override: false, shareable: true,
+  capabilities: CHATS, license: { license: 'Apache-2.0', sharing: 'allowed' }, ...fields,
+});
+const UNCLEAR = { license: { license: 'unknown', sharing: 'unknown' } };
+const FORBIDDEN = { shareable: false, license: { license: 'Some-License', sharing: 'forbidden' } };
+
+test('each share state says exactly what it is and why', () => {
+  const said = m => { const { tone, text, reason, box } = shareState(m); return { box, tone, text, reason }; };
+  const cases: Array<[string, object, object]> = [
+    ['forbidden by its license', model(FORBIDDEN), { box: null, tone: 'kept', text: 'Can’t share: license forbids', reason: 'Its license does not let you share it with peers' }],
+    ['shared but answers nothing', model({ capabilities: NOTHING }), { box: null, tone: 'err', text: 'Can’t share: can’t chat', reason: 'It answered none of a chat, a completion or an embedding' }],
+    ['not shared', model({ share_requested: false }), { box: false, tone: '', text: 'Private', reason: null }],
+    ['not shared, offered to a group', model({ share_requested: false, shared: true }), { box: false, tone: 'ok', text: 'Groups only', reason: null }],
+    ['unclear license, no override', model({ ...UNCLEAR }), { box: true, tone: 'kept', text: 'Public sharing blocked', reason: 'The license is unclear. Public sharing requires permission or your override.' }],
+    ['unclear license, no override, in a group', model({ ...UNCLEAR, shared: true }), { box: true, tone: 'ok', text: 'Groups only', reason: 'The license is unclear. Public sharing requires permission or your override.' }],
+    ['not asked yet', model({ capabilities: null }), { box: true, tone: 'kept', text: 'Checking', reason: 'Asking it what it can do before peers are offered it' }],
+    ['shared publicly', model({ shared: true, shared_publicly: true }), { box: true, tone: 'ok', text: 'Shared', reason: null }],
+    ['shared publicly on the owner\'s word', model({ ...UNCLEAR, public_override: true, shared: true, shared_publicly: true }), { box: true, tone: 'unverified', text: 'Public (your override)', reason: null }],
+    ['out of the public network, in no group', model(), { box: true, tone: 'kept', text: 'Out of the public network', reason: 'You are out of the public network, and share it with none of your groups' }],
+    ['out of the public network, in a group', model({ shared: true }), { box: true, tone: 'ok', text: 'Groups only', reason: 'You are out of the public network, so only your groups are offered it' }],
+  ];
+  for (const [what, m, expected] of cases) assert.deepEqual(said(m), expected, what);
+  // The override is offered only where the license neither allows nor forbids sharing.
+  assert.deepEqual([model(UNCLEAR), model(), model(FORBIDDEN)].map(m => shareState(m).overridable), [true, false, false]);
+});
+
+test('each model left unticked in the chooser says exactly why', () => {
+  assert.deepEqual(shareChoice(model({ share_requested: false })), { selectable: true, preselected: true, reason: null });
+  assert.equal(shareChoice(model(FORBIDDEN)).reason, 'Its license does not let you share it with peers');
+  assert.equal(shareChoice(model({ capabilities: NOTHING })).reason, 'It answered none of a chat, a completion or an embedding');
+  assert.equal(shareChoice(model(UNCLEAR)).reason, 'The license is unclear. Review public sharing for this model individually in Library.');
+  assert.equal(shareChoice(model({ share_requested: false, name: 'm' }), [{ shared_models: ['m'] }]).reason, 'Private group access only. Choose Public on this model in Library to change it.');
+});
+
 test('the models offered ticked for sharing are those whose license is known to allow it and that did not show they can do nothing', () => {
   for (const model of everyModel()) {
     const choice = shareChoice(model);

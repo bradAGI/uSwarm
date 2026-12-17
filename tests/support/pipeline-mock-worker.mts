@@ -4,7 +4,7 @@
 // speculative draft verification, piggybacked truncate_to, and iroh QUIC transport).
 
 import { timingSafeEqual } from 'node:crypto';
-import { readFileSync, unlinkSync, existsSync } from 'node:fs';
+import { appendFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -33,6 +33,11 @@ const tcpPortArg = arg('--tcp-port');
 const useTcp = tcpPortArg !== null;
 const ipcToken = process.env.USWARM_IPC_TOKEN ? Buffer.from(process.env.USWARM_IPC_TOKEN, 'hex') : null;
 const backend = arg('--backend') || 'mock';
+// With `--record <file>`, a line for each frame a middle stage (neither the first layers nor the
+// last) forwards, saying whether it carried token ids, so a test can show a shielded helper ran
+// and never saw them.
+const recordPath = arg('--record');
+const recordMiddle = (sensitive: boolean) => { if (recordPath) appendFileSync(recordPath, sensitive ? 'tokens\n' : 'activations\n'); };
 const device = arg('--device') || process.env.MOCK_STAGE_DEVICE || 'mock-gpu';
 const bandwidthGbps = Number(process.env.MOCK_STAGE_BANDWIDTH_GBPS || 400);
 const vramMb = Number(process.env.MOCK_STAGE_VRAM_MB || 16384);
@@ -123,8 +128,10 @@ function handle(op, meta, payload) {
     const isTail = Boolean(meta.tail_stage);
     const isFirst = !isTail && state.start_layer === 0;
     const isLast = isTail || state.end_layer === state.num_layers;
-    if (!isFirst && !isLast && (meta.token_ids || meta.draft_ids || meta.tree_tokens)) {
-      state.saw_sensitive_tokens = true;
+    if (!isFirst && !isLast) {
+      const sensitive = Boolean(meta.token_ids || meta.draft_ids || meta.tree_tokens);
+      if (sensitive) state.saw_sensitive_tokens = true;
+      recordMiddle(sensitive);
     }
     const stride = payload && B > 0 ? Math.floor(payload.length / B) : 0;
     const chunks = [];
@@ -181,8 +188,10 @@ function handle(op, meta, payload) {
     }
     const isFirst = !isTail && state.start_layer === 0;
     const isLast = isTail || state.end_layer === state.num_layers;
-    if (!isFirst && !isLast && (meta.token_ids || meta.draft_ids || meta.tree_tokens)) {
-      state.saw_sensitive_tokens = true;
+    if (!isFirst && !isLast) {
+      const sensitive = Boolean(meta.token_ids || meta.draft_ids || meta.tree_tokens);
+      if (sensitive) state.saw_sensitive_tokens = true;
+      recordMiddle(sensitive);
     }
     const seqLen = isFirst ? (meta.token_ids?.length ?? 1) : Number(meta.seq_len ?? 1);
     const outWire = meta.out_wire_dtype || meta.wire_dtype || (seqLen > 1 ? 'mxfp8' : 'bf16');

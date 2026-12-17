@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pageModule } from '../../support/page-imports.ts';
+import { HOSTILE, assertEscaped } from '../../support/escaping.ts';
 
 // components/button.ts: the Button pattern.
 const { button, buttonClass } = await pageModule('components/button.ts');
 
 test('a button is a native button of type button, its label escaped', () => {
-  const html = button({ label: '"><img src=x onerror=alert(1)>' });
+  const html = button({ label: HOSTILE });
   assert.match(html, /^<button type="button" class="btn">/);
-  assert.doesNotMatch(html, /<img/);
+  assertEscaped(html);
 });
 
 test('kinds, sizes, states and data attributes', () => {

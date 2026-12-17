@@ -553,7 +553,8 @@ export async function joinSwarm({
     }
     if (!address) return false;
     const remoteId = address.id().toString();
-    if (left || remoteId === selfId || links.has(remoteId)) return false;
+    // A connection already closing (a peer let go and admitted again) does not stand in the way of a new one.
+    if (left || remoteId === selfId || (links.has(remoteId) && !links.get(remoteId).closed)) return false;
     const inFlight = dialing.get(remoteId);
     if (inFlight) {
       // A node's first address may not be reachable from here; the next one is tried when this attempt gives up.

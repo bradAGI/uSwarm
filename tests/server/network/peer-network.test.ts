@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { EndpointAddr, EndpointTicket } from '@number0/iroh';
+
 import { request, scratchDir, startDht, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 120_000;
@@ -82,4 +84,37 @@ test('a blocked peer added by its address is not admitted', { timeout: TIMEOUT_M
   assert.deepEqual(added.body, { connected: false, peer_id: null });
   assert.ok(here.facade.state().refused_peers > 0);
   assert.ok(!peerRow(here.facade.state(), idOf(there)));
+});
+
+// Relay-only mode needs an iroh relay, and none runs in the tests: this one refuses every
+// connection, so the node never has a relay path and is reached here only by a direct address.
+const NO_IROH_RELAY = 'http://127.0.0.1:9/';
+
+// An address of `node` only a test could know: its endpoint id, from the address it shows its owner,
+// and the UDP port it logged that it listens on, on this machine.
+function directAddressOf(node) {
+  const id = EndpointTicket.fromString(node.facade.state().swarm_address).endpointAddr().id();
+  const logged = node.facade.recentLogs({ level: 'info' }).lines.map(line => line.text).join('\n');
+  const port = logged.match(/listening for peers on UDP \S*?:(\d+)/)[1];
+  return EndpointTicket.fromAddr(new EndpointAddr(id, null, [`127.0.0.1:${port}`])).toString();
+}
+
+test('a relay-only node tells its peers no nickname, and shows its owner an address without a direct one, where the same node without the setting tells its nickname', { timeout: TIMEOUT_MS }, async t => {
+  const visitor = await startNode(t, { ...ALONE, nickname: 'visitor' });
+  for (const privacy_relay_only of [false, true]) {
+    const node = await startNode(t, { ...ALONE, iroh_relays: [NO_IROH_RELAY], privacy_relay_only, nickname: 'kim' });
+    const added = await request(visitor, 'POST', '/api/peers/add', { address: directAddressOf(node) });
+    assert.deepEqual(added.body, { connected: true, peer_id: idOf(node) });
+    // A node tells a new peer its nickname, then its catalog, then what the peer may spend there, in
+    // that order on one stream: once the credit has arrived, so has whatever nickname it was told.
+    const seen = await stateWhen(visitor, state => peerRow(state, idOf(node))?.credit_to_spend != null);
+    assert.equal(peerRow(seen, idOf(node)).nickname, privacy_relay_only ? '' : 'kim');
+    // By now the node has long known where it listens, and the address it shows its owner to hand on says so only without the setting.
+    const shown = EndpointTicket.fromString(node.facade.state().swarm_address).endpointAddr().directAddresses();
+    assert.equal(shown.length > 0, !privacy_relay_only, `shown ${JSON.stringify(shown)}`);
+    // Its owner still sees the nickname set.
+    assert.equal(node.facade.state().settings.nickname, 'kim');
+    await node.close();
+    await stateWhen(visitor, state => !peerRow(state, idOf(node)));
+  }
 });

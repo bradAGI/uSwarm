@@ -7,7 +7,8 @@ import { _electron as electron } from 'playwright-core';
 
 import { parseMessage } from '../../src/shared/protocol/protocol.ts';
 import { ThinkingStreamParser, aggregateStartProgress } from '../../src/server/pipeline/pipeline-cluster.ts';
-import { ALONE, MODEL, ROOT, request, startKeyedEngine, startNode } from '../support/helpers.ts';
+import { ALONE, MODEL, ROOT, acceptNotice, request, startKeyedEngine, startNode } from '../support/helpers.ts';
+import { startHubReplay } from '../support/hub-replay.ts';
 
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 
@@ -114,7 +115,10 @@ test('ThinkingStreamParser separates reasoning_content from answer content acros
 });
 
 test('backend QA regressions: one-word discover, CSV filenames, µSwarm invite errors, version in state', async t => {
-  const node = await startNode(t, ALONE);
+  // The hub's search finds nothing for the word, as the real one does.
+  const hub = await startHubReplay(t);
+  hub.script.push({ status: 200, headers: { 'content-type': 'application/json' }, body: '[]' });
+  const node = await startNode(t, ALONE, undefined, { hubUrl: hub.url });
 
   // Bug 6: state exposes current package version even outside desktop shell.
   const st = await request(node, 'GET', '/api/state');
@@ -126,6 +130,8 @@ test('backend QA regressions: one-word discover, CSV filenames, µSwarm invite e
   assert.equal(disc.status, 200);
   const fabricated = (disc.body.results ?? []).find(r => r.repo?.toLowerCase() === 'zzqxjvnonezz');
   assert.equal(fabricated, undefined, 'one-word search must not fabricate a fake HF repo row');
+  // The word was searched for on the hub, which is where the rows would have come from.
+  assert.ok((await hub.seen()).some(r => r.path.startsWith('/api/models?') && r.path.includes('zzqxjvnonezz')), JSON.stringify(hub.requests.map(r => r.path)));
 
   // Bug 10: invite errors use µSwarm copy.
   const emptyInv = await request(node, 'POST', '/api/groups/join', { invite: '' });
@@ -161,11 +167,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   // Bug 6: Welcome screen version matches package.json even with no shell object.
   await page.waitForFunction(() => (document.getElementById('self-id')?.textContent || '').trim().length > 0);
   await page.waitForFunction(v => document.getElementById('welcome-version')?.textContent === `Version ${v}`, PKG_VERSION);
-  if (await page.locator('#disclaimer-accept-btn').isVisible()) {
-    await page.locator('#disclaimer-accept-btn').click();
-    const skip = page.locator('#welcome-skip-btn');
-    if (await skip.isVisible()) await skip.click();
-  }
+  await acceptNotice(page);
 
   // Bug 3: Copy Peer ID in status bar and wait until the copied notice is over and the label drawn again — zero ReferenceError!
   await page.locator('#self-id').click();

@@ -252,3 +252,27 @@ test('frames are either a hello or a signed envelope, nothing else', () => {
     { ...signed, seq: 0 }, { ...signed, seq: 1.5 }, { ...signed, payload: {} }, { ...signed, signature: '' },
   ]) assert.equal(parseFrame(JSON.stringify(bad)), null, JSON.stringify(bad));
 });
+
+// A pool head tells a helper to stop loading for it. With no attempt named, the helper stops what
+// it does for the peer that sent it (pipeline-cluster.ts reads the empty id that way); an id that
+// is not one is refused whole, so a malformed message cancels nothing.
+test('a pipeline cancel names the attempt it stops, or none for all of the sender\'s, and a bad id is refused', () => {
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'pipeline_cancel', attempt_id: 'attempt-1' })), { type: 'pipeline_cancel', attempt_id: 'attempt-1' });
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'pipeline_cancel' })), { type: 'pipeline_cancel', attempt_id: '' });
+  for (const attempt_id of [{ a: 1 }, ['x'], 42, 'x'.repeat(10_000)]) {
+    assert.equal(parseMessage(JSON.stringify({ type: 'pipeline_cancel', attempt_id })), null, JSON.stringify(attempt_id).slice(0, 40));
+  }
+});
+
+test('a helper\'s load progress names its attempt and phase, with non-negative figures, and nothing else of it', () => {
+  const progress = parseMessage(JSON.stringify({ type: 'pipeline_progress', attempt_id: 'a1', phase: 'downloading', start_layer: 4, end_layer: 9, done_files: 2, total_files: 5, bytes_done: 1024, bytes_total: 4096, bps: 512, extra: 'dropped' }));
+  assert.deepEqual(progress, { type: 'pipeline_progress', attempt_id: 'a1', phase: 'downloading', start_layer: 4, end_layer: 9, done_files: 2, total_files: 5, bytes_done: 1024, bytes_total: 4096, bps: 512 });
+  // A figure that is no non-negative number is read as 0 (a rate may have a fraction); layers out
+  // of order as one point.
+  const hostile = parseMessage(JSON.stringify({ type: 'pipeline_progress', attempt_id: 'a1', phase: 'loading', start_layer: 9, end_layer: 3, bytes_done: -5, bytes_total: 'lots', bps: 1.5, done_files: null }));
+  assert.deepEqual([hostile.start_layer, hostile.end_layer, hostile.bytes_done, hostile.bytes_total, hostile.bps, hostile.done_files], [9, 9, 0, 0, 1.5, 0]);
+  // With no phase it says, or one that is not a phase, or no attempt, it is refused whole.
+  for (const message of [{ attempt_id: 'a1' }, { attempt_id: 'a1', phase: 'exploding' }, { phase: 'loading' }]) {
+    assert.equal(parseMessage(JSON.stringify({ type: 'pipeline_progress', ...message })), null, JSON.stringify(message));
+  }
+});

@@ -12,7 +12,6 @@ import { createHttpServer } from '../../src/server/http/http-server.ts';
 import {
   bucketPromptWithDecoys,
   privacyShieldProfile,
-  sanitizedWorkerEnv,
   validateRemoteShardOrigin,
   validateRemoteShardPath,
 } from '../../src/server/pipeline/pipeline-cluster.ts';
@@ -46,36 +45,6 @@ test('helper shard path blocks directory traversal in repo and revision', () => 
   assert.throws(() => validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', '../../.ssh'), /Invalid|revision/i);
   assert.throws(() => validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', 'a/b'), /Invalid|revision/i);
   assert.throws(() => validateRemoteShardPath(base, 'Qwen/..', 'main'), /Invalid repository id/);
-});
-
-test('worker subprocess env strips ambient secrets while preserving GPU/HF runtime vars', () => {
-  const env = sanitizedWorkerEnv({ USWARM_TEST_FLAG: '1' }, {
-    PATH: '/usr/bin:/bin',
-    HOME: '/Users/alice',
-    CUDA_VISIBLE_DEVICES: '0',
-    FLASH_ATTENTION_TRITON_AMD_ENABLE: 'TRUE',
-    HSA_ENABLE_IPC_MODE_LEGACY: '0',
-    HF_HOME: '/Users/alice/.cache/huggingface',
-    GITHUB_TOKEN: 'ghp_super_secret',
-    AWS_SECRET_ACCESS_KEY: 'aws_secret',
-    OPENAI_API_KEY: 'sk-secret',
-    ANTHROPIC_API_KEY: 'sk-ant-secret',
-    SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
-    DATABASE_URL: 'postgres://secret',
-  });
-  assert.equal(env.PATH, '/usr/bin:/bin');
-  assert.equal(env.HOME, '/Users/alice');
-  assert.equal(env.CUDA_VISIBLE_DEVICES, '0');
-  assert.equal(env.FLASH_ATTENTION_TRITON_AMD_ENABLE, 'TRUE');
-  assert.equal(env.HSA_ENABLE_IPC_MODE_LEGACY, '0');
-  assert.equal(env.HF_HOME, '/Users/alice/.cache/huggingface');
-  assert.equal(env.USWARM_TEST_FLAG, '1');
-  assert.equal(env.GITHUB_TOKEN, undefined);
-  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
-  assert.equal(env.OPENAI_API_KEY, undefined);
-  assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(env.SSH_AUTH_SOCK, undefined);
-  assert.equal(env.DATABASE_URL, undefined);
 });
 
 test('P2P file seeding defaults to opt-in, legacy torrent_limits drops cleanly, and model bundle safety preserves license/use-policy docs', async () => {

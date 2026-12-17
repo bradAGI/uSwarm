@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../src/server/config/set
 import { ALONE, CHAT, untimed, ENGINES, llamaServerOrStandIn, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from '../support/helpers.ts';
 import { newIdentity, signedReceipt } from '../support/receipt-fixtures.ts';
 import { absent } from '../support/requirements.ts';
+import { createLogger } from '../../src/server/core/logger.ts';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
@@ -339,9 +340,12 @@ test('a peer request that fails the content check is refused before any engine r
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const strictDir = await scratchDir();
   await writeFile(join(strictDir, 'blocked-terms.txt'), '# The owner\'s own list.\nquokka\n');
-  const strict = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'strict', max_concurrent: 1 }, strictDir);
+  // Every line either node logs, at the most detailed level, to show the text judged is never among them.
+  const logged: string[] = [];
+  const logger = createLogger({ level: 'debug', write: line => logged.push(line) });
+  const strict = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'strict', max_concurrent: 1 }, strictDir, { logger });
   const consumerDir = await scratchDir();
-  const consumer = await startNode(t, swarm, consumerDir);
+  const consumer = await startNode(t, swarm, consumerDir, { logger });
   const modelId = MODEL_ID;
   const { network_models: [{ price }] }: any = await stateWhen(consumer, state => state.network_models.length > 0);
 
@@ -393,7 +397,7 @@ test('a peer request that fails the content check is refused before any engine r
 
   // A provider that judges otherwise still answers: the cheaper, stricter one is asked first and declines.
   await request(strict, 'PUT', '/api/settings', { newcomer_credit: DEFAULT_NEWCOMER_CREDIT });
-  const open = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'open', price_floor: 2, price_ceiling: 2 });
+  const open = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'open', price_floor: 2, price_ceiling: 2 }, undefined, { logger });
   await stateWhen(consumer, state => state.network_models[0].peers === 2);
   const answered = await ask(blocked);
   assert.equal(answered.status, 200, JSON.stringify(answered.body));
@@ -406,6 +410,10 @@ test('a peer request that fails the content check is refused before any engine r
   for (const directory of [strictDir, consumerDir]) {
     for (const file of await filesIn(directory)) assert.ok(!file.includes(marker), `a file in ${directory} kept the refused term`);
   }
+  // Nor did any of the three nodes log it: refused by the check, refused for want of a verdict, or
+  // let through and served by the open provider, no text that was judged reached a log line.
+  assert.ok(logged.length > 0, 'the nodes logged through the logger given');
+  assert.deepEqual(logged.filter(line => line.includes(marker) || line.includes('quokka')), []);
 });
 
 test('a lone provider is held to the price the active size it claims suggests and to the buyer\'s ceiling, and an entry that does not fit its own id is not believed', { timeout: TIMEOUT_MS }, async t => {
@@ -1604,6 +1612,9 @@ test('an engine that serves one request at a time learns what every shared model
   await node.facade.updateSettings({ shared_models: names, public_override: names });
   const state: any = await stateWhen(node, settled);
   assert.deepEqual(state.engines[0].models.map(model => [model.name, model.shared]), names.map(name => [name, true]));
+  // Every model was asked, one question at a time, and each said it chats: none was skipped for a
+  // question the busy engine dropped.
+  assert.deepEqual(state.engines[0].models.map(model => [model.name, model.capabilities?.chat]), names.map(name => [name, true]));
 });
 
 test('a shared model whose engine could not answer yet is asked again until it does', { timeout: TIMEOUT_MS }, async t => {

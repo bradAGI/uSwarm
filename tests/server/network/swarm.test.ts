@@ -1,20 +1,24 @@
 // The connection layer on its own: real QUIC endpoints on this machine, a real local Nostr relay and a real private DHT.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join as joinPath } from 'node:path';
 
 import { EndpointAddr, EndpointTicket, SecretKey } from '@number0/iroh';
+import DHT from 'bittorrent-dht';
+import krpc from 'k-rpc';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import WebSocket from 'ws';
 
 import { generateKeyPair, identityFrom } from '../../../src/shared/protocol/identity.ts';
 import { MAX_EXCHANGED_PEERS } from '../../../src/shared/protocol/protocol.ts';
-import { PUBLIC_CHANNEL, announcer, joinBulletin } from '../../../src/server/network/discovery.ts';
+import { PUBLIC_CHANNEL, announcedAddress, announcer, joinBulletin } from '../../../src/server/network/discovery.ts';
 import { RememberedPeers } from '../../../src/server/network/remembered-peers.ts';
 import { MAX_INTRODUCTIONS_PER_PEER, connectionOver, joinSwarm } from '../../../src/server/network/swarm.ts';
+import { createLogger, runWithLogger } from '../../../src/server/core/logger.ts';
 import { freePort, scratchDir, startDht, startRelay } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 120_000;
@@ -33,38 +37,51 @@ function publicPlace(address) {
 interface JoinOptions {
   nostrRelays?: string[];
   dhtBootstrap?: string[];
+  irohRelays?: string[];
+  relayOnly?: boolean;
   identity?: any;
   admits?: (peerId: string) => boolean;
   mayIntroduce?: (peerId: string, otherPeerId: string) => boolean;
 }
 
-// A member of the swarm that records what the layer above would see. It uses no iroh relay, and only the discovery it is given.
-async function join(t, { nostrRelays = [], dhtBootstrap = [], identity: given, admits, mayIntroduce }: JoinOptions = {}) {
+// A member of the swarm that records what the layer above would see. It uses no iroh relay unless
+// given one, and only the discovery it is given. `toldOf` holds the id of every peer another
+// introduced to it in a `peers` message, in the order they came. `port` is the UDP port it
+// listens on, as it logs it, so that a test can dial it directly whatever it announces.
+async function join(t, { nostrRelays = [], dhtBootstrap = [], irohRelays = [], relayOnly = false, identity: given, admits, mayIntroduce }: JoinOptions = {}) {
   const identity = given ?? await newIdentity();
   const path = joinPath(await scratchDir(), 'peers.json');
   const member: EventEmitter & { lost?: number } = new EventEmitter();
   const links = new Set<any>();
   const met = new Set(); // the id of every peer that ever authenticated
   const inbox = [];
-  const swarm = await joinSwarm({
+  const toldOf = [];
+  const lines = [];
+  const logger = createLogger({ write: line => { lines.push(line); process.stderr.write(line); } });
+  const remembered = await RememberedPeers.open(path);
+  const swarm = await runWithLogger(logger, () => joinSwarm({
     identity,
     nostrRelays,
     dhtBootstrap,
-    irohRelays: [],
-    remembered: await RememberedPeers.open(path),
+    irohRelays,
+    relayOnly,
+    remembered,
     admits,
     mayIntroduce,
+    // Asked about every peer a `peers` message names, before it is dialed.
+    refuses: peerId => { member.emit('changed', toldOf.push(peerId)); return false; },
     onPeer: link => member.emit('changed', links.add(link), met.add(link.remotePeerId)),
     onMessage: (link, message) => member.emit('changed', inbox.push({ from: link.remotePeerId, message })),
     onPathChanged: () => member.emit('changed'),
     onPeerGone: link => member.emit('changed', links.delete(link), member.lost++),
-  });
+  }));
   let leaving = null;
   const leave = () => (leaving ??= swarm.leave());
   t.after(leave);
   // What the member would dial after a restart; complete once it has left.
-  const remembered = async () => (await RememberedPeers.open(path)).list();
-  return Object.assign(member, { identity, links, met, inbox, lost: 0, leave, remembered });
+  const rememberedNow = async () => (await RememberedPeers.open(path)).list();
+  const port = Number(lines.join('').match(/listening for peers on UDP \S*?:(\d+)/)[1]);
+  return Object.assign(member, { identity, links, met, inbox, toldOf, lost: 0, leave, remembered: rememberedNow, port, address: () => swarm.address(), reach: ticket => swarm.reach(ticket) });
 }
 
 async function when(member, accept) {
@@ -276,4 +293,116 @@ test('a peer the layer above does not admit is let go once it has authenticated,
   await when(decisions, () => refused.has(stranger.peerId));
   await when(outsider, () => linkTo(outsider, memberB) && linkTo(outsider, memberD) && !linkTo(outsider, hub));
   assert.ok(!hub.met.has(stranger.peerId));
+});
+
+// Relay-only mode (`privacy_relay_only`, passed to joinSwarm as `relayOnly`) needs an iroh relay.
+// No iroh relay runs in these tests (`iroh-relay` is not installed, and @number0/iroh serves none),
+// so the relay-only nodes are given one that refuses every connection: they never have a relay
+// path, and what they tell others shows only that no direct address is in it.
+const NO_IROH_RELAY = 'http://127.0.0.1:9/';
+
+// An address of `member` that only a test could know: its endpoint id and the port it listens on,
+// on this machine. A relay-only member announces neither, so this is how a peer reaches it here.
+const directTicket = member => EndpointTicket.fromAddr(
+  new EndpointAddr(EndpointTicket.fromString(member.address()).endpointAddr().id(), null, [`127.0.0.1:${member.port}`]),
+).toString();
+
+// Every announcement on the public channel that reaches `relayUrl`, read and opened as another
+// node reads it (`announcedAddress`), as the endpoint address it carries.
+function announcementsOn(t, relayUrl) {
+  const heard: EventEmitter & { addresses?: any[] } = new EventEmitter();
+  heard.addresses = [];
+  const socket = new WebSocket(relayUrl);
+  t.after(() => socket.close());
+  socket.on('open', () => socket.send(JSON.stringify(['REQ', 'watch', { kinds: [30078], '#d': [PUBLIC_CHANNEL.tag] }])));
+  socket.on('message', async data => {
+    const [type, , event] = JSON.parse(String(data));
+    if (type !== 'EVENT') return;
+    const address = await announcedAddress(event, PUBLIC_CHANNEL, null);
+    if (address) heard.emit('changed', heard.addresses.push(EndpointTicket.fromString(address).endpointAddr()));
+  });
+  return heard as EventEmitter & { addresses: any[] };
+}
+
+test('a relay-only node announces on Nostr no direct address, though it can be reached at one, where the same node without the setting announces where it listens', { timeout: TIMEOUT_MS }, async t => {
+  const [relayHidden, relayOpen] = [await startRelay(t), await startRelay(t)];
+  const [heardHidden, heardOpen] = [announcementsOn(t, relayHidden.url), announcementsOn(t, relayOpen.url)];
+  const [hidden, open] = await Promise.all([
+    join(t, { nostrRelays: [relayHidden.url], irohRelays: [NO_IROH_RELAY], relayOnly: true }),
+    join(t, { nostrRelays: [relayOpen.url], irohRelays: [NO_IROH_RELAY] }),
+  ]);
+  // Without the setting, the announcement says where the node listens.
+  await when(heardOpen, () => heardOpen.addresses.some(addr => addr.directAddresses().some(direct => direct.endsWith(`:${open.port}`))));
+
+  // The relay-only node has direct addresses all the same: a peer that dials one reaches it, directly.
+  const visitor = await join(t);
+  assert.ok(visitor.reach(directTicket(hidden)));
+  await linked(visitor, hidden);
+  assert.equal(linkTo(visitor, hidden).connection().kind, 'direct');
+
+  // Yet none of them is in anything it announced, nor in the address its owner would hand on.
+  await when(heardHidden, () => heardHidden.addresses.length > 0);
+  for (const addr of heardHidden.addresses) {
+    assert.deepEqual(addr.directAddresses(), []);
+    assert.ok([null, NO_IROH_RELAY].includes(addr.relayUrl()), `announced relay ${addr.relayUrl()}`);
+  }
+  assert.deepEqual(EndpointTicket.fromString(hidden.address()).endpointAddr().directAddresses(), []);
+  assert.ok(EndpointTicket.fromString(open.address()).endpointAddr().directAddresses().length > 0);
+});
+
+// A DHT node of this test's own, which records every query it is sent and every port announced to it.
+async function watchedDht(t) {
+  const watched: EventEmitter & { queries?: string[]; announced?: string[]; entry?: string } = new EventEmitter();
+  watched.queries = [];
+  watched.announced = []; // info hashes, in hex
+  const rpc = krpc({ bootstrap: [] });
+  rpc.on('query', query => watched.emit('changed', watched.queries.push(String(query.q))));
+  const dht = new DHT({ krpc: rpc, bootstrap: false });
+  dht.on('announce', (peer, infoHash) => watched.emit('changed', watched.announced.push(Buffer.from(infoHash).toString('hex'))));
+  t.after(() => new Promise(resolve => dht.destroy(resolve)));
+  dht.listen(0, '127.0.0.1');
+  await once(dht, 'listening');
+  watched.entry = `127.0.0.1:${dht.address().port}`;
+  return watched as EventEmitter & { queries: string[]; announced: string[]; entry: string };
+}
+
+test('a relay-only node sends the Mainline DHT nothing, where the same node without the setting announces itself there', { timeout: TIMEOUT_MS }, async t => {
+  // The key nodes announce under on the public channel (`topicOf` in src/server/network/dht.ts).
+  const topic = createHash('sha1').update(PUBLIC_CHANNEL.tag).digest('hex');
+  const [dhtHidden, dhtOpen] = [await watchedDht(t), await watchedDht(t)];
+  await Promise.all([
+    join(t, { dhtBootstrap: [dhtHidden.entry], irohRelays: [NO_IROH_RELAY], relayOnly: true }),
+    join(t, { dhtBootstrap: [dhtOpen.entry], irohRelays: [NO_IROH_RELAY] }),
+  ]);
+  await when(dhtOpen, () => dhtOpen.announced.includes(topic));
+  assert.ok(dhtOpen.queries.includes('announce_peer'));
+  // Both joined at the same moment, and the relay-only node has not so much as asked its entry point for other nodes.
+  assert.deepEqual(dhtHidden.queries, []);
+  assert.deepEqual(dhtHidden.announced, []);
+});
+
+test('a relay-only node passes on no direct address of its peers (with no relay path to them, it introduces them not at all), where the same node without the setting introduces them by the address they reached it from', { timeout: TIMEOUT_MS }, async t => {
+  for (const relayOnly of [false, true]) {
+    const hub = await join(t, { irohRelays: [NO_IROH_RELAY], relayOnly });
+    const [a, b] = [await join(t), await join(t)];
+    a.reach(directTicket(hub));
+    await Promise.all([linked(a, hub), linked(hub, a)]);
+    b.reach(directTicket(hub));
+    await Promise.all([linked(b, hub), linked(hub, b)]);
+    if (!relayOnly) {
+      // Each hears of the other, and reaches it directly at the address the hub passed on.
+      await Promise.all([when(a, () => a.toldOf.includes(b.identity.peerId)), when(b, () => b.toldOf.includes(a.identity.peerId))]);
+      await Promise.all([linked(a, b), linked(b, a)]);
+      assert.ok([linkTo(a, b).foundBy, linkTo(b, a).foundBy].includes('exchange'));
+    } else {
+      // An introduction is sent as a peer authenticates, before anything else on the same stream, so
+      // once a later message from the hub has arrived, any introduction would have been read first.
+      for (const member of [a, b]) linkTo(hub, member).send({ type: 'announce', nickname: 'after any introduction' });
+      await Promise.all([a, b].map(member => when(member, () => member.inbox.some(({ message }) => message.nickname === 'after any introduction'))));
+      // The hub knows each only by a direct path, and passes on none: neither is introduced to the other.
+      assert.deepEqual([a.toldOf, b.toldOf], [[], []]);
+      assert.ok(!linkTo(a, b) && !linkTo(b, a));
+    }
+    await Promise.all([hub, a, b].map(member => member.leave()));
+  }
 });

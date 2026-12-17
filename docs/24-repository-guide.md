@@ -676,6 +676,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/receipt-fixtures.ts` | Real identities and fully signed receipts |
 | `tests/support/relay.ts` | A local Nostr relay over a real WebSocket, for discovery tests |
 | `tests/support/memory-event-repository.ts` | An in-memory event store for the test relay, used when `better-sqlite3` has no build for this Node.js |
+| `tests/support/memory-stream.ts` | One side of an iroh stream held in memory, for tests that send exactly what a hostile peer would |
+| `tests/support/hub-tree.ts` | What Hugging Face's tree API lists for a repository's files, with their digests, for test servers that stand in for the hub |
+| `tests/support/escaping.ts` | Checks that a component shows hostile text exactly as `esc` writes it, as many times as it was given, and none of it as markup |
 | `tests/support/requirements.ts` | Checks once per process which optional pieces the machine has, so a test that needs a missing one is skipped with its reason |
 | `tests/support/schema-check.ts` | Checks a value against a schema of the OpenAPI spec |
 | `tests/support/test-engines.ts` | Puts the llama.cpp build `npm run test:setup` downloaded first on PATH |
@@ -749,6 +752,11 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/views/models/model-card.test.ts` | The Card tab: front matter left out, and which models carry a card |
 | `tests/page/views/shell/design.test.ts` | The design choice: Classic and Studio, a bad value as Classic, kept and told, and boot.ts applying it before the first paint |
 | `tests/page/views/shell/theme.test.ts` | A picked theme cross-fades through a view transition, and applies at once without one or under reduced motion |
+| `tests/page/lib/format.test.ts` | Sizes, parameter counts, times, credits and prices as the page writes them, a unit boundary included |
+| `tests/page/node-api/events.test.ts` | How the page reads a streamed chat reply: pieces, who answered, a refusal for lack of credit |
+| `tests/page/store/selectors.test.ts` | What the Models list draws and what Chat can talk to, from the node's state |
+| `tests/page/store/store.test.ts` | Updates, listeners, and a node state stored with everything worked out from it |
+| `tests/page/views/models/model-entries.test.ts` | How a number and a price the owner types about a model are read |
 | `tests/page/lib/peer-notes.test.ts` | The Peers view's notes on peers turned away and seen before, the blocked list, and how many log entries show |
 | `tests/page/store/storage.test.ts` | Every key the page keeps is `uswarm_*`, and the keys of the earlier name move to it once |
 
@@ -788,6 +796,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/facade/node-events.test.ts` | Download progress and finished events from the downloads list |
 | `tests/server/facade/services/model-library-service.test.ts` | A model's card, showing its folder, the Hugging Face token kept unseen, the models disk, and pausing and resuming a download on a real node |
 | `tests/server/facade/trust-scope.test.ts` | Server-enforced per-request trust scope across local engines, GPU pools, and peer failover |
+| `tests/server/http/routes/activity-routes.test.ts` | The requests log after one real peer request, on both sides, with its tokens and cost |
+| `tests/server/http/routes/clusters-routes.test.ts` | GET /api/pipeline/log holds a pool run's lines exactly, and the page's export is the same text |
+| `tests/server/http/routes/logs-routes.test.ts` | GET /api/logs: levels, limits, refusals, no secret in any line, and none on the keyed listener |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
 | `tests/server/http/api.test.ts` | The API through OpenAI's and Anthropic's SDKs, locally and through a peer, with ledgers and receipts checked |
@@ -813,28 +824,46 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/network/swarm.test.ts` | Connections over real QUIC endpoints, a local relay and a private DHT |
 | `tests/server/network/wanted-list.test.ts` | The wanted list, alone and between real nodes |
 | `tests/server/pipeline/pipeline.test.ts` | Layer splits, the wire format, and pipelines across paired nodes with the stand-in worker |
+| `tests/server/pipeline/pipeline-wire.test.ts` | Pipeline frames round-trip, and a peer's oversized or malformed frame is refused from its header |
+| `tests/server/pipeline/pipeline-shards.test.ts` | Shard downloads are held to the hub's digests, never fetch an unsafe name from the index, never promote a cut-short file, and refuse a bad repository id |
+| `tests/server/pipeline/cluster/layer-plan.test.ts` | How a pooled reply's earnings split among the machines that ran its layers, in exact basis points |
+| `tests/server/pipeline/cluster/coop-access.test.ts` | Co-op chat with a pooled model is answered only for contributors of a running pool, within a pooled reply's bounds |
+| `tests/server/pipeline/cluster/privacy-shield.test.ts` | Decoy padding hides a prompt's exact length, keeps its real tokens first and never pads with an end token |
 | `tests/server/safety/moderation.test.ts` | The content check, alone and with real engines |
 | `tests/server/system/find-binary.test.ts` | Finding installed programs |
 | `tests/server/system/is-loopback-address.test.ts` | What counts as this machine's address, and what must not |
 | `tests/server/system/pick-native-path.test.ts` | The native picker, its API route and the page's folder buttons |
 | `tests/server/system/release-download.test.ts` | Release downloads: allowed hosts, size limits, SHA-256 checks |
+| `tests/server/transfer/peer/download-verification.test.ts` | A downloaded model's checks against a hostile seeder's manifest: bad headers, wrong bytes or sizes, files outside the folder |
+| `tests/server/transfer/peer/transfer-server.test.ts` | The seeder sent what a hostile peer would send: unshared models, unsafe names, pieces out of range, unknown operations, too many uploads |
 | `tests/server/transfer/model-transfers.test.ts` | Peer model downloads: single and multi-peer, verification, access control |
 
 ### tests/desktop, regressions, fuzz and packaging
 
 | File | What it is |
 |---|---|
+| `tests/desktop/chat-features.test.ts` | Chat's branches on edit, sampling options sent as set, search and pins, system prompt presets, and Markdown export, in the page |
 | `tests/desktop/chat-routing.test.ts` | Checks chat destination consent and request routing in a browser |
 | `tests/desktop/conversations.test.ts` | Exercises chat persistence across tabs and recovery from storage failures |
 | `tests/desktop/desktop.test.ts` | Drives the real desktop app with Playwright: Electron, the node inside, the page and a real engine |
 | `tests/desktop/environment.test.ts` | The app's icons exist at the right sizes and are packaged |
 | `tests/desktop/system/event-notices.test.ts` | Desktop notifications' coalescing and rate limit, and the tray's activity line |
 | `tests/desktop/lifecycle/process-setup.test.ts` | The desktop app's move of the earlier name's data folder, with a stand-in for Electron's `app` |
+| `tests/desktop/tray.test.ts` | The tray's Open Chat, Open Settings and Copy peer ID, and node-event notifications only when they are on |
 | `tests/desktop/updates.test.ts` | The macOS updater's version comparison, URL checks and feed parsing |
+| `tests/regressions/activity-flow.test.ts` | The Activity view's peer and model filters give exactly those rows' totals, and a row opens Peers or Library on its entry |
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
+| `tests/regressions/get-models-details.test.ts` | Get Models' quantization guessed from file names and its time-left text during a slow download |
+| `tests/regressions/get-models-flow.test.ts` | Get Models in the page against a local hub: search, open, download verified, see it in Library; a bad SHA-256 fails and leaves nothing |
+| `tests/regressions/gpu-pool-flow.test.ts` | A GPU Pool of a head and a paired helper started, chatted with and stopped from the page |
 | `tests/regressions/every-control.test.ts` | Every control on every view and tab fits the window, shows, is at least 24 px and has a tooltip, at a phone, a tablet and a desktop width |
+| `tests/regressions/groups-flow.test.ts` | An invite's QR code decodes to exactly the invite shown, and the Online column follows a member's connection |
+| `tests/regressions/library-bulk.test.ts` | Library bulk delete (exactly the chosen files), Shift and Ctrl row selection, and bulk share and price |
+| `tests/regressions/peers-table.test.ts` | The Peers view in the page: a row per connected peer, its facts, the filter and leaderboard, and blocking a peer |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
+| `tests/regressions/settings-flow.test.ts` | Settings search, export without secrets, import and reset through their confirms, and the Server log viewer |
+| `tests/regressions/shortcuts.test.ts` | Ctrl/Cmd+digit view switching, the shortcuts list, and opening a section from the address fragment |
 | `tests/regressions/table-sorting.test.ts` | Every data column of every grid sorts ascending, descending, then back to its natural order, with aria-sort and a remembered sort, on a real node with two engines, two groups and a GPU pool (headless Chromium) |
 | `tests/regressions/theme-and-toolbar.test.ts` | The theme toggle says the theme the page draws on every view under both system schemes, and the toolbar keeps its controls inside its own row at every width (headless Chromium) |
 | `tests/regressions/welcome-fit.test.ts` | Each welcome step fits the window, height and width, with its call to action in view, in both designs at a phone, a short laptop and a desktop size |
@@ -851,6 +880,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/packaging/openapi-quality.test.ts` | Everything in the OpenAPI spec has a description |
 | `tests/packaging/page-modules.test.ts` | Every module the page imports is in `STATIC_FILES` |
 | `tests/packaging/page-selectors.test.ts` | Every id and class the page's code looks up exists in the page or in markup its code writes |
+| `tests/packaging/page-markup.test.ts` | Every element of `index.html` closes where it should, and no view, Settings section or dialog sits inside another |
 | `tests/packaging/page-icons.test.ts` | No emoji or text glyph stands in for an icon, and only `dom.ts` writes HTML |
 | `tests/packaging/page-styles.test.ts` | Stylesheets are linked, layered, served, and colors stay in `tokens.css` |
 | `tests/packaging/protocol-docs.test.ts` | `docs/17-protocol.md` lists every frame and message |

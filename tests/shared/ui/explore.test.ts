@@ -10,6 +10,7 @@ import {
 import { STATED_QUANTIZATIONS, statedQuantization } from '../../../src/shared/models/quantization.ts';
 import { networkListings } from '../../../src/shared/models/listings.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
+import { absent, requirement } from '../../support/requirements.ts';
 
 const UNKNOWN = { license: 'unknown', sharing: 'unknown', paid_serving: 'unknown' };
 const APACHE = { license: 'Apache-2.0', sharing: 'allowed', paid_serving: 'allowed' };
@@ -236,19 +237,25 @@ test('a listing is asked for through the API as a chat when it chats, else as wh
   assert.equal(apiKindOf(['embeddings']), 'embeddings');
 });
 
-test('the API snippet is Python that parses whatever the model is called, and asks for the route only when one is chosen', async t => {
-  const python = await promisify(execFile)('python3', ['--version']).then(() => true, () => false);
-  const parses = code => promisify(execFile)('python3', ['-c', 'import ast, sys; ast.parse(sys.argv[1])', code]);
-  for (const model of ['hf:qwen/qwen3-0.6b', 'a "quoted" \\ name\nwith a line', 'llama3.2:1b']) {
-    for (const kind of ['chat', 'completions', 'embeddings']) {
-      for (const sort of [null, 'throughput']) {
-        const code = apiSnippet({ baseUrl: 'http://127.0.0.1:47600', model, kind, sort });
-        assert.ok(code.includes(JSON.stringify('http://127.0.0.1:47600/v1')), `${kind}, sort ${sort}, model ${JSON.stringify(model)}`);
-        assert.ok(code.includes(JSON.stringify(model)), `${kind}, sort ${sort}, model ${JSON.stringify(model)}`);
-        assert.equal(code.includes('"sort"'), sort !== null);
-        if (python) await parses(code);
-        else t.diagnostic('python3 not found: the snippet was not parsed');
-      }
-    }
+const SNIPPET_MODELS = ['hf:qwen/qwen3-0.6b', 'a "quoted" \\ name\nwith a line', 'llama3.2:1b'];
+const snippets = () => SNIPPET_MODELS.flatMap(model => ['chat', 'completions', 'embeddings'].flatMap(kind => [null, 'throughput'].map(sort => ({
+  model, kind, sort, code: apiSnippet({ baseUrl: 'http://127.0.0.1:47600', model, kind, sort }),
+}))));
+
+test('the API snippet names the node\'s API and the model whatever it is called, and asks for the route only when one is chosen', () => {
+  for (const { model, kind, sort, code } of snippets()) {
+    const where = `${kind}, sort ${sort}, model ${JSON.stringify(model)}`;
+    assert.ok(code.includes(JSON.stringify('http://127.0.0.1:47600/v1')), where);
+    assert.ok(code.includes(JSON.stringify(model)), where);
+    assert.equal(code.includes('"sort"'), sort !== null, where);
+  }
+});
+
+test('the API snippet is Python that parses, whatever the model is called', { skip: await absent('python') }, async () => {
+  const python = await requirement('python') as string;
+  for (const { model, kind, sort, code } of snippets()) {
+    await promisify(execFile)(python, ['-c', 'import ast, sys; ast.parse(sys.argv[1])', code]).catch(err => {
+      throw new Error(`${kind}, sort ${sort}, model ${JSON.stringify(model)}: ${err.stderr}`);
+    });
   }
 });

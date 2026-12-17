@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pageModule } from '../../support/page-imports.ts';
+import { HOSTILE, assertEscaped } from '../../support/escaping.ts';
 
 // components/download-strip.ts: progress bars and a running download.
 const { percent, progressBar, downloadStrip } = await pageModule('components/download-strip.ts');
@@ -21,10 +22,11 @@ test('a bar is a progressbar whose width comes from data-fill, never a style att
 });
 
 test('a download strip is a full bar while verifying, its words and Cancel', () => {
-  const html = downloadStrip({ modelId: 'm1', pct: 10, status: 'verifying', detail: '"><img src=x onerror=alert(1)>' });
+  const html = downloadStrip({ modelId: 'm1', pct: 10, status: 'verifying', detail: HOSTILE });
   assert.match(html, /aria-valuenow="100"/);
   assert.match(html, /data-download-cancel="m1"/);
-  assert.doesNotMatch(html, /<img/);
+  // In the bar's title and accessible name, and in the words beside it.
+  assertEscaped(html, 3);
 });
 
 test('a fetching download offers Pause, a paused one Resume, and one being verified neither', () => {

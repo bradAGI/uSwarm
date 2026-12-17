@@ -345,10 +345,15 @@ export const offering = (node, ...providers) => stateWhen(node, state =>
 
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
+// An address nothing listens on, given to test nodes as the hub's.
+export const NO_HUB = 'http://127.0.0.1:1';
+
 export async function startNode(t, settings?, dataDir?, timeouts?) {
-  // A test node asks no public server anything, so licenses are not looked up on Hugging Face.
-  // It buys at the price the tests' providers ask unless a test sets its own limit.
-  const node = await startApp({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, ...timeouts });
+  // A test node asks no public server anything, so licenses are not looked up on Hugging Face,
+  // and the hub's address is one that refuses at once (a test that needs a hub passes `hubUrl`, a
+  // tests/support/hub-replay.ts server). It buys at the price the tests' providers ask unless a
+  // test sets its own limit.
+  const node = await startApp({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, hubUrl: NO_HUB, ...timeouts });
   t.after(() => node.close());
   await stateWhen(node, settled);
   return node;
@@ -451,10 +456,14 @@ export function stateWhen(node, accept): Promise<any> {
 // so it may or may not be showing. The page decides that in the same turn in which it first
 // draws the sidebar's entries, so those are what is waited for: the empty sidebar is there
 // before the page has run at all.
+// Once shown, the welcome is left by its own steps: Accept, then Skip on the step that slides in
+// after it, and the screen is gone only once it has faded out. Each is waited for, since a check
+// made while the next step is still coming in would find nothing and leave the screen over the page.
 export async function acceptNotice(page: Page) {
-  const notice = page.locator('#disclaimer-accept-btn');
   await page.locator('#nav button').first().waitFor();
-  if (await notice.isVisible()) await notice.click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
+  const screen = page.locator('#welcome-screen');
+  if (!(await screen.isVisible())) return;
+  await page.locator('#disclaimer-accept-btn').click();
+  await page.locator('#welcome-skip-btn').click();
+  await screen.waitFor({ state: 'hidden' });
 }

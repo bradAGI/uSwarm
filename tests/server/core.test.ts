@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
 import { WireSession } from '../../src/shared/protocol/wire-session.ts';
@@ -536,10 +536,10 @@ test('a malformed HTTP request URL returns 400 without crashing the node', async
   assert.equal((await request(node, 'GET', '/v1/models')).status, 200);
 });
 
-test('POST /api/models/delete removes models strictly inside models_dir and refuses outside paths or symlinks', { skip: await absent('symlinks') }, async t => {
+// What needs no symbolic link runs everywhere, Windows included; the link out of the folder below needs one.
+test('POST /api/models/delete removes models strictly inside models_dir and refuses any path that leads outside it', async t => {
   const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
-  const initialState = (await request(node, 'GET', '/api/state')).body;
-  const modelsDir = initialState.models_dir;
+  const modelsDir = (await request(node, 'GET', '/api/state')).body.models_dir;
   await mkdir(modelsDir, { recursive: true });
 
   // 1) Delete a single GGUF file inside models_dir
@@ -559,15 +559,30 @@ test('POST /api/models/delete removes models strictly inside models_dir and refu
   assert.equal(delDir.body.deleted, 'sample-snapshot');
   await assert.rejects(() => stat(snapDir), { code: 'ENOENT' });
 
-  // 3) Refuse deleting a file outside models_dir (direct path or via symlink inside models_dir)
+  // 3) Refuse a file outside models_dir, named directly or through `..` from inside it, and the
+  // models folder itself; nothing outside is touched.
+  const outsideDir = await mkdtemp(join(tmpdir(), 'uswarm-outside-'));
+  const outsideFile = join(outsideDir, 'keep-me.txt');
+  await writeFile(outsideFile, 'precious');
+  const throughParent = join(modelsDir, '..', relative(dirname(modelsDir), outsideFile));
+  for (const path of [outsideFile, throughParent, `${modelsDir}${sep}..${sep}..${sep}${basename(outsideDir)}${sep}keep-me.txt`]) {
+    const refused = await request(node, 'POST', '/api/models/delete', { path });
+    assert.equal(refused.status, 403, `${path}: ${JSON.stringify(refused.body)}`);
+  }
+  assert.notEqual((await request(node, 'POST', '/api/models/delete', { path: modelsDir })).status, 200, 'the models folder itself is not deleted');
+  assert.equal(await readFile(outsideFile, 'utf8'), 'precious');
+  await stat(modelsDir);
+});
+
+test('POST /api/models/delete refuses a symbolic link inside models_dir that leads outside it', { skip: await absent('symlinks') }, async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const modelsDir = (await request(node, 'GET', '/api/state')).body.models_dir;
+  await mkdir(modelsDir, { recursive: true });
   const outsideDir = await mkdtemp(join(tmpdir(), 'uswarm-outside-'));
   const outsideFile = join(outsideDir, 'keep-me.txt');
   await writeFile(outsideFile, 'precious');
   const escapeLink = join(modelsDir, 'escape-link.gguf');
   await symlink(outsideFile, escapeLink);
-
-  const directRefused = await request(node, 'POST', '/api/models/delete', { path: outsideFile });
-  assert.equal(directRefused.status, 403);
   const linkRefused = await request(node, 'POST', '/api/models/delete', { path: escapeLink });
   assert.equal(linkRefused.status, 403);
   assert.equal(await readFile(outsideFile, 'utf8'), 'precious');

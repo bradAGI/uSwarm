@@ -16,7 +16,7 @@ import {
   isAllowedReleaseUrl,
   parseMacFeed,
 } from '../../src/desktop/updates/mac-updater.ts';
-import { ALONE, scratchDir, startNode } from '../support/helpers.ts';
+import { ALONE, acceptNotice, scratchDir, startNode } from '../support/helpers.ts';
 import { absent } from '../support/requirements.ts';
 
 const sha512Base64 = buf => createHash('sha512').update(buf).digest('base64');
@@ -280,10 +280,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   const page = await browser.newPage({ viewport: { width: 1240, height: 860 } });
   await page.goto(node.url);
   await page.locator('#update-banner').waitFor({ state: 'visible' });
-  const ack = page.locator('#disclaimer-accept-btn');
-  if (await ack.isVisible()) await ack.click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible()) await skip.click();
+  await acceptNotice(page);
 
   assert.equal(await page.locator('#update-banner-title').textContent(), 'µSwarm v3.2.0 is ready to install');
   assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/uswarm/releases/tag/v3.2.0');

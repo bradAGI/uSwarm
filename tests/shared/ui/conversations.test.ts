@@ -1,12 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  MAX_BRANCHES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STOP_LENGTH, MAX_STOP_SEQUENCES, MAX_STORED_LENGTH, SAMPLING_FIELDS,
-  acceptedSampling, acceptsImages, acceptsThinking, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, markdownFileName, matchesSearch,
-  needsChatApproval, mergeConversations, newConversation, requestMessages, requestRouting, requestSampling, requestTurns, restoreConversations,
-  sortedConversations, switchBranch, trimConversations, typedSampling, validConversationStore, validImage, withImageParts,
-} from '../../../src/shared/ui/conversations.ts';
+import { acceptedSampling, acceptsImages, acceptsThinking, branchAt, branchOf, chatChanges, conversationMarkdown, conversationModel, conversationTitle, dataUrlBytes, exceedsChatLimits, markdownFileName, matchesSearch, MAX_BRANCHES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STOP_LENGTH, MAX_STOP_SEQUENCES, MAX_STORED_IMAGE_CHARS, MAX_STORED_LENGTH, mergeConversations, needsChatApproval, newConversation, requestMessages, requestRouting, requestSampling, requestTurns, restoreConversations, revokeChatApproval, SAMPLING_FIELDS, sortedConversations, switchBranch, trimConversations, typedSampling, validConversationStore, validImage, withImageParts } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
 import { DEFAULT_ROUTE, InvalidRequestError, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_STOP_SEQUENCES as NODE_MAX_STOP_SEQUENCES, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
@@ -140,6 +135,11 @@ test('off-device approval is specific to the current model and route and cannot 
   assert.equal(needsChatApproval({ ...approved, model_id: 'other' }, 'm', peer), true);
   assert.equal(needsChatApproval({ ...approved, messages: [] }, 'm', peer), true);
   assert.equal(needsChatApproval({ ...fresh, approved_destination: null }, 'm', peer), true);
+  // Revoking takes back the approval itself: the same conversation asks again for the same peer.
+  const revoked = structuredClone(approved);
+  revokeChatApproval(revoked);
+  assert.deepEqual([revoked.approved_destination, revoked.approved_model], [null, null]);
+  assert.equal(needsChatApproval(revoked, 'm', peer), true);
 });
 
 test('a conversation asks its peers for the route it chose, when the node offers it, and for the least bits per weight chosen for a listing, as the node reads a request', () => {
@@ -397,4 +397,33 @@ test('a conversation exports as Markdown with its turns, never its notices or re
   assert.equal(conversationMarkdown(chat), '# Rust: lifetimes?\n\nModel: Qwen3\n\n**System prompt**\n\n> Be brief.\n> Use examples.\n\n## You\n\nExplain\n\n*1 image attached*\n\n## Reply (Qwen3 4B)\n\nThey **scope** borrows.\n');
   assert.equal(markdownFileName(chat), 'rust-lifetimes.md');
   assert.equal(markdownFileName({ ...newConversation(), title: '日本語' }), 'conversation.md');
+});
+
+test('the store is over its limits past fifty conversations, two hundred messages in one, or four million characters, and not before', () => {
+  const chat = (messages = 1, content = 'hi') => ({ ...newConversation(), messages: Array.from({ length: messages }, () => turn('user', content)) });
+  const store = conversations => ({ current: conversations[0].id, conversations });
+  assert.equal(exceedsChatLimits(store(Array.from({ length: MAX_CONVERSATIONS }, () => chat()))), false);
+  assert.equal(exceedsChatLimits(store(Array.from({ length: MAX_CONVERSATIONS + 1 }, () => chat()))), true);
+  assert.equal(exceedsChatLimits(store([chat(MAX_MESSAGES)])), false);
+  assert.equal(exceedsChatLimits(store([chat(MAX_MESSAGES + 1)])), true);
+  // One message long enough to take the store past what a browser keeps.
+  assert.equal(exceedsChatLimits(store([chat(1, 'x'.repeat(MAX_STORED_LENGTH))])), true);
+  assert.equal(exceedsChatLimits(store([chat(1, 'x'.repeat(MAX_STORED_LENGTH / 2))])), false);
+  // And a store trimmed (in place) is within them again, the open conversation kept.
+  const over = store(Array.from({ length: MAX_CONVERSATIONS + 5 }, () => chat(MAX_MESSAGES + 3)));
+  trimConversations(over);
+  assert.equal(exceedsChatLimits(over), false);
+  assert.equal(over.conversations.length, MAX_CONVERSATIONS);
+  assert.ok(over.conversations.some(c => c.id === over.current));
+});
+
+test('a data URL\'s decoded size counts its padding, and an image past the limits is not one the chat keeps', () => {
+  assert.equal(dataUrlBytes('data:image/png;base64,AAAA'), 3);
+  assert.equal(dataUrlBytes('data:image/png;base64,AAA='), 2);
+  assert.equal(dataUrlBytes('data:image/png;base64,AA=='), 1);
+  assert.equal(validImage('data:image/png;base64,iVBORw0KGgo='), true);
+  assert.equal(validImage('data:image/svg+xml;base64,PHN2Zz4='), false, 'an SVG can carry script');
+  assert.equal(validImage('data:image/png;base64,not base64!'), false);
+  assert.equal(validImage(`data:image/png;base64,${'A'.repeat(MAX_STORED_IMAGE_CHARS)}`), false);
+  assert.equal(validImage(42), false);
 });

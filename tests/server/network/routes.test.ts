@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 import { fromBaseUnits } from '../../../src/shared/economy/money.ts';
 import { postedPrice } from '../../../src/shared/economy/pricing.ts';
-import { RECENT_REQUESTS } from '../../../src/shared/economy/provider-score.ts';
+import { RECENT_REQUESTS, ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
 import { modelIdOf } from '../../../src/server/engines/engine-registry.ts';
 import {
   ALONE, CHAT, llamaServerOrStandIn, MODEL, MODEL_ID, TOKEN_MAX_PRICE, TOKEN_PRICE, idOf, offering, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
@@ -21,7 +21,8 @@ const TIMEOUT_MS = 300_000;
 // How long the engine that is slow to start waits before its first token, and how long the
 // slow writer waits between tokens: far apart from what llama-server takes for the fixture.
 const SLOW_START_MS = 1500;
-const SLOW_PIECE_MS = 200;
+// Far slower than llama-server writes even on a loaded machine, so throughput tells them apart.
+const SLOW_PIECE_MS = 500;
 // Where the fixture's weights come from: the repository its copies below say they were converted from, written
 // in a case of its own, which the hub takes as the same repository.
 const SOURCE_REPO = 'Karpathy/TinyLlamas';
@@ -65,15 +66,23 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   assert.ok(cheapStart.first_token_ms >= SLOW_START_MS, JSON.stringify(cheapStart));
   const quickStart = await ask({ ...starters, sort: { by: 'latency' } });
   assert.equal(quickStart.peer, idOf(fast));
-  assert.ok(quickStart.first_token_ms < SLOW_START_MS, JSON.stringify(quickStart));
+  // The slow starter waits SLOW_START_MS on purpose; the fast one is compared with it rather than with
+  // a fixed bound, which a loaded machine can pass for llama-server too.
+  assert.ok(quickStart.first_token_ms < cheapStart.first_token_ms, JSON.stringify([quickStart, cheapStart]));
   const seen = (await request(consumer, 'GET', '/api/state')).body.network_models[0].offers;
   const firstToken = node => seen.find(offer => offer.peer_id === idOf(node)).first_token_ms;
-  assert.ok(firstToken(slowStart) >= SLOW_START_MS && firstToken(fast) < SLOW_START_MS, JSON.stringify(seen));
+  assert.ok(firstToken(slowStart) >= SLOW_START_MS && firstToken(fast) < firstToken(slowStart), JSON.stringify(seen));
 
-  // Every route the state offers a page is one a request may ask for.
+  // Every route the state offers a page is one a request may ask for. Between the fast, dear peer and
+  // the cheap, slow writer, price picks the cheap one (throughput and latency are checked above).
   const { route_sorts: sorts } = (await request(consumer, 'GET', '/api/state')).body;
-  assert.ok(sorts.length > 0);
-  for (const sort of sorts) await ask({ sort, ignore: ids(untried) });
+  assert.deepEqual([...sorts].sort(), [...ROUTE_SORTS].sort());
+  // Throughput between these two is checked above; under load a second timing check of it is noise.
+  const expected = { price: slowWriter };
+  for (const sort of sorts) {
+    const chosen = await ask({ sort, ...writers });
+    if (expected[sort]) assert.equal(chosen.peer, idOf(expected[sort]), `sort ${sort}`);
+  }
 
   // A full record makes the dearer peer the balanced choice over an untried one; price still takes the cheaper.
   for (let i = 0; i < RECENT_REQUESTS; i++) await ask({ only: ids(fast) });

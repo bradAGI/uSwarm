@@ -14,7 +14,7 @@ import { sseEvents } from '../../../src/shared/protocol/sse-events.ts';
 import { startApp } from '../../../src/server/app.ts';
 import { STARTER_MODELS } from '../../../src/server/engines/starter-data.ts';
 import { offeredModels } from '../../../src/server/engines/starter.ts';
-import { CHAT, ROOT, request, scratchDir } from '../../support/helpers.ts';
+import { CHAT, ROOT, acceptNotice, request, scratchDir } from '../../support/helpers.ts';
 
 const exec = promisify(execFile);
 const TIMEOUT_MS = 1_200_000;
@@ -107,9 +107,7 @@ test('a download can be canceled, and the page downloads a starter model with it
   const app = await electron.launch({ args: [join(ROOT, 'tests/support/page-window.ts'), node.url] });
   t.after(() => app.close());
   const page = await app.firstWindow();
-  await page.locator('#disclaimer-accept-btn').click();
-  const skip = page.locator('#welcome-skip-btn');
-  if (await skip.isVisible().catch(() => false)) await skip.click();
+  await acceptNotice(page);
   await page.locator('#nav [data-filter="local"]').click();
   const download = page.locator(`[data-starter-pull="${MODEL.name}"]`);
   await download.waitFor();

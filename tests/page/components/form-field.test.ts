@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pageModule } from '../../support/page-imports.ts';
+import { HOSTILE, assertEscaped } from '../../support/escaping.ts';
 
 // components/form-field.ts: labelled inputs.
 const { textInput, formField, hintId } = await pageModule('components/form-field.ts');
@@ -14,5 +15,5 @@ test('a field is named by its label and described by its hint', () => {
 });
 
 test('labels, values and hints are escaped', () => {
-  assert.doesNotMatch(formField({ id: 'x', label: '"><img src=x onerror=alert(1)>', control: textInput({ id: 'x', value: '"><img src=x onerror=alert(1)>' }), hint: '"><img src=x onerror=alert(1)>' }), /<img/);
+  assertEscaped(formField({ id: 'x', label: HOSTILE, control: textInput({ id: 'x', value: HOSTILE }), hint: HOSTILE }), 3);
 });

@@ -113,7 +113,9 @@ const RULES: PatternRule[] = [
     kind: 'CARD',
     label: 'Payment card number',
     severity: 'pii',
-    pattern: /\b(?:\d[ -]?){13,19}\b/g,
+    // 13 to 19 digits, single spaces or dashes between them, ending on a digit, so that redacting a
+    // card leaves the space after it.
+    pattern: /\b\d(?:[ -]?\d){12,18}\b/g,
     verify: passesLuhn,
   },
   {

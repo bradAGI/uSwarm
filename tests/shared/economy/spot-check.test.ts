@@ -33,6 +33,19 @@ test('the binomial tail is a probability that grows with the count and sums to o
   }
 });
 
+// Exact values, worked out from the binomial sum by hand or with math.comb: a tail of the right
+// shape but the wrong formula (p and 1 - p swapped, an off-by-one in k) gets these wrong.
+test('the binomial tail has the values the binomial distribution gives', () => {
+  const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-12, `${what}: ${actual} != ${expected}`);
+  close(binomialAtMost(0, 2, 0.5), 0.25, 'P(X<=0), n=2, p=0.5');
+  close(binomialAtMost(1, 2, 0.5), 0.75, 'P(X<=1), n=2, p=0.5');
+  close(binomialAtMost(1, 3, 0.8), 0.104, 'P(X<=1), n=3, p=0.8');
+  close(binomialAtMost(0, 10, 0.3), 0.0282475249, 'P(X<=0), n=10, p=0.3');
+  close(binomialAtMost(5, MIN_PROBES, HONEST_AGREEMENT), 0.003903131648, 'P(X<=5), n=12, p=0.8');
+  close(binomialAtMost(39, RECENT_PROBES, HONEST_AGREEMENT), 0.4164405815339336, 'P(X<=39), n=50, p=0.8');
+  assert.deepEqual([binomialAtMost(3, 3, 1), binomialAtMost(2, 3, 1)], [1, 0]);
+});
+
 test('nobody is marked before the minimum number of probes, however they went', () => {
   for (let n = 1; n < MIN_PROBES; n++) {
     for (let mask = 0; mask < 2 ** n; mask++) {

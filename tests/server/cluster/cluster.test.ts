@@ -127,7 +127,10 @@ const meets = (node, other) => pushedStateWhen(node, state => state.peers.some(p
 
 // Every process descended from `pid`.
 async function descendants(pid) {
-  const { stdout } = await run('ps', ['-A', '-o', 'pid=,ppid=']);
+  // Windows has no `ps` of its own (Git's is not POSIX ps), so it is asked through CIM.
+  const { stdout } = process.platform === 'win32'
+    ? await run('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'])
+    : await run('ps', ['-A', '-o', 'pid=,ppid=']);
   const children = new Map();
   for (const line of stdout.trim().split('\n')) {
     const [child, parent] = line.trim().split(/\s+/).map(Number);
@@ -275,9 +278,12 @@ async function openClusterSettings(t, node) {
   return page;
 }
 
-// Resolves once the node has answered the request to `path` that `action` sends.
-async function answered(page, path, action) {
-  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === path), action]);
+// Resolves once the node has answered the request to `path` that `action` sends. `action` is a
+// function, called only once the wait is in place, so a fast answer is never missed.
+async function answered(page, path, action: () => Promise<unknown>) {
+  const response = page.waitForResponse(response => new URL(response.url()).pathname === path);
+  await action();
+  await response;
 }
 
 test('the owner pairs two machines, lends one, and starts and stops the cluster from the page', { timeout: TIMEOUT_MS, skip: await absent('llama-server', 'posix') }, async t => {
@@ -288,35 +294,35 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
 
   // Helping is refused until an interface is chosen and the network is vouched for, and then taken.
   // A click, not check(): the refused tick is taken back, which check() would report as a failure.
-  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').click());
+  await answered(helperPage, '/api/settings', () => helperPage.locator('#c-cluster_helper').click());
   assert.equal((await stateOf(helper)).settings.cluster_helper, false);
   await helperPage.locator('#c-cluster_helper:not(:checked)').waitFor();
-  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_network_trusted').check());
-  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_interface').selectOption('127.0.0.1'));
-  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').check());
+  await answered(helperPage, '/api/settings', () => helperPage.locator('#c-cluster_network_trusted').check());
+  await answered(helperPage, '/api/settings', () => helperPage.locator('#c-cluster_interface').selectOption('127.0.0.1'));
+  await answered(helperPage, '/api/settings', () => helperPage.locator('#c-cluster_helper').check());
   const { settings } = await stateOf(helper);
   assert.deepEqual([settings.cluster_helper, settings.cluster_interface, settings.cluster_network_trusted], [true, '127.0.0.1', true]);
 
   // The code one page shows pairs the machine the other page names (under Swarms → My Devices).
   await helperPage.locator('#nav [data-view="swarms"]').click();
   await mainPage.locator('#nav [data-view="swarms"]').click();
-  await answered(helperPage, '/api/cluster/pairing', helperPage.locator('#cluster-show-code').click());
+  await answered(helperPage, '/api/cluster/pairing', () => helperPage.locator('#cluster-show-code').click());
   const { code } = (await stateOf(helper)).cluster.pairing;
   await mainPage.locator('#cluster-pair-peer').selectOption(helper.peerId);
   await mainPage.locator('#cluster-pair-code').fill(code.toLowerCase());
-  await answered(mainPage, '/api/cluster/pair', mainPage.locator('#cluster-pair-code').press('Enter'));
+  await answered(mainPage, '/api/cluster/pair', () => mainPage.locator('#cluster-pair-code').press('Enter'));
   assert.deepEqual([(await stateOf(main)).settings.own_machines, (await stateOf(helper)).settings.own_machines], [[helper.peerId], [main.peerId]]);
   await mainPage.locator('#nav [data-view="pool"]').click();
 
-  await answered(mainPage, '/api/settings', mainPage.locator('#c-cluster_network_trusted').check());
-  await answered(mainPage, '/api/settings', mainPage.locator(`[data-cluster-helper="${helper.peerId}"]`).check());
+  await answered(mainPage, '/api/settings', () => mainPage.locator('#c-cluster_network_trusted').check());
+  await answered(mainPage, '/api/settings', () => mainPage.locator(`[data-cluster-helper="${helper.peerId}"]`).check());
   await mainPage.route('**/api/dialog/pick', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({ path: MODEL, canceled: false }),
   }));
-  await answered(mainPage, '/api/settings', mainPage.locator('[data-pick-target="c-cluster_model"]').click());
-  await answered(mainPage, '/api/cluster/start', mainPage.locator('#cluster-start').click());
+  await answered(mainPage, '/api/settings', () => mainPage.locator('[data-pick-target="c-cluster_model"]').click());
+  await answered(mainPage, '/api/cluster/start', () => mainPage.locator('#cluster-start').click());
   const running = (await stateOf(main)).cluster.engine;
   assert.deepEqual([running.status, running.helpers.map(h => h.peer_id)], ['running', [helper.peerId]]);
   assert.equal((await stateOf(helper)).cluster.helping.main, main.peerId);
@@ -326,11 +332,11 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   await mainPage.locator('#nav [data-view="settings"]').click();
   await mainPage.locator('#settings-tabs [data-section="engines"]').click();
   await mainPage.locator('#engine-address').fill(added);
-  await answered(mainPage, '/api/settings', mainPage.locator('#engine-add').click());
+  await answered(mainPage, '/api/settings', () => mainPage.locator('#engine-add').click());
   assert.deepEqual((await stateOf(main)).settings.engines, [added]);
 
   await mainPage.locator('#nav [data-view="pool"]').click();
-  await answered(mainPage, '/api/cluster/stop', mainPage.locator('#cluster-stop').click());
+  await answered(mainPage, '/api/cluster/stop', () => mainPage.locator('#cluster-stop').click());
   assert.equal((await stateOf(main)).cluster.engine.status, 'stopped');
   assert.equal((await stateOf(helper)).cluster.helping, null);
   assert.ok(!alive(running.pid));

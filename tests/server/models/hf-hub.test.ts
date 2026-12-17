@@ -466,7 +466,9 @@ test('only a few lookups are under way at once', async t => {
   const hub = await startHubReplay(t);
   const wanted = MAX_CONCURRENT + 3;
   hub.script.push(...Array(wanted).fill('hang'));
-  const cards = openCards(t, hub, { timeoutMs: SHORT_TIMEOUT_MS });
+  // Long enough that every lookup started at once has reached the hub before the first gives up,
+  // however loaded the machine; until then no other may start.
+  const cards = openCards(t, hub, { timeoutMs: 2000 });
   const firstFailure = once(cards, 'recorded');
 
   for (let i = 0; i < wanted; i++) cards.cardOf(`someone/model-${i}`, 'a'.repeat(40));

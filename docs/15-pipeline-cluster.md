@@ -1,6 +1,6 @@
 # GPU Pool
 
-A GPU Pool runs one Hugging Face safetensors model across several machines by pipeline parallelism: each machine holds a contiguous range of layers, and only activations cross the network between them. Machines can mix Apple Silicon (MLX), NVIDIA (CUDA), AMD (ROCm) and CPU. Each downloads only the shards its layers need.
+A GPU Pool runs one Hugging Face safetensors model across several machines by pipeline parallelism: each machine holds a contiguous range of layers, and only activations cross the network between them. Machines can mix Apple Silicon (MLX), NVIDIA (CUDA), AMD (ROCm) and CPU. Each downloads only the shards its layers need, from Hugging Face, and uses a shard only once it matches the SHA-256 Hugging Face lists for it (other files: their git blob id); when the hub does not list the repository's files, nothing is downloaded.
 
 ## GPU Pool or cluster
 
@@ -68,8 +68,10 @@ accepted, the draft length and the micro-batch depth.
 The **Logger** keeps the pool's latest 1,000 events; the page shows the newest 50, and **Export (.txt)**
 saves them all (`GET /api/pipeline/log`). **GPUs & layers › Clear shard cache now** deletes the layer
 shards cached in your models folder (`POST /api/pipeline/shards/clear`), except those of a model a
-pool runs, starts or that this machine helps with; the Hugging Face cache in your home folder is left
-alone.
+pool runs, starts or that this machine helps with. Only folders a pool's shard download made are
+deleted, by it or by the disk cap (`pipeline_max_shard_cache_gb`): such a folder carries a
+`.uswarm-pool-shards` file. A Hugging Face cache's own folders are never deleted, even when your
+models folder is that cache, and neither are model files or Library downloads.
 
 ## Measured benchmarks
 

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { ACTIVITY_PERIODS, activityRows, balanceLine, dayOf, filteredRows, MAX_REQUEST_ROWS, requestLog, rowChoices, summarize } from '../../../src/shared/economy/activity.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
-test('activity adds up the same by day, by model and by peer, and counts only the period and own receipts', () => {
+// activityRows is given only the receipts this node is a party to (Accounting.ownReceipts picks them).
+test('activity adds up the same by day, by model and by peer, and counts only the period', () => {
   const random = generator(11);
   const self = 's'.repeat(32);
   const peers = ['a', 'b', 'c'].map(letter => letter.repeat(32));
@@ -95,4 +96,16 @@ test('the request log lists own receipts newest first, with direction and tokens
   const capped = requestLog({ selfId: SELF, receipts: RECEIPTS, since: 0, limit: 2 });
   assert.deepEqual([capped.requests.length, capped.total], [2, 4]);
   assert.ok(MAX_REQUEST_ROWS >= 100);
+});
+
+test('rows leave out receipts from before `since`, and book each to the other party, by day and model', () => {
+  const rows = activityRows({ selfId: SELF, receipts: RECEIPTS, since: NOW - 1.5 * DAY });
+  // The two receipts of two days ago are before the cut-off; the others are one row each.
+  assert.deepEqual(rows, [
+    { day: dayOf(NOW - DAY), peer_id: PEER_A, model_id: MODEL_2, served: 0, used: 40, prompt_tokens: 5, reply_tokens: 11 },
+    { day: dayOf(NOW), peer_id: PEER_A, model_id: MODEL_1, served: 100, used: 0, prompt_tokens: 3, reply_tokens: 7 },
+  ]);
+  // Two receipts of one day, peer and model are one row, both ways added.
+  const same = activityRows({ selfId: SELF, receipts: [receipt(PEER_A, MODEL_1, true, 10, 0, [1, 1]), receipt(PEER_A, MODEL_1, false, 4, 0, [2, 3])], since: 0 });
+  assert.deepEqual(same, [{ day: dayOf(NOW), peer_id: PEER_A, model_id: MODEL_1, served: 10, used: 4, prompt_tokens: 3, reply_tokens: 4 }]);
 });
