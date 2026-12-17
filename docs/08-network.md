@@ -27,6 +27,30 @@ A node listens on two UDP ports derived from its identity, so they stay the same
 
 Whoever connects is authenticated by its peer identity (below). An address proves nothing by itself.
 
+### Adding a peer by its address
+
+A peer that no discovery reaches, such as one on your own network with every discovery list empty,
+can still be added by hand. Its owner copies **My address** from the Peers view's **Add peer** dialog
+(`state.swarm_address`: its iroh endpoint ticket, with its direct addresses and its iroh relay) and
+sends it to you; you paste it in the same dialog (`POST /api/peers/add`). Your node dials it and
+waits up to 15 seconds. The address is a hint like any other: the peer is kept only once it
+authenticates and is admitted, is then remembered like any peer, and shows **Found by: You added
+it**. Of the relay an address names, only one in your `iroh_relays` is used. A peer ID alone is no
+address: iroh here has no lookup from an id to where it is.
+
+### Blocking a peer
+
+**Block** in a peer's details, or in Peers › Seen before, adds it to `blocked_peers`. Your node lets it go at
+once, refuses it each time it connects again (counted as a peer turned away), never dials an address
+said to be its, never tells other peers of it nor it of them, and passes on no receipt that names it.
+Unblock it in Seen before or Settings › Privacy.
+
+### Peers seen before
+
+The Peers view's **Seen before** tab lists peers you are not connected to now: those your node
+remembers in `peers.json` (with when it last met them, and the nickname they last announced) and those
+on your leaderboard, of which no time is kept.
+
 ### Relay-only mode
 
 With `privacy_relay_only` on, a node hides its IP address from peers:

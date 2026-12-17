@@ -43,6 +43,9 @@
 
     /* A faint wash of the accent behind a box that asks for a decision. */
     --accent-wash: light-dark(rgba(36,104,180,0.06), rgba(61,134,220,0.10));
+    /* A QR code's ground and modules: dark on light in both themes, as readers expect. */
+    --qr-ground: #ffffff;
+    --qr-ink: #000000;
     /* What a mask shows in full: only its alpha counts. */
     --mask-opaque: #000;
 

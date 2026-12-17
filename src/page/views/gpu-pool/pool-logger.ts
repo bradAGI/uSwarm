@@ -3,7 +3,8 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { $, part } from '../../components/dom.ts';
 import { sortableHead, sortedRows } from '../../components/data-table.ts';
 import { textSort } from '../../shared/ui/table-sort.ts';
-import { fmtSize } from '../../lib/format.ts';
+import { fmtSize, newestOfText } from '../../lib/format.ts';
+import { pipelineLogUrl } from '../../store/actions/gpu-pool.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
 
 // The live line is newer than any event; the natural order is newest first.
@@ -16,6 +17,11 @@ export function renderPoolLogger(view: PoolSnapshot) {
   const { pipeline } = view;
   part('pool-logger-columns').html = sortableHead('pool-logger-table', LOGGER_COLUMNS);
   if (!pipeline) return;
+  const exportLink = $<HTMLAnchorElement>('pool-logger-export');
+  if (exportLink && !exportLink.getAttribute('href')) exportLink.href = pipelineLogUrl();
+  const shownEvents = Array.isArray(pipeline.events) ? pipeline.events.length : 0;
+  const totalEvents = Number(pipeline.events_total ?? shownEvents);
+  $('pool-logger-count').textContent = `${newestOfText(shownEvents, totalEvents, 'event')}${shownEvents < totalEvents ? '; Export saves them all' : ''}`;
   // 2) Classic µTorrent Logger tab: clean native table of timestamped milestones
   const loggerBody = $('pool-logger-tbody');
   if (loggerBody) {

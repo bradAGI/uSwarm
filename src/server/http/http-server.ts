@@ -30,6 +30,7 @@ import { desktopRoutes } from './routes/desktop-routes.ts';
 import { downloadsRoutes } from './routes/downloads-routes.ts';
 import { groupsRoutes } from './routes/groups-routes.ts';
 import { logsRoutes } from './routes/logs-routes.ts';
+import { peersRoutes } from './routes/peers-routes.ts';
 import { managedEngineRoutes } from './routes/managed-engine-routes.ts';
 import { metricsRoutes } from './routes/metrics-routes.ts';
 import { modelsRoutes } from './routes/models-routes.ts';
@@ -133,6 +134,7 @@ export function createHttpServer(facade, { controlToken = null }: { controlToken
     ...managedEngineRoutes(facade),
     ...clustersRoutes(facade),
     ...groupsRoutes(facade),
+    ...peersRoutes(facade),
     ...apiKeysRoutes(facade),
     ...activityRoutes(facade),
     ...logsRoutes(facade),

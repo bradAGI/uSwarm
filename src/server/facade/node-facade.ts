@@ -392,6 +392,11 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#groups.leave(groupId);
   }
 
+  // Dials a peer at an address the owner gave (`PeerNetwork.addPeer`).
+  addPeer(address: unknown) {
+    return this.#network.addPeer(address);
+  }
+
   // The models offered to the group's members, by name as the engines report them. A model newly offered is asked whether it can chat.
   async shareWithGroup(groupId: string, names: string[]): Promise<void> {
     await this.#groups.share(groupId, names);
@@ -535,6 +540,14 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
 
   uninstallPipelineEnv() {
     return this.#clusterService.uninstallPipelineEnv();
+  }
+
+  pipelineLog() {
+    return this.#clusterService.pipelineLog();
+  }
+
+  clearShardCache() {
+    return this.#clusterService.clearShardCache();
   }
 
   // On-demand managed llama-server engine (src/server/engines/managed-engine.ts).

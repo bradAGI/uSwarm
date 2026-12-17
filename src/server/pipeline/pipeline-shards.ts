@@ -569,3 +569,40 @@ export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = n
   }
   return { totalBytes, evicted };
 }
+
+// Deletes µSwarm's own cached layer shards (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`,
+// the folders `enforceShardDiskCap` evicts from) except those of `keepRepos`, the repositories a
+// running pool uses; never `~/.cache/huggingface` or standalone files. Resolves to the folders
+// removed, the repositories kept, and the bytes freed.
+export async function clearShardCache({ modelsDir, keepRepos = [] }: { modelsDir: string; keepRepos?: string[] }) {
+  const keep = new Set(keepRepos.filter(Boolean).map(repo => String(repo).toLowerCase()));
+  const removed: string[] = [];
+  const kept: string[] = [];
+  let freedBytes = 0;
+  if (!modelsDir) return { removed, kept, freed_bytes: 0 };
+  const clear = async (rootDir, prefixOnly) => {
+    let entries;
+    try {
+      entries = await readdir(rootDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      if (prefixOnly && !ent.name.startsWith('models--')) continue;
+      const repo = repoFromSlug(ent.name);
+      if (repo && keep.has(repo.toLowerCase())) {
+        kept.push(repo);
+        continue;
+      }
+      const full = join(rootDir, ent.name);
+      const { bytes } = await folderStats(full);
+      await rm(full, { recursive: true, force: true });
+      freedBytes += bytes;
+      removed.push(repo ?? ent.name);
+    }
+  };
+  await clear(join(modelsDir, 'pipeline-shards'), false);
+  await clear(modelsDir, true);
+  return { removed, kept: [...new Set(kept)], freed_bytes: freedBytes };
+}

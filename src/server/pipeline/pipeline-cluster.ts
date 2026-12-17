@@ -41,7 +41,7 @@ import { withHelperProgress } from './cluster/start-progress.ts';
 import type { PipelineProgressMessage } from './cluster/start-progress.ts';
 import { DEFAULT_STAGE_SERVER } from './cluster/stage-worker.ts';
 import { collectAutoHelpers } from './cluster/collect-auto-helpers.ts';
-import { listCachedShardRepos } from './pipeline-shards.ts';
+import { clearShardCache, listCachedShardRepos } from './pipeline-shards.ts';
 import { COOP_MAGIC, PIPELINE_MAGIC } from './pipeline-wire.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 
@@ -58,6 +58,10 @@ export { ThinkingStreamParser } from './cluster/thinking-stream-parser.ts';
 type StartRequest = Record<string, any>;
 
 const STATUS = { stopped: 'stopped', waiting: 'waiting', starting: 'starting', running: 'running', failed: 'failed' };
+// The pool's log: the events kept for `GET /api/pipeline/log` (oldest dropped past this), and the
+// newest of them pushed with every state, so that the state stays small.
+const LOG_EVENTS = 1000;
+const STATE_EVENTS = 50;
 
 // Coordinates both the Helper side (answering "SP01" iroh QUIC streams from paired peers) and the
 // Head side (orchestrating 2..N stages + exposing a local OpenAI engine URL to µSwarm).
@@ -257,8 +261,30 @@ export class PipelineCluster extends EventEmitter {
     const last = this.#events.at(-1);
     if (last && last.text === text && last.tone === tone && Date.now() - last.ts < 1500) return;
     this.#events.push({ ts: Date.now(), text: String(text), tone });
-    if (this.#events.length > 25) this.#events.splice(0, this.#events.length - 25);
+    if (this.#events.length > LOG_EVENTS) this.#events.splice(0, this.#events.length - LOG_EVENTS);
     if (emit) this.emit('changed');
+  }
+
+  // The whole log as text, oldest first: one line per event, its time in UTC ISO 8601 and its tone.
+  log() {
+    return this.#events.map(event => `${new Date(event.ts).toISOString()} ${String(event.tone || 'info').toUpperCase().padEnd(5)} ${event.text}`).join('\n') + (this.#events.length ? '\n' : '');
+  }
+
+  // Deletes the layer shards cached in this node's models folder (`clearShardCache` in
+  // pipeline-shards.ts), keeping those of the model a pool runs, starts or waits to start here and
+  // of the models this machine helps a pool with.
+  async clearShardCache() {
+    const inUse = [
+      this.#run?.replicas[0]?.describe()?.repo,
+      this.#starting?.repo,
+      this.#waiting?.modelInfo?.repo,
+      ...[...this.#helping.values()].map(h => h.model),
+    ].filter(Boolean);
+    const cleared = await clearShardCache({ modelsDir: this.#modelsDir(), keepRepos: inUse });
+    if (cleared.removed.length) this.#pushEvent(`Cleared the shard cache: ${cleared.removed.length} cached model${cleared.removed.length === 1 ? '' : 's'} deleted`, 'info', false);
+    await this.#refreshCachedModels();
+    this.emit('changed');
+    return cleared;
   }
 
   #maxVramMb() {
@@ -352,7 +378,9 @@ export class PipelineCluster extends EventEmitter {
         progress: this.#starting.progress ? { ...this.#starting.progress } : null,
         head_progress: this.#starting.head_progress ? { ...this.#starting.head_progress } : null,
       } : null,
-      events: this.#events.slice(-25),
+      events: this.#events.slice(-STATE_EVENTS),
+      // How many events the whole log holds (`log()`), of which `events` are the newest.
+      events_total: this.#events.length,
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
       max_shard_cache_gb: Number(this.#settings.get('pipeline_max_shard_cache_gb') ?? 50),
       ram_offload: this.#ramOffload(),

@@ -23,7 +23,7 @@ import { isActiveDownload } from '../models/model-pane.ts';
 import { renderModels } from '../models/models-view.ts';
 import { loadStarter, needsStarter } from '../models/starter.ts';
 import { changeExploreFilters } from '../models/network-filters.ts';
-import { renderLeaderboard, renderModeration, renderPeers, selectPeer } from '../peers/peers-view.ts';
+import { renderBlockedPeers, renderLeaderboard, renderModeration, renderPeers, renderSeenPeers, selectPeer } from '../peers/peers-view.ts';
 import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi, scanEngines } from '../settings/engines.ts';
@@ -77,6 +77,7 @@ const NAV = [
   { view: 'settings', icon: 'settings', label: 'Settings', tip: 'How this node runs, shares and connects' },
 ];
 let peersTopTab = 'list';
+const PEERS_TAB_NAMES = { list: 'Connected peers', leaderboard: 'Leaderboard', seen: 'Seen before' };
 
 // The views Ctrl/Cmd+1 to 9 switch to (views/shell/shortcuts.ts), in the sidebar's order: each
 // top-level entry, not the filters under Library.
@@ -114,7 +115,7 @@ const MODEL_FILTER_NAMES = { all: 'All models', local: 'On this device', network
 function viewCrumb() {
   const view = getState().currentView;
   if (view === 'models') return MODEL_FILTER_NAMES[getState().modelFilter] ?? '';
-  if (view === 'peers') return peersTopTab === 'leaderboard' ? 'Leaderboard' : 'Connected peers';
+  if (view === 'peers') return PEERS_TAB_NAMES[peersTopTab] ?? 'Connected peers';
   if (view === 'settings') return $('settings-tabs').querySelector('[aria-selected="true"]')?.textContent.trim() ?? '';
   return '';
 }
@@ -154,7 +155,7 @@ export function renderViewHeader() {
 }
 
 function showPeersTopTab(tab) {
-  peersTopTab = tab === 'leaderboard' ? 'leaderboard' : 'list';
+  peersTopTab = Object.hasOwn(PEERS_TAB_NAMES, tab) ? tab : 'list';
   for (const btn of $('peers-top-tabs').querySelectorAll<HTMLElement>('[data-peers-view]')) {
     const active = btn.dataset.peersView === peersTopTab;
     btn.setAttribute('aria-selected', String(active));
@@ -162,9 +163,11 @@ function showPeersTopTab(tab) {
   }
   $('peers-list-panel').hidden = peersTopTab !== 'list';
   $('peers-leaderboard-panel').hidden = peersTopTab !== 'leaderboard';
+  $('peers-seen-panel').hidden = peersTopTab !== 'seen';
   if (getState().currentView === 'peers') syncSearchInput();
   renderViewHeader();
   if (getState().node && peersTopTab === 'leaderboard') renderLeaderboard();
+  if (getState().node && peersTopTab === 'seen') renderSeenPeers();
 }
 
 export function renderCreditsKpi() {
@@ -183,7 +186,7 @@ function syncSearchInput() {
     input.placeholder = getState().modelFilter === 'network' ? 'Search network (/)' : 'Filter library… (/)';
   } else if (getState().currentView === 'peers') {
     input.value = getState().peersQuery;
-    input.placeholder = peersTopTab === 'leaderboard' ? 'Filter leaderboard (/)' : 'Filter peers (/)';
+    input.placeholder = peersTopTab === 'leaderboard' ? 'Filter leaderboard (/)' : peersTopTab === 'seen' ? 'Filter peers seen before (/)' : 'Filter peers (/)';
   } else if (getState().currentView === 'swarms') {
     input.value = getState().swarmsQuery;
     input.placeholder = 'Filter groups… (/)';
@@ -231,6 +234,7 @@ export function switchView(view, filter = getState().modelFilter) {
     renderApiKeys();
     fillSettings();
     renderPrivacyUi();
+    renderBlockedPeers();
     scanEngines();
     applySettingsSearch();
   }
@@ -242,6 +246,7 @@ export function switchView(view, filter = getState().modelFilter) {
     renderPeers();
     renderModeration();
     if (peersTopTab === 'leaderboard') renderLeaderboard();
+    if (peersTopTab === 'seen') renderSeenPeers();
   }
   if (view === 'models') {
     renderModels();
@@ -390,6 +395,7 @@ export function mountSidebar() {
       update({ peersQuery: value });
       renderPeers();
       if (peersTopTab === 'leaderboard') renderLeaderboard();
+      if (peersTopTab === 'seen') renderSeenPeers();
     } else if (getState().currentView === 'swarms') {
       update({ swarmsQuery: value });
       renderGroups();

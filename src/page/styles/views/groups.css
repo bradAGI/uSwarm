@@ -10,6 +10,8 @@
   .swarm-invite { background: var(--bg-raised); }
   .swarm-invite__peer { flex: 1; max-width: 300px; }
   .swarm-invite__code { flex: 1; max-width: 260px; }
+  .swarm-invite:has(.swarm-invite__qr) { flex-wrap: wrap; height: auto; padding-block: var(--space-4); }
+  .swarm-invite__qr { flex-basis: 100%; align-items: flex-start; }
   /* The switch that joins the public swarm, in the swarms table. */
   /* The label is the box's tap target, 24 px tall at every width. */
   .public-toggle { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 24px; padding: 0 var(--space-2); font-size: var(--text-12); cursor: pointer; }

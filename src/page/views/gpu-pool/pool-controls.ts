@@ -1,5 +1,6 @@
 // The GPU Pool's controls: saving its settings, starting and stopping it, its row menu, presets and adding models.
-import { installPipelineEnv, startPipelineCommand, stopPipeline, uninstallPipelineEnv } from '../../store/actions/gpu-pool.ts';
+import { clearShardCache, installPipelineEnv, startPipelineCommand, stopPipeline, uninstallPipelineEnv } from '../../store/actions/gpu-pool.ts';
+import { fmtSize } from '../../lib/format.ts';
 import { sendCommand } from '../../store/actions/node.ts';
 import { addPoolModel, removePoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { loadPoolModels } from '../../store/gpu-pool-models.ts';
@@ -211,6 +212,21 @@ export function mountPoolControls() {
   $('pipeline-env-retry').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
   $('pipeline-env-uninstall').addEventListener('click', async () => {
     if (await confirmDialog({ title: 'Uninstall the pool\'s runtime?', message: 'Its files are removed from this device. The pool downloads them again the next time it needs them.', confirmLabel: 'Uninstall', danger: true })) clusterAction(uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled');
+  });
+  $('pool-clear-cache').addEventListener('click', async () => {
+    if (!await confirmDialog({
+      title: 'Clear the shard cache now?',
+      message: 'The layer shards cached in your models folder are deleted, except those of a model a pool runs, starts or that this device helps with. A pool downloads what it needs again. The Hugging Face cache in your home folder is left as it is.',
+      confirmLabel: 'Clear cache',
+      danger: true,
+    })) return;
+    try {
+      const { removed, freed_bytes: freed } = await clearShardCache();
+      showStatusMessage(removed.length ? `Cleared ${removed.length === 1 ? '1 cached model' : `${removed.length} cached models`} (${fmtSize(freed)})` : 'Nothing to clear', 'ok');
+    } catch (err) {
+      showStatusMessage(err.message, 'err');
+    }
+    renderGpuPool();
   });
   $('view-pool').addEventListener('change', e => {
     const field = e.target as HTMLInputElement;

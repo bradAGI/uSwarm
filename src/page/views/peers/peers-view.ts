@@ -4,7 +4,7 @@ import { modelName } from '../../shared/models/model-name.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { restoredColumns } from '../../shared/ui/model-view.ts';
 import { LEADERBOARD_COLUMNS, nextSort, numberSort, rankSort, sortedBy, textSort, timeSort } from '../../shared/ui/table-sort.ts';
-import { creditsText, peerName, plural } from '../../lib/format.ts';
+import { creditsText, fmtRelativeTime, peerName, plural } from '../../lib/format.ts';
 import { PEER_VIEW_KEY, storage } from '../../store/storage.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
@@ -26,6 +26,13 @@ import { checkedText, checksSort, facts, offerChecks, quantText } from '../model
 import { closeAllMenus, nameHtml, nameText } from '../models/model-table.ts';
 import { chatWith } from '../models/models-view.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
+import { addPeer, setPeerBlocked } from '../../store/actions/peers.ts';
+import { knownFromText, refusedText } from '../../lib/peer-notes.ts';
+import { openDialog } from '../../components/dialog.ts';
+import { qrFigure } from '../../components/qr-figure.ts';
+import { textInput } from '../../components/form-field.ts';
+import { showStatus, statusLine } from '../../components/toast.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { peersPaneControl, switchView } from '../shell/sidebar.ts';
 
 // Both are null until this node has asked the peer for something.
@@ -36,7 +43,8 @@ export const fmtSeconds = ms => (ms === null ? '—' : ms < 100 ? `${Math.round(
 // A standing is a balance: the sign says which way it leans.
 export const fmtSigned = units => `${units > 0 ? '+' : ''}${formatCredits(units)}`;
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
-const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
+const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you', manual: 'You added it' };
+
 
 // How traffic with a peer goes now: straight to its address, or through a relay, named by its host.
 // Relay hosts are written fully qualified, with a trailing dot nobody reads.
@@ -216,6 +224,7 @@ const PEER_TABS = {
       ['GPU Pool', poolAction],
       ['Found by', esc(FOUND_BY[peer.found_by] ?? peer.found_by)],
       ['Groups', esc(groups)],
+      ['Block', button({ tip: 'Turn this peer away: it is let go now, never served or asked, and refused when it comes back', label: 'Block this peer', small: true, kind: 'danger', data: { peerBlock: peer.peer_id } })],
       ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (points)`],
       ['Standing', `${fmtSigned(peer.standing)} points`],
       ['Priority left here', formatCredits(peer.credit)],
@@ -339,7 +348,121 @@ export function renderPeers() {
   part('peers-tbody').html = rows.map(peer => `<tr data-peer-id="${esc(peer.peer_id)}">${columns.map(col => col.cell(peer)).join('')}<td class="col-gear"></td></tr>`).join('');
   $('peers-empty').hidden = rows.length > 0;
   $('peers-empty').textContent = getState().node.peers.length ? 'No peers match this filter.' : 'No peers yet. They appear here as your node finds them.';
+  const refused = refusedText(getState().node.refused_peers ?? 0, Boolean(getState().node.settings.public_network), (getState().node.settings.blocked_peers ?? []).length);
+  $('peers-refused-note').hidden = !refused;
+  $('peers-refused-note').textContent = refused;
   renderPeerSelection();
+}
+
+// Peers met before and not connected now, and every blocked peer, so that one can be unblocked here too.
+function seenRows() {
+  const node = getState().node;
+  const blocked: string[] = node.settings.blocked_peers ?? [];
+  const seen = (node.seen_peers ?? []).map(peer => ({ ...peer, blocked: blocked.includes(peer.peer_id) }));
+  const listed = new Set(seen.map(peer => peer.peer_id));
+  const onlyBlocked = blocked.filter(id => !listed.has(id) && !node.peers.some(peer => peer.peer_id === id))
+    .map(peer_id => ({ peer_id, nickname: '', last_seen: null, remembered: false, on_leaderboard: false, blocked: true }));
+  return [...seen, ...onlyBlocked];
+}
+
+const SEEN_COLUMNS = [
+  { key: 'peer', label: 'Peer', sort: peer => textSort(peerName(peer)) },
+  { key: 'last_seen', label: 'Last seen', head: 'fit', title: 'When your node was last connected to it; only remembered peers record it', sort: peer => numberSort(peer.last_seen) },
+  { key: 'known', label: 'Known from', head: 'fit wide', sort: peer => textSort(knownFromText(peer)) },
+  { key: 'status', label: 'Status', head: 'fit', sort: peer => (peer.blocked ? 0 : 1) },
+  { key: 'action', label: '', head: 'fit', plain: true },
+];
+
+export function renderSeenPeers() {
+  if (!getState().node) return;
+  const q = getState().peersQuery.trim().toLowerCase();
+  const rows = seenRows().filter(peer => !q || `${peerName(peer)} ${peer.peer_id}`.toLowerCase().includes(q));
+  part('peers-seen').html = rows.length
+    ? sortableTable({ id: 'peers-seen-table', columns: SEEN_COLUMNS, rows, row: peer => `<tr data-seen-peer="${esc(peer.peer_id)}">
+      <td class="name" title="${esc(peer.peer_id)}">${esc(peerName(peer))} ${copyIconButton(peer.peer_id, 'Copy the peer ID', { tip: 'Copy this peer\'s ID' })}</td>
+      <td class="fit" title="${esc(peer.last_seen ? new Date(peer.last_seen).toLocaleString() : 'Not recorded')}">${esc(peer.last_seen ? fmtRelativeTime(peer.last_seen) : '—')}</td>
+      <td class="fit wide">${esc(knownFromText(peer))}</td>
+      <td class="fit">${peer.blocked ? stateChip('Blocked', 'err') : stateChip('Away', '')}</td>
+      <td class="fit">${peer.blocked
+        ? button({ tip: 'Let this peer in again', label: 'Unblock', small: true, data: { peerUnblock: peer.peer_id } })
+        : button({ tip: 'Turn this peer away whenever it comes back', label: 'Block', small: true, data: { peerBlock: peer.peer_id } })}</td>
+    </tr>` })
+    : emptyState(q ? 'No peers seen before match this filter.' : 'No peers seen before. Peers you connect to are remembered here once they go away.', { block: true });
+}
+
+// Settings › Privacy: every blocked peer, by name where one is known, each with Unblock.
+export function renderBlockedPeers() {
+  const node = getState().node;
+  if (!node) return;
+  const blocked: string[] = node.settings.blocked_peers ?? [];
+  const names = new Map<string, string>((node.seen_peers ?? []).map(peer => [peer.peer_id, peer.nickname]));
+  part('blocked-peers-list').html = blocked.length
+    ? `<ul class="blocked-peers">${blocked.map(peerId => `<li class="blocked-peers__item">
+        <span class="blocked-peers__name" title="${esc(peerId)}">${esc(peerName({ nickname: names.get(peerId) ?? '', peer_id: peerId }))}</span>
+        ${button({ tip: 'Let this peer in again', label: 'Unblock', small: true, data: { peerUnblock: peerId } })}
+      </li>`).join('')}</ul>`
+    : '<p class="muted">No peer is blocked.</p>';
+}
+
+async function blockPeer(peerId: string, block: boolean) {
+  if (block && !await confirmDialog({
+    title: 'Block this peer?',
+    message: 'Your node lets it go now, never serves or asks it, never tells other peers of it, and refuses it each time it comes back. Unblock it in Peers › Seen before, or Settings › Privacy.',
+    confirmLabel: 'Block peer',
+    danger: true,
+  })) return;
+  try {
+    await setPeerBlocked(peerId, block);
+  } catch (err) {
+    showAlertStrip($('peers-alert'), alertContent([alertMessage(`Could not save: ${err.message}`)]));
+  }
+  renderPeers();
+  renderSeenPeers();
+}
+
+// The Add peer dialog: this node's own address to hand on (as text and as a QR code), and a field
+// for the address another owner sent.
+function openAddPeer() {
+  const own = getState().node?.swarm_address ?? '';
+  const modal = openDialog({
+    title: 'Add a peer by its address',
+    titleTag: 'h3',
+    body: `<form class="add-peer" novalidate>
+      <p class="add-peer__hint">Paste the address the other owner copied from <strong>My address</strong> in this dialog on their node. A peer ID alone is not an address.</p>
+      <label class="add-peer__label" for="add-peer-address">Peer's address</label>
+      ${textInput({ id: 'add-peer-address', code: true, placeholder: 'endpoint…', ariaLabel: "Peer's address", className: 'add-peer__input' })}
+      ${statusLine({ id: 'peers-add-status', tone: '' })}
+      <div class="modal-actions">${button({ tip: 'Close this', label: 'Close', data: { close: true } })}${button({ tip: 'Dial this address and wait for the peer to answer', label: 'Add peer', kind: 'primary', type: 'submit' })}</div>
+      <h4 class="add-peer__mine">My address</h4>
+      ${own
+        ? `<p class="add-peer__hint">Send this to a peer's owner so they can add you. It holds this node's addresses on your networks and its relay.</p>
+          ${qrFigure({ text: own, label: 'QR code of your address', className: 'qr-figure--small' })}
+          <code class="add-peer__own">${esc(own)}</code>
+          <div class="add-peer__copy">${button({ tip: 'Copy your address to send it', label: 'Copy my address', small: true, data: { action: 'copyOwn' } })}</div>`
+        : '<p class="add-peer__hint">Your node has not joined the swarm yet.</p>'}
+    </form>`,
+    actions: { copyOwn: control => copyText(control, own) },
+    onSubmit: async form => {
+      const input = form.querySelector<HTMLInputElement>('#add-peer-address');
+      const status = $('peers-add-status');
+      const address = input.value.trim();
+      if (!address) return showStatus(status, 'Paste the peer\'s address first', 'err');
+      showStatus(status, 'Dialing… this can take up to 15 seconds', '');
+      try {
+        const { connected, peer_id: peerId } = await addPeer({ address });
+        if (connected) {
+          showStatus(status, `Connected to ${peerId.slice(0, 16)}`, 'ok');
+          input.value = '';
+          selectedPeerId = peerId;
+        } else {
+          showStatus(status, 'No answer yet. Your node keeps trying; the peer appears in the list if it answers and is admitted.', 'err');
+        }
+      } catch (err) {
+        showStatus(status, err.message, 'err');
+      }
+    },
+  });
+  modal.querySelector<HTMLElement>('#add-peer-address')?.focus();
 }
 
 // How often the content check refused a peer, by what refused it. Counts only: the node keeps no flagged text to show.
@@ -454,9 +577,21 @@ export function mountPeers() {
     peersPaneControl.expand();
     renderPeerSelection();
   });
+  $('peers-tb-add').addEventListener('click', openAddPeer);
+  $('blocked-peers-list').addEventListener('click', e => {
+    const control = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-unblock]');
+    if (control) blockPeer(control.dataset.peerUnblock, false).then(renderBlockedPeers);
+  });
+  wireCopyButtons($('peers-seen'));
+  $('peers-seen').addEventListener('click', e => {
+    const control = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-block], [data-peer-unblock]');
+    if (control) blockPeer(control.dataset.peerBlock ?? control.dataset.peerUnblock, Boolean(control.dataset.peerBlock));
+  });
   $('peer-pane').addEventListener('click', e => {
     const copy = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
+    const block = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-block]');
+    if (block) return blockPeer(block.dataset.peerBlock, true);
     const chat = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-chat]');
     if (chat) return chatWith(chat.dataset.peerChat);
     const poolPeer = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-peer]');

@@ -766,7 +766,7 @@ export type ReadinessChecks = {
 };
 
 // A stable code for why a request failed (`src/server/core/error-codes.ts` is the one list).
-export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "unsupported_media_type" | "payload_too_large" | "not_found" | "host_not_local" | "foreign_origin" | "control_token_required" | "invalid_api_key" | "model_not_allowed" | "rate_limited" | "too_many_keys" | "invalid_settings" | "feature_unavailable" | "too_many_streams" | "not_ready" | "internal_error" | "cluster_refused" | "pipeline_env_refused" | "transfer_refused" | "managed_engine_refused" | "starter_refused" | "group_refused" | "model_not_found" | "content_declined" | "insufficient_credit" | "upstream_failed" | "peers_busy" | "engine_failed" | "engine_refused" | "peer_failed" | "peer_unavailable" | "peer_repriced" | "peer_declined_content" | "peer_excluded" | "peer_incapable" | "peer_short_of_credit" | "invalid_gguf" | "invalid_rad" | "invalid_license_overrides" | "release_download_failed" | "program_failed" | "tunnel_closed" | "cli_usage" | "node_client_failed";
+export type ErrorCode = "invalid_request" | "invalid_url" | "invalid_json" | "unsupported_media_type" | "payload_too_large" | "not_found" | "host_not_local" | "foreign_origin" | "control_token_required" | "invalid_api_key" | "model_not_allowed" | "rate_limited" | "too_many_keys" | "invalid_settings" | "feature_unavailable" | "too_many_streams" | "not_ready" | "internal_error" | "cluster_refused" | "pipeline_env_refused" | "transfer_refused" | "managed_engine_refused" | "starter_refused" | "group_refused" | "peer_address_refused" | "model_not_found" | "content_declined" | "insufficient_credit" | "upstream_failed" | "peers_busy" | "engine_failed" | "engine_refused" | "peer_failed" | "peer_unavailable" | "peer_repriced" | "peer_declined_content" | "peer_excluded" | "peer_incapable" | "peer_short_of_credit" | "invalid_gguf" | "invalid_rad" | "invalid_license_overrides" | "release_download_failed" | "program_failed" | "tunnel_closed" | "cli_usage" | "node_client_failed";
 
 // The limits of an API key.
 export type ApiKeyLimits = {
@@ -821,6 +821,8 @@ export type SettingsUpdate = {
   share_new_models?: boolean;
   /** Be in the public network as well as in private groups. */
   public_network?: boolean;
+  /** Peer ids this node never admits, serves, asks, dials or tells other peers of, whatever its groups say; a connected peer that is added is let go at once. */
+  blocked_peers?: PeerId[];
   /** The owner's base price by model name, `{ input, output }` in base units of credit per million tokens, each 1 to 10^12. */
   model_base_prices?: { [key: string]: {
     /** Base units of credit per million tokens read. */
@@ -1147,6 +1149,19 @@ export type InstallPipelineEnvAnswer = State;
 // POST /api/pipeline/env/uninstall: Remove the GPU Pool's Python environment
 export type UninstallPipelineEnvAnswer = State;
 
+// GET /api/pipeline/log: Export the GPU Pool's log
+
+// POST /api/pipeline/shards/clear: Clear the GPU Pool's shard cache
+export type ClearShardCacheAnswer = {
+  /** The repositories (or folder names) whose cached shards were deleted. */
+  removed: string[];
+  /** The repositories kept because a pool uses them. */
+  kept: string[];
+  /** Bytes deleted. */
+  freed_bytes: number;
+  state: State;
+};
+
 // POST /api/groups: Create a group
 export type CreateGroupBody = {
   /** The group's name, 1 to 48 characters after trimming spaces. */
@@ -1195,6 +1210,18 @@ export type ShareWithGroupBody = {
   shared_models: string[];
 };
 export type ShareWithGroupAnswer = State;
+
+// POST /api/peers/add: Add a peer by its address
+export type AddPeerBody = {
+  /** The peer's address, as its page shows it (`state.swarm_address`). */
+  address: string;
+};
+export type AddPeerAnswer = {
+  /** Whether the peer authenticated and was admitted within the wait. */
+  connected: boolean;
+  /** The peer's id once it authenticated; null otherwise. */
+  peer_id: PeerId | null;
+};
 
 // POST /api/keys: Create an API key
 export type CreateApiKeyBody = {
@@ -1318,12 +1345,15 @@ export const OPERATIONS = {
   stopPipeline: { method: 'POST', path: '/api/pipeline/stop' },
   installPipelineEnv: { method: 'POST', path: '/api/pipeline/env/install' },
   uninstallPipelineEnv: { method: 'POST', path: '/api/pipeline/env/uninstall' },
+  exportPipelineLog: { method: 'GET', path: '/api/pipeline/log' },
+  clearShardCache: { method: 'POST', path: '/api/pipeline/shards/clear' },
   createGroup: { method: 'POST', path: '/api/groups' },
   inviteToGroup: { method: 'POST', path: '/api/groups/invite' },
   removeFromGroup: { method: 'POST', path: '/api/groups/remove' },
   joinGroup: { method: 'POST', path: '/api/groups/join' },
   leaveGroup: { method: 'POST', path: '/api/groups/leave' },
   shareWithGroup: { method: 'PUT', path: '/api/groups/models' },
+  addPeer: { method: 'POST', path: '/api/peers/add' },
   createApiKey: { method: 'POST', path: '/api/keys' },
   revokeApiKey: { method: 'POST', path: '/api/keys/revoke' },
   listActivityRequests: { method: 'GET', path: '/api/activity/requests' },
@@ -1623,6 +1653,16 @@ export class ApiClient {
     return this.#json('uninstallPipelineEnv', { body: {}, ...options });
   }
 
+  // GET /api/pipeline/log: Export the GPU Pool's log
+  exportPipelineLog(options?: CallOptions): Promise<Response> {
+    return this.send('exportPipelineLog', { ...options });
+  }
+
+  // POST /api/pipeline/shards/clear: Clear the GPU Pool's shard cache
+  clearShardCache(options?: CallOptions): Promise<ClearShardCacheAnswer> {
+    return this.#json('clearShardCache', { body: {}, ...options });
+  }
+
   // POST /api/groups: Create a group
   createGroup(body: CreateGroupBody, options?: CallOptions): Promise<CreateGroupAnswer> {
     return this.#json('createGroup', { body: body, ...options });
@@ -1651,6 +1691,11 @@ export class ApiClient {
   // PUT /api/groups/models: Set a group's shared models
   shareWithGroup(body: ShareWithGroupBody, options?: CallOptions): Promise<ShareWithGroupAnswer> {
     return this.#json('shareWithGroup', { body: body, ...options });
+  }
+
+  // POST /api/peers/add: Add a peer by its address
+  addPeer(body: AddPeerBody, options?: CallOptions): Promise<AddPeerAnswer> {
+    return this.#json('addPeer', { body: body, ...options });
   }
 
   // POST /api/keys: Create an API key

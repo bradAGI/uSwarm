@@ -10,7 +10,7 @@ import { handlePendingLink } from './dialogs.ts';
 import { renderDiscover } from '../discover/discover-list.ts';
 import { fillWelcomeToggles, renderWelcomeChecks, renderWelcomeEngine } from '../welcome/welcome-screen.ts';
 import { renderModels } from '../models/models-view.ts';
-import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers-view.ts';
+import { renderBlockedPeers, renderLeaderboard, renderModeration, renderPeers, renderSeenPeers } from '../peers/peers-view.ts';
 import { renderApiKeys } from '../settings/api-keys.ts';
 import { renderDesktopSettings } from '../settings/desktop.ts';
 import { renderEngineChoices, renderEngineFolders, renderManagedEngine, renderPrivacyUi } from '../settings/engines.ts';
@@ -55,6 +55,7 @@ export function renderNodeState(first) {
     renderPeers();
     renderModeration();
     renderLeaderboard();
+    renderSeenPeers();
   } else if (getState().currentView === 'credits') {
     renderCreditsKpi();
     renderActivity();
@@ -66,6 +67,7 @@ export function renderNodeState(first) {
     renderApiKeys();
     renderPrivacyUi();
     applySettingsSearch();
+    renderBlockedPeers();
   }
   if (!$('welcome-screen').hidden && getState().welcomeStep === 3) renderWelcomeEngine();
   if (first && !$('welcome-screen').hidden && getState().welcomeStep === 4) fillWelcomeToggles();
@@ -76,6 +78,7 @@ export function renderNodeState(first) {
     renderDesktopSettings();
     fillSettings();
     renderPrivacyUi();
+    renderBlockedPeers();
     $('loading-overlay').remove();
   }
 }

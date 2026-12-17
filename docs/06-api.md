@@ -403,10 +403,12 @@ without the managed engine.
 | `POST /api/cluster/pair` | Pairs with a connected machine (`peer_id`) by the `code` it shows. 403 when the code is wrong. |
 | `POST /api/cluster/start` | Starts the [cluster](14-cluster.md): `llama-server` here, with your other machines' memory. 409 until it has a model, helpers and your word that the network is trusted. |
 | `POST /api/cluster/stop` | Stops the cluster. |
-| `POST /api/pipeline/start` | Starts a [GPU Pool](15-pipeline-cluster.md). 409 on a node without GPU Pools, as for the three below. |
+| `POST /api/pipeline/start` | Starts a [GPU Pool](15-pipeline-cluster.md). 409 on a node without GPU Pools, as for the other pipeline routes below. |
 | `POST /api/pipeline/stop` | Stops the GPU Pool. |
 | `POST /api/pipeline/env/install` | Installs the Python runtime the GPU Pool's workers run in. |
 | `POST /api/pipeline/env/uninstall` | Removes that runtime. |
+| `GET /api/pipeline/log` | Downloads the GPU Pool's log (the latest 1,000 events) as a text file. |
+| `POST /api/pipeline/shards/clear` | Deletes the layer shards cached in the models folder, except those a running, starting or helped pool uses; returns what was removed, kept and freed. |
 
 ### Groups
 
@@ -421,6 +423,12 @@ characters; a group lists at most 256 members.
 | `POST /api/groups/join` | Joins a group with an `invite`. |
 | `POST /api/groups/leave` | Leaves a group (`group_id`). |
 | `PUT /api/groups/models` | Replaces the models shared with one group (`shared_models`). |
+
+### Peers
+
+| Route | What it does |
+|---|---|
+| `POST /api/peers/add` | Dials a peer at the `address` its owner handed on (its `state.swarm_address`) and waits up to 15 seconds: `{ connected, peer_id }`. 400 (`peer_address_refused`) for something that is no address, or this node's own. |
 
 ### API keys
 

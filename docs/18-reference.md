@@ -159,6 +159,7 @@ when the new path holds nothing yet: the node does it for its default path
 |---|---|
 | `ledger.json` | It names its unit. A ledger with no unit holds credit of an earlier size: it is dropped and rewritten, with one logged line. A ledger of a unit this version does not know stops the node. The unit stays `microdollar` only so that existing ledgers load |
 | `receipts.jsonl` | Each line names its version (`v`). Lines of an earlier version are dropped and the file rewritten; any other line that is not a receipt stops the node |
+| `peers.json` | An entry may carry fields an earlier version did not write (`nickname`, since this release); an entry that does not hold up, or was last met over 30 days ago, is dropped when the file is opened |
 | `settings.json` | A setting whose unit changes gets a new name. The old one is dropped when the file is opened, never converted. A setting this version does not have is dropped with one logged line; a known setting with a bad value stops the node |
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->

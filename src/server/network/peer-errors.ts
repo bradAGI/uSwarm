@@ -1,11 +1,19 @@
 // The errors a request to peers can end with; the HTTP layer answers each with its own status.
-// None reaches a client as it is: `NodeFacade` turns each into a `ChatError`.
+// None reaches a client as it is: `NodeFacade` turns each into a `ChatError`. `PeerAddressError`
+// alone is the owner's: an address to add a peer by that cannot be dialed.
 import { BUSY_REFUSAL, CAPABILITY_REFUSAL, CONTENT_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL } from '../../shared/protocol/protocol.ts';
 import type { ErrorCode } from '../core/error-codes.ts';
 import { UswarmError } from '../core/uswarm-error.ts';
 
 // Sent as a response's `error` when the asking side canceled.
 export const CANCELED = 'The request was canceled';
+
+// An address the owner gave to add a peer by is none this node can dial (400), or the node has
+// not joined the swarm yet (409).
+export class PeerAddressError extends UswarmError {
+  static status = 400;
+  static code: ErrorCode = 'peer_address_refused';
+}
 
 export class PeerError extends UswarmError {
   static status = 502;
