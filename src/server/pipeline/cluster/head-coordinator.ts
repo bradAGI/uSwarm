@@ -111,9 +111,17 @@ export class HeadCoordinator {
           if (headMaxVramMb > 0 && Number(headInfo.vram_mb) > 0) headInfo.vram_mb = Math.min(Number(headInfo.vram_mb), headMaxVramMb);
         }
         const probed = [];
+        let lastProbeErr: unknown = null;
         for (const peerId of groupHelpers) {
-          probed.push(await this.#probeHelper(peerId, { allowRelayed, openedRemotes, progress }));
+          try {
+            probed.push(await this.#probeHelper(peerId, { allowRelayed, openedRemotes, progress }));
+          } catch (err) {
+            if (attemptAbort.signal.aborted || groupHelpers.length <= 1) throw err;
+            lastProbeErr = err;
+            this.#pushEvent(`Skipped ${peerId.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`, 'warn');
+          }
         }
+        if (groupHelpers.length > 0 && probed.length === 0) throw lastProbeErr ?? new ClusterError(502, 'No helper GPU answered');
 
         const {
           effectiveQuantizeBits,
