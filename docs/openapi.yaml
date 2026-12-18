@@ -5,7 +5,7 @@ jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
 info:
   title: µSwarm Node API
   summary: OpenAI- and Anthropic-compatible inference on a peer-to-peer network, plus the node's own control API.
-  version: 0.1.2
+  version: 0.1.3
   description: |
     A µSwarm node talks to the inference servers you already run (llama-server,
     Ollama, MLX, vLLM, LM Studio, radiance), or one it starts for you, joins a peer-to-peer
