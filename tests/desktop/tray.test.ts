@@ -85,6 +85,7 @@ const watchNotifications = app => app.evaluate(({ Notification }) => {
   const watch = globalThis as any;
   watch.shownNotes = [];
   watch.notifierRuns = [];
+  Notification.isSupported = () => true;
   Notification.prototype.show = function () {
     watch.shownNotes.push({ title: this.title, body: this.body });
   };

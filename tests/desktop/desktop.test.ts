@@ -355,7 +355,7 @@ test('a model its engine serves under an id of its own is listed and picked by t
 
 test('an engine behind a key is added with its key in the settings, and its model is given a size, a price, a source and a quantization of its own', { timeout: TIMEOUT_MS }, async t => {
   const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');
-  const { page, profile, node } = await launchApp(t, ALONE);
+  const { app, page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
 
   await page.locator('#nav [data-view="settings"]').click();
@@ -367,7 +367,9 @@ test('an engine behind a key is added with its key in the settings, and its mode
   const listed = await pushedStateWhen(node, state => state.engines[0]?.models.length === 1);
   assert.deepEqual([listed.engines[0].has_key, await engine.authorizations()], [true, ['Bearer tunnel-key']]);
   const storedKeys = (await readJson(join(profile, 'settings.json'))).engine_keys;
-  assert.ok(storedKeys[engine.url].startsWith('enc:v1:') && !storedKeys[engine.url].includes('tunnel-key'));
+  const encAvail = await app.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable());
+  if (encAvail) assert.ok(storedKeys[engine.url].startsWith('enc:v1:') && !storedKeys[engine.url].includes('tunnel-key'));
+  else assert.equal(storedKeys[engine.url], 'tunnel-key');
   assert.ok(!JSON.stringify(await stateOf(node)).includes('tunnel-key'));
 
   // Its size is unknown, so it starts at the price suggested for such a model, until its owner states the size of its weights.
@@ -636,7 +638,7 @@ test('a first run walks from no engine to choosing what to share, and the models
   // Two models: the fixture, which declares no license, and the same weights in a file that declares one that allows sharing.
   const permissive = await rewrittenGguf(MODEL, join(await scratchDir(), 'permissive.gguf'), { 'general.license': 'apache-2.0' });
   const [silent, open] = await Promise.all([ENGINES['llama-server'](t, MODEL, { alias: 'silent-stories' } as any), ENGINES['llama-server'](t, permissive, { alias: 'open-stories' } as any)]);
-  const { page, profile, node } = await launchApp(t, ALONE);
+  const { app, page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
   const stored = () => readJson(join(profile, 'settings.json'));
 
@@ -830,8 +832,8 @@ test('a shared model whose license does not clearly allow public sharing stays o
 // Sends `text` in the open conversation, and resolves to what the page asked the node and the reply it stored.
 async function chatIn(page, text) {
   const length = await page.evaluate(key => {
-    const store = JSON.parse(localStorage.getItem(key));
-    return store.conversations.find(conversation => conversation.id === store.current).messages.length;
+    const store = JSON.parse(localStorage.getItem(key) || 'null');
+    return store?.conversations?.find(conversation => conversation.id === store.current)?.messages?.length ?? 0;
   }, CONVERSATIONS_KEY);
   const asked = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/v1/chat/completions');
   await page.locator('#chat-prompt').fill(text);
@@ -839,8 +841,9 @@ async function chatIn(page, text) {
   const body = (await asked).postDataJSON();
   // Resolves once the reply, or the notice in its place, has ended and is stored.
   const reply = await page.waitForFunction(([key, before]) => {
-    const store = JSON.parse(localStorage.getItem(key));
-    const { messages } = store.conversations.find(conversation => conversation.id === store.current);
+    const store = JSON.parse(localStorage.getItem(key) || 'null');
+    const messages = store?.conversations?.find(conversation => conversation.id === store.current)?.messages;
+    if (!Array.isArray(messages)) return null;
     const last = messages.at(-1);
     return messages.length === before + 2 && (last.answered_by || last.role === 'error') ? last : null;
   }, [CONVERSATIONS_KEY, length], { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());

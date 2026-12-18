@@ -154,7 +154,10 @@ test('a link says where its traffic goes: to an address the peer is remembered a
   const [a, b] = await Promise.all([join(t, { nostrRelays: [relay.url] }), join(t, { nostrRelays: [relay.url] })]);
   await Promise.all([linked(a, b), linked(b, a)]);
   for (const link of [linkTo(a, b), linkTo(b, a)]) {
+    const deadline = Date.now() + 5_000;
+    while (!link.connection() && Date.now() < deadline) await new Promise(r => setTimeout(r, 25));
     const connection = link.connection();
+    assert.ok(connection, 'expected a selected path on direct link');
     assert.deepEqual([connection.kind, connection.relay], ['direct', null]);
     assert.ok(EndpointTicket.fromString(link.address()).endpointAddr().directAddresses().includes(connection.address), `reached at ${connection.address}`);
   }
