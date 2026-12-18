@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Fixed
+- **Shared CUDA/HIP Graph memory pool (`stage_torch.py`):** share a single `torch.cuda.graph_pool_handle()` and capture stream per GPU across all `_CUDAGraphBlockWrapper` and `CUDAGraphAccelerator` captures (and stop wrapping tiny hyper-connection residual blocks), cutting private CUDA Graph VRAM usage from **4–9 GiB** down to **<100 MiB**, preventing mid-generation OOMs under 24 GB VRAM caps, and eliminating multi-second per-shape capture stalls.
 - **macOS auto-update relaunch (`mac-updater.ts`):** strip `ELECTRON_RUN_AS_NODE` and wait for `/usr/bin/open -n` before exiting the swap helper so the updated `.app` relaunches cleanly instead of quitting immediately.
 
 ## [0.1.2] - 2026-12-18

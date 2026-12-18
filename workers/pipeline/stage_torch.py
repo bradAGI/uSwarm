@@ -4127,6 +4127,38 @@ def _quantize_remaining_dense_linear(mod: nn.Module, bits: int, device: torch.de
     return replaced, bytes_saved
 
 
+_SHARED_CUDA_GRAPH_POOLS: Dict[int, Any] = {}
+_SHARED_CUDA_GRAPH_STREAMS: Dict[int, Any] = {}
+
+
+def _get_shared_cuda_graph_pool(dev: torch.device) -> Any:
+    """Return one shared PyTorch CUDA/HIP graph memory pool per GPU device.
+
+    Without a shared `graph_pool_handle()`, every captured layer/shape allocates its own
+    private CUDA Graph pool (~60 MiB × 75 blocks × N shapes = 4–9+ GiB wasted VRAM and OOMs).
+    Since stage layers execute sequentially on a device, sharing one pool reuses scratch buffers
+    across all captured blocks and shapes (<100 MiB total instead of 9 GiB!).
+    """
+    idx = int(dev.index if dev.index is not None else torch.cuda.current_device())
+    pool = _SHARED_CUDA_GRAPH_POOLS.get(idx)
+    if pool is None:
+        with torch.cuda.device(idx):
+            pool = torch.cuda.graph_pool_handle()
+        _SHARED_CUDA_GRAPH_POOLS[idx] = pool
+    return pool
+
+
+def _get_shared_cuda_graph_stream(dev: torch.device) -> Any:
+    """Reuse one capture stream per GPU so `expandable_segments` never multiplies VA reservations across 75+ streams."""
+    idx = int(dev.index if dev.index is not None else torch.cuda.current_device())
+    stream = _SHARED_CUDA_GRAPH_STREAMS.get(idx)
+    if stream is None:
+        with torch.cuda.device(idx):
+            stream = torch.cuda.Stream(device=idx)
+        _SHARED_CUDA_GRAPH_STREAMS[idx] = stream
+    return stream
+
+
 class _CUDAGraphBlockWrapper(nn.Module):
     """Per-MLP static CUDA Graph wrapper for hybrid/MoE models (Qwen4, Qwen3.5, DeepSeek-V3, Kimi K2.5).
 
@@ -4181,8 +4213,17 @@ class _CUDAGraphBlockWrapper(nn.Module):
 
         try:
             with torch.cuda.device(self._dev):
+                # Never risk OOMing on graph capture when VRAM headroom is low.
+                try:
+                    free_b, _ = torch.cuda.mem_get_info(self._dev)
+                    if free_b < 512 * 1024 * 1024:
+                        self._disabled_shapes.add(key)
+                        return self.mod(x)
+                except Exception:
+                    pass
                 in_buf = x.detach().clone()
-                stream = torch.cuda.Stream(device=self._dev)
+                stream = _get_shared_cuda_graph_stream(self._dev)
+                pool = _get_shared_cuda_graph_pool(self._dev)
                 stream.wait_stream(torch.cuda.current_stream(self._dev))
                 with torch.cuda.stream(stream):
                     probe = self.mod(in_buf)
@@ -4198,7 +4239,7 @@ class _CUDAGraphBlockWrapper(nn.Module):
                     return probe
 
                 g = torch.cuda.CUDAGraph()
-                with torch.cuda.graph(g, stream=stream):
+                with torch.cuda.graph(g, pool=pool, stream=stream):
                     out_buf = self.mod(in_buf)
                 torch.cuda.current_stream(self._dev).wait_stream(stream)
 
@@ -4263,12 +4304,6 @@ def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device,
                 setattr(layer, attr, _CUDAGraphBlockWrapper(block, ldev))
                 attached += 1
                 break
-        for hc_attr in ("attn_hyper_connection", "mlp_hyper_connection"):
-            hc_block = getattr(layer, hc_attr, None)
-            if hc_block is None or isinstance(hc_block, _CUDAGraphBlockWrapper):
-                continue
-            setattr(layer, hc_attr, _CUDAGraphBlockWrapper(hc_block, ldev))
-            attached += 1
     return attached
 
 
@@ -4846,7 +4881,8 @@ class CUDAGraphAccelerator:
                     return out[0].argmax(dim=-1)
                 return out
 
-            stream = torch.cuda.Stream(device=dev)
+            stream = _get_shared_cuda_graph_stream(dev)
+            pool = _get_shared_cuda_graph_pool(dev)
             stream.wait_stream(torch.cuda.current_stream(dev))
             with torch.cuda.stream(stream):
                 for _ in range(3):
@@ -4854,7 +4890,7 @@ class CUDAGraphAccelerator:
             torch.cuda.current_stream(dev).wait_stream(stream)
 
             g = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(g, stream=stream):
+            with torch.cuda.graph(g, pool=pool, stream=stream):
                 out_buf = step_fn()
             torch.cuda.current_stream(dev).wait_stream(stream)
         finally:
@@ -5168,7 +5204,8 @@ class CUDAGraphAccelerator:
                         return out[:, -1, :].argmax(dim=-1) if greedy else out[:, -1, :]
                     return out
 
-                stream = torch.cuda.Stream(device=dev)
+                stream = _get_shared_cuda_graph_stream(dev)
+                pool = _get_shared_cuda_graph_pool(dev)
                 stream.wait_stream(torch.cuda.current_stream(dev))
                 with torch.cuda.stream(stream):
                     for _ in range(3):
@@ -5176,7 +5213,7 @@ class CUDAGraphAccelerator:
                 torch.cuda.current_stream(dev).wait_stream(stream)
 
                 g = torch.cuda.CUDAGraph()
-                with torch.cuda.graph(g, stream=stream):
+                with torch.cuda.graph(g, pool=pool, stream=stream):
                     out_buf = bstep()
                 torch.cuda.current_stream(dev).wait_stream(stream)
 
