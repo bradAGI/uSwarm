@@ -27,6 +27,11 @@
   :root:not([data-design="studio"]) #toolbar > .toolbar-item:has(> #theme-toggle) { display: none; }
   /* Classic keeps the toolbar focused: hide Pause sharing on Chat/Settings unless sharing is paused or halted. */
   :root:not([data-design="studio"]) body:is([data-view-name="Chat"], [data-view-name="Settings"]) #toolbar > .toolbar-item:has(> #toggle-sharing:not(.btn-warn)) { display: none; }
+  /* Classic shows the view's title on the left of the toolbar on views that have no left-hand action buttons, so no toolbar looks empty or lopsided. */
+  :root:not([data-design="studio"]) body:is([data-view-name="Chat"], [data-view-name="GPU Pool"], [data-view-name="Settings"], [data-view-name="Activity"], [data-view-name="Get Models"]) #toolbar > .toolbar-title { position: static; width: auto; height: auto; margin: 0 var(--space-3) 0 var(--space-2); overflow: visible; clip-path: none; font: 600 var(--text-13) var(--sans); color: var(--text-primary); }
+  /* Classic Network strip (Friends & Devices | Peers | Activity) sits cleanly at the top of #main, matching Models' filter strip. */
+  .strip.classic-network-strip { padding: 5px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+  .strip.classic-network-strip[hidden] { display: none; }
   .device-switcher { display: inline-flex; align-items: center; gap: var(--space-2); height: 28px; padding: 0 var(--space-3); border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-raised); color: var(--text-secondary); }
   .device-switcher[hidden] { display: none; }
   .device-switcher[data-remote="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-glow); color: var(--accent); }

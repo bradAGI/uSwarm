@@ -58,11 +58,11 @@ test('Ctrl+2 (Cmd+2 on a Mac) goes to the second view from anywhere; a plain dig
   assert.equal(await prompt.inputValue(), '23');
   assert.equal(await page.locator('#sidebar [data-nav][aria-current="page"]').textContent().then(text => text.trim().startsWith('Models')), true);
 
-  // From the page itself, the fifth is Settings in Classic and the first Chat; there is no sixth view.
+  // From the page itself, the sixth is Settings in Classic and the first Chat; there is no seventh view.
   await leaveFields(page);
-  await page.keyboard.press('ControlOrMeta+Digit5');
-  assert.deepEqual(await viewShown(page), { views: ['view-settings'], title: 'Settings' });
   await page.keyboard.press('ControlOrMeta+Digit6');
+  assert.deepEqual(await viewShown(page), { views: ['view-settings'], title: 'Settings' });
+  await page.keyboard.press('ControlOrMeta+Digit7');
   assert.deepEqual(await viewShown(page), { views: ['view-settings'], title: 'Settings' });
   await page.keyboard.press('ControlOrMeta+Digit1');
   assert.deepEqual(await viewShown(page), { views: ['view-chat'], title: 'Chat' });
@@ -91,7 +91,7 @@ test('? opens the list of every shortcut, but typed into a field it is only text
   const mod = await page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl'));
   assert.deepEqual(rows, [
     ['?', 'Show this list'],
-    ...['Chat', 'Models', 'GPU Pool', 'Network', 'Settings'].map((label, i) => [`${mod}+${i + 1}`, `Go to ${label}`]),
+    ...['Chat', 'Models', 'Get Models', 'GPU Pool', 'Network', 'Settings'].map((label, i) => [`${mod}+${i + 1}`, `Go to ${label}`]),
     ['Esc', 'Close a menu, a dialog or the sidebar drawer'],
   ]);
   // While the list is open the view shortcuts do nothing; Escape closes it.

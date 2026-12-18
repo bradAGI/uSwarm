@@ -102,8 +102,7 @@ test('each GGUF file shows the quantization its name states, and a slow download
   // GitHub where none is found; no test reaches a public server, so the request goes on without that.
   await page.route('**/api/models/pull-hf', route => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), auto_start: false }) }));
   await page.goto(node.url);
-  await openView(page, 'Models');
-  await page.locator('#models-get-btn').click();
+  await openView(page, 'Get Models');
   await page.locator('#view-discover').waitFor();
   await page.locator('#discover-search').fill('stories');
   await page.locator('#discover-go').click();

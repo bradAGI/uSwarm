@@ -87,16 +87,9 @@
   <span class="toolbar-crumb" id="view-crumb" hidden></span>
   <span class="toolbar-count" id="view-count" hidden></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
-  <span class="toolbar-item classic-only" data-views="models"><button type="button" class="btn" id="models-get-btn" aria-label="Get model" data-tip="Find and download a model from Hugging Face or the swarm"><span data-icon="download"></span><span class="btn__label">Get model</span></button></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="pool-add-btn" aria-label="Split model" data-tip="Add a model to split across multiple GPUs"><span data-icon="plus"></span><span class="btn__label">Split model</span></button></span>
   <span class="toolbar-item" data-views="models" hidden><button type="button" class="btn" id="pipeline-start" aria-label="Start split" data-tip="Run the selected split model across the pool"><span data-icon="play"></span><span class="btn__label">Start</span></button></span>
   <span class="toolbar-item" data-views="models" hidden><button type="button" class="btn" id="pipeline-stop" aria-label="Stop split" data-tip="Stop the active multi-GPU split"><span data-icon="stop"></span><span class="btn__label">Stop</span></button></span>
-  <span class="toolbar-item classic-only" data-views="discover"><button type="button" class="btn" id="discover-back-btn" aria-label="Back to Models" data-tip="Return to your Models list"><span data-icon="arrowLeft"></span><span class="btn__label">Models</span></button></span>
-  <div class="segmented classic-only" id="classic-network-tabs" data-views="swarms peers credits" role="tablist" aria-label="Network sections">
-    <button type="button" role="tab" data-net-view="swarms" aria-selected="true" data-tip="Paired devices, private groups and Public Swarm">Friends &amp; Devices</button>
-    <button type="button" role="tab" data-net-view="peers" aria-selected="false" tabindex="-1" data-tip="Connected peers, leaderboard and seen before">Peers</button>
-    <button type="button" role="tab" data-net-view="credits" aria-selected="false" tabindex="-1" data-tip="What you shared and used, by model, peer and day">Activity</button>
-  </div>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn btn-primary" id="swarms-tb-create" aria-label="New private group" data-tip="Make a new private group"><span data-icon="plus"></span><span class="btn__label">New private group</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn" id="swarms-tb-connect" aria-label="Connect or join" data-tip="Pair one of your devices, or join a group with an invite"><span data-icon="link"></span><span class="btn__label">Connect or join</span></button></span>
   <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
@@ -133,6 +126,13 @@
 </header>
 
 <main id="main">
+  <div class="strip classic-network-strip classic-only" id="classic-network-strip" hidden>
+    <div class="segmented" id="classic-network-tabs" role="tablist" aria-label="Network sections">
+      <button type="button" role="tab" data-net-view="swarms" aria-selected="true" data-tip="Paired devices, private groups and Public Swarm">Friends &amp; Devices</button>
+      <button type="button" role="tab" data-net-view="peers" aria-selected="false" tabindex="-1" data-tip="Connected peers, leaderboard and seen before">Peers</button>
+      <button type="button" role="tab" data-net-view="credits" aria-selected="false" tabindex="-1" data-tip="What you shared and used, by model, peer and day">Activity</button>
+    </div>
+  </div>
   <div class="strip strip-alert node-offline" id="node-offline" role="alert" hidden><span data-icon="offline"></span><strong>The node isn't answering.</strong><span>Reconnecting… Actions that need the node are paused until it is back.</span></div>
   <div id="remote-banner" role="region" aria-label="Remote device control" hidden>
     <span class="remote-dot" aria-hidden="true"></span>
@@ -461,13 +461,15 @@
           <p class="hint" id="pool-gpus-select-hint"></p>
         </div>
 
-        <label for="c-pipeline_max_vram_gb">Memory cap</label>
-        <div class="inline inline--wrap inline--center">
-          <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>
-          <input type="number" id="c-pipeline_max_vram_gb" data-cluster-setting="pipeline_max_vram_gb" min="0" max="4096" step="1" placeholder="Auto" aria-label="Memory cap in GB (0 for Auto)">
-          <span class="muted">GB</span>
+        <div class="group" id="pool-global-mem-group">
+          <label for="c-pipeline_max_vram_gb">Memory cap</label>
+          <div class="inline inline--wrap inline--center">
+            <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>
+            <input type="number" id="c-pipeline_max_vram_gb" data-cluster-setting="pipeline_max_vram_gb" min="0" max="4096" step="1" placeholder="Auto" aria-label="Memory cap in GB (0 for Auto)">
+            <span class="muted">GB</span>
+          </div>
+          <p class="hint" id="pool-mem-cap-hint"></p>
         </div>
-        <p class="hint" id="pool-mem-cap-hint"></p>
 
         <label>Large models</label>
         <div class="choices">

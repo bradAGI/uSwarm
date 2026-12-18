@@ -72,8 +72,7 @@ async function searched(t, hub: { url: string }) {
     return route.continue({ postData: JSON.stringify({ ...body, auto_start: false }) });
   });
   await page.goto(node.url);
-  await openView(page, 'Models');
-  await page.locator('#models-get-btn').click();
+  await openView(page, 'Get Models');
   await page.locator('#view-discover').waitFor();
   await page.locator('#discover-search').fill('stories');
   await page.locator('#discover-go').click();

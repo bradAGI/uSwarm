@@ -33,6 +33,8 @@ export function renderPoolMemory(view: PoolSnapshot) {
   if (gpusGroup) {
     const showGpuCards = envGpus.length > 0;
     gpusGroup.hidden = !showGpuCards;
+    const globalMemGroup = $('pool-global-mem-group');
+    if (globalMemGroup) globalMemGroup.hidden = showGpuCards;
     if (showGpuCards && !savingCluster.has('pipeline_gpu_configs') && !savingCluster.has('pipeline_gpu_devices')) {
       part('pool-gpus-select').html = envGpus.map(g => {
         const key = String(g.index);

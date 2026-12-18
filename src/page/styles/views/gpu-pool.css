@@ -58,12 +58,13 @@
   }
   #c-pipeline_model_select { max-width: 260px; }
   #pool-inline-repo { flex: 1; min-width: 190px; max-width: 340px; color: var(--text-primary); font-size: var(--text-12); }
-  /* The least width of the Available GPUs table's columns. */
-  #pool-table .pool-col-activity { min-width: 220px; }
+  /* The least width of the Available GPUs table's columns so machine names + badges never clip. */
+  #pool-table th:first-child, #pool-table td:first-child { min-width: 240px; }
+  #pool-table .pool-col-activity { min-width: 200px; }
   #pool-status { margin-right: var(--space-4); }
-  #c-pipeline_max_vram_gb { width: 76px; }
+  #c-pipeline_max_vram_gb { width: 76px; height: 26px; }
   #pool-mem-presets { flex-wrap: wrap; max-width: 100%; }
-  #c-pipeline_max_shard_cache_gb { width: 90px; }
+  #c-pipeline_max_shard_cache_gb { width: 90px; height: 26px; }
   #pool-lending-summary { align-self: center; font-size: var(--text-12-5); }
   /* Per-GPU individual control rows: Use checkbox, GPU name/VRAM, per-card Lend, per-card VRAM cap. */
   .gpu-card-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-5); padding: var(--space-3) var(--space-4); }

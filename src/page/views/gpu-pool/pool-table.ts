@@ -85,7 +85,7 @@ function renderActiveSplitCard(view: PoolSnapshot, totalGpus: number, totalVramG
         </div>
         <div class="pool-active-card__actions">
           ${liveLocal ? button({ label: 'Chat', html: icon('chat'), kind: 'primary', small: true, tip: 'Open a chat with this running split model', data: { poolOpenChat: liveLocal.model_id } }) : ''}
-          ${button({ label: 'Manage in Library', html: icon('library'), small: true, tip: 'Inspect and control this split in Library', data: { poolOpenLibrarySplit: activeEntry.repo } })}
+          ${button({ label: 'Manage in Models', html: icon('library'), small: true, tip: 'Inspect and control this split in Models', data: { poolOpenLibrarySplit: activeEntry.repo } })}
           ${button({ label: 'Stop', html: icon('stop'), small: true, tip: 'Stop the active multi-GPU split', data: { poolAction: 'stop' } })}
         </div>
       </div>
@@ -101,7 +101,7 @@ function renderActiveSplitCard(view: PoolSnapshot, totalGpus: number, totalVramG
       </div>
       <div class="pool-active-card__actions">
         ${button({ label: 'Stop helping', html: icon('stop'), small: true, tip: 'Stop helping this peer and abort any active shard download on this device', data: { poolAction: 'stop' } })}
-        ${button({ label: 'Split models in Library', html: icon('library'), small: true, tip: 'Manage multi-GPU splits in Library', data: { poolNavSplit: true } })}
+        ${button({ label: 'Split models', html: icon('library'), small: true, tip: 'Manage multi-GPU splits in Models', data: { poolNavSplit: true } })}
       </div>
     </div>`;
     return;
@@ -113,7 +113,7 @@ function renderActiveSplitCard(view: PoolSnapshot, totalGpus: number, totalVramG
       <span class="muted">${esc(capSummary)}</span>
     </div>
     <div class="pool-active-card__actions">
-      ${button({ label: 'Split a model in Library', html: icon('library'), kind: 'primary', small: true, tip: 'Add or start a multi-GPU split in Library → Split across GPUs', data: { poolNavSplit: true } })}
+      ${button({ label: 'Split a model', html: icon('library'), kind: 'primary', small: true, tip: 'Add or start a multi-GPU split in Models → Split across GPUs', data: { poolNavSplit: true } })}
     </div>
   </div>`;
 }

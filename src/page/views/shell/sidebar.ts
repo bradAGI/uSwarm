@@ -85,7 +85,8 @@ const NAV = [
 ];
 const CLASSIC_NAV = [
   { view: 'chat', icon: 'chat', label: 'Chat', tip: 'Talk to a model, here or on a peer' },
-  { view: 'models', filter: 'all', icon: 'all', label: 'Models', tip: 'Every model you can use, download, or split across GPUs', count: () => modelRows().length, badgeAlert: attentionTotal },
+  { view: 'models', filter: 'all', icon: 'all', label: 'Models', tip: 'Every model you can use, here, on the network, or split across GPUs', count: () => modelRows().length, badgeAlert: attentionTotal },
+  { view: 'discover', icon: 'discover', label: 'Get Models', tip: 'Find and download models from Hugging Face or peers', status: () => { const n = (getState().node?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} active` : ''; } },
   { view: 'pool', icon: 'pool', label: 'GPU Pool', tip: 'Your GPUs, per-GPU controls, paired devices, and active splits', status: poolNavStatus },
   { view: 'swarms', icon: 'swarms', label: 'Network', tip: 'Friends, Public Swarm, connected peers, and activity', count: () => getState().node.peers.length },
   { view: 'settings', icon: 'settings', label: 'Settings', tip: 'How this node runs, shares and connects' },
@@ -109,9 +110,7 @@ export function renderNav() {
     if (item.heading) return `<h3>${esc(item.heading)}</h3>`;
     if (item.divider) return '<div class="nav-divider" aria-hidden="true"></div>';
     const current = classic
-      ? (item.view === curView
-        || (item.view === 'models' && curView === 'discover')
-        || (item.view === 'swarms' && (curView === 'peers' || curView === 'credits')))
+      ? (item.view === curView || (item.view === 'swarms' && (curView === 'peers' || curView === 'credits')))
       : (item.view === curView && (item.filter ?? getState().modelFilter) === getState().modelFilter);
     const n = getState().node && item.count ? item.count() : null;
     const statusText = getState().node && item.status ? item.status() : '';
@@ -206,7 +205,7 @@ function syncSearchInput() {
   const input = $('list-search') as HTMLInputElement;
   if (getState().currentView === 'models') {
     input.value = getState().modelFilter === 'network' ? getState().exploreFilters.query : getState().modelsQuery;
-    input.placeholder = getState().modelFilter === 'network' ? 'Search network (/)' : 'Filter library… (/)';
+    input.placeholder = getState().modelFilter === 'network' ? 'Search network (/)' : 'Filter models… (/)';
   } else if (getState().currentView === 'peers') {
     input.value = getState().peersQuery;
     input.placeholder = peersTopTab === 'leaderboard' ? 'Filter leaderboard (/)' : peersTopTab === 'seen' ? 'Filter peers seen before (/)' : 'Filter peers (/)';
@@ -232,6 +231,8 @@ export function switchView(view, filter = getState().modelFilter) {
   }
   for (const el of document.querySelectorAll<HTMLElement>('.view')) el.hidden = el.id !== `view-${view}`;
   for (const el of document.querySelectorAll<HTMLElement>('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
+  const netStrip = $('classic-network-strip');
+  if (netStrip) netStrip.hidden = !['swarms', 'peers', 'credits'].includes(view);
   for (const tab of $('classic-network-tabs')?.querySelectorAll<HTMLElement>('[data-net-view]') ?? []) {
     const active = tab.dataset.netView === view;
     tab.setAttribute('aria-selected', String(active));
@@ -405,11 +406,6 @@ export function mountSidebar() {
     if (item.view === 'discover') update({ discoverWantedMode: false });
     switchView(item.view, item.filter);
   });
-  $('models-get-btn')?.addEventListener('click', () => {
-    update({ discoverWantedMode: false });
-    switchView('discover');
-  });
-  $('discover-back-btn')?.addEventListener('click', () => switchView('models'));
   $('classic-network-tabs')?.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const tab = e.target.closest<HTMLElement>('[data-net-view]');
     if (tab?.dataset.netView) switchView(tab.dataset.netView);
