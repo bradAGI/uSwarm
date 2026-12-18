@@ -49,7 +49,10 @@ export async function runDecodeLoop(ctx, g) {
       });
     } else {
       const rearmEagle = ctx.hasEagle3 && ctx.decodeInFlight === 1 && ctx.speculativeMode !== 'off' && g.maxTokens - g.generatedIds.length >= 2;
-      const rearmK = rearmEagle ? Math.min(ctx.tuner.chooseSpeculativeK(6) || 4, g.maxTokens - g.generatedIds.length - 1) : 0;
+      const lastHeadKind = ctx.stages.at(-1)?.info?.eagle3?.kind || '';
+      const isDflash = lastHeadKind === 'dflash2' || lastHeadKind === 'dflash';
+      const dflashBlockK = Math.max(1, (Number(ctx.stages.at(-1)?.info?.eagle3?.block_size) || 8) - 1);
+      const rearmK = rearmEagle ? Math.min(isDflash ? dflashBlockK : (ctx.tuner.chooseSpeculativeK(6) || 4), g.maxTokens - g.generatedIds.length - 1) : 0;
       const stepReply = await ctx.forwarder.forwardAllStages(g.sessionId, {
         tokenIds: [g.nextInputTok],
         truncateTo: g.pendingTruncate,

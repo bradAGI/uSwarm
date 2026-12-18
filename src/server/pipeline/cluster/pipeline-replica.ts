@@ -179,7 +179,9 @@ export class PipelineReplica {
       revision: this.#modelInfo.revision,
       num_layers: this.#modelInfo.numLayers,
       speculative: this.#hasEagle3 || this.#hasDraft || this.#speculativeMode === 'ngram' || this.#speculativeMode === 'tree',
-      speculative_mode: this.#stages.at(-1)?.info?.mtp_head ? 'mtp' : (this.#stages.at(-1)?.info?.eagle3 ? 'eagle3' : (this.#hasDraft ? 'draft' : this.#speculativeMode)),
+      speculative_mode: this.#stages.at(-1)?.info?.eagle3
+        ? (this.#stages.at(-1)?.info?.eagle3?.kind || 'eagle3')
+        : (this.#stages.at(-1)?.info?.mtp_head ? 'mtp' : (this.#hasDraft ? 'draft' : this.#speculativeMode)),
       ring_chained: this.#ringChained,
       direct_transport: this.#directTransport,
       shielded: this.#shielded,

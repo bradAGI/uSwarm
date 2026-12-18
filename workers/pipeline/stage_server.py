@@ -582,14 +582,29 @@ class StageServer:
                 out_meta, out_payload = self.tail_backend.forward(meta, payload)
                 return OP_OK, out_meta, out_payload
             if helper == "discover_eagle3":
-                from eagle3 import default_eagle3_tap_layers, discover_eagle3_repo
+                from eagle3 import _is_dflash_config, default_eagle3_tap_layers, dflash_tap_layers, discover_eagle3_repo
 
-                found = discover_eagle3_repo(str(meta.get("model_dir") or ""), repo_id=meta.get("repo_id"))
+                n_layers = int(meta.get("num_layers") or self.backend.num_layers or 0)
+                found = discover_eagle3_repo(
+                    str(meta.get("model_dir") or ""),
+                    repo_id=meta.get("repo_id"),
+                    hidden_size=int(meta.get("hidden_size") or 0),
+                    vocab_size=int(meta.get("vocab_size") or 0),
+                    num_layers=n_layers,
+                )
                 if found is None:
                     return OP_OK, {"found": False}, b""
-                n_layers = int(meta.get("num_layers") or self.backend.num_layers or 0)
-                taps = default_eagle3_tap_layers(n_layers, found.get("config")) if n_layers > 0 else []
-                return OP_OK, {"found": True, "repo_id": found["repo_id"], "verifier": found.get("verifier"), "tap_layers": taps}, b""
+                cfg = found.get("config") or {}
+                taps = (
+                    dflash_tap_layers(n_layers, cfg) if _is_dflash_config(cfg) else default_eagle3_tap_layers(n_layers, cfg)
+                ) if n_layers > 0 else []
+                return OP_OK, {
+                    "found": True,
+                    "repo_id": found["repo_id"],
+                    "kind": found.get("kind", "eagle3"),
+                    "verifier": found.get("verifier"),
+                    "tap_layers": taps,
+                }, b""
             if helper == "discover_auto_draft":
                 from draft_discovery import discover_auto_draft_repo
 

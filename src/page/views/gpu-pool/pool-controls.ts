@@ -1,5 +1,6 @@
 // The GPU Pool & Split controls: saving hardware/cluster settings, starting/stopping/removing
 // splits (from Library or GPU Pool), shard cache management, and adding split models.
+import { ApiClient } from '../../shared/protocol/api-client.ts';
 import { clearShardCache, installPipelineEnv, startPipelineCommand, stopPipeline, uninstallPipelineEnv } from '../../store/actions/gpu-pool.ts';
 import { fmtSize } from '../../lib/format.ts';
 import { sendCommand } from '../../store/actions/node.ts';
@@ -164,6 +165,60 @@ export async function startSplitModel(repoArg?: string) {
 
 export async function stopSplitModel() {
   await clusterAction(stopPipeline, {}, 'Multi-GPU split stopped');
+}
+
+function buildLendOffPatch(nodeState) {
+  const patch: Record<string, unknown> = {
+    pipeline_helper: false,
+    pipeline_public_helper: false,
+  };
+  const rawConfigs = nodeState?.settings?.pipeline_gpu_configs;
+  if (rawConfigs && typeof rawConfigs === 'object' && !Array.isArray(rawConfigs) && Object.keys(rawConfigs).length > 0) {
+    const nextConfigs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
+    for (const [idx, prev] of Object.entries<any>(rawConfigs)) {
+      nextConfigs[idx] = {
+        use: prev?.use !== false,
+        lend: 'off',
+        max_vram_gb: Number(prev?.max_vram_gb || 0),
+      };
+    }
+    patch.pipeline_gpu_configs = nextConfigs;
+  }
+  return patch;
+}
+
+// Stops any active GPU Pool split/helping and turns GPU lending Off on this device AND every
+// connected paired `own_machines` device (e.g. home GPU servers) in one click.
+export async function disconnectAllMyGpus() {
+  const node = getState().node;
+  if (!node) return;
+  const activeRemote = Boolean(getState().activeTargetPeerId);
+  let disconnected = 0;
+  try {
+    const localPipe = node.pipeline;
+    if (localPipe && (['running', 'starting', 'waiting'].includes(localPipe.status) || (localPipe.helping?.length ?? 0) > 0)) {
+      await stopPipeline().catch(() => {});
+    }
+    await saveCluster(buildLendOffPatch(node));
+    disconnected++;
+    if (!activeRemote) {
+      const ownIds = new Set<string>(node.settings?.own_machines ?? []);
+      const connectedOwn = (node.peers ?? []).filter(p => ownIds.has(p.peer_id));
+      await Promise.allSettled(connectedOwn.map(async peer => {
+        const remote = new ApiClient({ baseUrl: `/api/remote/${encodeURIComponent(peer.peer_id)}` });
+        const remoteState = await remote.getState().catch(() => null);
+        await remote.stopPipeline().catch(() => {});
+        await remote.updateSettings(buildLendOffPatch(remoteState)).catch(() => {});
+        disconnected++;
+      }));
+    }
+    const label = disconnected > 1
+      ? `Disconnected all GPUs across ${disconnected} devices (lending turned off)`
+      : 'Disconnected all GPUs on this device (lending turned off)';
+    showStatusMessage(label, 'ok');
+  } catch (err) {
+    showStatusMessage(err?.message || 'Could not disconnect all GPUs', 'err');
+  }
 }
 
 export async function restartSplitModel() {

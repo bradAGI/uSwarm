@@ -44,12 +44,16 @@ export async function runPrefill(ctx, p, fromOffset, restoreSpec) {
       p.padCount = bucketed.padCount;
     }
   }
+  const lastHeadKind = ctx.stages.at(-1)?.info?.eagle3?.kind || '';
+  const isDflash = lastHeadKind === 'dflash2' || lastHeadKind === 'dflash';
+  const dflashBlockK = Math.max(1, (Number(ctx.stages.at(-1)?.info?.eagle3?.block_size) || 8) - 1);
   const buildOpts = c => {
     const useEaglePrefill = ctx.hasEagle3 && c.isFinal && c.samplePos === null && c.tokens.length >= 2 && ctx.decodeInFlight === 0 && maxTokens >= 2;
     const prefillLookaheadK = (useEaglePrefill && ctx.directTransport && ctx.stages.length >= 2 && ctx.tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
-    const prefillTree = useEaglePrefill && !ctx.isMoe && ctx.speculativeMode !== 'off' && prefillLookaheadK === 0
+    const prefillTree = useEaglePrefill && !ctx.isMoe && !isDflash && ctx.speculativeMode !== 'off' && prefillLookaheadK === 0
       ? ctx.tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
       : null;
+    const prefillK = Math.min(isDflash ? dflashBlockK : 4, maxTokens - 1);
     return {
       tokenIds: c.tokens,
       ...(c.samplePos !== null ? { samplePos: c.samplePos } : {}),
@@ -59,7 +63,7 @@ export async function runPrefill(ctx, p, fromOffset, restoreSpec) {
       prefillOnly: !c.isFinal,
       ...(c.isFirst && restoreSpec ? { prefixRestore: restoreSpec } : {}),
       ...(c.isFinal && promptPrefixId ? { savePrefixId: promptPrefixId } : {}),
-      ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: c.tokens.slice(1) } : {}),
+      ...(useEaglePrefill ? { eagle3K: prefillK, ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: c.tokens.slice(1) } : {}),
     };
   };
 

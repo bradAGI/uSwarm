@@ -95,10 +95,14 @@ export function wantsEagleChain(ctx, g) {
 export async function eagleChainStep(ctx, g, toDecode) {
   const draftIds = g.pendingEagleDrafts.slice(0, Math.min(g.pendingEagleDrafts.length, g.maxTokens - g.generatedIds.length - 1));
   const remainingAfterA = g.maxTokens - g.generatedIds.length - (1 + draftIds.length);
-  const nextTreeCfg = !ctx.isMoe && remainingAfterA >= 2 ? ctx.tuner.chooseSpeculativeTree(Math.min(20, remainingAfterA + 1)) : null;
+  const lastHeadKind = ctx.stages.at(-1)?.info?.eagle3?.kind || '';
+  const isDflash = lastHeadKind === 'dflash2' || lastHeadKind === 'dflash';
+  const dflashBlockK = Math.max(1, (Number(ctx.stages.at(-1)?.info?.eagle3?.block_size) || 8) - 1);
+  const nextTreeCfg = !ctx.isMoe && !isDflash && remainingAfterA >= 2 ? ctx.tuner.chooseSpeculativeTree(Math.min(20, remainingAfterA + 1)) : null;
   const acceptSnap = ctx.tuner.snapshot().accept_rate ?? 0.5;
   const moeK = acceptSnap < 0.25 ? 2 : (acceptSnap < 0.70 ? 3 : 4);
-  const nextEagleK = Math.min(ctx.isMoe ? moeK : (ctx.tuner.chooseSpeculativeK(6) || 4), Math.max(1, g.maxTokens - g.generatedIds.length - 1));
+  const targetK = isDflash ? dflashBlockK : (ctx.isMoe ? moeK : (ctx.tuner.chooseSpeculativeK(6) || 4));
+  const nextEagleK = Math.min(targetK, Math.max(1, g.maxTokens - g.generatedIds.length - 1));
   const tE0 = performance.now();
 
   // Always-On Async Double-Buffered WAN Lookahead: prefer MTP/EAGLE-3 draft continuation

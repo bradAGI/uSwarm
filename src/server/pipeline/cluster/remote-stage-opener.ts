@@ -99,6 +99,7 @@ export async function openRemoteStages({ network, orderedRemotes, remoteSplits, 
         ...shardMeta,
         ...progressMeta,
         ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
+        ...(!tailSplit && i + 1 === orderedRemotes.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
       });
       progress.setPlannedStageStatus(s => s.role === 'remote' && s.peer_id === r.peerId, 'ready');
       progress.setHelperPhase(r.peerId, `Ready · Layers ${remoteSplits[i + 1].start_layer}–${remoteSplits[i + 1].end_layer}`);

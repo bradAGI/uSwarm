@@ -6,6 +6,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+- **Generic DFlash / DFlash2 parallel speculative decoding (`eagle3.py`, `stage_torch.py`):** auto-discovers and runs any verified `.safetensors` `DFlashDraftModel` / `DFlash2DraftModel` checkpoint on Hugging Face (e.g. `RadixArk/Qwen4-35B-A3B-Dflash2`, `incoai/Qwen3.8-27B-DFlash2`, `incoai/Qwen3.6-35B-A3B-DFlash2`), including grouped dynamic convolutions, low-rank candidate transition lattice selection, and multi-stage target layer taps across both local and All-Cloud pools.
+- **Right-click model → Disconnect all my GPUs (`row-menu.ts`, `pool-controls.ts`):** one-click menu action on split models to stop active splits/helping and turn GPU lending off on this device and every connected paired device (`My Devices`).
+
 ## [0.1.3] - 2026-12-18
 
 ### Fixed

@@ -11,7 +11,7 @@ import { writeClipboard } from '../../components/copy-button.ts';
 import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
-import { escalateModelToPool, openLiveChatModel, removeSelectedPoolModel, startSplitModel, stopSplitModel } from '../gpu-pool/pool-controls.ts';
+import { disconnectAllMyGpus, escalateModelToPool, openLiveChatModel, removeSelectedPoolModel, startSplitModel, stopSplitModel } from '../gpu-pool/pool-controls.ts';
 import { findLivePoolMatch, splitRepoForModel } from '../gpu-pool/pool-models.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
@@ -61,6 +61,7 @@ export function showRowMenu(x, y, row) {
         ? menuItem({ tip: 'Stop this multi-GPU split', label: 'Stop split', html: icon('stop'), data: { rowAct: 'pool-stop' } })
         : menuItem({ tip: 'Run this model across the pooled GPUs', label: 'Start split', html: icon('play'), tone: liveMatch ? undefined : 'primary', data: { rowAct: 'pool-start', val: repo } }),
       menuItem({ tip: 'Inspect which GPUs hold each layer', label: 'Inspect GPUs & layers', html: icon('pool'), data: { rowAct: 'pool-layers' } }),
+      menuItem({ tip: 'Stop active splits/helping and turn GPU lending off across this device and your connected paired devices', label: 'Disconnect all my GPUs', html: icon('stop'), tone: 'danger', data: { rowAct: 'pool-disconnect-all' } }),
       menuSeparator(),
       menuItem({ tip: 'Copy this model\'s repository ID', label: 'Copy model ID', data: { rowAct: 'copy-id', val: repo } }),
       menuSeparator(),
@@ -85,6 +86,7 @@ export function showRowMenu(x, y, row) {
     chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
     runningSplit ? menuItem({ tip: 'Stop this multi-GPU split', label: 'Stop split', html: icon('stop'), data: { rowAct: 'pool-stop' } }) : '',
     runningSplit ? menuItem({ tip: 'Inspect which GPUs hold each layer', label: 'Inspect GPUs & layers', html: icon('pool'), data: { rowAct: 'pool-layers' } }) : '',
+    runningSplit ? menuItem({ tip: 'Stop active splits/helping and turn GPU lending off across this device and your connected paired devices', label: 'Disconnect all my GPUs', html: icon('stop'), tone: 'danger', data: { rowAct: 'pool-disconnect-all' } }) : '',
     load ? menuItem({ tip: load.tip, label: load.label, html: icon(load.act === 'load' ? 'play' : 'stop'), data: { rowAct: load.act } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
     splitTarget ? menuItem({ tip: 'Split this model across multiple GPUs', label: 'Split across GPUs', html: icon('pool'), data: { rowAct: 'split-pool', val: splitTarget.repo } }) : '',
@@ -154,6 +156,7 @@ export function mountRowMenu() {
     else if (act === 'pool-live-chat' && item.dataset.val) openLiveChatModel(item.dataset.val);
     else if (act === 'pool-start' && item.dataset.val) void startSplitModel(item.dataset.val);
     else if (act === 'pool-stop') void stopSplitModel();
+    else if (act === 'pool-disconnect-all') void disconnectAllMyGpus();
     else if (act === 'pool-remove' && item.dataset.val) void removeSelectedPoolModel(item.dataset.val);
     else if (act === 'pool-layers') {
       update({ modelTab: 'layers' });

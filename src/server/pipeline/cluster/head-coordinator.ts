@@ -146,25 +146,28 @@ export class HeadCoordinator {
         ].join(' → ');
         this.#pushEvent(`Layer split (${modelInfo.numLayers}L${useAllCloud ? ', all-cloud' : useShielded ? ', shielded' : ''}${effectiveQuantizeBits ? `, INT${effectiveQuantizeBits}` : ''}): ${splitDesc}`);
 
-        // Auto-discover a verified EAGLE-3 draft head or tiny matching MLX draft model from config.json
+        // Auto-discover a verified DFlash2 / EAGLE-3 draft head or tiny matching MLX draft model
         // BEFORE launching shard downloads so Head and all Remote Helpers download & open IN PARALLEL!
         let eagle3Repo = null;
         let eagle3TapLayers = null;
         let autoDraftRepo = null;
         const lastStageBackend = tailSplit ? headInfo?.backend : orderedRemotes.at(-1)?.info?.backend;
-        if (headWorker && !draftDir && speculativeMode !== 'off' && autoEagle3 !== false && lastStageBackend === 'torch') {
+        const discoverClient = headWorker?.client ?? orderedRemotes.at(-1)?.client ?? null;
+        if (discoverClient && !draftDir && speculativeMode !== 'off' && autoEagle3 !== false && lastStageBackend === 'torch') {
           try {
-            const disc = (await headWorker.client.request(OP_FORWARD, {
+            const disc = (await discoverClient.request(OP_FORWARD, {
               helper: 'discover_eagle3',
               model_dir: modelInfo.dir,
               repo_id: modelInfo.repo,
               num_layers: modelInfo.numLayers,
+              hidden_size: modelInfo.hiddenSize,
+              vocab_size: Number(modelInfo.config?.vocab_size || 0),
             })).meta;
-            if (disc?.found && disc.repo_id && Array.isArray(disc.tap_layers) && disc.tap_layers.length === 3) {
+            if (disc?.found && disc.repo_id && Array.isArray(disc.tap_layers) && disc.tap_layers.length >= 1) {
               eagle3Repo = disc.repo_id;
               eagle3TapLayers = disc.tap_layers;
             }
-          } catch { /* offline, unsupported model, or fake worker — proceed without EAGLE-3 */ }
+          } catch { /* offline, unsupported model, or fake worker — proceed without DFlash2/EAGLE-3 */ }
         }
         if (headWorker && !draftDir && !eagle3Repo && speculativeMode !== 'off' && autoEagle3 !== false && orderedRemotes.length > 0 && headInfo?.backend === 'mlx') {
           try {

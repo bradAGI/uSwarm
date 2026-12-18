@@ -43,6 +43,15 @@ except ImportError:  # Apple Silicon MLX-only venv: discovery helpers still work
 
     nn = _DummyNN()  # type: ignore[assignment]
 
+# Curated verified safetensors DFlash2 parallel block-diffusion drafters (4-6 accepted tokens/step in 1 forward pass!).
+# Normalized repo keys strip precision suffixes (`-fp8`, `-bf16`, `-nvfp4`, `-int4`, `-awq`, `-gptq`).
+CURATED_DFLASH_MAP: Dict[str, str] = {
+    "qwen/qwen4-35b-a3b": "RadixArk/Qwen4-35B-A3B-Dflash2",
+    "qwen/qwen3.8-27b": "incoai/Qwen3.8-27B-DFlash2",
+    "qwen/qwen3.8-flash-next": "incoai/Qwen3.8-Flash-Next-DFlash2",
+    "qwen/qwen3.6-35b-a3b": "incoai/Qwen3.6-35B-A3B-DFlash2",
+}
+
 # Curated verified safetensors EAGLE-3 draft heads (exact verifier match, zero pickle/remote code).
 CURATED_EAGLE3_MAP: Dict[str, str] = {
     "qwen/qwen3-32b": "RedHatAI/Qwen3-32B-speculator.eagle3",
@@ -86,6 +95,35 @@ def _extract_eagle3_layer_cfg(raw_cfg: dict[str, Any]) -> Tuple[dict[str, Any], 
     return tcfg, target_hidden, vocab_size, norm_before_residual
 
 
+def _is_dflash_config(raw_cfg: dict[str, Any]) -> bool:
+    archs = [str(a).lower() for a in (raw_cfg.get("architectures") or [])]
+    if any("dflash" in a for a in archs):
+        return True
+    return isinstance(raw_cfg.get("dflash_config"), dict)
+
+
+def dflash_tap_layers(num_hidden_layers: int, cfg: Optional[dict[str, Any]] = None) -> List[int]:
+    """Return 0-indexed target decoder layer IDs tapped into a DFlash / DFlash2 draft model."""
+    dcfg = (cfg.get("dflash_config") if isinstance(cfg, dict) and isinstance(cfg.get("dflash_config"), dict) else cfg) or {}
+    explicit = dcfg.get("target_layer_ids")
+    if isinstance(explicit, list) and explicit:
+        return [max(0, min(max(0, num_hidden_layers - 1), int(i))) for i in explicit]
+    # Standard evenly spaced 5-layer fallback if a checkpoint omits target_layer_ids.
+    n = max(1, int(num_hidden_layers))
+    count = min(5, n)
+    if count == 1:
+        return [n - 1]
+    return [min(n - 1, max(0, round(i * (n - 1) / (count - 1)))) for i in range(count)]
+
+
+def _normalize_target_repo_key(repo: str) -> str:
+    low = repo.strip().lower()
+    for suf in ("-fp8", "-bf16", "-fp16", "-nvfp4", "-mxfp4", "-int4", "-int8", "-awq", "-gptq", "-w4a16", "-w8a8"):
+        if low.endswith(suf):
+            low = low[: -len(suf)]
+    return low
+
+
 def _is_eagle3_config(raw_cfg: dict[str, Any]) -> bool:
     archs = [str(a).lower() for a in (raw_cfg.get("architectures") or [])]
     if any("eagle3" in a for a in archs):
@@ -105,6 +143,36 @@ def _http_json(url: str, timeout: float = 4.0) -> Optional[Any]:
             return json.loads(resp.read().decode("utf-8"))
     except Exception:
         return None
+
+
+def _verify_hf_dflash_candidate(repo_id: str, target_hidden: int, target_vocab: int, num_layers: int = 0, timeout: float = 4.0) -> Optional[dict[str, Any]]:
+    meta = _http_json(f"https://huggingface.co/api/models/{urllib.parse.quote(repo_id, safe='/')}", timeout=timeout)
+    if not isinstance(meta, dict):
+        return None
+    siblings = [str(s.get("rfilename", "")) for s in (meta.get("siblings") or [])]
+    if not any(f.endswith(".safetensors") for f in siblings):
+        return None
+    cfg = _http_json(f"https://huggingface.co/{repo_id}/resolve/main/config.json", timeout=timeout)
+    if not isinstance(cfg, dict) or not _is_dflash_config(cfg):
+        return None
+    cand_hidden = int(cfg.get("hidden_size") or 0)
+    cand_vocab = int(cfg.get("vocab_size") or 0)
+    if cand_hidden != target_hidden or cand_vocab != target_vocab:
+        return None
+    dcfg = cfg.get("dflash_config") if isinstance(cfg.get("dflash_config"), dict) else {}
+    # Reject MLA-only DFlash checkpoints for now unless GQA/standard attention.
+    if str(dcfg.get("attention_mode") or "gqa").lower() == "mla":
+        return None
+    target_ids = dcfg.get("target_layer_ids")
+    if num_layers > 0 and isinstance(target_ids, list) and any(int(i) >= num_layers for i in target_ids):
+        return None
+    return {
+        "repo_id": repo_id,
+        "kind": "dflash2" if dcfg.get("selector_rank") else "dflash",
+        "verifier": str(meta.get("cardData", {}).get("base_model") or "") if isinstance(meta.get("cardData"), dict) else None,
+        "draft_vocab_size": int(cfg.get("draft_vocab_size") or cand_vocab),
+        "config": cfg,
+    }
 
 
 def _verify_hf_eagle3_candidate(repo_id: str, target_hidden: int, target_vocab: int, timeout: float = 4.0) -> Optional[dict[str, Any]]:
@@ -144,38 +212,68 @@ def discover_eagle3_repo(
     model_dir: str,
     repo_id: Optional[str] = None,
     timeout: float = 4.0,
+    hidden_size: int = 0,
+    vocab_size: int = 0,
+    num_layers: int = 0,
 ) -> Optional[dict[str, Any]]:
-    """Auto-discover a verified `.safetensors` EAGLE-3 draft head on Hugging Face for `model_dir` / `repo_id`.
+    """Auto-discover a verified `.safetensors` DFlash2 or EAGLE-3 draft head on Hugging Face for `model_dir` / `repo_id`.
 
-    Strictly checks `hidden_size` & `vocab_size` against the target model's `config.json` so a
-    mismatched draft head is never returned.
+    Strictly checks `hidden_size` & `vocab_size` against the target model's `config.json` (or passed
+    dimensions in All-Cloud mode) so a mismatched draft head is never returned.
     """
-    cfg_path = Path(model_dir) / "config.json"
-    if not cfg_path.exists():
-        return None
-    try:
-        raw_target = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    tcfg = raw_target.get("text_config") or raw_target
-    target_hidden = int(tcfg.get("hidden_size") or 0)
-    target_vocab = int(tcfg.get("vocab_size") or 0)
+    target_hidden = int(hidden_size or 0)
+    target_vocab = int(vocab_size or 0)
+    target_layers = int(num_layers or 0)
+    cfg_path = Path(model_dir) / "config.json" if model_dir else None
+    if cfg_path is not None and cfg_path.exists():
+        try:
+            raw_target = json.loads(cfg_path.read_text(encoding="utf-8"))
+            tcfg = raw_target.get("text_config") or raw_target
+            if target_hidden <= 0:
+                target_hidden = int(tcfg.get("hidden_size") or 0)
+            if target_vocab <= 0:
+                target_vocab = int(tcfg.get("vocab_size") or 0)
+            if target_layers <= 0:
+                target_layers = int(tcfg.get("num_hidden_layers") or tcfg.get("n_layer") or 0)
+        except Exception:
+            pass
     if target_hidden <= 0 or target_vocab <= 0:
         return None
 
-    inferred_repo = (repo_id or _infer_repo_from_model_dir(model_dir) or "").strip()
+    inferred_repo = (repo_id or (_infer_repo_from_model_dir(model_dir) if model_dir else None) or "").strip()
     norm_repo = inferred_repo.lower()
+    base_repo = _normalize_target_repo_key(norm_repo)
+    num_layers = target_layers
 
-    # 1. Curated verified official EAGLE-3 heads (instant 1-request verification)
-    if norm_repo in CURATED_EAGLE3_MAP:
-        cand = _verify_hf_eagle3_candidate(CURATED_EAGLE3_MAP[norm_repo], target_hidden, target_vocab, timeout=timeout)
+    # 1. Curated verified official DFlash2 parallel drafters (instant 1-request verification)
+    dflash_curated = CURATED_DFLASH_MAP.get(norm_repo) or CURATED_DFLASH_MAP.get(base_repo)
+    if dflash_curated:
+        cand = _verify_hf_dflash_candidate(dflash_curated, target_hidden, target_vocab, num_layers=num_layers, timeout=timeout)
         if cand is not None:
             return cand
 
-    # 2. Automatic HF Hub search fallback
-    short_name = inferred_repo.split("/")[-1] if inferred_repo else Path(model_dir).name
+    # 2. Curated verified official EAGLE-3 heads (instant 1-request verification)
+    eagle_curated = CURATED_EAGLE3_MAP.get(norm_repo) or CURATED_EAGLE3_MAP.get(base_repo)
+    if eagle_curated:
+        cand = _verify_hf_eagle3_candidate(eagle_curated, target_hidden, target_vocab, timeout=timeout)
+        if cand is not None:
+            return cand
+
+    # 3. Automatic HF Hub search fallback (DFlash2 first, then EAGLE-3)
+    raw_short = inferred_repo.split("/")[-1] if inferred_repo else Path(model_dir).name
+    short_name = _normalize_target_repo_key(raw_short)
     if not short_name or len(short_name) < 3:
         return None
+    q_df = urllib.parse.quote(f"{short_name} DFlash2")
+    df_items = _http_json(f"https://huggingface.co/api/models?search={q_df}&sort=downloads&limit=6", timeout=timeout)
+    if isinstance(df_items, list):
+        for item in df_items:
+            cid = str(item.get("id") or "")
+            if not cid or short_name not in cid.lower():
+                continue
+            cand = _verify_hf_dflash_candidate(cid, target_hidden, target_vocab, num_layers=num_layers, timeout=timeout)
+            if cand is not None:
+                return cand
     q = urllib.parse.quote(f"{short_name} eagle3")
     items = _http_json(f"https://huggingface.co/api/models?search={q}&sort=downloads&limit=8", timeout=timeout)
     if not isinstance(items, list):
@@ -187,7 +285,7 @@ def discover_eagle3_repo(
         cand = _verify_hf_eagle3_candidate(cid, target_hidden, target_vocab, timeout=timeout)
         if cand is not None:
             v = str(cand.get("verifier") or "").lower()
-            if not v or not norm_repo or v == norm_repo or short_name.lower() in v:
+            if not v or not norm_repo or v == norm_repo or short_name in v:
                 return cand
     return None
 
@@ -1757,3 +1855,625 @@ class NativeMTPDraftHead(nn.Module):
 
     def info(self) -> dict[str, Any]:
         return {"kind": "native_mtp", "layout": self.layout, "cuda_graphs": self._use_cg}
+
+
+# ---------------------------------------------------------------------------
+# Generic DFlash / DFlash2 Parallel Block-Diffusion Speculative Draft Head
+# (compatible with DFlashDraftModel, DFlash2DraftModel, MiniMaxDFlash2DraftModel, etc.)
+# ---------------------------------------------------------------------------
+
+class _DFlashGemmaRMSNorm(nn.Module):
+    def __init__(self, hidden_size: int, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(hidden_size))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        orig_dtype = x.dtype
+        xf = x.float()
+        var = xf.pow(2).mean(dim=-1, keepdim=True)
+        out = xf * torch.rsqrt(var + self.eps)
+        return (out * (1.0 + self.weight.float())).to(orig_dtype)
+
+
+class _DFlashGroupedConv(nn.Module):
+    """Grouped dynamic depthwise K-tap convolution across one DFlash2 block."""
+
+    def __init__(self, hidden_size: int, block_size: int, taps: int, group_size: int) -> None:
+        super().__init__()
+        self.hidden_size = int(hidden_size)
+        self.block_size = int(block_size)
+        self.taps = int(taps)
+        self.group_size = int(group_size)
+        self.num_groups = self.hidden_size // self.group_size
+        base = torch.zeros(2, self.taps, self.hidden_size)
+        base[:, 0] = 1.0
+        self.base_kernel = nn.Parameter(base)
+        self.kernel_projection = nn.Linear(self.hidden_size, 2 * self.taps * self.num_groups, bias=False)
+
+    def _convolve(self, hidden_states: torch.Tensor, delta: torch.Tensor, side: int) -> torch.Tensor:
+        # hidden_states: [N, H], delta: [N, taps, num_groups]
+        orig_shape = hidden_states.shape
+        x = hidden_states.reshape(-1, self.hidden_size)
+        d = delta.reshape(-1, self.taps, self.num_groups)
+        blocks = x.unflatten(-1, (self.num_groups, self.group_size))
+        coeffs = self.base_kernel[side].view(1, self.taps, self.num_groups, self.group_size) + d.unsqueeze(-1)
+        out = coeffs[:, 0] * blocks
+        pos = torch.arange(x.shape[0], device=x.device)
+        if self.block_size & (self.block_size - 1) == 0:
+            pos = pos & (self.block_size - 1)
+        else:
+            pos = pos % self.block_size
+        for tap in range(1, self.taps):
+            if x.shape[0] > tap:
+                shifted = F.pad(blocks[:-tap], (0, 0, 0, 0, tap, 0))
+            else:
+                shifted = torch.zeros_like(blocks)
+            shifted = torch.where((pos >= tap).view(-1, 1, 1), shifted, torch.zeros_like(shifted))
+            out = out + coeffs[:, tap] * shifted
+        return out.flatten(-2).reshape(orig_shape)
+
+    def prepare(self, hidden_states: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        coeffs = self.kernel_projection(hidden_states).reshape(
+            *hidden_states.shape[:-1], 2, self.taps, self.num_groups
+        )
+        return self._convolve(hidden_states, coeffs[..., 0, :, :], side=0), coeffs[..., 1, :, :]
+
+    def finish(self, hidden_states: torch.Tensor, coeffs: torch.Tensor) -> torch.Tensor:
+        return self._convolve(hidden_states, coeffs, side=1)
+
+
+class _DFlashDecoderLayer(nn.Module):
+    def __init__(
+        self,
+        *,
+        hidden_size: int,
+        intermediate_size: int,
+        num_heads: int,
+        num_kv_heads: int,
+        head_dim: int,
+        rms_norm_eps: float,
+        use_gemma_norm: bool,
+        attention_bias: bool,
+        has_qk_norm: bool,
+        block_size: int,
+        conv_kernel_size: int,
+        conv_group_size: int,
+        v_scale: Optional[float] = None,
+    ) -> None:
+        super().__init__()
+        norm_cls = _DFlashGemmaRMSNorm if use_gemma_norm else _RMSNorm
+        self.hidden_size = hidden_size
+        self.num_heads = num_heads
+        self.num_kv_heads = num_kv_heads
+        self.head_dim = head_dim
+        self.v_scale = v_scale
+
+        self.input_layernorm = norm_cls(hidden_size, eps=rms_norm_eps)
+        self.q_proj = nn.Linear(hidden_size, num_heads * head_dim, bias=attention_bias)
+        self.k_proj = nn.Linear(hidden_size, num_kv_heads * head_dim, bias=attention_bias)
+        self.v_proj = nn.Linear(hidden_size, num_kv_heads * head_dim, bias=attention_bias)
+        self.o_proj = nn.Linear(num_heads * head_dim, hidden_size, bias=attention_bias)
+        self.q_norm: Optional[nn.Module] = norm_cls(head_dim, eps=rms_norm_eps) if has_qk_norm else None
+        self.k_norm: Optional[nn.Module] = norm_cls(head_dim, eps=rms_norm_eps) if has_qk_norm else None
+
+        self.post_attention_layernorm = norm_cls(hidden_size, eps=rms_norm_eps)
+        self.gate_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
+        self.up_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
+        self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
+
+        self.attention_conv: Optional[_DFlashGroupedConv] = (
+            _DFlashGroupedConv(hidden_size, block_size, conv_kernel_size, conv_group_size)
+            if conv_kernel_size > 0 and conv_group_size > 0 and hidden_size % conv_group_size == 0
+            else None
+        )
+        self.mlp_conv: Optional[_DFlashGroupedConv] = (
+            _DFlashGroupedConv(hidden_size, block_size, conv_kernel_size, conv_group_size)
+            if conv_kernel_size > 0 and conv_group_size > 0 and hidden_size % conv_group_size == 0
+            else None
+        )
+
+    def project_context_kv(
+        self,
+        ctx_hidden: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        # ctx_hidden: [1, L, H]
+        bsz, seq_len, _ = ctx_hidden.shape
+        k = self.k_proj(ctx_hidden).view(bsz, seq_len, self.num_kv_heads, self.head_dim)
+        v = self.v_proj(ctx_hidden).view(bsz, seq_len, self.num_kv_heads, self.head_dim)
+        if self.k_norm is not None:
+            k = self.k_norm(k)
+        k = k.transpose(1, 2)
+        v = v.transpose(1, 2)
+        if self.v_scale is not None:
+            v = v * self.v_scale
+        k = _apply_rope_partial_single(k, cos, sin)
+        return k, v
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        ctx_k: Optional[torch.Tensor],
+        ctx_v: Optional[torch.Tensor],
+        attn_mask: Optional[torch.Tensor],
+    ) -> torch.Tensor:
+        bsz, blk_len, _ = hidden_states.shape
+        residual = hidden_states
+        h = self.input_layernorm(hidden_states)
+
+        attn_coeff = None
+        if self.attention_conv is not None:
+            h, attn_coeff = self.attention_conv.prepare(h)
+
+        q = self.q_proj(h).view(bsz, blk_len, self.num_heads, self.head_dim)
+        k = self.k_proj(h).view(bsz, blk_len, self.num_kv_heads, self.head_dim)
+        v = self.v_proj(h).view(bsz, blk_len, self.num_kv_heads, self.head_dim)
+        if self.q_norm is not None:
+            q = self.q_norm(q)
+        if self.k_norm is not None:
+            k = self.k_norm(k)
+        q = q.transpose(1, 2)
+        k = k.transpose(1, 2)
+        v = v.transpose(1, 2)
+        if self.v_scale is not None:
+            v = v * self.v_scale
+        q = _apply_rope_partial_single(q, cos, sin)
+        k = _apply_rope_partial_single(k, cos, sin)
+
+        full_k = torch.cat([ctx_k, k], dim=2) if ctx_k is not None and ctx_k.shape[2] > 0 else k
+        full_v = torch.cat([ctx_v, v], dim=2) if ctx_v is not None and ctx_v.shape[2] > 0 else v
+
+        if self.num_kv_heads != self.num_heads:
+            rep = self.num_heads // self.num_kv_heads
+            full_k = full_k.repeat_interleave(rep, dim=1)
+            full_v = full_v.repeat_interleave(rep, dim=1)
+
+        attn_out = F.scaled_dot_product_attention(q, full_k, full_v, attn_mask=attn_mask, is_causal=False)
+        attn_out = attn_out.transpose(1, 2).contiguous().view(bsz, blk_len, self.num_heads * self.head_dim)
+        attn_out = self.o_proj(attn_out)
+        if self.attention_conv is not None and attn_coeff is not None:
+            attn_out = self.attention_conv.finish(attn_out, attn_coeff)
+
+        h = residual + attn_out
+        residual = h
+        h = self.post_attention_layernorm(h)
+
+        mlp_coeff = None
+        if self.mlp_conv is not None:
+            h, mlp_coeff = self.mlp_conv.prepare(h)
+        mlp_out = self.down_proj(F.silu(self.gate_proj(h)) * self.up_proj(h))
+        if self.mlp_conv is not None and mlp_coeff is not None:
+            mlp_out = self.mlp_conv.finish(mlp_out, mlp_coeff)
+        return residual + mlp_out
+
+
+def _apply_rope_partial_single(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    # x: [B, H, L, head_dim]; cos/sin: [1, L, rotary_dim]
+    rotary_dim = cos.shape[-1]
+    cos_u = cos.unsqueeze(1)
+    sin_u = sin.unsqueeze(1)
+    if rotary_dim == x.shape[-1]:
+        return (x * cos_u) + (_rotate_half(x) * sin_u)
+    x_rot, x_pass = x[..., :rotary_dim], x[..., rotary_dim:]
+    x_rot = (x_rot * cos_u) + (_rotate_half(x_rot) * sin_u)
+    return torch.cat([x_rot, x_pass], dim=-1)
+
+
+class _DFlashCandidateSelector(nn.Module):
+    """DFlash2 low-rank transition lattice scoring K×K adjacent proposal transitions."""
+
+    def __init__(self, hidden_size: int, vocab_size: int, state_rank: int, top_k: int) -> None:
+        super().__init__()
+        self.top_k = int(top_k)
+        self.state_rank = int(state_rank)
+        self.hidden_projection = nn.Linear(hidden_size, self.state_rank, bias=False)
+        self.predecessor_codebook = nn.Parameter(torch.zeros(int(vocab_size), self.state_rank), requires_grad=False)
+        self.successor_codebook = nn.Parameter(torch.zeros(int(vocab_size), self.state_rank), requires_grad=False)
+
+    def select_greedy(
+        self,
+        *,
+        candidate_ids: torch.Tensor,
+        unary_logits: torch.Tensor,
+        hidden_states: torch.Tensor,
+        anchor_token_id: int,
+    ) -> Tuple[List[int], float]:
+        # candidate_ids/unary_logits: [1, S, K]; hidden_states: [1, S, H]
+        _, slots, top_k = candidate_ids.shape
+        proj_h = self.hidden_projection(hidden_states).float()  # [1, S, R]
+        keys = self.successor_codebook[candidate_ids].float()  # [1, S, K, R]
+        anchor_t = torch.tensor([[[anchor_token_id]]], device=candidate_ids.device, dtype=torch.long).expand(1, 1, top_k)
+        pred_ids = torch.cat([anchor_t, candidate_ids[:, :-1]], dim=1) if slots > 1 else anchor_t
+        preds = self.predecessor_codebook[pred_ids].float()  # [1, S, K, R]
+        scores = unary_logits.float().unsqueeze(2) + torch.einsum("blpr,blcr->blpc", preds * proj_h.unsqueeze(2), keys)
+
+        # Walk greedy path through the K×K lattice.
+        idx = int(scores[0, 0, 0].argmax().item())
+        probs0 = F.softmax(scores[0, 0, 0], dim=-1)
+        top_prob = float(probs0[idx].item())
+        tokens = [int(candidate_ids[0, 0, idx].item())]
+        for edge in range(1, slots):
+            idx = int(scores[0, edge, idx].argmax().item())
+            tokens.append(int(candidate_ids[0, edge, idx].item()))
+        return tokens, top_prob
+
+
+class _DFlashSessionState:
+    def __init__(self, num_layers: int, num_kv_heads: int, max_seq_len: int, head_dim: int, device: torch.device, dtype: torch.dtype) -> None:
+        self.k_caches = [torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype) for _ in range(num_layers)]
+        self.v_caches = [torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype) for _ in range(num_layers)]
+        self.seq_len = 0
+        self.max_seq_len = max_seq_len
+
+
+class DFlashDraftHead(nn.Module):
+    """Generic PyTorch DFlash / DFlash2 parallel block-diffusion speculative draft head.
+
+    Proposes `block_size - 1` tokens (typically 7) in a single parallel forward pass using cached
+    multi-layer target hidden states (`tap_layers`) + optional DFlash2 grouped dynamic convolutions
+    and low-rank candidate transition selector.
+    """
+
+    def __init__(
+        self,
+        draft_dir: str,
+        device: torch.device,
+        dtype: torch.dtype,
+        num_target_layers: int,
+        max_seq_len: int = 4096,
+        shared_embed_weight: Optional[torch.Tensor] = None,
+        shared_lm_head: Optional[nn.Module] = None,
+    ) -> None:
+        super().__init__()
+        self.draft_dir = Path(draft_dir)
+        self.device = device
+        self.dtype = dtype
+        self.max_seq_len = max_seq_len
+
+        raw_cfg = json.loads((self.draft_dir / "config.json").read_text(encoding="utf-8"))
+        self.raw_cfg = raw_cfg
+        dcfg = raw_cfg.get("dflash_config") if isinstance(raw_cfg.get("dflash_config"), dict) else {}
+
+        self.hidden_size = int(raw_cfg["hidden_size"])
+        self.intermediate_size = int(raw_cfg.get("intermediate_size") or self.hidden_size * 3)
+        self.num_layers = int(raw_cfg.get("num_hidden_layers") or 5)
+        self.num_heads = int(raw_cfg["num_attention_heads"])
+        self.num_kv_heads = int(raw_cfg.get("num_key_value_heads") or self.num_heads)
+        self.head_dim = int(raw_cfg.get("head_dim") or (self.hidden_size // self.num_heads))
+        self.vocab_size = int(raw_cfg.get("vocab_size") or 0)
+        self.rms_norm_eps = float(raw_cfg.get("rms_norm_eps") or 1e-6)
+        self.use_gemma_norm = bool(raw_cfg.get("use_gemma_norm", False))
+        self.attention_bias = bool(raw_cfg.get("attention_bias", False))
+        self.is_causal = bool(raw_cfg.get("is_causal", True))
+        self.sliding_window = int(raw_cfg.get("sliding_window") or 0)
+
+        self.block_size = int(dcfg.get("block_size") or raw_cfg.get("block_size") or 8)
+        self.mask_token_id = int(dcfg.get("mask_token_id") if dcfg.get("mask_token_id") is not None else 0)
+        self.tap_layers: List[int] = dflash_tap_layers(num_target_layers, raw_cfg)
+        self.output_multiplier = float(dcfg.get("output_multiplier") if dcfg.get("output_multiplier") is not None else 1.0)
+        raw_softcap = dcfg.get("final_logit_softcapping")
+        self.final_logit_softcapping: Optional[float] = float(raw_softcap) if raw_softcap is not None else None
+        raw_vscale = dcfg.get("attention_value_scale")
+        v_scale = float(raw_vscale) if raw_vscale is not None else None
+
+        # Load safetensors weights first so we know exact optional modules (convs, qk_norm, selector, norm).
+        weights = self._read_safetensors(self.draft_dir)
+        norm_weights: Dict[str, torch.Tensor] = {}
+        for k, v in weights.items():
+            nk = k[len("model.") :] if k.startswith("model.") else k
+            if nk == "encoder.fc.weight":
+                nk = "fc.weight"
+            elif nk == "encoder.output_norm_enc.weight":
+                nk = "hidden_norm.weight"
+            norm_weights[nk] = v
+
+        has_qk_norm = "layers.0.self_attn.q_norm.weight" in norm_weights or "layers.0.self_attn.k_norm.weight" in norm_weights
+        has_conv = "layers.0.attention_conv.base_kernel" in norm_weights
+        conv_k = int(dcfg.get("conv_kernel_size") or 0) if has_conv else 0
+        conv_g = int(dcfg.get("conv_group_size") or 0) if has_conv else 0
+
+        norm_cls = _DFlashGemmaRMSNorm if self.use_gemma_norm else _RMSNorm
+        fc_in = int(norm_weights["fc.weight"].shape[1]) if "fc.weight" in norm_weights else len(self.tap_layers) * self.hidden_size
+        self.fc = nn.Linear(fc_in, self.hidden_size, bias=("fc.bias" in norm_weights))
+        self.hidden_norm = norm_cls(self.hidden_size, eps=self.rms_norm_eps)
+        self.layers = nn.ModuleList(
+            [
+                _DFlashDecoderLayer(
+                    hidden_size=self.hidden_size,
+                    intermediate_size=self.intermediate_size,
+                    num_heads=self.num_heads,
+                    num_kv_heads=self.num_kv_heads,
+                    head_dim=self.head_dim,
+                    rms_norm_eps=self.rms_norm_eps,
+                    use_gemma_norm=self.use_gemma_norm,
+                    attention_bias=self.attention_bias,
+                    has_qk_norm=has_qk_norm,
+                    block_size=self.block_size,
+                    conv_kernel_size=conv_k,
+                    conv_group_size=conv_g,
+                    v_scale=v_scale,
+                )
+                for _ in range(self.num_layers)
+            ]
+        )
+        self.norm: Optional[nn.Module] = norm_cls(self.hidden_size, eps=self.rms_norm_eps) if "norm.weight" in norm_weights else None
+
+        sel_rank = int(dcfg.get("selector_rank") or 0)
+        sel_topk = int(dcfg.get("selector_top_k") or 16)
+        self.candidate_selector: Optional[_DFlashCandidateSelector] = (
+            _DFlashCandidateSelector(self.hidden_size, self.vocab_size, sel_rank, sel_topk)
+            if sel_rank > 0 and "candidate_selector.hidden_projection.weight" in norm_weights
+            else None
+        )
+        self.kind = "dflash2" if self.candidate_selector is not None else "dflash"
+
+        # Bind weights cleanly into submodules.
+        self._load_state(norm_weights)
+
+        # Shared token embedding & LM head from the target model (zero extra VRAM!).
+        if "embed_tokens.weight" in norm_weights:
+            self.embed_tokens = nn.Embedding.from_pretrained(norm_weights["embed_tokens.weight"].to(device=device, dtype=dtype), freeze=True)
+        elif shared_embed_weight is not None:
+            self.embed_tokens = nn.Embedding.from_pretrained(shared_embed_weight.detach().to(device=device, dtype=dtype), freeze=True)
+        else:
+            raise RuntimeError("DFlashDraftHead requires target embed_tokens.weight")
+        if shared_lm_head is None:
+            raise RuntimeError("DFlashDraftHead requires target lm_head")
+        self.lm_head = shared_lm_head
+
+        # Precompute RoPE cos/sin table (supports partial_rotary_factor!).
+        rope_params = raw_cfg.get("rope_parameters") or raw_cfg.get("rope_scaling") or {}
+        rope_theta = float(raw_cfg.get("rope_theta") or rope_params.get("rope_theta") or 10000000.0)
+        partial = float(raw_cfg.get("partial_rotary_factor") or rope_params.get("partial_rotary_factor") or 1.0)
+        rotary_dim = max(2, int(self.head_dim * partial) & ~1)
+        inv_freq = 1.0 / (rope_theta ** (torch.arange(0, rotary_dim, 2, dtype=torch.float32) / rotary_dim))
+        pos = torch.arange(0, max_seq_len + self.block_size + 16, dtype=torch.float32)
+        freqs = torch.outer(pos, inv_freq)
+        emb = torch.cat([freqs, freqs], dim=-1)
+        self.register_buffer("_rope_cos", emb.cos().to(device=device, dtype=dtype), persistent=False)
+        self.register_buffer("_rope_sin", emb.sin().to(device=device, dtype=dtype), persistent=False)
+
+        self.to(device=device, dtype=dtype)
+        self.eval()
+        self.sessions: Dict[str, _DFlashSessionState] = {}
+
+    @staticmethod
+    def _read_safetensors(draft_dir: Path) -> Dict[str, torch.Tensor]:
+        out: Dict[str, torch.Tensor] = {}
+        files = sorted(draft_dir.glob("*.safetensors"))
+        if not files:
+            raise FileNotFoundError(f"No .safetensors files in DFlash draft dir {draft_dir}")
+        for sf in files:
+            with safe_open(str(sf), framework="pt", device="cpu") as f:
+                for k in f.keys():
+                    out[k] = f.get_tensor(k)
+        return out
+
+    def _load_state(self, norm_weights: Dict[str, torch.Tensor]) -> None:
+        def _copy(param: nn.Parameter, key: str) -> None:
+            if key in norm_weights:
+                with torch.no_grad():
+                    param.copy_(norm_weights[key].to(dtype=param.dtype))
+
+        _copy(self.fc.weight, "fc.weight")
+        if self.fc.bias is not None:
+            _copy(self.fc.bias, "fc.bias")
+        _copy(self.hidden_norm.weight, "hidden_norm.weight")
+        if self.norm is not None:
+            _copy(self.norm.weight, "norm.weight")
+
+        for i, layer in enumerate(self.layers):
+            p = f"layers.{i}."
+            _copy(layer.input_layernorm.weight, p + "input_layernorm.weight")
+            _copy(layer.post_attention_layernorm.weight, p + "post_attention_layernorm.weight")
+            _copy(layer.q_proj.weight, p + "self_attn.q_proj.weight")
+            _copy(layer.k_proj.weight, p + "self_attn.k_proj.weight")
+            _copy(layer.v_proj.weight, p + "self_attn.v_proj.weight")
+            _copy(layer.o_proj.weight, p + "self_attn.o_proj.weight")
+            if layer.q_proj.bias is not None:
+                _copy(layer.q_proj.bias, p + "self_attn.q_proj.bias")
+                _copy(layer.k_proj.bias, p + "self_attn.k_proj.bias")
+                _copy(layer.v_proj.bias, p + "self_attn.v_proj.bias")
+                _copy(layer.o_proj.bias, p + "self_attn.o_proj.bias")
+            if layer.q_norm is not None:
+                _copy(layer.q_norm.weight, p + "self_attn.q_norm.weight")
+            if layer.k_norm is not None:
+                _copy(layer.k_norm.weight, p + "self_attn.k_norm.weight")
+            _copy(layer.gate_proj.weight, p + "mlp.gate_proj.weight")
+            _copy(layer.up_proj.weight, p + "mlp.up_proj.weight")
+            _copy(layer.down_proj.weight, p + "mlp.down_proj.weight")
+            if layer.attention_conv is not None:
+                _copy(layer.attention_conv.base_kernel, p + "attention_conv.base_kernel")
+                _copy(layer.attention_conv.kernel_projection.weight, p + "attention_conv.kernel_projection.weight")
+            if layer.mlp_conv is not None:
+                _copy(layer.mlp_conv.base_kernel, p + "mlp_conv.base_kernel")
+                _copy(layer.mlp_conv.kernel_projection.weight, p + "mlp_conv.kernel_projection.weight")
+
+        if self.candidate_selector is not None:
+            _copy(self.candidate_selector.hidden_projection.weight, "candidate_selector.hidden_projection.weight")
+            _copy(self.candidate_selector.predecessor_codebook, "candidate_selector.predecessor_codebook")
+            _copy(self.candidate_selector.successor_codebook, "candidate_selector.successor_codebook")
+
+    def _get_session(self, session_id: str) -> _DFlashSessionState:
+        sess = self.sessions.get(session_id)
+        if sess is None:
+            sess = _DFlashSessionState(self.num_layers, self.num_kv_heads, self.max_seq_len, self.head_dim, self.device, self.dtype)
+            self.sessions[session_id] = sess
+        return sess
+
+    def truncate(self, session_id: str, new_len: int) -> None:
+        sess = self.sessions.get(session_id)
+        if sess is not None:
+            sess.seq_len = max(0, min(sess.seq_len, int(new_len)))
+
+    def reset(self, session_id: str) -> None:
+        self.sessions.pop(session_id, None)
+
+    @torch.inference_mode()
+    def _draft_block(
+        self,
+        session_id: str,
+        aux_hidden: torch.Tensor,
+        token_ids: Sequence[int],
+    ) -> Tuple[List[int], float]:
+        sess = self._get_session(session_id)
+        new_len = int(aux_hidden.shape[1])
+        if new_len <= 0 or not token_ids:
+            return [], 0.0
+        base_pos = sess.seq_len
+        end_pos = base_pos + new_len
+        if end_pos + self.block_size >= sess.max_seq_len:
+            return [], 0.0
+
+        # 1. Project multi-layer target hidden states and materialize context K/V into each draft layer's cache.
+        ctx_hidden = self.hidden_norm(self.fc(aux_hidden.to(device=self.device, dtype=self.dtype)))
+        ctx_cos = self._rope_cos[base_pos:end_pos].unsqueeze(0)
+        ctx_sin = self._rope_sin[base_pos:end_pos].unsqueeze(0)
+        for idx, layer in enumerate(self.layers):
+            ck, cv = layer.project_context_kv(ctx_hidden, ctx_cos, ctx_sin)
+            sess.k_caches[idx][:, :, base_pos:end_pos, :].copy_(ck)
+            sess.v_caches[idx][:, :, base_pos:end_pos, :].copy_(cv)
+        sess.seq_len = end_pos
+
+        # 2. Build one parallel block `[anchor_tok, MASK, MASK, ..., MASK]` of length `block_size`.
+        anchor_id = int(token_ids[-1])
+        blk = self.block_size
+        block_ids = torch.full((1, blk), self.mask_token_id, device=self.device, dtype=torch.long)
+        block_ids[0, 0] = anchor_id
+        h = self.embed_tokens(block_ids)
+
+        # Sliding-window slice of cached context K/V.
+        win_start = max(0, end_pos - max(1, self.sliding_window - blk)) if self.sliding_window > blk else 0
+        ctx_len = end_pos - win_start
+
+        # Attention mask: block queries attend to all context keys, plus causal or bidirectional self-attention within block.
+        attn_mask: Optional[torch.Tensor] = None
+        if self.is_causal:
+            m = torch.ones((1, 1, blk, ctx_len + blk), device=self.device, dtype=torch.bool)
+            m[:, :, :, ctx_len:] = torch.tril(torch.ones((blk, blk), device=self.device, dtype=torch.bool))
+            attn_mask = m
+
+        blk_cos = self._rope_cos[end_pos : end_pos + blk].unsqueeze(0)
+        blk_sin = self._rope_sin[end_pos : end_pos + blk].unsqueeze(0)
+        for idx, layer in enumerate(self.layers):
+            ck = sess.k_caches[idx][:, :, win_start:end_pos, :] if ctx_len > 0 else None
+            cv = sess.v_caches[idx][:, :, win_start:end_pos, :] if ctx_len > 0 else None
+            h = layer(h, blk_cos, blk_sin, ck, cv, attn_mask)
+
+        if self.norm is not None:
+            h = self.norm(h)
+
+        # 3. Score proposal slots 1..(block_size-1) through target LM head (+ DFlash2 lattice selector if present).
+        pred_h = h[:, 1:, :]  # [1, block_size - 1, H]
+        logits = self.lm_head(pred_h).float()
+        if self.output_multiplier != 1.0:
+            logits = logits * self.output_multiplier
+        if self.final_logit_softcapping is not None and self.final_logit_softcapping > 0:
+            logits = torch.tanh(logits / self.final_logit_softcapping) * self.final_logit_softcapping
+
+        if self.candidate_selector is not None:
+            k_sel = min(self.candidate_selector.top_k, logits.shape[-1])
+            unary_vals, cand_ids = torch.topk(logits, k=k_sel, dim=-1)
+            tokens, top_prob = self.candidate_selector.select_greedy(
+                candidate_ids=cand_ids,
+                unary_logits=unary_vals,
+                hidden_states=pred_h,
+                anchor_token_id=anchor_id,
+            )
+            return tokens, top_prob
+
+        probs0 = F.softmax(logits[0, 0], dim=-1)
+        top_idx = logits[0].argmax(dim=-1)
+        return [int(t) for t in top_idx.tolist()], float(probs0[int(top_idx[0].item())].item())
+
+    @torch.inference_mode()
+    def ingest_and_draft(
+        self,
+        session_id: str,
+        aux_hidden: torch.Tensor,
+        token_ids: Sequence[int],
+        k: int = 7,
+        eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.0,
+        max_k: int = 0,
+    ) -> List[int]:
+        drafts, _ = self._draft_block(session_id, aux_hidden, token_ids)
+        if not drafts:
+            return []
+        out: List[int] = []
+        limit = min(len(drafts), max(int(k), int(max_k)) if max_k > 0 else int(k))
+        for tid in drafts[: max(1, limit)]:
+            out.append(tid)
+            if eos_token_ids and tid in eos_token_ids:
+                break
+        return out
+
+    @torch.inference_mode()
+    def ingest_and_draft_tree(
+        self,
+        session_id: str,
+        aux_hidden: torch.Tensor,
+        token_ids: Sequence[int],
+        width: int = 3,
+        depth: int = 7,
+        max_nodes: int = 16,
+        eos_token_ids: Optional[set[int]] = None,
+    ) -> Optional[dict[str, Any]]:
+        drafts, top_prob = self._draft_block(session_id, aux_hidden, token_ids)
+        if not drafts:
+            return None
+        chain: List[int] = []
+        for tid in drafts[: max(1, min(depth, max_nodes))]:
+            chain.append(tid)
+            if eos_token_ids and tid in eos_token_ids:
+                break
+        return {
+            "tokens": chain,
+            "parents": [-1] + list(range(len(chain) - 1)),
+            "top_chain": chain,
+            "top_prob": round(float(top_prob), 4),
+        }
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "block_size": self.block_size,
+            "tap_layers": list(self.tap_layers),
+            "num_layers": self.num_layers,
+        }
+
+
+def load_speculative_head(
+    draft_dir: str,
+    device: torch.device,
+    dtype: torch.dtype,
+    num_target_layers: int,
+    max_seq_len: int = 4096,
+    shared_embed_weight: Optional[torch.Tensor] = None,
+    shared_lm_head: Optional[nn.Module] = None,
+) -> nn.Module:
+    """Generic factory: loads either `DFlashDraftHead` (DFlash/DFlash2) or `Eagle3DraftHead` from `config.json`."""
+    cfg_path = Path(draft_dir) / "config.json"
+    raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+    if _is_dflash_config(raw_cfg):
+        return DFlashDraftHead(
+            draft_dir,
+            device=device,
+            dtype=dtype,
+            num_target_layers=num_target_layers,
+            max_seq_len=max_seq_len,
+            shared_embed_weight=shared_embed_weight,
+            shared_lm_head=shared_lm_head,
+        )
+    return Eagle3DraftHead(
+        draft_dir,
+        device=device,
+        dtype=dtype,
+        num_target_layers=num_target_layers,
+        max_seq_len=max_seq_len,
+        shared_embed_weight=shared_embed_weight,
+    )

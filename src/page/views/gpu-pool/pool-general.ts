@@ -97,9 +97,9 @@ export function buildPoolGeneralHtml(view: PoolSnapshot): string {
     : 'Auto: ring over QUIC, or direct TLS';
   const specFact = selRunning
     ? (pipeline.speculative_mode && pipeline.speculative_mode !== 'off'
-        ? (pipeline.speculative_mode === 'mtp' ? 'Native MTP' : pipeline.speculative_mode === 'eagle3' ? 'EAGLE-3' : pipeline.speculative_mode)
+        ? (pipeline.speculative_mode === 'dflash2' ? 'DFlash2' : pipeline.speculative_mode === 'dflash' ? 'DFlash' : pipeline.speculative_mode === 'mtp' ? 'Native MTP' : pipeline.speculative_mode === 'eagle3' ? 'EAGLE-3' : pipeline.speculative_mode)
         : 'Off')
-    : 'Auto (Native MTP / EAGLE-3 / Draft)';
+    : 'Auto (DFlash2 / Native MTP / EAGLE-3 / Draft)';
   const wireFact = selRunning && pipeline.wire_dtype
     ? String(pipeline.wire_dtype).toUpperCase()
     : String(settings.pipeline_wire_dtype || 'auto').toUpperCase();

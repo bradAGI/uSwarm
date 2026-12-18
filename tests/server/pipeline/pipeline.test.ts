@@ -2321,3 +2321,88 @@ test('resolveHelperModelDir and loadPoolModel prefer warm snapshots over empty p
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('generic DFlash2DraftModel: loads grouped convs + candidate selector and drafts block_size-1 parallel tokens', async () => {
+  const pyCheck = await execFileAsync('python3', ['-c', 'import torch, safetensors.torch'], { timeout: 10_000 }).then(() => true, () => false);
+  if (!pyCheck) return;
+  const script = `
+import json, sys, tempfile
+from pathlib import Path
+import torch
+from safetensors.torch import save_file
+sys.path.insert(0, 'workers/pipeline')
+from eagle3 import DFlashDraftHead, dflash_tap_layers, load_speculative_head, _is_dflash_config
+
+with tempfile.TemporaryDirectory() as td:
+    p = Path(td)
+    H, INTER, V, R, K, BLK, LAYERS, HEADS, KV_HEADS, HDIM = 32, 64, 128, 16, 4, 8, 2, 4, 2, 8
+    TAPS, GRP = 2, 8
+    N_TAPS = 3
+    cfg = {
+        "architectures": ["DFlash2DraftModel"],
+        "hidden_size": H,
+        "intermediate_size": INTER,
+        "vocab_size": V,
+        "num_hidden_layers": LAYERS,
+        "num_attention_heads": HEADS,
+        "num_key_value_heads": KV_HEADS,
+        "head_dim": HDIM,
+        "is_causal": True,
+        "sliding_window": 64,
+        "dflash_config": {
+            "block_size": BLK,
+            "target_layer_ids": [1, 3, 5],
+            "mask_token_id": 120,
+            "conv_kernel_size": TAPS,
+            "conv_group_size": GRP,
+            "selector_rank": R,
+            "selector_top_k": K,
+        },
+    }
+    assert _is_dflash_config(cfg)
+    assert dflash_tap_layers(8, cfg) == [1, 3, 5]
+    (p / "config.json").write_text(json.dumps(cfg))
+    sd = {
+        "fc.weight": torch.randn(H, N_TAPS * H) * 0.02,
+        "hidden_norm.weight": torch.ones(H),
+        "norm.weight": torch.ones(H),
+        "candidate_selector.hidden_projection.weight": torch.randn(R, H) * 0.02,
+        "candidate_selector.predecessor_codebook": torch.randn(V, R) * 0.02,
+        "candidate_selector.successor_codebook": torch.randn(V, R) * 0.02,
+    }
+    for i in range(LAYERS):
+        sd[f"layers.{i}.input_layernorm.weight"] = torch.ones(H)
+        sd[f"layers.{i}.post_attention_layernorm.weight"] = torch.ones(H)
+        sd[f"layers.{i}.self_attn.q_proj.weight"] = torch.randn(HEADS * HDIM, H) * 0.02
+        sd[f"layers.{i}.self_attn.k_proj.weight"] = torch.randn(KV_HEADS * HDIM, H) * 0.02
+        sd[f"layers.{i}.self_attn.v_proj.weight"] = torch.randn(KV_HEADS * HDIM, H) * 0.02
+        sd[f"layers.{i}.self_attn.o_proj.weight"] = torch.randn(H, HEADS * HDIM) * 0.02
+        sd[f"layers.{i}.self_attn.q_norm.weight"] = torch.ones(HDIM)
+        sd[f"layers.{i}.self_attn.k_norm.weight"] = torch.ones(HDIM)
+        sd[f"layers.{i}.mlp.gate_proj.weight"] = torch.randn(INTER, H) * 0.02
+        sd[f"layers.{i}.mlp.up_proj.weight"] = torch.randn(INTER, H) * 0.02
+        sd[f"layers.{i}.mlp.down_proj.weight"] = torch.randn(H, INTER) * 0.02
+        base_k = torch.zeros(2, TAPS, H); base_k[:, 0] = 1.0
+        sd[f"layers.{i}.attention_conv.base_kernel"] = base_k
+        sd[f"layers.{i}.attention_conv.kernel_projection.weight"] = torch.randn(2 * TAPS * (H // GRP), H) * 0.02
+        sd[f"layers.{i}.mlp_conv.base_kernel"] = base_k.clone()
+        sd[f"layers.{i}.mlp_conv.kernel_projection.weight"] = torch.randn(2 * TAPS * (H // GRP), H) * 0.02
+    save_file(sd, str(p / "model.safetensors"))
+    embed_w = torch.randn(V, H) * 0.02
+    lm_head = torch.nn.Linear(H, V, bias=False)
+    head = load_speculative_head(str(p), device=torch.device("cpu"), dtype=torch.float32, num_target_layers=8, max_seq_len=128, shared_embed_weight=embed_w, shared_lm_head=lm_head)
+    assert isinstance(head, DFlashDraftHead)
+    assert head.info()["kind"] == "dflash2"
+    assert head.tap_layers == [1, 3, 5]
+    aux = torch.randn(1, 5, N_TAPS * H)
+    toks = head.ingest_and_draft("s1", aux, [1, 2, 3, 4, 5], k=7)
+    assert len(toks) == 7 and all(0 <= t < V for t in toks), toks
+    head.truncate("s1", 3)
+    assert head.sessions["s1"].seq_len == 3
+    toks2 = head.ingest_and_draft("s1", torch.randn(1, 2, N_TAPS * H), [4, 5], k=7)
+    assert len(toks2) == 7 and head.sessions["s1"].seq_len == 5
+    print("DFLASH2_OK")
+`;
+  const { stdout } = await execFileAsync('python3', ['-c', script], { timeout: 30_000 });
+  assert.match(stdout, /DFLASH2_OK/);
+});

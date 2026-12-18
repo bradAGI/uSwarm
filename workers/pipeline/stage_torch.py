@@ -52,6 +52,7 @@ from eagle3 import (
     default_eagle3_tap_layers,
     discover_eagle3_repo,
     download_eagle3_repo,
+    load_speculative_head,
 )
 from fused_quant import (
     _TritonInt4Linear,
@@ -5612,9 +5613,63 @@ class TorchStageBackend:
         self.eagle3_head = None
         self.mtp_head = None
         self.eagle3_tap_layers = [int(i) for i in eagle3_tap_layers] if eagle3_tap_layers else []
+        # Try loading a verified DFlash2 / DFlash / EAGLE-3 speculative draft head first when requested
+        # or auto-discovered (DFlash2 proposes 7 tokens in parallel for ~4.3-5.8 accepted tokens/step,
+        # outperforming single-layer Native MTP on high-RTT WAN links!). Falls back to Native MTP below.
+        resolved_eagle_dir = eagle3_dir
+        if mod.is_last and not resolved_eagle_dir and eagle3_repo:
+            try:
+                if str(eagle3_repo).strip().lower() == "auto":
+                    found = discover_eagle3_repo(model_dir)
+                    if found is not None:
+                        resolved_eagle_dir = download_eagle3_repo(found["repo_id"])
+                else:
+                    resolved_eagle_dir = download_eagle3_repo(str(eagle3_repo).strip())
+            except Exception:
+                resolved_eagle_dir = None
+        if mod.is_last and resolved_eagle_dir:
+            try:
+                shared_emb = mod.embed_tokens.weight if mod.embed_tokens is not None else None
+                if shared_emb is None:
+                    # On multi-stage Stage N-1, load embed_tokens.weight directly from model shards (or tied lm_head).
+                    mpath = Path(model_dir)
+                    idx_file = mpath / "model.safetensors.index.json"
+                    tmap: Dict[str, Path] = {}
+                    if idx_file.exists():
+                        wmap = json.loads(idx_file.read_text(encoding="utf-8")).get("weight_map") or {}
+                        tmap = {k: mpath / v for k, v in wmap.items()}
+                    else:
+                        for sf in sorted(mpath.glob("*.safetensors")):
+                            with safe_open(str(sf), framework="pt", device="cpu") as f:
+                                for k in f.keys():
+                                    tmap[k] = sf
+                    for cand_e in (
+                        "model.language_model.embed_tokens.weight",
+                        "model.embed_tokens.weight",
+                        "language_model.model.embed_tokens.weight",
+                        "embed_tokens.weight",
+                    ):
+                        if cand_e in tmap and tmap[cand_e].exists():
+                            with safe_open(str(tmap[cand_e]), framework="pt", device="cpu") as f:
+                                shared_emb = f.get_tensor(cand_e)
+                            break
+                    if shared_emb is None and getattr(mod, "lm_head", None) is not None and getattr(mod.lm_head, "weight", None) is not None:
+                        shared_emb = mod.lm_head.weight
+                self.eagle3_head = load_speculative_head(
+                    resolved_eagle_dir,
+                    device=self.tail_device,
+                    dtype=self.dtype,
+                    num_target_layers=self.num_layers,
+                    max_seq_len=self.max_seq_len,
+                    shared_embed_weight=shared_emb,
+                    shared_lm_head=mod.lm_head,
+                )
+                self.eagle3_tap_layers = list(self.eagle3_head.tap_layers)
+            except Exception:
+                self.eagle3_head = None
         # Auto-load built-in Native MTP head from target checkpoint (DeepSeek-V3/R1, Qwen3.5, Qwen4, GLM-4.5+)
-        # with ZERO extra download!
-        if mod.is_last and self.mtp_config is not None and not eagle3_dir:
+        # with ZERO extra download whenever no DFlash2 / EAGLE-3 head is loaded!
+        if mod.is_last and self.eagle3_head is None and self.mtp_config is not None:
             try:
                 self.mtp_head = NativeMTPDraftHead.try_load(
                     model_dir,
@@ -5627,29 +5682,6 @@ class TorchStageBackend:
                 )
             except Exception:
                 self.mtp_head = None
-        # Auto-discover or attach a verified EAGLE-3 draft head on the final stage when requested (and no Native MTP loaded)!
-        resolved_eagle_dir = eagle3_dir
-        if mod.is_last and self.mtp_head is None and not resolved_eagle_dir and eagle3_repo:
-            try:
-                if str(eagle3_repo).strip().lower() == "auto":
-                    found = discover_eagle3_repo(model_dir)
-                    if found is not None:
-                        resolved_eagle_dir = download_eagle3_repo(found["repo_id"])
-                else:
-                    resolved_eagle_dir = download_eagle3_repo(str(eagle3_repo).strip())
-            except Exception:
-                resolved_eagle_dir = None
-        if mod.is_last and self.mtp_head is None and resolved_eagle_dir:
-            shared_emb = mod.embed_tokens.weight if mod.embed_tokens is not None else None
-            self.eagle3_head = Eagle3DraftHead(
-                resolved_eagle_dir,
-                device=self.tail_device,
-                dtype=self.dtype,
-                num_target_layers=self.num_layers,
-                max_seq_len=self.max_seq_len,
-                shared_embed_weight=shared_emb,
-            )
-            self.eagle3_tap_layers = list(self.eagle3_head.tap_layers)
         self._local_tap_indices = [
             (g - start_layer, g) for g in self.eagle3_tap_layers if start_layer <= g < end_layer
         ]
@@ -5724,8 +5756,8 @@ class TorchStageBackend:
             return payload[:m], payload[m:], list(meta.get("aux_taps") or [])
         return payload, b"", []
 
-    @staticmethod
     def _pack_non_last_taps(
+        self,
         main_bytes: bytes,
         up_tap_bytes: bytes,
         up_tap_entries: List[dict[str, Any]],
@@ -5742,8 +5774,12 @@ class TorchStageBackend:
                 entries.append(dict(e))
             cursor = len(up_tap_bytes)
         for g_idx, tensor in captured_taps.items():
+            # Reduce multi-stream mHC hidden states (`[B, T, hc_count * H]`) to `[B, T, H]` for draft heads.
+            t_enc = tensor
+            if self.hidden_size > 0 and t_enc.shape[-1] > self.hidden_size and t_enc.shape[-1] % self.hidden_size == 0:
+                t_enc = t_enc.unflatten(-1, (t_enc.shape[-1] // self.hidden_size, self.hidden_size)).mean(dim=-2)
             # Piggyback tapped hidden states in compact GPU INT8 (~5 KB/tok/tap)
-            t_bytes = _encode_hidden_torch(tensor, "int8")
+            t_bytes = _encode_hidden_torch(t_enc, "int8")
             parts.append(t_bytes)
             entries.append({"layer": int(g_idx), "offset": cursor, "length": len(t_bytes), "wire_dtype": "int8"})
             cursor += len(t_bytes)
@@ -5842,7 +5878,10 @@ class TorchStageBackend:
                 up_tap_bytes[off : off + ln], (1, seq_len, self.hidden_size), wd, self.tail_device, self.dtype
             )
         for g_idx, tensor in captured_taps.items():
-            taps[int(g_idx)] = tensor.to(device=self.tail_device, dtype=self.dtype)
+            t_loc = tensor.to(device=self.tail_device, dtype=self.dtype)
+            if self.hidden_size > 0 and t_loc.shape[-1] > self.hidden_size and t_loc.shape[-1] % self.hidden_size == 0:
+                t_loc = t_loc.unflatten(-1, (t_loc.shape[-1] // self.hidden_size, self.hidden_size)).mean(dim=-2)
+            taps[int(g_idx)] = t_loc
         need = self.eagle3_head.tap_layers
         if not all(g in taps for g in need):
             return None
