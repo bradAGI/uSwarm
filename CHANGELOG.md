@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-18
+
 ### Added
 - **Generic DFlash / DFlash2 parallel speculative decoding (`eagle3.py`, `stage_torch.py`):** auto-discovers and runs any verified `.safetensors` `DFlashDraftModel` / `DFlash2DraftModel` checkpoint on Hugging Face (e.g. `RadixArk/Qwen4-35B-A3B-Dflash2`, `incoai/Qwen3.8-27B-DFlash2`, `incoai/Qwen3.6-35B-A3B-DFlash2`), including grouped dynamic convolutions, low-rank candidate transition lattice selection, and multi-stage target layer taps across both local and All-Cloud pools.
 - **Right-click model → Delete from disk (`row-menu.ts`, `pool-controls.ts`, `POST /api/pipeline/shards/clear`):** right-clicking any cached split model in **Models** now offers **Delete from disk…** (with confirmation and bytes-freed reporting) to permanently delete that single model's cached shards from the active device's models folder (`pipeline-shards/` and `models--*`, leaving external Hugging Face caches and symlink targets untouched).

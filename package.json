@@ -1,6 +1,6 @@
 {
   "name": "uswarm",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Open-source peer-to-peer client for open-weight AI — direct P2P model inference, verified iroh weight transfers, and private cross-vendor GPU pooling",
   "author": "µSwarm Contributors",
   "license": "MIT",
