@@ -87,6 +87,7 @@ export class SettingsService {
       before.pipeline_public_helper !== after.pipeline_public_helper
       || before.pipeline_helper !== after.pipeline_helper
       || before.pipeline_max_vram_gb !== after.pipeline_max_vram_gb
+      || before.pipeline_gpu_devices !== after.pipeline_gpu_devices
       || before.pipeline_max_shard_cache_gb !== after.pipeline_max_shard_cache_gb
       || !isDeepStrictEqual(before.unseeded_models, after.unseeded_models)
       || before.share_model_files !== after.share_model_files

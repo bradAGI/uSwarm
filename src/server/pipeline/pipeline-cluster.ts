@@ -42,6 +42,7 @@ import type { PipelineProgressMessage } from './cluster/start-progress.ts';
 import { DEFAULT_STAGE_SERVER } from './cluster/stage-worker.ts';
 import { collectAutoHelpers } from './cluster/collect-auto-helpers.ts';
 import { clearShardCache, listCachedShardRepos } from './pipeline-shards.ts';
+import { formatGpuNames } from './pipeline-env.ts';
 import { COOP_MAGIC, PIPELINE_MAGIC } from './pipeline-wire.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 
@@ -88,6 +89,7 @@ export class PipelineCluster extends EventEmitter {
   #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
   #helping = new Map(); // peerId -> { worker, abort, donePromise, reportPeer, attemptId, start_layer, end_layer, model, backend, device }
+  #lastVisibleDevices = '';
   #vramTimer: ReturnType<typeof setInterval> | null = null;
   #queue = Promise.resolve();
   #helperHost;
@@ -108,6 +110,7 @@ export class PipelineCluster extends EventEmitter {
     this.#hfCacheDir = hfCacheDir;
     this.#workerCommand = workerCommand;
     this.#envManager = envManager;
+    this.#lastVisibleDevices = this.#visibleDevices();
     this.#envManager?.on('changed', () => {
       this.#network.republish?.();
       this.emit('changed');
@@ -120,6 +123,7 @@ export class PipelineCluster extends EventEmitter {
       helping: this.#helping,
       emit: event => this.emit(event),
       maxVramMb: () => this.#maxVramMb(),
+      visibleDevices: () => this.#visibleDevices(),
       ramOffload: () => this.#ramOffload(),
       maxShardCacheBytes: () => this.#maxShardCacheBytes(),
       resolveWorkerCommand: options => this.#resolveWorkerCommand(options),
@@ -131,6 +135,7 @@ export class PipelineCluster extends EventEmitter {
     this.#head = new HeadCoordinator({
       network,
       maxVramMb: () => this.#maxVramMb(),
+      visibleDevices: () => this.#visibleDevices(),
       ramOffload: () => this.#ramOffload(),
       maxShardCacheBytes: () => this.#maxShardCacheBytes(),
       modelsDir: this.#modelsDir,
@@ -292,6 +297,32 @@ export class PipelineCluster extends EventEmitter {
     return Number.isFinite(gb) && gb > 0 ? Math.round(gb * 1024) : 0;
   }
 
+  #visibleDevices() {
+    return String(this.#settings.get('pipeline_gpu_devices') || '').trim();
+  }
+
+  #selectedGpus() {
+    const gpus = this.#envManager?.state()?.gpus;
+    if (!Array.isArray(gpus) || gpus.length <= 1) return null;
+    const raw = this.#visibleDevices();
+    if (!raw) return null;
+    const want = new Set(raw.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0));
+    if (!want.size) return null;
+    const picked = gpus.filter(g => want.has(Number(g.index)));
+    if (!picked.length || picked.length === gpus.length) return null;
+    return picked;
+  }
+
+  #advertisedLabel() {
+    const env = this.#envManager?.state();
+    const picked = this.#selectedGpus();
+    if (!picked) return env?.label || 'GPU';
+    const names = formatGpuNames(picked.map(g => g.name));
+    if (env?.profile === 'cuda') return `NVIDIA CUDA (${names})`;
+    if (env?.profile === 'rocm') return `AMD ROCm (${names})`;
+    return names || env?.label || 'GPU';
+  }
+
   #ramOffload() {
     return this.#settings.get('pipeline_ram_offload') !== false;
   }
@@ -310,10 +341,16 @@ export class PipelineCluster extends EventEmitter {
       return Math.floor(totalMb * 0.75);
     }
     const env = this.#envManager?.state();
-    const detected = Number(env?.vram_mb || 0);
+    const picked = this.#selectedGpus();
+    const detected = picked
+      ? picked.reduce((sum, g) => sum + Number(g.vram_mb || 0), 0)
+      : Number(env?.vram_mb || 0);
     // When idle (not currently holding our own GPU Pool session), prefer live free VRAM so another
     // resident engine (Radiance, vLLM, Ollama) isn't over-advertised to GPU Pool peers.
-    const freeMb = this.#helping.size === 0 && typeof env?.free_vram_mb === 'number' ? env.free_vram_mb : null;
+    const rawFreeMb = picked
+      ? picked.reduce((sum, g) => sum + Number(g.free_vram_mb ?? g.vram_mb ?? 0), 0)
+      : (typeof env?.free_vram_mb === 'number' ? env.free_vram_mb : null);
+    const freeMb = this.#helping.size === 0 && rawFreeMb !== null ? rawFreeMb : null;
     const avail = freeMb !== null ? Math.min(detected || freeMb, freeMb) : detected;
     if (cap > 0) return avail > 0 ? Math.min(cap, avail) : cap;
     return avail;
@@ -351,7 +388,7 @@ export class PipelineCluster extends EventEmitter {
     return {
       public: lendingPublic,
       private: false,
-      label: env?.label || 'GPU',
+      label: this.#advertisedLabel(),
       backend: env?.profile || 'auto',
       vram_mb: lendingPublic ? this.#advertisedVramMb() : 0,
       busy: lendingPublic ? (this.#helping.size > 0 || Boolean(this.#run) || Boolean(this.#starting)) : false,
@@ -372,7 +409,7 @@ export class PipelineCluster extends EventEmitter {
     return {
       public: false,
       private: lendingPrivate,
-      label: env?.label || 'GPU',
+      label: this.#advertisedLabel(),
       backend: env?.profile || 'auto',
       vram_mb: lendingPrivate ? this.#advertisedVramMb() : 0,
       busy: lendingPrivate ? (this.#helping.size > 0 || Boolean(this.#run) || Boolean(this.#starting)) : false,
@@ -535,6 +572,13 @@ export class PipelineCluster extends EventEmitter {
     // Seamlessly auto-provision the isolated GPU runtime in the background the moment helper mode is enabled.
     if ((helperOn || publicHelperOn) && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
       this.#envManager.install().catch(() => {});
+    }
+    const nextVisible = this.#visibleDevices();
+    if (nextVisible !== this.#lastVisibleDevices) {
+      this.#lastVisibleDevices = nextVisible;
+      if (this.#helping.size > 0) {
+        await this.stopHelping();
+      }
     }
     for (const [peerId, entry] of [...this.#helping.entries()]) {
       const stillAllowed = own.includes(peerId) ? (helperOn || publicHelperOn) : publicHelperOn;
@@ -817,6 +861,13 @@ export class PipelineCluster extends EventEmitter {
       this.#vramTimer = null;
     }
     await this.stop();
+    const nextVisible = this.#visibleDevices();
+    if (nextVisible !== this.#lastVisibleDevices) {
+      this.#lastVisibleDevices = nextVisible;
+      if (this.#helping.size > 0) {
+        await this.stopHelping();
+      }
+    }
     for (const [peerId, entry] of [...this.#helping.entries()]) {
       this.#helping.delete(peerId);
       if (entry.coopBridge) await entry.coopBridge.close().catch(() => {});

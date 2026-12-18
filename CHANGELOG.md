@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Per-GPU selection for multi-GPU rigs (`pipeline_gpu_devices`):** machines with multiple NVIDIA CUDA or AMD ROCm GPUs (e.g. `RTX 3090 + RTX 5090`) now show per-GPU checkboxes under **GPU Pool › Memory & cache → GPUs to use & lend**. Unchecked GPUs are hidden from GPU Pool workers via `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`, excluded from advertised VRAM and GPU labels, and immediately released if a helper session was active.
 - **One-click Stop helping in GPU Pool:** `This device` and the active split card in **GPU Pool** now show a **Stop helping** button whenever your machine is helping a peer's split (and display the model name and layer range immediately while shards download). Clicking **Stop helping** or setting **Lend GPU → Off** immediately aborts any in-flight helper shard download, closes the stream, and stops the helper worker.
 
 ### Fixed

@@ -122,6 +122,7 @@ export async function spawnStageWorker({
   tpHostfile = null,
   tpIbvDevices = null,
   maxVramMb = 0,
+  visibleDevices = '',
   ramOffload = true,
   timeoutMs = WORKER_READY_TIMEOUT_MS,
   useTcpIpc = process.platform === 'win32',
@@ -133,14 +134,16 @@ export async function spawnStageWorker({
   const launched = buildLocalTpWorkerCommand({ command, backend, tpSize, tpHostfile, tpIbvDevices });
   const [bin, ...baseArgs] = launched.command;
   const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];
-  // Per-GPU OS process isolation: when targeting a specific `cuda:N` (with tpSize=1), pin CUDA_VISIBLE_DEVICES
-  // to that GPU and run `--device cuda:0` inside its own Python process so multi-GPU hosts never suffer GIL contention.
+  // Per-GPU OS process isolation: honor user-selected GPU subset (`visibleDevices`, e.g. "0" or "1")
+  // and when targeting a specific `cuda:N` (with tpSize=1), pin CUDA_VISIBLE_DEVICES to that GPU.
   let effectiveDevice = device;
-  let cudaVisibleOverride = null;
+  const cleanVisible = typeof visibleDevices === 'string' ? visibleDevices.trim() : '';
+  let cudaVisibleOverride: string | null = cleanVisible || null;
   const cudaIdxMatch = Number(tpSize) <= 1 ? /^cuda:(\d+)$/.exec(String(device || '')) : null;
   if (cudaIdxMatch) {
     const reqIdx = Number(cudaIdxMatch[1]);
-    const existing = process.env.CUDA_VISIBLE_DEVICES ? process.env.CUDA_VISIBLE_DEVICES.split(',').map(s => s.trim()).filter(Boolean) : null;
+    const poolStr = cleanVisible || process.env.CUDA_VISIBLE_DEVICES || '';
+    const existing = poolStr ? poolStr.split(',').map(s => s.trim()).filter(Boolean) : null;
     cudaVisibleOverride = existing && reqIdx < existing.length ? existing[reqIdx] : String(reqIdx);
     effectiveDevice = 'cuda:0';
   }

@@ -41,10 +41,32 @@ export function poolSnapshot(overrideRepo?: string) {
   const stages = pipeline?.stages ?? [];
   const capGb = Number(settings.pipeline_max_vram_gb || 0);
   const sysGb = Number(pipeline?.system_memory_gb || 0);
-  const localHw = pipeline?.env?.label || 'This device';
+  const envGpus = Array.isArray(pipeline?.env?.gpus) ? pipeline.env.gpus : [];
+  const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
+  const pickedGpus = (() => {
+    if (envGpus.length <= 1 || !rawDevices) return null;
+    const want = new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0));
+    if (!want.size) return null;
+    const picked = envGpus.filter(g => want.has(Number(g.index)));
+    return picked.length && picked.length < envGpus.length ? picked : null;
+  })();
+  const localHw = (() => {
+    if (!pickedGpus) return pipeline?.env?.label || 'This device';
+    const counts = new Map<string, number>();
+    for (const g of pickedGpus) counts.set(g.name, (counts.get(g.name) || 0) + 1);
+    const names = [...counts.entries()].map(([n, c]) => (c > 1 ? `${c}× ${n}` : n)).join(' + ');
+    if (pipeline?.env?.profile === 'cuda') return `NVIDIA CUDA (${names})`;
+    if (pipeline?.env?.profile === 'rocm') return `AMD ROCm (${names})`;
+    return names || pipeline?.env?.label || 'This device';
+  })();
+  const envVramGb = pickedGpus
+    ? Math.round(pickedGpus.reduce((s, g) => s + Number(g.vram_mb || 0), 0) / 1024)
+    : (Number(pipeline?.env?.vram_mb || 0) > 0 ? Math.round(Number(pipeline.env.vram_mb) / 1024) : 0);
   const localVramGb = capGb > 0
     ? capGb
-    : (pipeline?.unified_memory && sysGb > 0 ? Math.floor(sysGb * 0.75) : Math.max(8, Math.round((stages[0]?.vram_mb || 16384) / 1024)));
+    : (pipeline?.unified_memory && sysGb > 0
+      ? Math.floor(sysGb * 0.75)
+      : (envVramGb > 0 ? envVramGb : Math.max(8, Math.round((stages[0]?.vram_mb || 16384) / 1024))));
   const memTag = capGb > 0
     ? `${capGb} GB cap`
     : (pipeline?.unified_memory && sysGb > 0 ? `Auto ${Math.floor(sysGb * 0.75)}/${sysGb} GB` : `${localVramGb} GB`);

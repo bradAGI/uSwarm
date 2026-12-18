@@ -924,6 +924,8 @@ export type SettingsUpdate = {
   pipeline_swarm?: string;
   /** The GPU memory cap in GB for GPU Pool workers; 0 for 75% of Apple Silicon unified memory, or all of a GPU's memory. */
   pipeline_max_vram_gb?: number;
+  /** Comma-separated GPU indices visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`), e.g. */
+  pipeline_gpu_devices?: string;
   /** The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. */
   pipeline_max_shard_cache_gb?: number;
   /** Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge MoE models run on 24–64 GB GPUs with zero overhead when a model fits in VRAM. */

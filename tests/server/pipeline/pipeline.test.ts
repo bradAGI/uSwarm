@@ -37,7 +37,8 @@ import {
   selectWireDtype,
 } from '../../../src/server/pipeline/pipeline-tuner.ts';
 import { enforceShardDiskCap, ensureStageShards, listCachedShardRepos, shardsForLayerRange } from '../../../src/server/pipeline/pipeline-shards.ts';
-import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../../src/server/pipeline/pipeline-cluster.ts';
+import { DEFAULT_STAGE_SERVER, PipelineCluster, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../../src/server/pipeline/pipeline-cluster.ts';
+import { SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../../src/server/pipeline/pipeline-env.ts';
 import { discoverRunningEngineCandidates } from '../../../src/server/engines/engine-detection.ts';
 import { ALONE, request, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
@@ -2186,6 +2187,77 @@ print('ALL_OK')
 `;
     const { stdout } = await execFileAsync(py, ['-c', script], { timeout: 15_000 });
     assert.equal(stdout.trim(), 'ALL_OK');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('mixed multi-GPU detection and pipeline_gpu_devices per-GPU selection', async () => {
+  const mixed = await detectPipelineHardware({
+    platform: 'win32',
+    arch: 'x64',
+    exec: (async (bin, args) => {
+      if (bin === 'nvidia-smi' && args.length > 0) {
+        return {
+          stdout: [
+            '0, NVIDIA GeForce RTX 3090, 24576, 23000',
+            '1, NVIDIA GeForce RTX 5090, 32768, 32000',
+          ].join('\n'),
+        };
+      }
+      throw new Error('ENOENT');
+    }) as any,
+  });
+  assert.equal(mixed.profile, 'cuda');
+  assert.equal(mixed.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
+  assert.equal(mixed.vram_mb, 57344);
+  assert.equal(mixed.free_vram_mb, 55000);
+  assert.deepEqual(mixed.gpus, [
+    { index: 0, name: 'NVIDIA GeForce RTX 3090', vram_mb: 24576, free_vram_mb: 23000 },
+    { index: 1, name: 'NVIDIA GeForce RTX 5090', vram_mb: 32768, free_vram_mb: 32000 },
+  ]);
+
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-gpu-select-'));
+  try {
+    const settings = await SettingsStore.open(join(dir, 'settings.json'));
+    await settings.update({ pipeline_gpu_devices: '0', public_network: true, pipeline_public_helper: true });
+    assert.equal(settings.get('pipeline_gpu_devices'), '0');
+    await settings.update({ pipeline_gpu_devices: '0,1' });
+    assert.equal(settings.get('pipeline_gpu_devices'), '0,1');
+    await settings.update({ pipeline_gpu_devices: '' });
+    assert.equal(settings.get('pipeline_gpu_devices'), '');
+    await assert.rejects(() => settings.update({ pipeline_gpu_devices: 'abc' }));
+    await assert.rejects(() => settings.update({ pipeline_gpu_devices: '-1' }));
+
+    const fakeEnv = Object.assign(new EventEmitter(), {
+      state: () => ({
+        status: 'ready',
+        profile: 'cuda',
+        label: mixed.label,
+        vram_mb: mixed.vram_mb,
+        free_vram_mb: mixed.free_vram_mb,
+        gpus: mixed.gpus,
+      }),
+    });
+    const fakeNetwork = Object.assign(new EventEmitter(), {
+      handleStream() {},
+      handle() {},
+      republish() {},
+    });
+    const cluster = new PipelineCluster({ settings, network: fakeNetwork, envManager: fakeEnv });
+    assert.equal(cluster.publicPoolInfo()?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
+
+    await settings.update({ pipeline_gpu_devices: '0' });
+    assert.equal(cluster.publicPoolInfo()?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090)');
+    if (process.platform !== 'darwin') assert.equal(cluster.publicPoolInfo()?.vram_mb, 23000);
+
+    await settings.update({ pipeline_gpu_devices: '1' });
+    assert.equal(cluster.publicPoolInfo()?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 5090)');
+    if (process.platform !== 'darwin') assert.equal(cluster.publicPoolInfo()?.vram_mb, 32000);
+
+    await settings.update({ pipeline_gpu_devices: '0,1' });
+    assert.equal(cluster.publicPoolInfo()?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
+    if (process.platform !== 'darwin') assert.equal(cluster.publicPoolInfo()?.vram_mb, 55000);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

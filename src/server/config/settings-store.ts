@@ -225,6 +225,7 @@ export const DEFAULT_SETTINGS = {
   pipeline_swarm: 'auto',
   // Hard GPU / unified-memory cap in GB for GPU Pool workers (0 = Auto: 75% of Apple Silicon unified memory, or full GPU VRAM).
   pipeline_max_vram_gb: 0,
+  pipeline_gpu_devices: '',
   // LRU disk cap in GB for auto-downloaded GPU Pool layer shards (default 50 GB; 0 = unlimited).
   pipeline_max_shard_cache_gb: 50,
   // Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge 185B-350B MoEs
@@ -348,6 +349,7 @@ const RULES = {
   pipeline_use_public_swarm: boolean,
   pipeline_swarm: [v => typeof v === 'string' && (/^(auto|public|private)$/.test(v) || /^[0-9a-f]{16,64}$/.test(v)), 'Must be auto, public, private, or a group id'],
   pipeline_max_vram_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 4096, 'Must be 0 (Auto) or a memory cap in GB up to 4096'],
+  pipeline_gpu_devices: [v => typeof v === 'string' && v.length <= 64 && (v === '' || /^\d+(,\d+)*$/.test(v)), 'Must be empty (all GPUs) or comma-separated GPU indices like 0 or 0,1'],
   pipeline_max_shard_cache_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10000, 'Must be 0 (unlimited) or a shard cache cap in GB up to 10000'],
   pipeline_ram_offload: boolean,
   pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],

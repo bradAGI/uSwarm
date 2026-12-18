@@ -436,6 +436,12 @@
         <label for="c-pipeline_swarm">Default split network</label>
         <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Default network for splits"></select>
 
+        <div class="group" id="pool-gpus-group" hidden>
+          <label>GPUs to use &amp; lend</label>
+          <div class="choices" id="pool-gpus-select"></div>
+          <p class="hint" id="pool-gpus-select-hint"></p>
+        </div>
+
         <label for="c-pipeline_max_vram_gb">Memory cap</label>
         <div class="inline inline--wrap inline--center">
           <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>

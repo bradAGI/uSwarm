@@ -77,6 +77,7 @@ export class HelperHost {
   #helping;
   #emit;
   #maxVramMb;
+  #visibleDevices;
   #ramOffload;
   #maxShardCacheBytes;
   #resolveWorkerCommand;
@@ -87,13 +88,14 @@ export class HelperHost {
 
   // `helping` is the cluster's map of the peers this machine is helping (peerId -> entry), which
   // this host keeps; `emit(event)` emits on the cluster; the rest read the cluster's settings.
-  constructor({ settings, network, admits, helping, emit, maxVramMb, ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
+  constructor({ settings, network, admits, helping, emit, maxVramMb, visibleDevices = () => '', ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
     this.#settings = settings;
     this.#network = network;
     this.#admits = admits;
     this.#helping = helping;
     this.#emit = emit;
     this.#maxVramMb = maxVramMb;
+    this.#visibleDevices = visibleDevices;
     this.#ramOffload = ramOffload;
     this.#maxShardCacheBytes = maxShardCacheBytes;
     this.#resolveWorkerCommand = resolveWorkerCommand;
@@ -244,7 +246,7 @@ export class HelperHost {
     if (session.abort.signal.aborted) throw new Error('Stream aborted');
     session.command ??= await this.#resolveWorkerCommand({ autoInstall: true });
     if (session.abort.signal.aborted) throw new Error('Stream aborted');
-    session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload() });
+    session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload(), visibleDevices: this.#visibleDevices() });
     if (session.abort.signal.aborted) {
       await session.worker.stop().catch(() => {});
       throw new Error('Stream aborted');

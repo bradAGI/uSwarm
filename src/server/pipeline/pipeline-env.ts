@@ -106,12 +106,20 @@ function runCommand(bin, args, { env = process.env, timeoutMs = 15 * 60_000, onL
   });
 }
 
-async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: number; freeVramMb: number; gpuCount: number }> {
+export interface GpuDeviceInfo {
+  index: number;
+  name: string;
+  vram_mb: number;
+  free_vram_mb: number;
+}
+
+async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: number; freeVramMb: number; gpuCount: number; cards: { vramMb: number; freeVramMb: number }[] }> {
   let vramBytes = 0;
   let freeBytes = 0;
   let gpuCount = 0;
+  const cards: { vramMb: number; freeVramMb: number }[] = [];
   try {
-    const entries = await readdir(drmDir);
+    const entries = (await readdir(drmDir)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     for (const entry of entries) {
       if (!/^card\d+$/.test(entry)) continue;
       try {
@@ -124,20 +132,21 @@ async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: nu
         if (Number.isFinite(bytes) && bytes >= 512 * 1024 * 1024) {
           vramBytes += bytes;
           gpuCount += 1;
+          let cardFree = bytes;
           try {
             const usedRaw = (await readFile(`${drmDir}/${entry}/device/mem_info_vram_used`, 'utf8')).trim();
             const used = Number(usedRaw);
-            freeBytes += Number.isFinite(used) && used >= 0 ? Math.max(0, bytes - used) : bytes;
-          } catch {
-            freeBytes += bytes;
-          }
+            cardFree = Number.isFinite(used) && used >= 0 ? Math.max(0, bytes - used) : bytes;
+          } catch {}
+          freeBytes += cardFree;
+          cards.push({ vramMb: Math.round(bytes / (1024 * 1024)), freeVramMb: Math.round(cardFree / (1024 * 1024)) });
         }
       } catch {}
     }
   } catch {}
   const vramMb = vramBytes > 0 ? Math.round(vramBytes / (1024 * 1024)) : 0;
   const freeVramMb = vramBytes > 0 ? Math.round(freeBytes / (1024 * 1024)) : 0;
-  return { vramMb, freeVramMb, gpuCount };
+  return { vramMb, freeVramMb, gpuCount, cards };
 }
 
 // Fast live free-VRAM probe for discrete GPUs (sysfs on ROCm, nvidia-smi on CUDA) so GPU Pool
@@ -147,17 +156,19 @@ async function readLiveFreeVramMb(profile: string | null, {
   readAmdVram = readLinuxAmdVram,
 }: {
   exec?: typeof execFileAsync;
-  readAmdVram?: () => Promise<{ vramMb: number; freeVramMb?: number; gpuCount: number }>;
-} = {}): Promise<number | null> {
+  readAmdVram?: () => Promise<{ vramMb: number; freeVramMb?: number; gpuCount: number; cards?: { vramMb: number; freeVramMb: number }[] }>;
+} = {}): Promise<{ total: number; perGpu: number[] } | null> {
   if (profile === 'rocm') {
     const res = await readAmdVram();
-    return res.gpuCount > 0 ? (res.freeVramMb ?? res.vramMb) : null;
+    if (res.gpuCount <= 0) return null;
+    const perGpu = Array.isArray(res.cards) ? res.cards.map(c => c.freeVramMb) : [];
+    return { total: res.freeVramMb ?? res.vramMb, perGpu };
   }
   if (profile === 'cuda') {
     try {
       const { stdout } = await exec('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { timeout: 2000 });
       const vals = stdout.trim().split(/\r?\n/).map(l => Number.parseInt(l.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0);
-      if (vals.length > 0) return vals.reduce((a, b) => a + b, 0);
+      if (vals.length > 0) return { total: vals.reduce((a, b) => a + b, 0), perGpu: vals };
     } catch {}
   }
   return null;
@@ -184,7 +195,7 @@ export async function detectPipelineHardware({
   arch?: string;
   exec?: typeof execFileAsync;
   hasKfd?: () => boolean;
-  readAmdVram?: () => Promise<{ vramMb: number; freeVramMb?: number; gpuCount: number }>;
+  readAmdVram?: () => Promise<{ vramMb: number; freeVramMb?: number; gpuCount: number; cards?: { vramMb: number; freeVramMb: number }[] }>;
 } = {}) {
   if (platform === 'darwin' && arch === 'arm64') {
     return {
@@ -199,13 +210,19 @@ export async function detectPipelineHardware({
   }
   // Probe NVIDIA GPU (Windows & Linux, e.g. RTX 3090 / 4090 / 5090 / L40S).
   try {
-    const { stdout } = await exec('nvidia-smi', ['--query-gpu=name,memory.total,memory.free', '--format=csv,noheader,nounits'], { timeout: 2500 });
+    const { stdout } = await exec('nvidia-smi', ['--query-gpu=index,name,memory.total,memory.free', '--format=csv,noheader,nounits'], { timeout: 2500 });
     const lines = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const parsed = lines.map(line => {
-      const [rawName, rawMem, rawFree] = line.split(',').map(s => s.trim());
+    const parsed = lines.map((line, i) => {
+      const cols = line.split(',').map(s => s.trim());
+      const hasIdx = cols.length >= 4 && /^\d+$/.test(cols[0]);
+      const index = hasIdx ? Number.parseInt(cols[0], 10) : i;
+      const rawName = hasIdx ? cols[1] : cols[0];
+      const rawMem = hasIdx ? cols[2] : cols[1];
+      const rawFree = hasIdx ? cols[3] : cols[2];
       const mb = Number.parseInt(rawMem || '', 10);
       const freeMb = Number.parseInt(rawFree || '', 10);
       return {
+        index,
         name: rawName || '',
         mb: Number.isFinite(mb) && mb > 0 ? mb : 0,
         freeMb: Number.isFinite(freeMb) && freeMb >= 0 ? freeMb : (Number.isFinite(mb) && mb > 0 ? mb : 0),
@@ -215,6 +232,7 @@ export async function detectPipelineHardware({
       const gpuName = formatGpuNames(parsed.map(g => g.name));
       const vramMb = parsed.reduce((sum, g) => sum + g.mb, 0);
       const freeVramMb = parsed.reduce((sum, g) => sum + g.freeMb, 0);
+      const gpus: GpuDeviceInfo[] = parsed.map(g => ({ index: g.index, name: g.name, vram_mb: g.mb, free_vram_mb: g.freeMb }));
       let mlxCudaPkg = 'mlx[cuda12]';
       if (platform === 'linux') {
         try {
@@ -228,6 +246,7 @@ export async function detectPipelineHardware({
         label: `NVIDIA CUDA (${gpuName})`,
         vram_mb: vramMb,
         free_vram_mb: freeVramMb,
+        gpus,
         torchBackend: 'auto',
         packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
         optionalPackages: platform === 'win32'
@@ -259,7 +278,7 @@ export async function detectPipelineHardware({
         }
       }
     } catch {}
-    const { vramMb, freeVramMb, gpuCount } = rocmFound || hasKfd() ? await readAmdVram() : { vramMb: 0, freeVramMb: 0, gpuCount: 0 };
+    const { vramMb, freeVramMb, gpuCount, cards = [] } = rocmFound || hasKfd() ? await readAmdVram() : { vramMb: 0, freeVramMb: 0, gpuCount: 0, cards: [] };
     if (rocmFound || (hasKfd() && vramMb > 0)) {
       const gpuDesc = gpuNames.length > 0
         ? formatGpuNames(gpuNames)
@@ -268,11 +287,19 @@ export async function detectPipelineHardware({
           : gpuCount === 1
             ? 'AMD GPU'
             : '';
+      const count = Math.max(gpuNames.length, cards.length, gpuCount);
+      const gpus: GpuDeviceInfo[] = Array.from({ length: count }, (_, idx) => ({
+        index: idx,
+        name: gpuNames[idx] || gpuNames[0] || 'AMD GPU',
+        vram_mb: cards[idx]?.vramMb ?? (count > 0 ? Math.round(vramMb / count) : 0),
+        free_vram_mb: cards[idx]?.freeVramMb ?? (count > 0 ? Math.round((freeVramMb ?? vramMb) / count) : 0),
+      }));
       return {
         profile: 'rocm',
         label: gpuDesc ? `AMD ROCm (${gpuDesc})` : 'AMD ROCm',
         vram_mb: vramMb,
         free_vram_mb: freeVramMb ?? vramMb,
+        gpus,
         torchBackend: 'auto',
         packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
         optionalPackages: [],
@@ -401,6 +428,7 @@ export class PipelineEnvManager extends EventEmitter {
       label: this.#installedLabel ?? this.#hardware?.label ?? null,
       vram_mb: Number(this.#hardware?.vram_mb || 0),
       free_vram_mb: typeof this.#hardware?.free_vram_mb === 'number' ? this.#hardware.free_vram_mb : null,
+      gpus: Array.isArray(this.#hardware?.gpus) ? this.#hardware.gpus : [],
       has_mlx_cuda: this.#hasMlxCuda,
       python_path: this.#status === 'ready' ? this.pythonPath : null,
       error: this.#error,
@@ -480,9 +508,14 @@ export class PipelineEnvManager extends EventEmitter {
     const next = await readLiveFreeVramMb(profile, { exec: this.#exec });
     if (next === null) return this.state();
     const prev = typeof this.#hardware.free_vram_mb === 'number' ? this.#hardware.free_vram_mb : this.#hardware.vram_mb;
-    if (Math.abs(next - (prev ?? 0)) >= 512) {
-      this.#hardware = { ...this.#hardware, free_vram_mb: next };
+    const updatedGpus = Array.isArray(this.#hardware.gpus)
+      ? this.#hardware.gpus.map((g, i) => (typeof next.perGpu[i] === 'number' ? { ...g, free_vram_mb: next.perGpu[i] } : g))
+      : [];
+    if (Math.abs(next.total - (prev ?? 0)) >= 512) {
+      this.#hardware = { ...this.#hardware, free_vram_mb: next.total, gpus: updatedGpus };
       this.emit('changed');
+    } else if (updatedGpus.length) {
+      this.#hardware = { ...this.#hardware, gpus: updatedGpus };
     }
     return this.state();
   }

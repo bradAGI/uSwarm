@@ -2,6 +2,7 @@
 // device gives, how private prompts stay, and what this GPU lends.
 import { esc } from '../../shared/ui/escape-html.ts';
 import { button } from '../../components/button.ts';
+import { checkboxChoice } from '../../components/switch.ts';
 import { $, into, part } from '../../components/dom.ts';
 import { machineName, savingCluster } from './pool-models.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
@@ -20,6 +21,34 @@ export function renderPoolMemory(view: PoolSnapshot) {
   }
 
   if (!pipeline) return;
+  const gpusGroup = $('pool-gpus-group');
+  const envGpus = Array.isArray(pipeline.env?.gpus) ? pipeline.env.gpus : [];
+  if (gpusGroup) {
+    const showMultiGpu = envGpus.length > 1;
+    gpusGroup.hidden = !showMultiGpu;
+    if (showMultiGpu && !savingCluster.has('pipeline_gpu_devices')) {
+      const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
+      const selectedSet = rawDevices
+        ? new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0))
+        : null;
+      part('pool-gpus-select').html = envGpus.map(g => {
+        const totalGb = Math.round((Number(g.vram_mb) || 0) / 1024);
+        const freeGb = typeof g.free_vram_mb === 'number' ? Math.round(g.free_vram_mb / 1024) : null;
+        const desc = freeGb !== null ? `${totalGb} GB VRAM (${freeGb} GB free)` : `${totalGb} GB VRAM`;
+        return checkboxChoice({
+          label: `GPU ${g.index} · ${g.name}`,
+          description: desc,
+          tip: `Use and lend GPU ${g.index} (${g.name}) in GPU Pool`,
+          checked: !selectedSet || selectedSet.has(Number(g.index)),
+          data: { poolGpuIndex: String(g.index) },
+        });
+      }).join('');
+      const hint = $('pool-gpus-select-hint');
+      if (hint) {
+        hint.textContent = 'Only checked GPUs are visible to GPU Pool workers. Unchecked GPUs stay completely free for gaming or other apps.';
+      }
+    }
+  }
   for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access', 'pipeline_ram_offload']) {
     if (!savingCluster.has(key) && $(`c-${key}`)) {
       // RAM offload is on unless its owner turned it off.

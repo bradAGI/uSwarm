@@ -20,6 +20,7 @@ import { spawnStageWorker } from './stage-worker.ts';
 export class HeadCoordinator {
   #network;
   #maxVramMb;
+  #visibleDevices;
   #ramOffload;
   #maxShardCacheBytes;
   #modelsDir;
@@ -35,9 +36,10 @@ export class HeadCoordinator {
   // Everything but `network` reads or changes the cluster's own state: `startAbort()` is the
   // AbortController of the start under way (or null), `getStarting()` / `setStarting(next)` its
   // `starting` state, and `onStats(stats)` takes each replica's figures after a generation.
-  constructor({ network, maxVramMb, ramOffload = () => true, maxShardCacheBytes, modelsDir, resolveWorkerCommand, refreshCachedModels, pushEvent, emitChanged, startAbort, getStarting, setStarting, onStats }) {
+  constructor({ network, maxVramMb, visibleDevices = () => '', ramOffload = () => true, maxShardCacheBytes, modelsDir, resolveWorkerCommand, refreshCachedModels, pushEvent, emitChanged, startAbort, getStarting, setStarting, onStats }) {
     this.#network = network;
     this.#maxVramMb = maxVramMb;
+    this.#visibleDevices = visibleDevices;
     this.#ramOffload = ramOffload;
     this.#maxShardCacheBytes = maxShardCacheBytes;
     this.#modelsDir = modelsDir;
@@ -103,7 +105,7 @@ export class HeadCoordinator {
         let headWorker = null;
         let headInfo = null;
         if (!useAllCloud) {
-          headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload() });
+          headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload(), visibleDevices: this.#visibleDevices() });
           openedWorkers.push(headWorker);
           headInfo = { ...(await headWorker.client.request(OP_INFO, {})).meta };
           if (headMaxVramMb > 0 && Number(headInfo.vram_mb) > 0) headInfo.vram_mb = Math.min(Number(headInfo.vram_mb), headMaxVramMb);
@@ -411,7 +413,7 @@ export class HeadCoordinator {
           : 'Local GPU worker restarted after download — reloading…',
       );
       await headWorker.stop().catch(() => {});
-      headWorker = await spawnStageWorker({ command: workerCmd, backend, tpSize: desiredTp, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload() });
+      headWorker = await spawnStageWorker({ command: workerCmd, backend, tpSize: desiredTp, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload(), visibleDevices: this.#visibleDevices() });
       openedWorkers.push(headWorker);
     }
     this.#pushEvent(`Loading Head layers [${headSplit.start_layer}..${headSplit.end_layer})${tailSplit ? ` + Tail [${tailSplit.start_layer}..${tailSplit.end_layer})` : ''} onto local GPU…`);

@@ -270,6 +270,18 @@ export function mountPoolControls() {
         saveCluster({ [key]: val });
       }
     }
+    if (field.dataset.poolGpuIndex !== undefined) {
+      const boxes = [...$('pool-gpus-select').querySelectorAll<HTMLInputElement>('input[data-pool-gpu-index]')];
+      const checked = boxes.filter(b => b.checked).map(b => b.dataset.poolGpuIndex).filter(Boolean);
+      if (!checked.length) {
+        field.checked = true;
+        showStatusMessage('Keep at least one GPU checked, or set Lend GPU to Off', 'err');
+        return;
+      }
+      const nextVal = checked.length === boxes.length ? '' : checked.join(',');
+      saveCluster({ pipeline_gpu_devices: nextVal });
+      return;
+    }
     if (field.dataset.clusterHelper) {
       saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll<HTMLInputElement>('input:checked')].map(box => box.dataset.clusterHelper) });
     }
