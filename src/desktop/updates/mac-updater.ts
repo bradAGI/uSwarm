@@ -322,7 +322,7 @@ export async function checkAndDownloadMacUpdate({
 // removes the old backup + staging files, and relaunches the updated app.
 const SWAP_SCRIPT = `
 const { renameSync, rmSync } = require('node:fs');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const [parentPidStr, targetApp, newApp, stageDir, zipPath, shouldRelaunch] = process.argv.slice(1);
 const parentPid = Number(parentPidStr);
 const backupApp = targetApp + '.prev-' + Date.now();
@@ -351,8 +351,9 @@ const timer = setInterval(() => {
     rmSync(stageDir, { recursive: true, force: true });
     rmSync(zipPath, { force: true });
     if (shouldRelaunch === '1') {
-      const relaunch = spawn('/usr/bin/open', ['-n', targetApp], { detached: true, stdio: 'ignore' });
-      relaunch.unref();
+      const cleanEnv = { ...process.env };
+      delete cleanEnv.ELECTRON_RUN_AS_NODE;
+      execFileSync('/usr/bin/open', ['-n', targetApp], { env: cleanEnv, stdio: 'ignore' });
     }
   } catch (err) {
     console.error('[uswarm-updater] swap failed:', err);

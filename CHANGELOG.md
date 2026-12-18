@@ -6,6 +6,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Fixed
+- **macOS auto-update relaunch (`mac-updater.ts`):** strip `ELECTRON_RUN_AS_NODE` and wait for `/usr/bin/open -n` before exiting the swap helper so the updated `.app` relaunches cleanly instead of quitting immediately.
+
 ## [0.1.2] - 2026-12-18
 
 ### Added
