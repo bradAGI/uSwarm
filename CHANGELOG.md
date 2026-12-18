@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-17
+
 ### Added
 - **Control your paired devices from one UI (`RC01` remote control tunnel, `allow_own_control`):** paired machines in **My Devices** (`own_machines`) can now be managed directly inside the µSwarm desktop or web UI over their existing mutually authenticated, encrypted iroh QUIC link — no SSH, port forwarding, or manual tokens needed. Pick any connected paired device from the toolbar device switcher (or click **Manage** in **GPU Pool** or **Friends & Devices**) to view live state, toggle GPUs, start/stop models & splits, read logs, or edit settings; an accent banner stays visible with a one-click **Back to this device** button. Strictly restricted to mutually paired `own_machines` (never friends or public peers), blocks chaining and desktop-only host actions, and can be disabled per machine via **Settings › Privacy → Allow my paired devices to control this node** (`allow_own_control`).
 - **Per-GPU selection for multi-GPU rigs (`pipeline_gpu_devices`):** machines with multiple NVIDIA CUDA or AMD ROCm GPUs (e.g. `RTX 3090 + RTX 5090`) now show per-GPU checkboxes under **GPU Pool › Memory & cache → GPUs to use & lend**. Unchecked GPUs are hidden from GPU Pool workers via `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`, excluded from advertised VRAM and GPU labels, and immediately released if a helper session was active.
