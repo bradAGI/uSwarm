@@ -1223,18 +1223,29 @@ export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = n
 }
 
 // Deletes µSwarm's own cached layer shards (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`)
-// except those of `keepRepos`, the repositories a running pool uses; never `~/.cache/huggingface` or
-// standalone files. When `repo` is given, only that repository's cached shard folders in `modelsDir`
-// are deleted (removing symlinks in-place without touching external symlink targets). Resolves to
-// the folders removed, the repositories kept, and the bytes freed.
-export async function clearShardCache({ modelsDir, keepRepos = [], repo: targetRepo = null }: { modelsDir: string; keepRepos?: string[]; repo?: string | null }) {
+// except those of `keepRepos`, the repositories a running pool uses; bulk clear (no `repo`) never
+// touches `~/.cache/huggingface` or standalone files. When `repo` is explicitly given (e.g. right-click
+// Delete from disk), that repository's folder in `modelsDir` AND `hfCacheDir` (`models--*`) is deleted
+// (removing symlinks in-place without touching external symlink targets).
+export async function clearShardCache({
+  modelsDir,
+  hfCacheDir = null,
+  keepRepos = [],
+  repo: targetRepo = null,
+}: {
+  modelsDir: string;
+  hfCacheDir?: string | null;
+  keepRepos?: string[];
+  repo?: string | null;
+}) {
   const keep = new Set(keepRepos.filter(Boolean).map(repo => String(repo).toLowerCase()));
   const want = typeof targetRepo === 'string' && targetRepo.trim() ? targetRepo.trim().toLowerCase() : null;
   const removed: string[] = [];
   const kept: string[] = [];
   let freedBytes = 0;
-  if (!modelsDir) return { removed, kept, freed_bytes: 0 };
+  if (!modelsDir && !(want && hfCacheDir)) return { removed, kept, freed_bytes: 0 };
   const clear = async (rootDir, prefixOnly) => {
+    if (!rootDir) return;
     let entries;
     try {
       entries = await readdir(rootDir, { withFileTypes: true });
@@ -1258,7 +1269,12 @@ export async function clearShardCache({ modelsDir, keepRepos = [], repo: targetR
       removed.push(repo ?? ent.name);
     }
   };
-  await clear(join(modelsDir, 'pipeline-shards'), false);
-  await clear(modelsDir, true);
+  if (modelsDir) {
+    await clear(join(modelsDir, 'pipeline-shards'), false);
+    await clear(modelsDir, true);
+  }
+  if (want && hfCacheDir && resolve(hfCacheDir) !== resolve(modelsDir || '')) {
+    await clear(hfCacheDir, true);
+  }
   return { removed: [...new Set(removed)], kept: [...new Set(kept)], freed_bytes: freedBytes };
 }

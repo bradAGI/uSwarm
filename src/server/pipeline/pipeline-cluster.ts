@@ -295,7 +295,7 @@ export class PipelineCluster extends EventEmitter {
       this.#waiting?.modelInfo?.repo,
       ...[...this.#helping.values()].map(h => h.model),
     ].filter(Boolean);
-    const cleared = await clearShardCache({ modelsDir: this.#modelsDir(), keepRepos: inUse, repo: targetRepo });
+    const cleared = await clearShardCache({ modelsDir: this.#modelsDir(), hfCacheDir: this.#hfCacheDir, keepRepos: inUse, repo: targetRepo });
     if (cleared.removed.length) {
       this.#pushEvent(
         targetRepo

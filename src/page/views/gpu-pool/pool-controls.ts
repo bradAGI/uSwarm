@@ -252,8 +252,8 @@ export async function deleteCachedPoolModel(repo: string) {
     ? (getState().node?.settings?.nickname || machineName(getState().activeTargetPeerId))
     : 'this device';
   const confirmed = await confirmDialog({
-    title: 'Delete cached shards from disk?',
-    message: `Permanently delete cached layer shards for ${poolModelDisplayName(repo)} (${repo}) from ${targetLabel}'s models folder?\n\nExternal Hugging Face caches and symlink targets are left untouched. You can download it again later.`,
+    title: 'Delete cached model from disk?',
+    message: `Permanently delete cached files for ${poolModelDisplayName(repo)} (${repo}) from ${targetLabel}'s disk?\n\nExternal symlink targets are left untouched. You can download it again later.`,
     confirmLabel: 'Delete from disk',
     danger: true,
   });
@@ -271,10 +271,10 @@ export async function deleteCachedPoolModel(repo: string) {
         await saveCluster({ pipeline_model_dir: '' });
       }
       const freedNote = freed > 0 ? ` (${fmtSize(freed)} freed)` : '';
-      update({ modelsNotice: `Deleted ${poolModelDisplayName(repo)} from ${targetLabel}'s models folder${freedNote}.` });
+      update({ modelsNotice: `Deleted ${poolModelDisplayName(repo)} from ${targetLabel}${freedNote}.` });
       showStatusMessage(`Deleted ${poolModelDisplayName(repo)}${freedNote}`, 'ok');
     } else {
-      update({ modelsNotice: `No cached shards for ${poolModelDisplayName(repo)} were found in ${targetLabel}'s models folder (external Hugging Face cache is left untouched).` });
+      update({ modelsNotice: `No cached files for ${poolModelDisplayName(repo)} were found on ${targetLabel}.` });
     }
   } catch (err) {
     update({ modelsError: err?.message || 'Could not delete cached shards from disk' });

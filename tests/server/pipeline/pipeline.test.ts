@@ -2629,4 +2629,13 @@ test('listCachedShardRepos follows symlinked snapshots & detects partial .part s
   await writeHf('mlx-community--Qwen3-TTS-1.7B', { architectures: ['Qwen3TTSForConditionalGeneration'], model_type: 'qwen3_tts' });
   await writeHf('Qwen--Qwen3-0.6B', { architectures: ['Qwen3ForCausalLM'], model_type: 'qwen3', num_hidden_layers: 28 });
   assert.deepEqual(await listCachedShardRepos([hfDir]), ['Qwen/Qwen3-0.6B']);
+
+  // Bulk clear (no repo) must NEVER touch hfCacheDir, while explicit single-repo Delete from disk DOES delete it!
+  const bulkRes = await clearShardCache({ modelsDir, hfCacheDir: hfDir });
+  assert.deepEqual(bulkRes.removed, []);
+  assert.deepEqual(await listCachedShardRepos([hfDir]), ['Qwen/Qwen3-0.6B']);
+  const singleHfRes = await clearShardCache({ modelsDir, hfCacheDir: hfDir, repo: 'Qwen/Qwen3-0.6B' });
+  assert.deepEqual(singleHfRes.removed, ['Qwen/Qwen3-0.6B']);
+  assert.equal(singleHfRes.freed_bytes > 0, true);
+  assert.deepEqual(await listCachedShardRepos([hfDir]), []);
 });
