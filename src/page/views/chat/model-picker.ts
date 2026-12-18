@@ -10,7 +10,6 @@ import { fmtSize, plural, priceText } from '../../lib/format.ts';
 import { currentChat, saveChats } from '../../store/conversations.ts';
 import { allModels, chatListings, chatModels, chatTargets } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
-import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
 import { poolPaneControl, groupsPaneControl } from '../gpu-pool/pool-models.ts';
 import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
@@ -298,14 +297,12 @@ export function mountModelPicker() {
     if (!e.target.closest('#column-menu, #models-col-gear')) hideColumnMenu(false);
     if (!e.target.closest('#peer-column-menu, #peers-col-gear')) hidePeerColumnMenu(false);
     if (!e.target.closest('#row-menu')) hideRowMenu(false);
-    if (!e.target.closest('#pool-row-menu')) hidePoolRowMenu(false);
     if (!e.target.closest('.filter-pop')) closeFilterPopovers();
     if (!e.composedPath().some(el => el === $('chat-list') || el === $('chat-list-toggle'))) showConversationList(false);
   });
   document.addEventListener('pointerdown', (e: PointerEvent & { target: HTMLElement }) => {
     if (e.button !== 0) return;
     if (!e.target.closest('#row-menu')) hideRowMenu(false);
-    if (!e.target.closest('#pool-row-menu')) hidePoolRowMenu(false);
     if (!e.target.closest('#column-menu, #models-col-gear')) hideColumnMenu(false);
     if (!e.target.closest('#peer-column-menu, #peers-col-gear')) hidePeerColumnMenu(false);
   });
@@ -338,7 +335,6 @@ export function mountModelPicker() {
     hideColumnMenu(true);
     hidePeerColumnMenu(true);
     hideRowMenu(true);
-    hidePoolRowMenu(true);
     closeFilterPopovers();
   });
 }

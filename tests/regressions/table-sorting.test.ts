@@ -14,8 +14,8 @@ import { absent } from '../support/requirements.ts';
 // The views with grids, by the sidebar's label, and the controls that reach each grid in them.
 const VIEWS = [
   { name: 'Library', nav: 'Library' },
+  { name: 'Library, split GPUs & layers', nav: 'Library', then: ['#models-tbody tr[data-pool-repo]', '#model-tabs [data-tab="layers"]'] },
   { name: 'GPU Pool', nav: 'GPU Pool' },
-  { name: 'GPU Pool, GPUs & layers', nav: 'GPU Pool', then: ['[data-pool-tab="details"]'] },
   { name: 'GPU Pool, Logger', nav: 'GPU Pool', then: ['[data-pool-tab="logger"]'] },
   { name: 'Friends & Devices', nav: 'Friends & Devices' },
   { name: 'Friends & Devices, a group', nav: 'Friends & Devices', then: ['#swarms-tbody tr:has-text("alpha lab")'] },
@@ -75,14 +75,13 @@ const READERS: Record<string, Record<string, Reader>> = {
     // Drawn as the sharing control, not as the state it sorts by.
     sharing: unreadable,
   },
-  // src/page/views/gpu-pool/pool-table.ts: Status in the order running, starting, waiting, seeding, ready, short.
+  // src/page/views/gpu-pool/pool-table.ts: Available GPUs hardware monitor.
   'pool-table': {
-    model: asText, network: asText,
-    vram: ({ text }) => (/^\d+%/.test(text) ? firstNumber(text) : /GB ready$/.test(text) ? 100 : UNREADABLE),
-    status: asRank([/^Running$/, /^(Downloading|Loading|Probing)/, /^Waiting/, /^Seeding/, /^Ready/, /^Needs \+/]),
-    gpus: asNumber,
-    speed: ({ text }) => (EMPTY_TEXT.has(text) ? null : /tok\/s$/.test(text) ? firstNumber(text) : UNREADABLE),
-    eta: asSeconds,
+    machine: ({ text }) => text.replace(/\s+(Local|My Devices|Public)$/, '').trim() || null,
+    runtime: asText,
+    vram: asNumber,
+    lending: asRank([/^Public$/, /^Friends$/, /^My Devices$/, /^(Off|Serving only)$/, /^Offline$/]),
+    activity: asRank([/^Serving/, /^Layers/, /^Helping/, /^Idle/, /^Offline$/]),
   },
   // src/page/views/gpu-pool/pool-gpus.ts: Role in the order head, local, helper, public; Layers by
   // the first layer held (none: after every layer), then the text; Share by its percentage (none: -1), then the text.
@@ -223,7 +222,10 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
     await open(page, view.nav);
     for (const selector of view.then ?? []) {
       const control = page.locator(selector).first();
-      if (await control.count() && await control.isVisible()) await control.click();
+      if (await control.count() && await control.isVisible()) {
+        await control.click();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
     }
     const tables = await page.$$eval('#main > .view:not([hidden]) table[id]', found => found
       .filter(table => (table as HTMLElement).offsetParent !== null && table.querySelector('thead button.sort'))
@@ -300,7 +302,10 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
     await openNarrow(view.nav);
     for (const selector of view.then ?? []) {
       const control = page.locator(selector).first();
-      if (await control.count() && await control.isVisible()) await control.click();
+      if (await control.count() && await control.isVisible()) {
+        await control.click();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
     }
     const tables = await page.$$eval('#main > .view:not([hidden]) table[id]', found => found
       .filter(table => (table as HTMLElement).offsetParent !== null && table.querySelector('thead button.sort'))

@@ -18,11 +18,14 @@ import { downloadStrip, pauseButton, progressBar } from '../../components/downlo
 import { downloadEta, durationText } from '../../shared/ui/download-eta.ts';
 import { canReveal, loadFact } from './model-loading.ts';
 import { fmtSize, peerName, plural, priceText } from '../../lib/format.ts';
-import { allModels, copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
+import { allModels, copiesOf, isSplitRow, modelRows, rowKey } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
 import { modelLabel, modelLabelText } from '../activity/activity-view.ts';
 import { ROUTE_NAMES } from '../chat/model-picker.ts';
 import { machineName, poolModelDisplayName, splitRepoForModel } from '../gpu-pool/pool-models.ts';
+import { buildPoolGeneralHtml, buildPoolPiecesHtml } from '../gpu-pool/pool-general.ts';
+import { buildPoolGpusHtml, buildPoolSplitSettingsHtml } from '../gpu-pool/pool-gpus.ts';
+import { poolSnapshot } from '../gpu-pool/pool-snapshot.ts';
 import { fmtCompact } from '../discover/discover-list.ts';
 import { connectionsKnown } from './network-filters.ts';
 import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
@@ -345,7 +348,18 @@ export const MODEL_TABS = {
   general() {
     const model = selectedRow();
     if (!model) return NO_SELECTION;
+    if (model.pool_only) return buildPoolGeneralHtml(poolSnapshot(model.pool_repo));
     if (model.listing) return listingFacts(model);
+    let splitHeader = '';
+    if (isSplitRow(model)) {
+      const snap = poolSnapshot(model.pool_repo);
+      splitHeader = buildPoolPiecesHtml(snap) + `<div class="strip">
+        ${button({ label: 'Stop split', html: icon('stop'), small: true, tip: 'Stop this multi-GPU split', data: { poolAction: 'stop' } })}
+        ${button({ label: 'GPUs & layers', html: icon('pool'), small: true, tip: 'Inspect each GPU and its layer slice', data: { modelTab: 'layers' } })}
+        <span class="spacer"></span>
+        ${button({ label: 'GPU Pool hardware', small: true, tip: 'Open GPU Pool hardware monitor, shard cache, and cluster tuning', data: { poolNav: 'pool' } })}
+      </div>`;
+    }
     let sharing = '';
     const revealBtn = canReveal(model)
       ? button({ label: 'Open containing folder', small: true, html: icon('folder'), tip: 'Show its file or folder in your file manager', data: { modelReveal: true } })
@@ -384,7 +398,7 @@ export const MODEL_TABS = {
       : model.swarm_only
         ? `Discovered on the µSwarm network (${plural(model.seeders, 'seeder')}); clicking Download P2P connects and fetches directly over iroh QUIC`
         : model.local ? `${capitalized(placeOf(model))}, through ${model.source}` : `${model.source} on the network, by their account of it`;
-    return sharing + downloadBanner + factBands([
+    return splitHeader + sharing + downloadBanner + factBands([
       ['Model', [
         nameFact(model),
         ...servedAsFact(model),
@@ -413,9 +427,20 @@ export const MODEL_TABS = {
       ['Identity', identityFacts(model)],
     ] as [string, [string, string][]][]);
   },
+  layers() {
+    const model = selectedRow();
+    if (!model || !isSplitRow(model)) return NO_SELECTION;
+    return buildPoolGpusHtml(poolSnapshot(model.pool_repo));
+  },
+  split() {
+    const model = selectedRow();
+    if (!model || !isSplitRow(model)) return NO_SELECTION;
+    return buildPoolSplitSettingsHtml(poolSnapshot(model.pool_repo));
+  },
   pricing() {
     const model = selectedRow();
     if (!model) return NO_SELECTION;
+    if (model.pool_only) return emptyState('Start this split to serve it and set a price.');
     if (model.seeded_only || model.swarm_only) return emptyState('P2P model file seeding has no inference price.');
     if (model.listing) {
       const each = model.copies.map(copy => [esc(copy.name), `${priceText(copy.price)} per million tokens${model.local ? '' : ' at the lowest'}${copy.typical_price ? `; typically ${priceText(copy.typical_price)}` : ''}`]);

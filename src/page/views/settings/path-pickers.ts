@@ -1,7 +1,7 @@
 // Choosing files and folders for settings through the desktop app's dialog.
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { pickPath, saveSettings } from '../../store/actions/settings.ts';
-import { getState } from '../../store/store.ts';
+import { getState, update } from '../../store/store.ts';
 import { saveCluster, showStatusMessage } from '../gpu-pool/pool-controls.ts';
 import { $ } from '../../components/dom.ts';
 import { fillSettings, showSettingsStatus } from './settings-form.ts';
@@ -17,6 +17,7 @@ async function applyPickedPath(target, value) {
   if (clusterKey) {
     if (clusterKey === 'pipeline_model_dir' && value) {
       addPoolModel(value, $<HTMLSelectElement>('pool-add-swarm')?.value || getState().node?.settings?.pipeline_swarm || 'auto');
+      update({ selectedKey: `pool:${value}`, selectedPoolRepo: value });
       $('pool-add-bar').hidden = true;
     }
     await saveCluster({ [clusterKey]: value });

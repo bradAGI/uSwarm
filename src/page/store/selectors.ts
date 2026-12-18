@@ -2,6 +2,7 @@
 // default) and draws nothing. The models and rows are worked out once per state the node
 // pushes (src/page/store/actions/node.ts); the rest is read from them on demand.
 import { plural } from '../lib/format.ts';
+import { collectPoolEntries } from './gpu-pool-models.ts';
 import { getState } from './store.ts';
 
 // One row per exact model, local ones first. Cached per state push so repeated reads stay cheap.
@@ -37,8 +38,87 @@ export function buildAllModels(node) {
 // The models a chat can be had with.
 export const chatModels = (state = getState()) => allModels(state).filter(model => (Array.isArray(model.capabilities) ? model.capabilities.includes('chat') : model.capabilities?.chat !== false));
 
-// The rows of the Models list, from the node's listings (src/shared/models/listings.ts). Cached per state push.
-export const modelRows = (state = getState()) => state.rows;
+// Whether a Library row represents a multi-GPU split (running locally, starting, waiting, or planned).
+export const isSplitRow = row => Boolean(row?.is_split || row?.pool_only || row?.cluster?.mode === 'pipeline');
+
+// Whether a live Library row already serves the exact repo/model of a pool entry (used to avoid duplicates).
+function liveRowMatchesRepo(row, repo: string): boolean {
+  const clean = String(repo || '').trim().toLowerCase();
+  if (!clean || !row) return false;
+  const leaf = clean.split('/').pop() || clean;
+  for (const copy of copiesOf(row)) {
+    const names = [copy.repository, copy.converted_from, copy.name, row.listing?.base, row.listing?.name]
+      .filter(Boolean)
+      .map(v => String(v).trim().toLowerCase());
+    if (names.includes(clean) || names.includes(leaf)) return true;
+  }
+  return false;
+}
+
+// The rows of the Models list: live listings/models plus multi-GPU split entries, with zero duplicates.
+export function modelRows(state = getState()) {
+  const baseRows = state.rows ?? [];
+  const node = state.node;
+  if (!node) return baseRows;
+  const { configuredRepo, activePipelineRepo, entries } = collectPoolEntries(node);
+  const pipeUrl = node.pipeline?.url || '';
+  const pipeRunning = node.pipeline?.status === 'running';
+  const entryByRepo = new Map(entries.map(e => [e.repo.toLowerCase(), e]));
+  const coveredRepos = new Set<string>();
+
+  // Annotate any live local pipeline engine row directly instead of duplicating it.
+  const annotated = baseRows.map(row => {
+    const isLocalPipeline = Boolean(
+      row.local
+      && (row.cluster?.mode === 'pipeline' || (pipeRunning && pipeUrl && copiesOf(row).some(c => c.source === pipeUrl))),
+    );
+    if (!isLocalPipeline) return row;
+    const candidateRepos = [
+      activePipelineRepo,
+      node.pipeline?.model,
+      configuredRepo,
+      row.repository,
+      row.name,
+    ].filter(Boolean).map(v => String(v).trim());
+    const matchedEntry = candidateRepos.map(r => entryByRepo.get(r.toLowerCase())).find(Boolean) ?? null;
+    const poolRepo = matchedEntry?.repo || activePipelineRepo || node.pipeline?.model || configuredRepo || row.repository || row.name;
+    if (poolRepo) coveredRepos.add(poolRepo.toLowerCase());
+    for (const r of candidateRepos) coveredRepos.add(r.toLowerCase());
+    return { ...row, is_split: true, pool_repo: poolRepo, pool_entry: matchedEntry };
+  });
+
+  // Append planned, starting, waiting, seeking, or helping split rows not already running locally.
+  const splitRows = [];
+  for (const entry of entries) {
+    const keyLow = entry.repo.toLowerCase();
+    if (coveredRepos.has(keyLow)) continue;
+    const isActiveEntry = Boolean(activePipelineRepo && (entry.repo === activePipelineRepo || entry.repo === configuredRepo));
+    // Never duplicate a peer's live network model just because that peer also advertised it in warm shard cache.
+    if (!entry.userAdded && !entry.helping && !entry.seekingPeers && !isActiveEntry && annotated.some(row => liveRowMatchesRepo(row, entry.repo))) {
+      continue;
+    }
+    const isHfRepo = /^[\w.-]+\/[\w.-]+$/.test(entry.repo);
+    splitRows.push({
+      key: `pool:${entry.repo}`,
+      model_id: `pool:${entry.repo}`,
+      name: entry.repo,
+      repository: isHfRepo ? entry.repo : null,
+      local: false,
+      pool_only: true,
+      is_split: true,
+      pool_repo: entry.repo,
+      pool_entry: entry,
+      source: 'gpu-pool',
+      peers: 0,
+      offers: [],
+      capabilities: [],
+      loaded: null,
+      price: { input: 0, output: 0 },
+      file_bytes: null,
+    });
+  }
+  return [...annotated, ...splitRows];
+}
 
 export function buildModelRows(node, models) {
   const byId = new Map(models.map(model => [model.model_id, model]));

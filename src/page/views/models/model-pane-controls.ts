@@ -8,9 +8,10 @@ import { copyText, wireCopyButtons } from '../../components/copy-button.ts';
 import { $ } from '../../components/dom.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { managedEngineAction } from '../settings/engines.ts';
-import { escalateModelToPool } from '../gpu-pool/pool-controls.ts';
+import { escalateModelToPool, forgetPoolMachine, openLiveChatModel, removeSelectedPoolModel, restartSplitModel, saveCluster, startSplitModel, stopSplitModel } from '../gpu-pool/pool-controls.ts';
+import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { AS_SOME_CREDITS } from '../settings/setting-readers.ts';
-import { modelsPaneControl } from '../shell/sidebar.ts';
+import { modelsPaneControl, switchView } from '../shell/sidebar.ts';
 import { BYTES_PER_GB, PRICE_PARTS } from './model-facts.ts';
 import { numberIn, setPerModel, typedPrice } from './model-entries.ts';
 import { leastBits, selectedRow } from './model-pane.ts';
@@ -33,6 +34,23 @@ export function mountModelPane() {
   });
 
   $('model-pane').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
+    const splitField = e.target.closest<HTMLInputElement | HTMLSelectElement>('[data-split-setting]');
+    if (splitField) {
+      const key = splitField.dataset.splitSetting;
+      if (key === 'pipeline_swarm') {
+        const repo = splitField.dataset.poolRepo || getState().selectedPoolRepo;
+        if (repo) addPoolModel(repo, splitField.value);
+        void saveCluster({ pipeline_swarm: splitField.value });
+      } else if (key === 'split_mode') {
+        const val = splitField.value;
+        if (val === 'all_cloud') void saveCluster({ pipeline_shielded: false, pipeline_all_cloud: true });
+        else if (val === 'off') void saveCluster({ pipeline_shielded: false, pipeline_all_cloud: false });
+        else void saveCluster({ pipeline_shielded: true, pipeline_all_cloud: false });
+      } else if (key === 'pipeline_ram_offload' || key === 'pipeline_symmetric_access') {
+        void saveCluster({ [key]: (splitField as HTMLInputElement).checked });
+      }
+      return;
+    }
     const seedBox = e.target.closest<HTMLInputElement>('[data-toggle-seed]');
     if (seedBox) {
       const name = seedBox.dataset.toggleSeed;
@@ -59,11 +77,36 @@ export function mountModelPane() {
   });
 
   wireCopyButtons($('model-inspector-head'));
-  // The inspector's own chat action does what the toolbar's does.
+  // The inspector's own chat / split action does what the toolbar's does.
   $('model-inspector-actions').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (e.target.closest('[data-inspector-chat]')) $('chat-selected').click();
+    const poolAct = e.target.closest<HTMLElement>('[data-pool-action]');
+    if (poolAct) {
+      if (poolAct.dataset.poolAction === 'start' && poolAct.dataset.poolRepo) void startSplitModel(poolAct.dataset.poolRepo);
+      else if (poolAct.dataset.poolAction === 'stop') void stopSplitModel();
+    }
   });
   $('model-pane').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const poolAct = e.target.closest<HTMLElement>('[data-pool-action]');
+    if (poolAct) {
+      const act = poolAct.dataset.poolAction;
+      if (act === 'start' && poolAct.dataset.poolRepo) return void startSplitModel(poolAct.dataset.poolRepo);
+      if (act === 'stop') return void stopSplitModel();
+      if (act === 'remove' && poolAct.dataset.poolRepo) return void removeSelectedPoolModel(poolAct.dataset.poolRepo);
+    }
+    if (e.target.closest('[data-pool-restart]')) return void restartSplitModel();
+    const liveChatId = e.target.closest<HTMLElement>('[data-pool-open-chat]')?.dataset.poolOpenChat;
+    if (liveChatId) return openLiveChatModel(liveChatId);
+    const poolNav = e.target.closest<HTMLElement>('[data-pool-nav]')?.dataset.poolNav;
+    if (poolNav) return switchView(poolNav);
+    const jumpTab = e.target.closest<HTMLElement>('[data-model-tab]')?.dataset.modelTab;
+    if (jumpTab) {
+      update({ modelTab: jumpTab });
+      modelsPaneControl.expand();
+      return renderModelSelection();
+    }
+    const forgetId = e.target.closest<HTMLElement>('[data-forget]')?.dataset.forget;
+    if (forgetId) return void forgetPoolMachine(forgetId);
     const splitRepo = e.target.closest<HTMLElement>('[data-split-in-pool]')?.dataset.splitInPool;
     if (splitRepo) return void escalateModelToPool(splitRepo);
     const copy = e.target.closest<HTMLElement>('[data-copy]');

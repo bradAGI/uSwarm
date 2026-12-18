@@ -135,8 +135,8 @@ test('UI Choose folder buttons pick and save Swarms model folder and Settings mo
   const page = await app.firstWindow();
   await acceptNotice(page);
 
-  // GPU Pool -> + Add model -> Choose folder for GPU Pool model snapshot (zero typed path!)
-  await page.locator('#nav button[data-view="pool"]').click();
+  // Library -> + Split model -> Choose folder for split model snapshot (zero typed path!)
+  await page.locator('#nav button[data-view="models"][data-filter="all"]').click();
   await page.locator('#pool-add-btn').click();
   await page.locator('[data-pick-target="c-pipeline_model_dir"]').click();
   await stateWhen(node, s => s.settings.pipeline_model_dir === pickedModel);

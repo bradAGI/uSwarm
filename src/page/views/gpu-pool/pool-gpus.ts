@@ -1,10 +1,11 @@
-// GPU Pool › GPUs & layers: each GPU of the selected model's swarm with the layers it holds, as
-// a piece map, and the foot that says how its engine is doing.
+// Split model GPUs & layers + inline Split settings panels (rendered inside Library's inspector).
 import { esc } from '../../shared/ui/escape-html.ts';
 import { badge } from '../../components/badge.ts';
 import { button } from '../../components/button.ts';
 import { percent } from '../../components/download-strip.ts';
-import { $, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { selectInput } from '../../components/form-field.ts';
+import { checkboxChoice } from '../../components/switch.ts';
 import { getState } from '../../store/store.ts';
 import { machineName } from './pool-models.ts';
 import { sortableTable } from '../../components/data-table.ts';
@@ -27,7 +28,7 @@ const GPU_COLUMNS = [
   { key: 'action', label: 'Action', head: 'fit', plain: true },
 ];
 
-export function renderPoolGpus(view: PoolSnapshot) {
+export function buildPoolGpusHtml(view: PoolSnapshot): string {
   const {
     cluster, pipeline, selectedEntry, selectedSwarm, stages, localHw, memTag, peersForSwarm,
     isSelActive, selRunning, selWaiting, selStarting, selStartingHelpers, plannedStages,
@@ -69,11 +70,10 @@ export function renderPoolGpus(view: PoolSnapshot) {
   ];
 
   const selSwarmPeers = peersForSwarm(selectedSwarm);
-  const selModelLow = String(getState().selectedPoolRepo || '').toLowerCase();
+  const selModelLow = String(selectedEntry?.repo || getState().selectedPoolRepo || '').toLowerCase();
   const isWarmPeer = p => Boolean(selModelLow && Array.isArray(p.cached_models) && p.cached_models.some(r => selModelLow.includes(String(r).toLowerCase())));
   const shownGpuPeerIds = new Set();
 
-  // Include paired machines (even if offline) when swarm allows them
   if (selectedSwarm === 'auto' || selectedSwarm === 'private') {
     for (const m of cluster.machines) {
       shownGpuPeerIds.add(m.peer_id);
@@ -106,7 +106,6 @@ export function renderPoolGpus(view: PoolSnapshot) {
     }
   }
 
-  // Online Friends & Public helper peers in this swarm
   for (const p of selSwarmPeers) {
     if (shownGpuPeerIds.has(p.peer_id)) continue;
     shownGpuPeerIds.add(p.peer_id);
@@ -130,36 +129,56 @@ export function renderPoolGpus(view: PoolSnapshot) {
     gpuRows.push({ role: 'Helper', name: p.name, detail: `${p.label} (${p.vram_gb} GB)`, slices, peer: true, layers: layersLabel, share: meta, action: '' });
   }
 
-  // If no remote helper GPUs are online yet, show the automatic swarm slot cleanly
   if (shownGpuPeerIds.size === 0 && (selectedSwarm === 'auto' || selectedSwarm === 'public')) {
     gpuRows.push({ role: 'Public', name: 'Public Swarm GPUs', detail: 'auto-joins idle GPUs for this model', slices: [], peer: true, layers: 'Waiting for peers', share: '<span class="muted">None online</span>', action: '' });
   }
-  const note = selectedEntry ? '' : '<div class="strip"><span class="muted">Available GPUs — add a model above to see its layer split.</span></div>';
-  // In a narrow window each GPU is a card, its name first (table--stack).
-  part('pool-gpu-list').html = note + sortableTable({ id: 'pool-gpus-table', className: 'table--stack', columns: GPU_COLUMNS, rows: gpuRows, row: row => `<tr>
+
+  const tableHtml = sortableTable({ id: 'pool-gpus-table', className: 'table--stack', columns: GPU_COLUMNS, rows: gpuRows, row: row => `<tr>
     <td class="pool-gpu-name" title="${esc(`${row.name} · ${row.detail}`)}"><strong>${esc(row.name)}</strong> <span class="muted">· ${esc(row.detail)}</span></td>
     <td class="fit pool-gpu-role">${esc(row.role)}</td>
     <td class="pool-col-layers"><span class="pool-gpu-layers-cell">${pieceBarHtml(row.slices, row.peer)}<span class="pool-gpu-layers">${esc(row.layers)}</span></span></td>
     <td class="fit pool-gpu-meta">${row.share}</td>
     <td class="fit">${row.action}</td>
   </tr>` });
-  const poolFoot = $('pipeline-engine-state')?.parentElement;
-  if (poolFoot) poolFoot.hidden = !selectedEntry;
 
-  // Show Remove button for any selected model that is not actively running/starting/waiting
-  const removeBtn = $('pool-remove-model');
-  if (removeBtn) {
-    removeBtn.hidden = !selectedEntry || selRunning || selWaiting || (isSelActive && pipeline?.status === 'starting');
-  }
+  const canRemove = Boolean(selectedEntry && !selRunning && !selWaiting && !(isSelActive && pipeline?.status === 'starting'));
+  const footHtml = selectedEntry && engine ? `<div class="pool-pane-foot">
+    <span class="state" data-tone="${esc(engine.tone)}">${esc(engine.label)}</span>
+    <span class="pool-pane-foot__note">${esc(engine.note)}</span>
+    ${engine.privacyDrift ? button({ tip: 'Restart the pool so the new settings take effect', label: 'Restart to apply', small: true, kind: 'primary', data: { poolRestart: true } }) : ''}
+    ${canRemove ? button({ tip: 'Take this model out of splits', label: 'Remove', small: true, id: 'pool-remove-model', data: { poolAction: 'remove', poolRepo: selectedEntry.repo } }) : ''}
+  </div>` : '';
 
-  const cached = Array.isArray(pipeline?.cached_models) ? pipeline.cached_models.length : 0;
-  $('pool-cache-summary').textContent = cached ? `Shard cache: ${cached === 1 ? '1 model' : `${cached} models`} warm on this device` : 'Shard cache: empty';
+  return `<div class="pool-gpu-list">${tableHtml}</div>${footHtml}`;
+}
 
-  if (engine) {
-    $('pipeline-engine-state').dataset.tone = engine.tone;
-    $('pipeline-engine-state').textContent = engine.label;
-    const restartBtn = $('pool-restart-apply');
-    if (restartBtn) restartBtn.hidden = !engine.privacyDrift;
-    $('pipeline-engine-note').textContent = engine.note;
-  }
+// Inline split & privacy settings rendered in Library's inspector for a selected split row.
+export function buildPoolSplitSettingsHtml(view: PoolSnapshot): string {
+  const { settings, groups, selectedEntry, selectedSwarm, publicSwarmEnforced, desiredAllCloud, desiredShielded } = view;
+  if (!selectedEntry) return '';
+  const swarmOptions = [
+    { value: 'auto', label: 'Public + My Devices (Auto)', selected: selectedSwarm === 'auto' },
+    { value: 'public', label: 'Public Swarm only', selected: selectedSwarm === 'public' },
+    { value: 'private', label: 'My paired devices only', selected: selectedSwarm === 'private' },
+    ...groups.map(g => ({ value: g.group_id, label: `Friends: ${g.name}`, selected: selectedSwarm === g.group_id })),
+  ];
+  const privValue = desiredAllCloud ? 'all_cloud' : desiredShielded ? 'standard' : 'off';
+  const privOptions = [
+    { value: 'standard', label: 'Split (Head + Tail local)', selected: privValue === 'standard' },
+    { value: 'off', label: 'One-sided (paired devices only)', selected: privValue === 'off', disabled: publicSwarmEnforced },
+    { value: 'all_cloud', label: 'All Cloud (0 local layers)', selected: privValue === 'all_cloud' },
+  ];
+  return `<div class="form pool-inline-form">
+    <label for="model-split-swarm">Network for this split</label>
+    ${selectInput({ id: 'model-split-swarm', ariaLabel: 'Network for this split', options: swarmOptions, data: { splitSetting: 'pipeline_swarm', poolRepo: selectedEntry.repo } })}
+    <label for="model-split-mode">Layer split mode</label>
+    ${selectInput({ id: 'model-split-mode', ariaLabel: 'Layer split mode', options: privOptions, data: { splitSetting: 'split_mode' } })}
+    <label>Options</label>
+    <div class="choices">
+      ${checkboxChoice({ tip: 'Keep rarely used experts in system RAM so a large mixture-of-experts model fits', label: 'Offload cold MoE experts to system RAM', description: 'Costs nothing when the model fits in GPU memory.', checked: settings.pipeline_ram_offload !== false, data: { splitSetting: 'pipeline_ram_offload' } })}
+      ${checkboxChoice({ tip: 'Machines that lend GPUs may use the pooled model too', label: 'Give contributing machines access to the pooled model', description: 'Every helper serving layers automatically sees the pooled model in its own Chat and API.', checked: Boolean(settings.pipeline_symmetric_access), data: { splitSetting: 'pipeline_symmetric_access' } })}
+    </div>
+    <label>Hardware &amp; cache</label>
+    <div class="inline">${button({ label: 'Open GPU Pool settings', html: icon('pool'), small: true, tip: 'Configure GPU lending, memory cap, shard cache, backend, and cluster logger', data: { poolNav: 'pool' } })}</div>
+  </div>`;
 }

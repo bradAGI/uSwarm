@@ -1,8 +1,6 @@
-// Drawing the GPU Pool view: one model across the owner's own machines. What every pane shares is
-// worked out once (pool-snapshot.ts); each pane draws itself from it.
+// Drawing the GPU Pool hardware monitor view: available GPUs, active split card, memory/cache,
+// cluster tuning, and live cluster logger.
 import { renderPairingBar } from '../cluster/pairing.ts';
-import { renderPoolGeneral } from './pool-general.ts';
-import { renderPoolGpus } from './pool-gpus.ts';
 import { renderPoolLogger } from './pool-logger.ts';
 import { renderPoolMemory } from './pool-memory.ts';
 import { renderLocalModelSelects } from './pool-models.ts';
@@ -16,8 +14,6 @@ export function renderGpuPool() {
   renderPairingBar();
   const view = poolSnapshot();
   renderPoolTable(view);
-  renderPoolGeneral(view);
-  renderPoolGpus(view);
   renderPoolMemory(view);
   renderPoolTuning(view);
   renderPoolLogger(view);

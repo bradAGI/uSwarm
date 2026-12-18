@@ -32,7 +32,13 @@ import { applySettingsSearch } from '../settings/settings-search.ts';
 import { renderGroups } from '../groups/groups-view.ts';
 
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
-export const MODEL_FILTERS = { all: () => true, local: row => row.local, network: row => !row.local, attention: row => copiesOf(row).some(model => getState().attention.models.has(model.model_id)) };
+export const MODEL_FILTERS = {
+  all: () => true,
+  local: row => Boolean(row.local && !row.pool_only),
+  network: row => Boolean(!row.local && !row.pool_only),
+  split: row => Boolean(row.is_split || row.pool_only || row.cluster?.mode === 'pipeline'),
+  attention: row => !row.pool_only && copiesOf(row).some(model => getState().attention.models.has(model.model_id)),
+};
 // Not a view of the models served: models asked for that nobody serves, listed on their own.
 const WANTED = 'wanted';
 export const attentionTotal = () => getState().attention.count + (getState().node?.moderation.error ? 1 : 0);
@@ -67,9 +73,10 @@ const NAV = [
   { view: 'models', filter: 'all', icon: 'all', label: 'Library', tip: 'Every model you can use, here and on the network', brief: 'All', count: () => modelRows().length, badgeAlert: attentionTotal },
   { view: 'models', filter: 'local', icon: 'local', label: 'On this device', tip: 'The models this device serves', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
   { view: 'models', filter: 'network', icon: 'network', label: 'On the network', tip: 'The models peers serve', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
+  { view: 'models', filter: 'split', icon: 'pool', label: 'Split across GPUs', tip: 'Models split across multiple GPUs in your pool', brief: 'Split across GPUs', sub: true, count: () => modelRows().filter(MODEL_FILTERS.split).length },
   { view: 'discover', icon: 'discover', label: 'Get Models', tip: 'Find and download models', status: () => { const n = (getState().node?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} active` : ''; } },
   { heading: 'Network' },
-  { view: 'pool', icon: 'pool', label: 'GPU Pool', tip: 'Run one model across several GPUs', status: poolNavStatus },
+  { view: 'pool', icon: 'pool', label: 'GPU Pool', tip: 'Available GPUs, lending, shard cache, and cluster tuning', status: poolNavStatus },
   { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', tip: 'Your private groups and paired devices', count: () => (getState().node.settings.public_network ? 1 : 0) + (getState().node.groups?.length ?? 0) },
   { view: 'peers', icon: 'peers', label: 'Peers', tip: 'The nodes you are connected to, and how they rank', count: () => getState().node.peers.length },
   { view: 'credits', icon: 'credits', label: 'Activity', tip: 'What you shared and used, by model, peer and day' },
@@ -111,7 +118,7 @@ export function renderNav() {
 }
 
 // The part of a view its name is followed by in Studio's header line ("Library / All models").
-const MODEL_FILTER_NAMES = { all: 'All models', local: 'On this device', network: 'On the network', attention: 'Needs attention' };
+const MODEL_FILTER_NAMES = { all: 'All models', local: 'On this device', network: 'On the network', split: 'Split across GPUs', attention: 'Needs attention' };
 function viewCrumb() {
   const view = getState().currentView;
   if (view === 'models') return MODEL_FILTER_NAMES[getState().modelFilter] ?? '';
@@ -129,7 +136,8 @@ function renderListFeet() {
   const node = getState().node;
   if (!node) return;
   const rows = modelRows();
-  listFoot('models-foot', [plural(rows.length, 'model'), `${rows.filter(MODEL_FILTERS.local).length} on this device`, `${rows.filter(MODEL_FILTERS.network).length} on the network`]);
+  const splits = rows.filter(MODEL_FILTERS.split).length;
+  listFoot('models-foot', [plural(rows.length, 'model'), `${rows.filter(MODEL_FILTERS.local).length} on this device`, `${rows.filter(MODEL_FILTERS.network).length} on the network`, splits ? `${splits} split` : '']);
   const direct = node.peers.filter(peer => peer.connection?.kind === 'direct').length;
   const relayed = node.peers.filter(peer => peer.connection && peer.connection.kind !== 'direct').length;
   listFoot('peers-foot', [plural(node.peers.length, 'peer'), direct ? `${direct} direct` : '', relayed ? `${relayed} relayed` : '']);
@@ -250,6 +258,7 @@ export function switchView(view, filter = getState().modelFilter) {
   }
   if (view === 'models') {
     renderModels();
+    refreshLocalModels();
     if (needsStarter() && !getState().pulling) loadStarter();
   }
   if (view === 'discover') {

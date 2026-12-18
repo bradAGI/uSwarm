@@ -7,7 +7,7 @@ import { stateChip } from '../../components/state-chip.ts';
 import { changeSharing, saveGroupModels } from '../../store/actions/models.ts';
 import { reloadNodeState, sendCommand } from '../../store/actions/node.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
-import { copiesOf, modelRows, rowKey } from '../../store/selectors.ts';
+import { copiesOf, isSplitRow, modelRows, rowKey } from '../../store/selectors.ts';
 import { tag } from '../../components/badge.ts';
 import { copyIconButton } from '../../components/copy-button.ts';
 import { getState, update } from '../../store/store.ts';
@@ -22,13 +22,14 @@ import { licenseName, quantText } from './model-facts.ts';
 import { MODEL_TABS, rangeText, selectedRow } from './model-pane.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import {
-  commonText, modelFacts, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn, shownColumns, shownName, sortedModels,
+  commonText, modelFacts, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn, setTablePoolSnapshot, shownColumns, shownName, sortedModels,
 } from './model-table.ts';
 import { canChatRow } from './row-menu.ts';
 import { mountModelList } from './model-list-controls.ts';
 import { mountModelPane } from './model-pane-controls.ts';
 import { mountStarter, needsStarter, starterPanel } from './starter.ts';
 import { SHARD_ONLY_POOL_PRESETS } from '../gpu-pool/pool-models.ts';
+import { poolEntryMetrics, poolSnapshot } from '../gpu-pool/pool-snapshot.ts';
 import { diskUsage } from '../../shared/ui/disk-usage.ts';
 import { isChosen, noteShownRows, renderBulkBar, selectCell } from './model-bulk.ts';
 import { cardPanel } from './model-card.ts';
@@ -63,6 +64,9 @@ function noModels() {
       ? `<div class="starter-chips"><span class="muted text-11-5">No peer serves this yet — split across GPUs:</span>${poolMatches.map(p => button({ tip: `Split ${p.repo} across multiple GPUs (~${p.gb} GB est. memory)`, label: `${p.repo} (~${p.gb} GB)`, html: icon('pool'), small: true, data: { splitInPool: p.repo } })).join('')}</div>`
       : '';
     return `<p><strong>No models match this search.</strong></p><p>Clear the search box or search in ${button({ tip: 'Find a model to download or split across GPUs', label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>${poolChips}`;
+  }
+  if (getState().modelFilter === 'split') {
+    return `<p><strong>No multi-GPU splits yet.</strong></p><p>Split a large model across your own machines or peers when it does not fit on one GPU.</p><div class="starter-chips">${button({ label: 'Split a model', html: icon('plus'), kind: 'primary', small: true, tip: 'Add a Hugging Face repo or local model folder to split across GPUs', data: { openSplitAdd: true } })}${button({ label: 'Browse Get Models', html: GET_MODELS_ICON, small: true, tip: 'Find a model to download or split across GPUs', id: 'starter-pull-hf' })}${button({ label: 'View available GPUs', html: icon('pool'), small: true, tip: 'Inspect available GPUs, lending, and shard cache in GPU Pool', data: { poolNav: 'pool' } })}</div>`;
   }
   if (needsStarter()) return starterPanel();
   if (getState().modelFilter === 'attention') return '<p><strong>Nothing needs your attention.</strong></p>';
@@ -103,6 +107,14 @@ function networkFilteredRows() {
 }
 
 export function renderModels() {
+  const poolSnap = poolSnapshot();
+  setTablePoolSnapshot(poolSnap);
+  const addSwarmSel = $<HTMLSelectElement>('pool-add-swarm');
+  if (addSwarmSel) {
+    const prev = addSwarmSel.value || poolSnap.settings?.pipeline_swarm || 'auto';
+    part('pool-add-swarm').html = poolSnap.swarmOptsHtml;
+    addSwarmSel.value = poolSnap.validSwarms.includes(prev) ? prev : 'auto';
+  }
   renderModelFilters();
   const isNetwork = getState().modelFilter === 'network';
   $('network-filters').hidden = !isNetwork;
@@ -124,19 +136,20 @@ export function renderModels() {
   const columns = shownColumns();
   part('models-tbody').html = shown.map(({ row, parent }) => {
     const ids = row.listing ? `data-listing-id="${esc(row.listing.listing_id)}"` : `data-model-id="${esc(row.model_id)}"`;
+    const poolAttr = row.pool_repo ? ` data-pool-repo="${esc(row.pool_repo)}"` : '';
     const entryAttr = row.entryId ? ` data-entry="${esc(row.entryId)}"` : '';
     const chosen = isChosen(row) ? ' data-chosen="true"' : '';
-    return `<tr data-key="${esc(rowKey(row))}" ${ids}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}${chosen}>${selectCell(row)}${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
+    return `<tr data-key="${esc(rowKey(row))}" ${ids}${poolAttr}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}${chosen}>${selectCell(row)}${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
   }).join('');
   renderBulkBar();
   renderModelsDisk();
   for (const box of $('models-tbody').querySelectorAll<HTMLInputElement>('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
-  const isStarter = rows.length === 0 && needsStarter();
+  const isStarter = rows.length === 0 && getState().modelFilter !== 'split' && needsStarter();
   $('models-empty').hidden = rows.length > 0;
   $('models-empty').dataset.starter = String(isStarter);
   part('models-empty').html = rows.length ? '' : noModels();
   // Keep the unified table header, toolbar, and bottom inspector consistent across
-  // Library / On this device / On the network even when empty — only hide them for full-width first-run setup.
+  // Library / On this device / On the network / Split across GPUs even when empty — only hide them for full-width first-run setup.
   $('models-table').hidden = isStarter;
   // The detail pane waits until there is a model to show.
   $('models-splitter').hidden = isStarter || rows.length === 0;
@@ -166,19 +179,49 @@ function renderModelsDisk() {
 // Marks the selected row and fills the pane under the list. The rows themselves are left
 // in place, so a double-click still lands on the row its first click selected.
 export function renderModelSelection() {
-  for (const row of $('models-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.key === getState().selectedKey));
-  ($('chat-selected') as HTMLButtonElement).disabled = !canChatRow(selectedRow());
-  if (!['general', 'pricing', 'providers', 'api', 'card'].includes(getState().modelTab)) update({ modelTab: 'general' });
+  const row = selectedRow();
+  if (row?.pool_repo && row.pool_repo !== getState().selectedPoolRepo) {
+    update({ selectedPoolRepo: row.pool_repo });
+  }
+  for (const tr of $('models-tbody').children as HTMLCollectionOf<HTMLElement>) tr.setAttribute('aria-selected', String(tr.dataset.key === getState().selectedKey));
+  ($('chat-selected') as HTMLButtonElement).disabled = !canChatRow(row);
+
+  // Sync Start / Stop split toolbar buttons in Library when viewing or selecting splits.
+  const pipeline = getState().node?.pipeline;
+  const isPipelineLive = Boolean(pipeline && ['running', 'starting', 'waiting'].includes(pipeline.status));
+  const splitSelected = Boolean(row && isSplitRow(row));
+  const activeRepos = new Set([pipeline?.model, pipeline?.waiting?.model, getState().node?.settings?.pipeline_model_dir].filter(Boolean));
+  const isSelActive = Boolean(splitSelected && isPipelineLive && (!row.pool_only || (row.pool_repo && activeRepos.has(row.pool_repo))));
+  const startBtn = $<HTMLButtonElement>('pipeline-start');
+  const stopBtn = $<HTMLButtonElement>('pipeline-stop');
+  if (startBtn?.parentElement && getState().currentView === 'models') {
+    startBtn.parentElement.hidden = !splitSelected && getState().modelFilter !== 'split';
+    startBtn.disabled = !splitSelected || !pipeline || pipeline.status === 'starting' || isSelActive;
+  }
+  if (stopBtn?.parentElement && getState().currentView === 'models') {
+    stopBtn.parentElement.hidden = !splitSelected && !isPipelineLive && getState().modelFilter !== 'split';
+    stopBtn.disabled = !isPipelineLive;
+  }
+
+  // Show split-specific inspector tabs only for split rows; hide inapplicable tabs for stopped splits.
+  const allowedTabs = row?.pool_only
+    ? ['general', 'layers', 'split']
+    : splitSelected
+      ? ['general', 'layers', 'split', 'pricing', 'providers', 'api', 'card']
+      : ['general', 'pricing', 'providers', 'api', 'card'];
+  if (!allowedTabs.includes(getState().modelTab)) update({ modelTab: 'general' });
   for (const tab of $('model-tabs').querySelectorAll<HTMLElement>('[role="tab"]')) {
-    const selected = tab.dataset.tab === getState().modelTab;
+    const visible = allowedTabs.includes(tab.dataset.tab ?? '');
+    tab.hidden = !visible;
+    const selected = visible && tab.dataset.tab === getState().modelTab;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
-  part('model-pane').html = getState().modelTab === 'card' ? cardPanel(selectedRow(), () => {
+  part('model-pane').html = getState().modelTab === 'card' ? cardPanel(row, () => {
     if (getState().modelTab === 'card') renderModelSelection();
   }) : MODEL_TABS[getState().modelTab]();
-  part('model-inspector-head').html = inspectorHead(selectedRow());
-  part('model-inspector-actions').html = inspectorActions(selectedRow());
+  part('model-inspector-head').html = inspectorHead(row);
+  part('model-inspector-actions').html = inspectorActions(row);
   for (const control of $('model-pane').querySelectorAll<HTMLInputElement>('[data-public-override], [data-unshare]')) control.disabled = getState().sharingBusy;
 }
 
@@ -187,6 +230,17 @@ export function renderModelSelection() {
 // it at the top of the inspector; Classic hides it.
 function inspectorHead(row) {
   if (!row) return '';
+  if (row.pool_only) {
+    const m = poolEntryMetrics(row.pool_entry, poolSnapshot(row.pool_repo));
+    const figures = [
+      m.neededGb ? [String(m.neededGb), 'GB est. VRAM'] : null,
+      [String(m.gpuCount), m.gpuCount === 1 ? 'GPU' : 'GPUs'],
+      [m.statusLabel, 'status'],
+    ].filter(Boolean);
+    const stats = figures.length ? `<div class="inspector-head__stats">${figures.map(([value, label]) => `<p><strong>${esc(value)}</strong><span>${esc(label)}</span></p>`).join('')}</div>` : '';
+    const copy = copyIconButton(row.pool_repo, 'Copy the split model\'s ID', { className: 'inspector-head__copy', tip: 'Copy this model\'s repository ID' });
+    return `${copy}<p class="inspector-head__where">${esc(rowRunsOn(row).text)}</p><p class="inspector-head__name">${esc(shownName(row).title)}</p><p class="inspector-head__facts">${modelFacts(row).map(fact => tag(fact)).join('')}</p>${stats}`;
+  }
   const print = copiesOf(row).length === 1 && row.fingerprint ? `<p class="inspector-head__print">${esc(`${row.fingerprint.kind} ${row.fingerprint.value.slice(0, 16)}…`)}</p>` : '';
   const providers = row.local ? copiesOf(row).flatMap(copy => copy.offers ?? []).length : (row.listing?.providers ?? copiesOf(row).flatMap(copy => copy.offers ?? []).length);
   const figures = [
@@ -203,7 +257,16 @@ function inspectorHead(row) {
 
 // The selected model's chat action, held at the foot of the inspector (Studio; Classic has it in the toolbar).
 function inspectorActions(row) {
-  if (!row || !canChatRow(row)) return '';
+  if (!row) return '';
+  if (row.pool_only) {
+    const pipeline = getState().node?.pipeline;
+    const activeRepo = pipeline?.model || getState().node?.settings?.pipeline_model_dir || '';
+    const isActive = row.pool_repo === activeRepo && ['running', 'starting', 'waiting'].includes(pipeline?.status);
+    return isActive
+      ? button({ label: 'Stop split', tip: 'Stop this multi-GPU split', data: { poolAction: 'stop' } })
+      : button({ kind: 'primary', label: 'Start split', tip: 'Run this model across the pooled GPUs', data: { poolAction: 'start', poolRepo: row.pool_repo } });
+  }
+  if (!canChatRow(row)) return '';
   return button({ kind: 'primary', label: 'Chat with model', tip: 'Open a chat with this model', data: { inspectorChat: true } });
 }
 
@@ -292,6 +355,16 @@ export function mountModelsView() {
     switchView('settings');
     showSettingsSection('sharing');
     $('s-moderation_model').focus();
+  });
+  $('models-empty').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    if (e.target.closest('[data-open-split-add]')) {
+      const bar = $('pool-add-bar');
+      bar.hidden = false;
+      $('pool-inline-repo')?.focus();
+      return;
+    }
+    const navTarget = e.target.closest<HTMLElement>('[data-pool-nav]')?.dataset.poolNav;
+    if (navTarget) switchView(navTarget);
   });
   mountStarter();
   mountModelList();

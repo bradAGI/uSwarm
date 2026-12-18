@@ -10,10 +10,10 @@ import { copiesOf, modelRows } from '../../store/selectors.ts';
 import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { showModelMenu } from '../chat/model-picker.ts';
-import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
 import { openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
 import { columnMenuHtml, columnsGearCell, headerCells } from '../../components/data-table.ts';
-import { tag } from '../../components/badge.ts';
+import { badge, tag } from '../../components/badge.ts';
+import { percent } from '../../components/download-strip.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { titleAttr } from '../../components/tooltip.ts';
 import { button } from '../../components/button.ts';
@@ -28,6 +28,19 @@ import { renderModels } from './models-view.ts';
 import { hideRowMenu } from './row-menu.ts';
 import { checkbox } from '../../components/switch.ts';
 import { selectHeadCell } from './model-bulk.ts';
+import { poolModelDisplayName, swarmDisplayName } from '../gpu-pool/pool-models.ts';
+import { poolEntryMetrics, poolSnapshot } from '../gpu-pool/pool-snapshot.ts';
+import type { PoolSnapshot } from '../gpu-pool/pool-snapshot.ts';
+
+let cachedPoolView: PoolSnapshot | null = null;
+export function setTablePoolSnapshot(view: PoolSnapshot | null) {
+  cachedPoolView = view;
+}
+function splitMetricsOf(row) {
+  if (!row?.pool_only || !row.pool_entry) return null;
+  const view = cachedPoolView ?? poolSnapshot();
+  return poolEntryMetrics(row.pool_entry, view);
+}
 
 const sharingRequested = model => model.share_requested || getState().node.groups.some(group => group.shared_models.includes(model.name));
 
@@ -89,7 +102,13 @@ function shareAllCell(row) {
 // A listing of several copies is named by the repository they declare, as a model is by src/shared/models/model-name.ts.
 const listingName = name => ({ ...titleOf(name), full: name, stated: false, served_as: null });
 // What a row or a chat target is shown as: a listing by its repository, a model by what it is known to be.
-export const shownName = target => (target.listing ? listingName(target.listing === true ? target.name : target.listing.name) : modelName(target));
+export const shownName = target => (
+  target.pool_only
+    ? { ...titleOf(poolModelDisplayName(target.pool_repo || target.name)), full: poolModelDisplayName(target.pool_repo || target.name), stated: false, served_as: null }
+    : target.listing
+      ? listingName(target.listing === true ? target.name : target.listing.name)
+      : modelName(target)
+);
 
 export const isFsPath = s => typeof s === 'string' && (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s));
 
@@ -110,13 +129,23 @@ export function nameText(target) {
 }
 
 // A row's facts, each where known: parameters, quantization, format and size.
-export const modelFacts = row => [
-  paramsText(Number(commonText(row, copy => copy.parameters))),
-  commonText(row, quantText),
-  // A file format by its name (GGUF, MLX), as model cards write it.
-  commonText(row, formatOf).replace(/^[a-z]+$/, name => name.toUpperCase()),
-  fmtSize(row.file_bytes),
-].filter(Boolean);
+export const modelFacts = row => {
+  if (row.pool_only) {
+    const m = splitMetricsOf(row);
+    return [
+      m?.neededGb ? `${m.neededGb} GB est.` : '',
+      row.pool_entry ? swarmDisplayName(row.pool_entry.swarm) : '',
+      m?.vramText || '',
+    ].filter(Boolean);
+  }
+  return [
+    paramsText(Number(commonText(row, copy => copy.parameters))),
+    commonText(row, quantText),
+    // A file format by its name (GGUF, MLX), as model cards write it.
+    commonText(row, formatOf).replace(/^[a-z]+$/, name => name.toUpperCase()),
+    fmtSize(row.file_bytes),
+  ].filter(Boolean);
+};
 
 // The same facts as a second line under the name (shown by Studio only; Classic has them as columns).
 export function modelSubline(row) {
@@ -129,6 +158,12 @@ export const openListings = new Set();
 
 // Where a row runs, as { tone, text }: a listing of several copies here or at its providers.
 export function rowRunsOn(row) {
+  if (row.pool_only) {
+    const entry = row.pool_entry;
+    const m = splitMetricsOf(row);
+    const label = `Split · ${swarmDisplayName(entry?.swarm)}`;
+    return { tone: m?.isRunning || entry?.helping ? 'ok' : 'peer', text: label };
+  }
   if (!row.listing) return runsOn(row);
   if (!row.local) return { tone: 'peer', text: plural(row.listing.providers, 'peer') };
   // Copies of one model can sit on different machines: name each once.
@@ -144,7 +179,7 @@ const rowName = row => [shownName(row).title, row.listing ? '' : row.name];
 const priceRangeOf = row => row.price_range ?? Object.fromEntries(['input', 'output'].map(part => [part, { min: row.price[part], max: row.price[part] }]));
 
 function priceCell(row, part) {
-  if (row.seeded_only || row.swarm_only) return `<td class="fit num${part === 'input' ? ' wide' : ''}"><span class="muted">—</span></td>`;
+  if (row.seeded_only || row.swarm_only || row.pool_only) return `<td class="fit num${part === 'input' ? ' wide' : ''}"><span class="muted">—</span></td>`;
   const range = priceRangeOf(row);
   const text = rangeText(range, part, row.local);
   const title = row.typical_price ? titleAttr(`Peers typically ask ${formatCredits(row.typical_price[part])} Swarm Points per million tokens`) : '';
@@ -161,11 +196,18 @@ const MODEL_COLUMNS = [
   {
     key: 'name', label: 'Model', always: true, title: 'The model, then its publisher: a listing\'s copies say which repository their weights come from', sort: rowName,
     cell: (row, child) => {
+      if (row.pool_only) {
+        const entry = row.pool_entry;
+        const warmBadge = entry?.warmPeers > 0 ? ` ${badge('Warm', { ok: true, title: `${plural(entry.warmPeers, 'peer')} already cached shards for this model` })}` : '';
+        const seekingBadge = entry?.seekingPeers > 0 ? ` ${badge('Seeking GPUs', { title: `${plural(entry.seekingPeers, 'peer')} opened this split and is waiting for more GPUs` })}` : '';
+        return `<td class="name" title="${esc(row.pool_repo || row.name)}">${nameHtml(row)} ${tag('Split', { tone: 'peer' })}${warmBadge}${seekingBadge}${modelSubline(row)}</td>`;
+      }
       const open = openListings.has(row.key);
       const toggle = row.listing && row.local
         ? disclosureButton({ expanded: open, what: `the copies of ${row.listing.name}`, data: { expand: row.key } }) : '';
       const copiesBadge = row.listing && !row.local ? ` ${tag(`${copiesOf(row).length} copies`)}` : '';
-      return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${copiesBadge}${rowTransferTag(row)}${modelSubline(row)}</td>`;
+      const splitBadge = row.is_split ? ` ${tag('Split', { tone: 'ok' })}` : '';
+      return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${splitBadge}${copiesBadge}${rowTransferTag(row)}${modelSubline(row)}</td>`;
     },
   },
   {
@@ -173,44 +215,63 @@ const MODEL_COLUMNS = [
     cell: row => `<td class="fit">${stateChip(rowRunsOn(row).text, rowRunsOn(row).tone)}</td>`,
   },
   {
-    key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: row => commonText(row, formatOf),
-    cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${esc(row.bits_per_weight)} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
+    key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: row => (row.pool_only ? '' : commonText(row, formatOf)),
+    cell: row => (row.pool_only ? '<td class="fit wide"><span class="muted">—</span></td>' : `<td class="fit wide"${row.bits_per_weight ? ` title="${esc(row.bits_per_weight)} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`),
   },
   {
-    key: 'quant', label: 'Quant', head: 'fit wide', title: 'How its weights are quantized: read from the model, or as its owner or its providers state it', sort: row => commonText(row, quantText),
-    cell: row => `<td class="fit wide"${row.quantization_stated ? ' title="As you stated it"' : ''}>${esc(commonText(row, quantText)) || '—'}</td>`,
+    key: 'quant', label: 'Quant', head: 'fit wide', title: 'How its weights are quantized: read from the model, or as its owner or its providers state it', sort: row => (row.pool_only ? '' : commonText(row, quantText)),
+    cell: row => (row.pool_only ? '<td class="fit wide"><span class="muted">—</span></td>' : `<td class="fit wide"${row.quantization_stated ? ' title="As you stated it"' : ''}>${esc(commonText(row, quantText)) || '—'}</td>`),
   },
   {
-    key: 'size', label: 'Size', head: 'fit num wide', sort: row => numberSort(row.file_bytes),
-    cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte&#39;s"' : row.size_stated ? ' title="As you stated it"' : ''}>${esc(fmtSize(row.file_bytes) || '—')}</td>`,
+    key: 'size', label: 'Size', head: 'fit num wide', sort: row => (row.pool_only ? numberSort(splitMetricsOf(row)?.neededGb ? splitMetricsOf(row).neededGb * (1024 ** 3) : null) : numberSort(row.file_bytes)),
+    cell: row => {
+      if (row.pool_only) {
+        const gb = splitMetricsOf(row)?.neededGb || 0;
+        return `<td class="fit num wide"${gb ? ' title="Estimated memory needed across GPUs"' : ''}>${gb ? esc(`${gb} GB`) : '—'}</td>`;
+      }
+      return `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte&#39;s"' : row.size_stated ? ' title="As you stated it"' : ''}>${esc(fmtSize(row.file_bytes) || '—')}</td>`;
+    },
   },
   {
-    key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: row => Number(copiesOf(row).every(copy => copy.verified)),
-    cell: row => `<td class="fit wide">${verifiedCell(row.listing ? { verified: row.copies.every(copy => copy.verified) } : row)}</td>`,
+    key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: row => (row.pool_only ? 0 : Number(copiesOf(row).every(copy => copy.verified))),
+    cell: row => (row.pool_only ? '<td class="fit wide"><span class="muted">—</span></td>' : `<td class="fit wide">${verifiedCell(row.listing ? { verified: row.copies.every(copy => copy.verified) } : row)}</td>`),
   },
   {
-    key: 'peers', label: 'Providers', head: 'fit num wide', title: 'Peers that serve it: any of a listing\'s copies, or this exact model besides you', sort: row => row.listing?.providers ?? row.peers ?? 0,
-    cell: row => `<td class="fit num wide">${esc((row.listing?.providers ?? row.peers)?.toLocaleString() ?? '')}</td>`,
+    key: 'peers', label: 'Providers', head: 'fit num wide', title: 'Peers that serve it: any of a listing\'s copies, or this exact model besides you', sort: row => (row.pool_only ? (splitMetricsOf(row)?.gpuCount ?? 0) : (row.listing?.providers ?? row.peers ?? 0)),
+    cell: row => (row.pool_only ? `<td class="fit num wide">${esc(plural(splitMetricsOf(row)?.gpuCount ?? 0, 'GPU'))}</td>` : `<td class="fit num wide">${esc((row.listing?.providers ?? row.peers)?.toLocaleString() ?? '')}</td>`),
   },
   {
-    key: 'copies', label: 'Copies', head: 'fit num wide', title: 'Files of the same weights, at the precisions they are served in', sort: row => copiesOf(row).length,
-    cell: (row, child) => `<td class="fit num wide">${child ? '' : esc(copiesOf(row).length)}</td>`,
+    key: 'copies', label: 'Copies', head: 'fit num wide', title: 'Files of the same weights, at the precisions they are served in', sort: row => (row.pool_only ? 0 : copiesOf(row).length),
+    cell: (row, child) => `<td class="fit num wide">${child || row.pool_only ? '' : esc(copiesOf(row).length)}</td>`,
   },
   {
-    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Swarm Points per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
+    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Swarm Points per million tokens read (used under load)', sort: row => (row.pool_only ? null : priceRangeOf(row).input.min),
     cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'output', label: 'Output / M', head: 'fit num', title: 'Swarm Points per million tokens written (used under load)', sort: row => priceRangeOf(row).output.min,
+    key: 'output', label: 'Output / M', head: 'fit num', title: 'Swarm Points per million tokens written (used under load)', sort: row => (row.pool_only ? null : priceRangeOf(row).output.min),
     cell: row => priceCell(row, 'output'),
   },
   {
-    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => numberSort(row.best_tokens_per_second),
-    cell: row => `<td class="fit num wide">${row.local ? '' : esc(fmtSpeed(row.best_tokens_per_second ?? null))}</td>`,
+    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => (row.pool_only ? numberSort(splitMetricsOf(row)?.speedValue) : numberSort(row.best_tokens_per_second)),
+    cell: row => (row.pool_only ? `<td class="fit num wide">${esc(splitMetricsOf(row)?.speedText ?? '—')}</td>` : `<td class="fit num wide">${row.local ? '' : esc(fmtSpeed(row.best_tokens_per_second ?? null))}</td>`),
   },
   {
-    key: 'loaded', label: 'Status', head: 'fit wide', title: 'Whether the model is ready in memory or waiting to load', sort: row => (row.listing ? '' : loadedOf(row).text),
+    key: 'loaded', label: 'Status', head: 'fit wide', title: 'Whether the model is ready in memory or waiting to load', sort: row => {
+      if (row.pool_only) return splitMetricsOf(row)?.statusLabel || null;
+      if (row.listing) return null;
+      if (row.local && getState().attention.models.has(row.model_id)) return 'Needs check';
+      const loaded = loadedOf(row);
+      if (!loaded.tone) return null;
+      return loaded.tone === 'warm' ? (row.local ? 'Ready' : 'Online') : loaded.text;
+    },
     cell: row => {
+      if (row.pool_only) {
+        const m = splitMetricsOf(row);
+        if (!m) return '<td class="fit wide muted">—</td>';
+        const etaPart = m.timeLeftText !== '—' ? ` <span class="muted mono">${esc(m.timeLeftText)}</span>` : '';
+        return `<td class="fit wide" title="${esc(m.vramText)}"><span class="pool-vram-cell"><span class="pool-bar" data-tone="${m.barTone}"><i data-fill="${esc(percent(Math.max(4, m.barPct)))}"></i></span>${stateChip(m.statusLabel, m.statusTone)}${etaPart}</span></td>`;
+      }
       if (row.listing) return '<td class="fit wide"></td>';
       if (row.local && getState().attention.models.has(row.model_id)) return `<td class="fit wide">${stateChip('Needs check', 'unverified', { title: getState().attention.models.get(row.model_id) })}</td>`;
       const loaded = loadedOf(row);
@@ -221,12 +282,12 @@ const MODEL_COLUMNS = [
     },
   },
   {
-    key: 'license', label: 'License', head: 'fit wide', title: 'The license the model declares', sort: row => commonText(row, licenseName),
-    cell: row => `<td class="fit wide">${esc(commonText(row, licenseName)) || '<span class="muted">unknown</span>'}</td>`,
+    key: 'license', label: 'License', head: 'fit wide', title: 'The license the model declares', sort: row => (row.pool_only ? '' : commonText(row, licenseName)),
+    cell: row => (row.pool_only ? '<td class="fit wide"><span class="muted">—</span></td>' : `<td class="fit wide">${esc(commonText(row, licenseName)) || '<span class="muted">unknown</span>'}</td>`),
   },
   {
-    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: row => (!row.local ? '' : row.listing ? (row.copies.some(sharingRequested) ? 'Shared' : 'Private') : shareState(row).text),
-    cell: row => `<td class="fit">${row.listing ? shareAllCell(row) : shareCell(row)}</td>`,
+    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: row => (!row.local || row.pool_only ? '' : row.listing ? (row.copies.some(sharingRequested) ? 'Shared' : 'Private') : shareState(row).text),
+    cell: row => `<td class="fit">${row.pool_only ? '<span class="muted">—</span>' : row.listing ? shareAllCell(row) : shareCell(row)}</td>`,
   },
 ];
 
@@ -273,7 +334,6 @@ export function closeAllMenus() {
   hideColumnMenu(false);
   hidePeerColumnMenu(false);
   hideRowMenu(false);
-  hidePoolRowMenu(false);
   closeFilterPopovers();
 }
 
@@ -302,6 +362,7 @@ export function renderModelFilters() {
     { filter: 'all', label: 'All', tip: 'Show every model, here and on the network', count: modelRows().length },
     { filter: 'local', label: 'On this device', tip: 'Show only the models this device serves', count: modelRows().filter(MODEL_FILTERS.local).length },
     { filter: 'network', label: 'On the network', tip: 'Show only the models peers serve', count: modelRows().filter(MODEL_FILTERS.network).length },
+    { filter: 'split', label: 'Split across GPUs', tip: 'Show models split across multiple GPUs', count: modelRows().filter(MODEL_FILTERS.split).length },
   ];
   if (attn > 0 || getState().modelFilter === 'attention') {
     filters.push({ filter: 'attention', label: 'Needs attention', tip: 'Show the models that need you to do something', count: attn, alert: true });

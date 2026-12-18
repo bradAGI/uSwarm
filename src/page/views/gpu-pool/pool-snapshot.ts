@@ -4,16 +4,18 @@
 // (pool-table.ts, pool-general.ts, pool-gpus.ts, pool-memory.ts, pool-tuning.ts, pool-logger.ts).
 import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
-import { loadDismissedPoolModels, loadPoolModels } from '../../store/gpu-pool-models.ts';
+import { collectPoolEntries } from '../../store/gpu-pool-models.ts';
+import type { PoolModelEntry } from '../../store/gpu-pool-models.ts';
 import { getState, update } from '../../store/store.ts';
 import { ENGINE_STATES, estimateModelGb, machineName, poolModelDisplayName, SHARD_ONLY_POOL_PRESETS, swarmDisplayName } from './pool-models.ts';
 
 // Selects another model when the one selected is no longer in the pool.
-export function poolSnapshot() {
-  const { cluster, settings, pipeline } = getState().node;
+export function poolSnapshot(overrideRepo?: string) {
+  const node = getState().node;
+  const { cluster, settings, pipeline } = node;
 
   // Swarm dropdowns (Add bar + Memory & privacy tab)
-  const groups = getState().node.groups ?? [];
+  const groups = node.groups ?? [];
   const swarmOptsHtml = [
     '<option value="auto">Public + My Devices (Auto)</option>',
     '<option value="public">Public Swarm only</option>',
@@ -25,77 +27,14 @@ export function poolSnapshot() {
   // Toolbar Lend GPU pill (Off / Friends / Public)
   const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
 
-  // Build REAL model-swarm rows only: user-added models, active/waiting pipeline,
-  // sessions this device is currently seeding, and live warm swarms advertised by connected peers.
-  const savedModels = loadPoolModels();
-  // Models the owner took off the list stay off, even while a peer still advertises them warm.
-  const dismissedModels = loadDismissedPoolModels();
-  const configuredRepo = (settings.pipeline_model_dir || '').trim();
-  const activePipelineRepo = (pipeline?.status && pipeline.status !== 'stopped' && pipeline.status !== 'failed')
-    ? (configuredRepo || pipeline.waiting?.model || pipeline.model || '')
-    : '';
-  const poolMap = new Map();
-  const upsertRow = (repo, swarm, flags: { userAdded?: boolean; helping?: boolean; warmPeers?: number; seekingPeers?: number; seekingNeededGb?: number; seekingHaveGb?: number } = {}) => {
-    const clean = String(repo || '').trim();
-    if (!clean) return;
-    const key = clean.toLowerCase();
-    const prev = poolMap.get(key);
-    if (prev) {
-      if (flags.userAdded) prev.userAdded = true;
-      if (flags.helping) prev.helping = true;
-      if (flags.warmPeers) prev.warmPeers = Math.max(prev.warmPeers || 0, flags.warmPeers);
-      if (flags.seekingPeers) prev.seekingPeers = (prev.seekingPeers || 0) + flags.seekingPeers;
-      if (flags.seekingNeededGb) prev.seekingNeededGb = Math.max(prev.seekingNeededGb || 0, flags.seekingNeededGb);
-      if (flags.seekingHaveGb) prev.seekingHaveGb = Math.max(prev.seekingHaveGb || 0, flags.seekingHaveGb);
-      return;
-    }
-    poolMap.set(key, {
-      repo: clean,
-      swarm: swarm || 'auto',
-      userAdded: Boolean(flags.userAdded),
-      helping: Boolean(flags.helping),
-      warmPeers: flags.warmPeers || 0,
-      seekingPeers: flags.seekingPeers || 0,
-      seekingNeededGb: flags.seekingNeededGb || 0,
-      seekingHaveGb: flags.seekingHaveGb || 0,
-    });
-  };
-  if (activePipelineRepo) upsertRow(activePipelineRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
-  else if (configuredRepo && !dismissedModels.has(configuredRepo.toLowerCase())) upsertRow(configuredRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
-  for (const h of (pipeline?.helping ?? [])) {
-    if (h?.model) upsertRow(h.model, 'auto', { helping: true });
-  }
-  for (const m of savedModels) upsertRow(m.repo, m.swarm, { userAdded: true });
-  // Discover real peer-seeded (warm-cached) model swarms and peers actively waiting for GPUs
-  const warmCounts = new Map();
-  for (const p of getState().node.peers) {
-    if (p.gpu_pool?.public || p.gpu_pool?.private) {
-      for (const r of (p.gpu_pool.cached_models ?? [])) {
-        const clean = String(r || '').trim();
-        if (!clean) continue;
-        warmCounts.set(clean, (warmCounts.get(clean) || 0) + 1);
-      }
-    }
-    const seeking = p.gpu_pool?.seeking;
-    if (seeking?.model) {
-      const peerSwarm = p.gpu_pool.public ? 'auto' : (p.groups?.[0] || 'private');
-      upsertRow(seeking.model, peerSwarm, {
-        seekingPeers: 1,
-        seekingNeededGb: Number(seeking.needed_gb) || 0,
-        seekingHaveGb: Number(seeking.have_gb) || 0,
-      });
-    }
-  }
-  for (const [repo, count] of warmCounts) {
-    const key = repo.toLowerCase();
-    if (dismissedModels.has(key) && !poolMap.has(key)) continue;
-    upsertRow(repo, 'auto', { warmPeers: count });
-  }
-  const poolModels = [...poolMap.values()];
-  if (!getState().selectedPoolRepo || !poolModels.some(m => m.repo === getState().selectedPoolRepo)) {
+  const { configuredRepo, activePipelineRepo, entries: poolModels } = collectPoolEntries(node);
+  const targetRepo = overrideRepo || getState().selectedPoolRepo;
+  if (!overrideRepo && (!targetRepo || !poolModels.some(m => m.repo === targetRepo))) {
     update({ selectedPoolRepo: activePipelineRepo || poolModels[0]?.repo || '' });
   }
-  const selectedEntry = poolModels.find(m => m.repo === getState().selectedPoolRepo) || null;
+  const effectiveRepo = overrideRepo || getState().selectedPoolRepo;
+  const selectedEntry = poolModels.find(m => m.repo === effectiveRepo)
+    || (overrideRepo ? { repo: overrideRepo, swarm: settings.pipeline_swarm || 'auto', userAdded: true, helping: false, warmPeers: 0, seekingPeers: 0, seekingNeededGb: 0, seekingHaveGb: 0 } : null);
   const selectedSwarm = selectedEntry?.swarm || settings.pipeline_swarm || 'auto';
 
   // Compute local & peer VRAM capacity helpers
@@ -146,7 +85,7 @@ export function poolSnapshot() {
   const selStarting = isSelActive && pipeline?.status === 'starting';
   const selStartingHelpers = new Set(selStarting ? (pipeline?.starting?.helpers ?? []) : []);
   const plannedStages = selStarting && Array.isArray(pipeline?.starting?.planned_stages) ? pipeline.starting.planned_stages : [];
-  const selPreset = SHARD_ONLY_POOL_PRESETS.find(p => p.repo.toLowerCase() === String(getState().selectedPoolRepo).toLowerCase());
+  const selPreset = SHARD_ONLY_POOL_PRESETS.find(p => p.repo.toLowerCase() === String(effectiveRepo || '').toLowerCase());
   const totalLayers = selRunning
     ? stages.reduce((max, s) => Math.max(max, Number(s.end_layer) || 0), 0)
     : (selStarting && Number(pipeline?.starting?.num_layers) > 0
@@ -247,3 +186,113 @@ export function poolSnapshot() {
 }
 
 export type PoolSnapshot = ReturnType<typeof poolSnapshot>;
+
+// Per-entry split metrics shared by Library's unified table and GPU Pool's active split banner.
+export function poolEntryMetrics(entry: PoolModelEntry, view: PoolSnapshot) {
+  const { settings, pipeline, configuredRepo, activePipelineRepo, stages, localVramGb, peersForSwarm } = view;
+  const isRowActive = Boolean(activePipelineRepo && (entry.repo === activePipelineRepo || entry.repo === configuredRepo));
+  const isRunning = isRowActive && pipeline?.status === 'running';
+  const isStarting = isRowActive && pipeline?.status === 'starting';
+  const isWaiting = isRowActive && pipeline?.status === 'waiting';
+  const isFailed = Boolean(pipeline?.status === 'failed' && (entry.repo === configuredRepo || entry.repo === activePipelineRepo));
+  const swarmPeers = peersForSwarm(entry.swarm);
+  const startingHelperIds = new Set(isStarting ? (pipeline?.starting?.helpers ?? []) : []);
+  const freePeers = swarmPeers.filter(p => !p.busy || startingHelperIds.has(p.peer_id));
+  const activeRemoteStages = isRunning ? stages.filter(s => s.role === 'remote' || s.role === 'remote-head') : [];
+  const peerVramGb = isRunning
+    ? activeRemoteStages.reduce((sum, s) => sum + Math.round((s.vram_mb || 24576) / 1024), 0)
+    : freePeers.reduce((sum, p) => sum + p.vram_gb, 0);
+  const rowAllCloud = isRunning ? Boolean(pipeline?.all_cloud) : Boolean(settings.pipeline_all_cloud);
+  const availGb = Math.max(rowAllCloud ? peerVramGb : (localVramGb + peerVramGb), entry.seekingHaveGb || 0);
+  const rawNeededGb = estimateModelGb(entry.repo, isRowActive ? pipeline : null) || (entry.seekingNeededGb || 0);
+  const isInt4Running = isRunning && stages.some(s => s.quantized_bits === 4);
+  const neededGb = isInt4Running && rawNeededGb > 0 ? Math.max(1, Math.round(rawNeededGb * 0.5)) : rawNeededGb;
+  const pct = neededGb > 0 ? Math.min(100, Math.round((availGb / neededGb) * 100)) : 100;
+  const readyEnough = isRunning || !neededGb || availGb >= neededGb;
+  const fmtDurationShort = (sec: number) => {
+    if (!(sec > 0)) return '';
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m < 60) return `${m}m ${s}s`;
+    return `${Math.floor(m / 60)}h ${m % 60}m`;
+  };
+  const spRow = isStarting ? pipeline?.starting?.progress : null;
+  const isRowDownloading = Boolean(spRow && (spRow.total_files > 0 || spRow.bytes_total > 0));
+  const dlPct = isRowDownloading
+    ? (spRow.bytes_total > 0
+        ? Math.min(99, Math.max(1, Math.round((spRow.bytes_done / spRow.bytes_total) * 100)))
+        : Math.min(99, Math.round((spRow.done_files / Math.max(1, spRow.total_files)) * 100)))
+    : 0;
+  const barPct = isRowDownloading ? dlPct : pct;
+  const barTone = isRowDownloading ? 'wait' : (readyEnough ? 'ok' : 'wait');
+  const compactDlSize = (done: number, total: number) => total >= 1e9
+    ? `${(done / 1e9).toFixed(1)}/${(total / 1e9).toFixed(1)} GB`
+    : `${fmtSize(done)}${total > 0 ? `/${fmtSize(total)}` : ''}`;
+  const vramText = isRowDownloading
+    ? `${dlPct}% · ${compactDlSize(spRow.bytes_done || 0, spRow.bytes_total || 0)}`
+    : (neededGb > 0 ? `${pct}% · ${availGb}/${neededGb} GB` : `${availGb} GB ready`);
+  const gpuCount = isRunning
+    ? Math.max(1, (rowAllCloud ? 0 : 1) + activeRemoteStages.length)
+    : (rowAllCloud ? freePeers.length : 1 + freePeers.length);
+
+  let statusTone = '';
+  let statusLabel = 'Ready to start';
+  let statusKey = 'ready';
+  let timeLeftText = '—';
+  let etaSeconds: number | null = null;
+  if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; statusKey = 'running'; }
+  else if (isStarting) {
+    statusTone = 'peer';
+    statusKey = 'starting';
+    if (isRowDownloading) {
+      statusLabel = spRow.total_files > 0 ? `Downloading (${spRow.done_files || 0}/${spRow.total_files})` : 'Downloading';
+      const etaSec = spRow.eta_s > 0
+        ? Math.ceil(spRow.eta_s)
+        : (spRow.bps > 0 && spRow.bytes_total > spRow.bytes_done ? Math.ceil((spRow.bytes_total - spRow.bytes_done) / spRow.bps) : 0);
+      timeLeftText = etaSec > 0 ? fmtDurationShort(etaSec) : 'Estimating…';
+      etaSeconds = etaSec > 0 ? etaSec : null;
+    } else if (pipeline?.starting?.phase === 'loading') {
+      statusLabel = 'Loading onto GPUs…';
+      timeLeftText = '~30s';
+      etaSeconds = 30;
+    } else {
+      statusLabel = 'Probing GPUs…';
+      timeLeftText = 'Starting…';
+    }
+  } else if (isWaiting || entry.seekingPeers > 0) {
+    statusTone = 'unverified';
+    statusLabel = 'Waiting for GPUs';
+    statusKey = 'waiting';
+  } else if (entry.helping) {
+    statusTone = 'ok';
+    statusLabel = 'Seeding layers';
+    statusKey = 'seeding';
+  } else if (isFailed) {
+    statusTone = 'err';
+    statusLabel = 'Failed';
+    statusKey = 'short';
+  } else if (readyEnough) {
+    statusTone = 'ok';
+    statusLabel = 'Ready to start';
+  } else {
+    statusTone = 'kept';
+    statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`;
+    statusKey = 'short';
+  }
+
+  const speedValue = isRunning && pipeline?.metrics?.tokens_per_second
+    ? Number(pipeline.metrics.tokens_per_second)
+    : isRowDownloading && spRow.bps > 0 ? Number(spRow.bps) : null;
+  const speedText = isRunning && pipeline?.metrics?.tokens_per_second
+    ? `${pipeline.metrics.tokens_per_second} tok/s`
+    : isRowDownloading && spRow.bps > 0
+      ? `${fmtSize(spRow.bps)}/s`
+      : '—';
+
+  return {
+    isRowActive, isRunning, isStarting, isWaiting, isFailed, isRowDownloading,
+    availGb, neededGb, pct, dlPct, barPct, barTone, vramText, gpuCount,
+    statusTone, statusLabel, statusKey, timeLeftText, etaSeconds, speedValue, speedText,
+  };
+}

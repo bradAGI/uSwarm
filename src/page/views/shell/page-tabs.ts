@@ -10,7 +10,7 @@ const PANELS: Record<string, (tab: HTMLElement) => HTMLElement | null> = {
   'model-tabs': () => $('model-pane'),
   'discover-tabs': () => $('discover-detail'),
   'swarms-pane-tabs': () => $('swarms-detail'),
-  'pool-tabs': tab => $({ general: 'pool-general-panel', details: 'pool-detail-panel', memory: 'pool-memory-panel', advanced: 'pool-advanced-panel', logger: 'pool-logger-panel' }[tab.dataset.poolTab]),
+  'pool-tabs': tab => $({ memory: 'pool-memory-panel', advanced: 'pool-advanced-panel', logger: 'pool-logger-panel' }[tab.dataset.poolTab]),
   'peer-tabs': () => $('peer-pane'),
   'activity-tabs': () => $('activity-table'),
   'settings-tabs': tab => $(`settings-panel-${tab.dataset.section}`),

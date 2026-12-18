@@ -3,7 +3,7 @@ import { deleteModel, downloadModel } from '../../store/actions/models.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { fmtSize } from '../../lib/format.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
-import { chatTargetOf, copiesOf } from '../../store/selectors.ts';
+import { chatTargetOf, copiesOf, isSplitRow } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { menuItem, menuSeparator, openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
@@ -11,8 +11,8 @@ import { writeClipboard } from '../../components/copy-button.ts';
 import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
-import { escalateModelToPool } from '../gpu-pool/pool-controls.ts';
-import { splitRepoForModel } from '../gpu-pool/pool-models.ts';
+import { escalateModelToPool, openLiveChatModel, removeSelectedPoolModel, startSplitModel, stopSplitModel } from '../gpu-pool/pool-controls.ts';
+import { findLivePoolMatch, splitRepoForModel } from '../gpu-pool/pool-models.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
@@ -20,15 +20,15 @@ import { canReveal, loadAction, loadModel, revealRow, unloadModel } from './mode
 import { closeAllMenus, rowSharing } from './model-table.ts';
 import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 
-// Whether a row can be chatted with: at least one of its copies supports chat.
+// Whether a row can be chatted with: at least one of its copies supports chat (never a stopped split).
 export function canChatRow(row) {
-  if (!row) return false;
+  if (!row || row.pool_only) return false;
   return copiesOf(row).some(copy => (Array.isArray(copy.capabilities) ? copy.capabilities.includes('chat') : copy.capabilities?.chat !== false));
 }
 
 // Toggles sharing for a local model or listing row, whether or not the Sharing column is visible.
 export function toggleRowSharing(row, fromMenu = false) {
-  if (!row?.local || getState().sharingBusy) return false;
+  if (!row?.local || row.pool_only || getState().sharingBusy) return false;
   const { requested, additions, all } = rowSharing(row);
   if (additions.length) {
     saveSharing(null, { shared_models: [...new Set([...getState().node.settings.shared_models, ...additions])] });
@@ -49,25 +49,48 @@ export function showRowMenu(x, y, row) {
   if (!row) return;
   closeAllMenus();
   const menu = $('row-menu');
+  if (row.pool_only) {
+    const repo = row.pool_repo || row.name;
+    const pipeline = getState().node?.pipeline;
+    const activeRepo = pipeline?.model || getState().node?.settings?.pipeline_model_dir || '';
+    const isActive = (repo === activeRepo || repo === pipeline?.waiting?.model) && ['running', 'starting', 'waiting'].includes(pipeline?.status);
+    const liveMatch = findLivePoolMatch(repo);
+    const items = [
+      liveMatch ? menuItem({ tip: `Chat with ${liveMatch.name} on ${liveMatch.source} without downloading`, label: 'Open live model in Chat', html: icon('chat'), tone: 'primary', data: { rowAct: 'pool-live-chat', val: liveMatch.modelId } }) : '',
+      isActive
+        ? menuItem({ tip: 'Stop this multi-GPU split', label: 'Stop split', html: icon('stop'), data: { rowAct: 'pool-stop' } })
+        : menuItem({ tip: 'Run this model across the pooled GPUs', label: 'Start split', html: icon('play'), tone: liveMatch ? undefined : 'primary', data: { rowAct: 'pool-start', val: repo } }),
+      menuItem({ tip: 'Inspect which GPUs hold each layer', label: 'Inspect GPUs & layers', html: icon('pool'), data: { rowAct: 'pool-layers' } }),
+      menuSeparator(),
+      menuItem({ tip: 'Copy this model\'s repository ID', label: 'Copy model ID', data: { rowAct: 'copy-id', val: repo } }),
+      menuSeparator(),
+      menuItem({ label: 'Remove from splits', shortcut: '⌫', tone: 'danger', data: { rowAct: 'pool-remove', val: repo }, disabled: isActive, tip: isActive ? 'Stop this split before removing it' : 'Take this model out of splits' }),
+    ].filter(Boolean);
+    openContextMenu(menu, items.join(''), x, y);
+    return;
+  }
   const target = chatTargetOf(row);
   const chatable = canChatRow(row);
+  const runningSplit = isSplitRow(row);
   const { requested, additions } = rowSharing(row);
   const canShare = !getState().sharingBusy && (requested.length || additions.length);
   const canSeedToggle = row.local && !row.listing && row.shareable && (row.seeded_only || row.can_seed_files);
   const isSeedEnabled = canSeedToggle && !row.seeding_disabled;
   const hubRepo = row.listing?.base ?? (row.converted_from || row.repository || (row.fingerprint?.kind === REVISION_KIND ? row.fingerprint.value.split('@')[0] : null));
-  const splitTarget = !row.cluster ? splitRepoForModel(row) : null;
+  const splitTarget = !row.cluster && !runningSplit ? splitRepoForModel(row) : null;
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
   const load = loadAction(row);
   const items = [
     chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
+    runningSplit ? menuItem({ tip: 'Stop this multi-GPU split', label: 'Stop split', html: icon('stop'), data: { rowAct: 'pool-stop' } }) : '',
+    runningSplit ? menuItem({ tip: 'Inspect which GPUs hold each layer', label: 'Inspect GPUs & layers', html: icon('pool'), data: { rowAct: 'pool-layers' } }) : '',
     load ? menuItem({ tip: load.tip, label: load.label, html: icon(load.act === 'load' ? 'play' : 'stop'), data: { rowAct: load.act } }) : '',
     canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
-    splitTarget ? menuItem({ tip: 'Split this model across multiple GPUs in GPU Pool', label: 'Split across GPUs', html: icon('pool'), data: { rowAct: 'split-pool', val: splitTarget.repo } }) : '',
+    splitTarget ? menuItem({ tip: 'Split this model across multiple GPUs', label: 'Split across GPUs', html: icon('pool'), data: { rowAct: 'split-pool', val: splitTarget.repo } }) : '',
     canShare ? menuItem({ tip: additions.length ? 'Offer the copies that may be shared to public peers; private group grants stay as they are' : 'Stop offering it to peers and to your private groups', label: additions.length ? 'Share eligible models publicly' : 'Make private', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
     canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over iroh P2P' : 'Let peers download its verified files over iroh P2P', label: isSeedEnabled ? 'Pause P2P file seeding' : 'Enable P2P file seeding', data: { rowAct: 'toggle-seed' } }) : '',
-    (chatable || load || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
+    (chatable || runningSplit || load || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
     menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy API model ID', data: { rowAct: 'copy-id', val: target } }),
     !row.listing && row.verified ? menuItem({ tip: 'Copy the hash that identifies its exact weights', label: 'Copy fingerprint', data: { rowAct: 'copy-fp', val: fullFingerprint(row.fingerprint) } }) : '',
     menuItem({ tip: 'Show code that calls this model through the API', label: 'Show API snippet', data: { rowAct: 'api' } }),
@@ -128,7 +151,15 @@ export function mountRowMenu() {
     if (!row) return;
     const act = item.dataset.rowAct;
     if (act === 'chat' && canChatRow(row)) chatWith(chatTargetOf(row));
-    else if (act === 'load') void loadModel(row, null, renderModelsAlert);
+    else if (act === 'pool-live-chat' && item.dataset.val) openLiveChatModel(item.dataset.val);
+    else if (act === 'pool-start' && item.dataset.val) void startSplitModel(item.dataset.val);
+    else if (act === 'pool-stop') void stopSplitModel();
+    else if (act === 'pool-remove' && item.dataset.val) void removeSelectedPoolModel(item.dataset.val);
+    else if (act === 'pool-layers') {
+      update({ modelTab: 'layers' });
+      modelsPaneControl.expand();
+      renderModelSelection();
+    } else if (act === 'load') void loadModel(row, null, renderModelsAlert);
     else if (act === 'unload') void unloadModel(null, renderModelsAlert);
     else if (act === 'reveal') void revealRow(row, renderModelsAlert);
     else if (act === 'split-pool' && item.dataset.val) void escalateModelToPool(item.dataset.val);

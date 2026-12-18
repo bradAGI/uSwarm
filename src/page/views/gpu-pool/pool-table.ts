@@ -1,42 +1,126 @@
-// GPU Pool: the toolbar (the network a model is added on, Lend GPU, Start, Stop, Chat) and the
-// list of models in the pool, one row each, with how much of each model the pool's GPUs hold.
+// GPU Pool hardware monitor: active multi-GPU split summary card and the Available GPUs table
+// (local device + paired machines + connected peers with their VRAM, lending mode, and live job).
 import { esc } from '../../shared/ui/escape-html.ts';
 import { badge } from '../../components/badge.ts';
-import { percent } from '../../components/download-strip.ts';
+import { button } from '../../components/button.ts';
+import { icon } from '../../components/icon.ts';
 import { $, part } from '../../components/dom.ts';
 import { sortableHead, sortedRows } from '../../components/data-table.ts';
 import { numberSort, rankSort, textSort } from '../../shared/ui/table-sort.ts';
 import { stateChip } from '../../components/state-chip.ts';
-import { fmtSize, plural } from '../../lib/format.ts';
+import { peerName, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
-import { estimateModelGb, poolModelDisplayName, savingCluster, swarmDisplayName } from './pool-models.ts';
+import { buildPoolPiecesHtml } from './pool-general.ts';
+import { machineName, poolModelDisplayName, savingCluster } from './pool-models.ts';
+import { poolEntryMetrics } from './pool-snapshot.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
 
-// A model's state in the pool, in the order the Status column sorts: running first, then on its
-// way, then waiting, then ready, then short of memory.
-const STATUS_ORDER = rankSort(['running', 'starting', 'waiting', 'seeding', 'ready', 'short']);
-interface PoolRow { html: string; name: string; network: string; ready: number; status: string; gpus: number; speed: number | null; eta: number | null }
-const POOL_COLUMNS = [
-  { key: 'model', label: 'Model', sort: (row: PoolRow) => textSort(row.name) },
-  { key: 'network', label: 'Network', head: 'fit wide pool-col-network', sort: (row: PoolRow) => textSort(row.network) },
-  { key: 'vram', label: 'VRAM ready', head: 'pool-col-vram', title: 'How much of the model the GPUs at hand can hold', sort: (row: PoolRow) => row.ready },
-  { key: 'status', label: 'Status', head: 'fit pool-col-status', sort: (row: PoolRow) => STATUS_ORDER(row.status) },
-  { key: 'gpus', label: 'GPUs', head: 'fit num wide pool-col-gpus', sort: (row: PoolRow) => row.gpus },
-  { key: 'speed', label: 'Speed', head: 'fit num pool-col-speed', title: 'Tokens per second while running, bytes per second while downloading', sort: (row: PoolRow) => numberSort(row.speed) },
-  { key: 'eta', label: 'Time left', head: 'fit num wide pool-col-eta', sort: (row: PoolRow) => numberSort(row.eta) },
+interface AvailableGpuRow {
+  html: string;
+  machine: string;
+  runtime: string;
+  vramGb: number;
+  lending: string;
+  activityRank: string;
+}
+
+const LENDING_ORDER = rankSort(['public', 'friends', 'devices', 'off', 'offline']);
+const ACTIVITY_ORDER = rankSort(['serving', 'split', 'helping', 'idle', 'offline']);
+
+const GPU_MONITOR_COLUMNS = [
+  { key: 'machine', label: 'Machine & GPU', sort: (row: AvailableGpuRow) => textSort(row.machine) },
+  { key: 'runtime', label: 'Runtime', head: 'fit wide', sort: (row: AvailableGpuRow) => textSort(row.runtime) },
+  { key: 'vram', label: 'VRAM', head: 'fit num', title: 'Memory available for multi-GPU splits', sort: (row: AvailableGpuRow) => numberSort(row.vramGb) },
+  { key: 'lending', label: 'Lending', head: 'fit', title: 'Who may borrow this GPU', sort: (row: AvailableGpuRow) => LENDING_ORDER(row.lending) },
+  { key: 'activity', label: 'Current activity', head: 'pool-col-activity', title: 'What this machine is serving or helping with right now', sort: (row: AvailableGpuRow) => ACTIVITY_ORDER(row.activityRank) },
+  { key: 'action', label: 'Action', head: 'fit', plain: true },
 ];
+
+// Finds the best live chatable model a specific peer (or this device) is currently serving.
+function liveModelForPeer(peerId: string | null): { modelId: string; name: string; tps: number | null } | null {
+  const node = getState().node;
+  if (!node) return null;
+  if (peerId === null) {
+    const pipeUrl = node.pipeline?.url || '';
+    for (const engine of (node.engines ?? [])) {
+      if (pipeUrl && engine.url === pipeUrl) continue;
+      const first = (engine.models ?? []).find(m => m?.name && (Array.isArray(m.capabilities) ? m.capabilities.includes('chat') : m.capabilities?.chat !== false));
+      if (first) return { modelId: first.model_id, name: first.name, tps: null };
+    }
+    return null;
+  }
+  let best: { modelId: string; name: string; tps: number | null } | null = null;
+  for (const m of (node.network_models ?? [])) {
+    const offer = (m.offers ?? []).find(o => o.peer_id === peerId);
+    if (!offer) continue;
+    const tps = offer.tokens_per_second > 0 ? Math.round(offer.tokens_per_second) : null;
+    if (!best || (tps ?? -1) > (best.tps ?? -1)) {
+      best = { modelId: m.model_id, name: m.name, tps };
+    }
+  }
+  return best;
+}
+
+function renderActiveSplitCard(view: PoolSnapshot, totalGpus: number, totalVramGb: number) {
+  const { pipeline, activePipelineRepo, poolModels, stages } = view;
+  const helping = pipeline?.helping ?? [];
+  const activeEntry = activePipelineRepo
+    ? poolModels.find(e => e.repo === activePipelineRepo) ?? { repo: activePipelineRepo, swarm: view.settings?.pipeline_swarm || 'auto', userAdded: true, helping: false, warmPeers: 0, seekingPeers: 0, seekingNeededGb: 0, seekingHaveGb: 0 }
+    : null;
+  if (activeEntry && pipeline && ['running', 'starting', 'waiting'].includes(pipeline.status)) {
+    const m = poolEntryMetrics(activeEntry, view);
+    const activeSnap = { ...view, selectedEntry: activeEntry, isSelActive: true, selRunning: pipeline.status === 'running', selStarting: pipeline.status === 'starting', selWaiting: pipeline.status === 'waiting' };
+    const pieces = buildPoolPiecesHtml(activeSnap);
+    const liveLocal = pipeline.status === 'running'
+      ? (getState().node?.engines ?? []).find(e => pipeline.url && e.url === pipeline.url)?.models?.[0]
+      : null;
+    const speedPart = m.speedText !== '—' ? ` · ${m.speedText}` : '';
+    const etaPart = m.timeLeftText !== '—' ? ` · ${m.timeLeftText} left` : '';
+    part('pool-active-card').html = `<div class="pool-active-card__head">
+        <div class="pool-active-card__title">
+          <span class="pool-active-card__label">Active split</span>
+          <strong>${esc(poolModelDisplayName(activeEntry.repo))}</strong>
+          ${stateChip(`${m.statusLabel}${speedPart}${etaPart}`, m.statusTone)}
+          <span class="muted mono">${esc(plural(stages.length || m.gpuCount, 'stage'))}</span>
+        </div>
+        <div class="pool-active-card__actions">
+          ${liveLocal ? button({ label: 'Chat', html: icon('chat'), kind: 'primary', small: true, tip: 'Open a chat with this running split model', data: { poolOpenChat: liveLocal.model_id } }) : ''}
+          ${button({ label: 'Manage in Library', html: icon('library'), small: true, tip: 'Inspect and control this split in Library', data: { poolOpenLibrarySplit: activeEntry.repo } })}
+          ${button({ label: 'Stop', html: icon('stop'), small: true, tip: 'Stop the active multi-GPU split', data: { poolAction: 'stop' } })}
+        </div>
+      </div>
+      ${pieces}`;
+    return;
+  }
+  if (helping.length > 0) {
+    const summary = helping.map(h => `${poolModelDisplayName(h.model || 'model')} (layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} for ${machineName(h.peer_id)})`).join('; ');
+    part('pool-active-card').html = `<div class="pool-active-card__head">
+      <div class="pool-active-card__title">
+        ${stateChip('Helping peer', 'ok')}
+        <span>${esc(summary)}</span>
+      </div>
+      <div class="pool-active-card__actions">
+        ${button({ label: 'Split models in Library', html: icon('library'), small: true, tip: 'Manage multi-GPU splits in Library', data: { poolNavSplit: true } })}
+      </div>
+    </div>`;
+    return;
+  }
+  const capSummary = `${plural(totalGpus, 'GPU')} · ${totalVramGb} GB VRAM ready across your pool`;
+  part('pool-active-card').html = `<div class="pool-active-card__head">
+    <div class="pool-active-card__title">
+      <strong>No multi-GPU split running</strong>
+      <span class="muted">${esc(capSummary)}</span>
+    </div>
+    <div class="pool-active-card__actions">
+      ${button({ label: 'Split a model in Library', html: icon('library'), kind: 'primary', small: true, tip: 'Add or start a multi-GPU split in Library → Split across GPUs', data: { poolNavSplit: true } })}
+    </div>
+  </div>`;
+}
 
 export function renderPoolTable(view: PoolSnapshot) {
   const {
-    settings, pipeline, swarmOptsHtml, validSwarms, lendMode, configuredRepo, activePipelineRepo,
-    poolModels, stages, localVramGb, peersForSwarm, isPipelineLive, isSelActive, selRunning,
+    cluster, pipeline, groups, lendMode, stages, localHw, localVramGb, memTag,
   } = view;
-  const addSwarmSel = $<HTMLSelectElement>('pool-add-swarm');
-  if (addSwarmSel) {
-    const prev = addSwarmSel.value || settings.pipeline_swarm || 'auto';
-    part('pool-add-swarm').html = swarmOptsHtml;
-    addSwarmSel.value = validSwarms.includes(prev) ? prev : 'auto';
-  }
 
   // Toolbar Lend GPU pill (Off / Friends / Public)
   const lendSel = $<HTMLSelectElement>('pool-lend-select');
@@ -47,122 +131,135 @@ export function renderPoolTable(view: PoolSnapshot) {
     }
   }
 
-  // Render main GPU Pool Models table (1 row = 1 model)
-  const modelRows = poolModels.map((entry): PoolRow => {
-    const isSelected = entry.repo === getState().selectedPoolRepo;
-    const isRowActive = Boolean(activePipelineRepo && (entry.repo === activePipelineRepo || entry.repo === configuredRepo));
-    const isRunning = isRowActive && pipeline?.status === 'running';
-    const isStarting = isRowActive && pipeline?.status === 'starting';
-    const isWaiting = isRowActive && pipeline?.status === 'waiting';
-    const swarmPeers = peersForSwarm(entry.swarm);
-    const startingHelperIds = new Set(isStarting ? (pipeline?.starting?.helpers ?? []) : []);
-    const freePeers = swarmPeers.filter(p => !p.busy || startingHelperIds.has(p.peer_id));
-    const activeRemoteStages = isRunning ? stages.filter(s => s.role === 'remote' || s.role === 'remote-head') : [];
-    const peerVramGb = isRunning
-      ? activeRemoteStages.reduce((sum, s) => sum + Math.round((s.vram_mb || 24576) / 1024), 0)
-      : freePeers.reduce((sum, p) => sum + p.vram_gb, 0);
-    const rowAllCloud = isRunning ? Boolean(pipeline?.all_cloud) : Boolean(settings.pipeline_all_cloud);
-    const availGb = Math.max(rowAllCloud ? peerVramGb : (localVramGb + peerVramGb), entry.seekingHaveGb || 0);
-    const rawNeededGb = estimateModelGb(entry.repo, isRowActive ? pipeline : null) || (entry.seekingNeededGb || 0);
-    const isInt4Running = isRunning && stages.some(s => s.quantized_bits === 4);
-    const neededGb = isInt4Running && rawNeededGb > 0 ? Math.max(1, Math.round(rawNeededGb * 0.5)) : rawNeededGb;
-    const pct = neededGb > 0 ? Math.min(100, Math.round((availGb / neededGb) * 100)) : 100;
-    const readyEnough = isRunning || !neededGb || availGb >= neededGb;
-    const fmtDurationShort = sec => {
-      if (!(sec > 0)) return '';
-      if (sec < 60) return `${sec}s`;
-      const m = Math.floor(sec / 60);
-      const s = sec % 60;
-      if (m < 60) return `${m}m ${s}s`;
-      return `${Math.floor(m / 60)}h ${m % 60}m`;
-    };
-    const spRow = isStarting ? pipeline?.starting?.progress : null;
-    const isRowDownloading = Boolean(spRow && (spRow.total_files > 0 || spRow.bytes_total > 0));
-    const dlPct = isRowDownloading
-      ? (spRow.bytes_total > 0
-          ? Math.min(99, Math.max(1, Math.round((spRow.bytes_done / spRow.bytes_total) * 100)))
-          : Math.min(99, Math.round((spRow.done_files / Math.max(1, spRow.total_files)) * 100)))
-      : 0;
-    const barPct = isRowDownloading ? dlPct : pct;
-    const barTone = isRowDownloading ? 'wait' : (readyEnough ? 'ok' : 'wait');
-    const compactDlSize = (done, total) => total >= 1e9
-      ? `${(done / 1e9).toFixed(1)}/${(total / 1e9).toFixed(1)} GB`
-      : `${fmtSize(done)}${total > 0 ? `/${fmtSize(total)}` : ''}`;
-    const vramText = isRowDownloading
-      ? `${dlPct}% · ${compactDlSize(spRow.bytes_done || 0, spRow.bytes_total || 0)}`
-      : (neededGb > 0 ? `${pct}% · ${availGb}/${neededGb} GB` : `${availGb} GB ready`);
-    const gpuCount = isRunning
-      ? Math.max(1, (rowAllCloud ? 0 : 1) + activeRemoteStages.length)
-      : (rowAllCloud ? freePeers.length : 1 + freePeers.length);
+  const rows: AvailableGpuRow[] = [];
+  const seenPeerIds = new Set<string>();
+  const isRunning = pipeline?.status === 'running';
+  const activeModelName = pipeline?.model ? poolModelDisplayName(pipeline.model) : '';
 
-    let statusTone = '';
-    let statusLabel = 'Ready';
-    let statusKey = 'ready';
-    let timeLeftText = '—';
-    let etaSeconds = null;
-    if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; statusKey = 'running'; }
-    else if (isStarting) {
-      statusTone = 'peer';
-      statusKey = 'starting';
-      if (isRowDownloading) {
-        statusLabel = spRow.total_files > 0 ? `Downloading (${spRow.done_files || 0}/${spRow.total_files})` : 'Downloading';
-        const etaSec = spRow.eta_s > 0
-          ? Math.ceil(spRow.eta_s)
-          : (spRow.bps > 0 && spRow.bytes_total > spRow.bytes_done ? Math.ceil((spRow.bytes_total - spRow.bytes_done) / spRow.bps) : 0);
-        timeLeftText = etaSec > 0 ? fmtDurationShort(etaSec) : 'Estimating…';
-        etaSeconds = etaSec > 0 ? etaSec : null;
-      } else if (pipeline?.starting?.phase === 'loading') {
-        statusLabel = 'Loading onto GPUs…';
-        timeLeftText = '~30s';
-        etaSeconds = 30;
+  // 1) Local device
+  const localStages = isRunning ? stages.filter(s => s.role === 'local' || s.role === 'local-tail') : [];
+  const localLive = liveModelForPeer(null);
+  const localLendLabel = lendMode === 'public' ? 'Public' : lendMode === 'private' ? 'Friends' : 'Off';
+  const localLendTone = lendMode === 'public' ? 'ok' : lendMode === 'private' ? 'peer' : '';
+  let localActivityHtml = stateChip('Idle · Ready', '');
+  let localActivityRank = 'idle';
+  let localActionHtml = '';
+  if (localStages.length) {
+    const range = localStages.map(s => `${s.start_layer}–${s.end_layer}`).join(' & ');
+    localActivityHtml = `${stateChip(`Layers ${range}`, 'ok')} <span class="muted">${esc(activeModelName)}</span>`;
+    localActivityRank = 'split';
+  } else if (pipeline?.helping?.length) {
+    const h = pipeline.helping[0];
+    localActivityHtml = `${stateChip('Helping split', 'ok')} <span class="muted">${esc(poolModelDisplayName(h.model || ''))}</span>`;
+    localActivityRank = 'helping';
+  } else if (localLive) {
+    localActivityHtml = `${stateChip('Serving', 'ok')} <span>${esc(localLive.name)}</span>`;
+    localActivityRank = 'serving';
+    localActionHtml = button({ label: 'Chat', html: icon('chat'), small: true, tip: `Open a chat with ${localLive.name}`, data: { poolOpenChat: localLive.modelId } });
+  }
+  rows.push({
+    machine: 'This device',
+    runtime: localHw,
+    vramGb: localVramGb,
+    lending: lendMode === 'public' ? 'public' : lendMode === 'private' ? 'friends' : 'off',
+    activityRank: localActivityRank,
+    html: `<tr>
+      <td><strong>This device</strong> ${badge('Local', { ok: true })}</td>
+      <td class="fit wide muted">${esc(localHw)}</td>
+      <td class="fit num mono">${esc(memTag)}</td>
+      <td class="fit">${stateChip(localLendLabel, localLendTone)}</td>
+      <td class="pool-col-activity">${localActivityHtml}</td>
+      <td class="fit">${localActionHtml}</td>
+    </tr>`,
+  });
+
+  // Helper to build a remote machine row (paired device or connected peer with GPU or live model)
+  const pushPeerRow = (peerId: string, paired: boolean, connected: boolean) => {
+    if (seenPeerIds.has(peerId)) return;
+    seenPeerIds.add(peerId);
+    const peerObj = (getState().node?.peers ?? []).find(p => p.peer_id === peerId);
+    const name = paired ? machineName(peerId) : (peerObj ? peerName(peerObj) : peerId.slice(0, 8));
+    const runtime = peerObj?.gpu_pool?.label || (paired ? 'Paired device' : 'Remote GPU');
+    const vramGb = peerObj?.gpu_pool?.vram_mb ? Math.round(peerObj.gpu_pool.vram_mb / 1024) : 0;
+    const gNames = (peerObj?.groups ?? []).map(gid => groups.find(g => g.group_id === gid)?.name || gid.slice(0, 8)).join(', ');
+    const scopeBadge = paired ? badge('My Devices', { ok: connected }) : (gNames ? badge(gNames) : badge('Public'));
+
+    let lendKey = 'offline';
+    let lendChip = stateChip('Offline', '');
+    if (connected) {
+      if (peerObj?.gpu_pool?.public) { lendKey = 'public'; lendChip = stateChip('Public', 'ok'); }
+      else if (peerObj?.gpu_pool?.private && paired) { lendKey = 'devices'; lendChip = stateChip('My Devices', 'peer'); }
+      else if (peerObj?.gpu_pool?.private) { lendKey = 'friends'; lendChip = stateChip('Friends', 'peer'); }
+      else { lendKey = 'off'; lendChip = stateChip('Serving only', ''); }
+    }
+
+    const st = isRunning ? stages.find(s => s.peer_id === peerId) : null;
+    const live = connected ? liveModelForPeer(peerId) : null;
+    let actHtml = stateChip('Offline', '');
+    let actRank = 'offline';
+    const actions: string[] = [];
+    if (connected) {
+      if (st) {
+        actHtml = `${stateChip(`Layers ${st.start_layer}–${st.end_layer}`, 'ok')} <span class="muted">${esc(activeModelName)}</span>`;
+        actRank = 'split';
+      } else if (peerObj?.gpu_pool?.busy) {
+        actHtml = stateChip('Helping another split', 'peer');
+        actRank = 'helping';
+      } else if (live) {
+        const speedPart = live.tps ? ` · ${live.tps} tok/s` : '';
+        actHtml = `${stateChip('Serving', 'ok')} <span>${esc(live.name)}</span>${speedPart ? ` <span class="muted mono">${esc(speedPart)}</span>` : ''}`;
+        actRank = 'serving';
+        actions.push(button({ label: 'Chat', html: icon('chat'), small: true, kind: 'primary', tip: `Open a chat with ${live.name} on ${name}`, data: { poolOpenChat: live.modelId } }));
       } else {
-        statusLabel = 'Probing GPUs…';
-        timeLeftText = 'Starting…';
+        actHtml = stateChip('Idle · Ready', '');
+        actRank = 'idle';
       }
     }
-    else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; statusKey = 'waiting'; }
-    else if (entry.seekingPeers > 0) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; statusKey = 'waiting'; }
-    else if (entry.helping) { statusTone = 'ok'; statusLabel = 'Seeding layers'; statusKey = 'seeding'; }
-    else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready to start'; }
-    else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; statusKey = 'short'; }
+    if (paired) {
+      actions.push(button({ tip: 'Stop using this machine in the pool', label: 'Forget', small: true, data: { forget: peerId } }));
+    }
 
-    const warmBadge = entry.warmPeers > 0 ? ` ${badge('Warm', { ok: true, title: `${plural(entry.warmPeers, 'peer')} already cached shards for this model` })}` : '';
-    const seekingBadge = entry.seekingPeers > 0 ? ` ${badge('Seeking GPUs', { title: `${plural(entry.seekingPeers, 'peer')} opened this split and is waiting for more GPUs` })}` : '';
-    const speedValue = isRunning && pipeline?.metrics?.tokens_per_second
-      ? Number(pipeline.metrics.tokens_per_second)
-      : isRowDownloading && spRow.bps > 0 ? Number(spRow.bps) : null;
-    const speedText = isRunning && pipeline?.metrics?.tokens_per_second
-      ? `${pipeline.metrics.tokens_per_second} tok/s`
-      : isRowDownloading && spRow.bps > 0
-        ? `${fmtSize(spRow.bps)}/s`
-        : '—';
+    rows.push({
+      machine: name,
+      runtime,
+      vramGb,
+      lending: lendKey,
+      activityRank: actRank,
+      html: `<tr>
+        <td><strong>${esc(name)}</strong> ${scopeBadge}</td>
+        <td class="fit wide muted">${esc(runtime)}</td>
+        <td class="fit num mono">${vramGb > 0 ? esc(`${vramGb} GB`) : '—'}</td>
+        <td class="fit">${lendChip}</td>
+        <td class="pool-col-activity">${actHtml}</td>
+        <td class="fit"><span class="inline">${actions.join('')}</span></td>
+      </tr>`,
+    });
+  };
 
-    const html = `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
-      <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}${seekingBadge}</td>
-      <td class="fit wide">${esc(swarmDisplayName(entry.swarm))}</td>
-      <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i data-fill="${esc(percent(Math.max(4, barPct)))}"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
-      <td class="fit">${stateChip(statusLabel, statusTone)}</td>
-      <td class="fit num wide">${esc(plural(gpuCount, 'GPU'))}</td>
-      <td class="fit num mono">${esc(speedText)}</td>
-      <td class="fit num mono wide" data-col="eta">${esc(timeLeftText)}</td>
-    </tr>`;
-    return {
-      html, name: poolModelDisplayName(entry.repo), network: swarmDisplayName(entry.swarm),
-      ready: isRowDownloading ? dlPct : pct, status: statusKey, gpus: gpuCount, speed: speedValue, eta: etaSeconds,
-    };
-  });
-  part('pool-columns').html = sortableHead('pool-table', POOL_COLUMNS);
-  part('pool-tbody').html = sortedRows('pool-table', POOL_COLUMNS, modelRows).map(row => row.html).join('');
-  $('pool-empty').hidden = poolModels.length > 0;
-  // The empty list's advice follows whether this GPU is lent already.
-  part('pool-empty-lend').html = lendMode === 'off'
-    ? 'Or turn on <strong>Lend GPU</strong> in the toolbar to help peers automatically.'
-    : 'Or leave <strong>Lend GPU</strong> on to help peers automatically.';
+  // 2) Paired machines (always shown, even offline)
+  for (const m of (cluster?.machines ?? [])) {
+    pushPeerRow(m.peer_id, true, Boolean(m.connected));
+  }
 
-  if (pipeline) {
-    $<HTMLButtonElement>('pipeline-start').disabled = !getState().selectedPoolRepo || pipeline.status === 'starting' || isSelActive;
-    $<HTMLButtonElement>('pipeline-stop').disabled = !isPipelineLive;
-    const chatToolbarBtn = $('pipeline-chat-btn');
-    if (chatToolbarBtn) chatToolbarBtn.hidden = !selRunning;
+  // 3) Connected peers advertising GPU Pool or serving live models
+  for (const p of (getState().node?.peers ?? [])) {
+    if (seenPeerIds.has(p.peer_id)) continue;
+    if (p.gpu_pool || liveModelForPeer(p.peer_id)) {
+      pushPeerRow(p.peer_id, false, true);
+    }
+  }
+
+  const onlineGpuRows = rows.filter(r => r.lending !== 'offline');
+  const totalVramGb = onlineGpuRows.reduce((sum, r) => sum + (r.vramGb || 0), 0);
+  renderActiveSplitCard(view, onlineGpuRows.length, totalVramGb);
+
+  part('pool-columns').html = sortableHead('pool-table', GPU_MONITOR_COLUMNS);
+  part('pool-tbody').html = sortedRows('pool-table', GPU_MONITOR_COLUMNS, rows).map(row => row.html).join('');
+
+  // Shard cache summary (lives in GPU Pool -> Memory & cache panel)
+  const cached = Array.isArray(pipeline?.cached_models) ? pipeline.cached_models.length : 0;
+  const cacheEl = $('pool-cache-summary');
+  if (cacheEl) {
+    cacheEl.textContent = cached ? `Shard cache: ${cached === 1 ? '1 model' : `${cached} models`} warm on this device` : 'Shard cache: empty';
   }
 }

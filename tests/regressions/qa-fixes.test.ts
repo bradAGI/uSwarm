@@ -209,12 +209,12 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.equal(await page.locator('#discover-paste-magnet').count(), 0);
   assert.equal(await page.locator('#discover-pf-sync').count(), 0);
 
-  // Bug 1 & Pass 2 Bug 4: GPU Pool rejects invalid model ref without adding to table/localStorage, and error never leaks to Friends & Devices.
-  await page.locator('#nav button[data-view="pool"]').click();
+  // Bug 1 & Pass 2 Bug 4: Library Split rejects invalid model ref without adding to table/localStorage, and error never leaks to Friends & Devices.
+  await page.locator('#nav button[data-view="models"][data-filter="all"]').click();
   await page.locator('#pool-add-btn').click();
   await page.locator('#pool-inline-repo').fill('bad repo??');
   await page.locator('#pool-inline-repo').press('Enter');
-  await page.waitForFunction(() => document.getElementById('pool-status')?.classList.contains('err'));
+  await page.waitForFunction(() => !document.getElementById('models-alert')?.hidden && (document.getElementById('models-alert')?.textContent || '').includes('Hugging Face repo id'));
   const storedPool = await page.evaluate(() => localStorage.getItem('uswarm_pool_models_v2') || '');
   assert.ok(!storedPool.includes('bad repo??'), 'invalid repo must not be persisted to localStorage');
   assert.equal(await page.locator('#pool-add-bar').isVisible(), true, 'add bar should stay open on validation error');
@@ -261,25 +261,25 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.match(keyListText ?? '', /points at peers/);
   assert.doesNotMatch(keyListText ?? '', /ratio units/);
 
-  // GPU Pool table includes a dedicated "Time left" column and shows "—" when idle.
+  // GPU Pool is now a hardware monitor showing Available GPUs, while split models live in Library → Split across GPUs.
   await page.locator('#nav button[data-view="pool"]').click();
   await page.locator('#pool-table').waitFor({ state: 'visible' });
   const poolHeaders = await page.locator('#pool-table thead th').allTextContents();
-  assert.ok(poolHeaders.includes('Time left'), `expected Time left column in GPU Pool table, got ${JSON.stringify(poolHeaders)}`);
+  assert.ok(poolHeaders.includes('Machine & GPU'), `expected Machine & GPU column in GPU Pool hardware table, got ${JSON.stringify(poolHeaders)}`);
+  assert.ok(poolHeaders.includes('Current activity'), `expected Current activity column in GPU Pool hardware table, got ${JSON.stringify(poolHeaders)}`);
+
+  // Adding a split model puts it in Library → Split across GPUs; removing a peer-advertised warm split keeps it gone across re-renders.
+  await page.locator('#nav button[data-view="models"][data-filter="split"]').click();
   await page.locator('#pool-add-btn').click();
   await page.locator('#pool-inline-repo').fill('Qwen/Qwen3.8-Flash-Next-FP8');
   await page.locator('#pool-add-confirm').click();
-  await page.locator('#pool-tbody tr[data-pool-repo="Qwen/Qwen3.8-Flash-Next-FP8"]').waitFor({ state: 'visible' });
-  const idleEta = await page.locator('#pool-tbody tr[data-pool-repo="Qwen/Qwen3.8-Flash-Next-FP8"] td[data-col="eta"]').textContent();
-  assert.equal(idleEta?.trim(), '—');
+  await page.locator('#models-tbody tr[data-pool-repo="Qwen/Qwen3.8-Flash-Next-FP8"]').waitFor({ state: 'visible' });
 
-  // Removing a peer-advertised (warm-cached) model removes it from GPU Pool and keeps it gone across re-renders,
-  // while explicitly re-adding it restores it.
   await page.evaluate(async () => {
     const storeUrl = '/store/store.ts';
-    const renderUrl = '/views/gpu-pool/gpu-pool-view.ts';
+    const renderUrl = '/views/models/models-view.ts';
     const { getState, subscribe } = await import(storeUrl);
-    const { renderGpuPool } = await import(renderUrl);
+    const { renderModels } = await import(renderUrl);
     const warmPeer = {
       peer_id: 'peer-warm-smol',
       nickname: 'Warm Peer',
@@ -296,36 +296,35 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
       if (!Array.isArray(node.peers)) node.peers = [];
       if (!node.peers.some((p: any) => p.peer_id === warmPeer.peer_id)) node.peers.push(warmPeer);
     };
-    // Preserve the synthetic warm peer if a real SSE node push arrives during the test.
     (window as any).__unsubWarmPeerTest = subscribe((st: any, patch: any) => {
       if (patch.node) {
         attachPeer(st.node);
-        renderGpuPool();
+        renderModels();
       }
     });
     attachPeer(getState().node);
-    renderGpuPool();
+    renderModels();
   });
-  const smolRow = page.locator('#pool-tbody tr[data-pool-repo="HuggingFaceTB/SmolLM2-135M-Instruct"]');
+  const smolRow = page.locator('#models-tbody tr[data-pool-repo="HuggingFaceTB/SmolLM2-135M-Instruct"]');
   await smolRow.waitFor({ state: 'visible' });
   await smolRow.click({ button: 'right' });
-  await page.locator('#pool-row-menu [data-pool-act="remove"]').waitFor({ state: 'visible' });
-  await page.locator('#pool-row-menu [data-pool-act="remove"]').click();
+  await page.locator('#row-menu [data-row-act="pool-remove"]').waitFor({ state: 'visible' });
+  await page.locator('#row-menu [data-row-act="pool-remove"]').click();
   await smolRow.waitFor({ state: 'detached' });
   // Re-render while peer still advertises the warm model — row must stay dismissed.
   await page.evaluate(async () => {
-    const renderUrl = '/views/gpu-pool/gpu-pool-view.ts';
-    const { renderGpuPool } = await import(renderUrl);
-    renderGpuPool();
+    const renderUrl = '/views/models/models-view.ts';
+    const { renderModels } = await import(renderUrl);
+    renderModels();
   });
   assert.equal(await smolRow.count(), 0, 'dismissed peer-advertised model should not reappear on re-render');
-  // Re-adding it explicitly clears the dismissal and shows it again, and the GPUs & Layers Remove button works too.
+  // Re-adding it explicitly clears the dismissal and shows it again, and the GPUs & layers Remove button works too.
   await page.locator('#pool-add-btn').click();
   await page.locator('#pool-inline-repo').fill('HuggingFaceTB/SmolLM2-135M-Instruct');
   await page.locator('#pool-add-confirm').click();
   await smolRow.waitFor({ state: 'visible' });
-  await page.locator('#pool-tabs button[data-pool-tab="details"]').click();
   await smolRow.click();
+  await page.locator('#model-tabs button[data-tab="layers"]').click();
   await page.locator('#pool-remove-model').waitFor({ state: 'visible' });
   await page.locator('#pool-remove-model').click();
   await smolRow.waitFor({ state: 'detached' });

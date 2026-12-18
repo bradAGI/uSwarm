@@ -32,7 +32,14 @@
   .pool-gpu-layers { font: 500 var(--text-11-5) var(--mono); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   td.pool-gpu-meta { font-size: var(--text-12); color: var(--text-secondary); }
   .pool-logger-strip { gap: var(--space-4); }
-  .pool-pane-foot { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--bg-raised); font-size: var(--text-12); color: var(--text-secondary); }
+  .pool-pane-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6); border-top: 1px solid var(--border); background: var(--bg-raised); font-size: var(--text-12); color: var(--text-secondary); }
+  .pool-pane-foot__note { flex: 1 1 200px; min-width: 0; }
+  .pool-active-card { border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+  .pool-active-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4) var(--space-6); }
+  .pool-active-card__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); min-width: 0; font-size: var(--text-12-5); }
+  .pool-active-card__label { font: 600 var(--text-11)/1 var(--sans); letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+  .pool-active-card__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+  .pool-inline-form { padding: var(--space-5) var(--space-6); }
   .pool-general-pieces { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
   .pool-general-pieces-label { font-size: var(--text-12); font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
   .pool-general-pieces .piece-bar { flex: 1; height: 15px; }
@@ -51,24 +58,15 @@
   }
   #c-pipeline_model_select { max-width: 260px; }
   #pool-inline-repo { flex: 1; min-width: 190px; max-width: 340px; color: var(--text-primary); font-size: var(--text-12); }
-  /* The least width of the GPU Pool table's columns. */
-  #pool-table .pool-col-network { min-width: 104px; }
-  #pool-table .pool-col-vram { min-width: 220px; width: 248px; }
-  #pool-table .pool-col-status { min-width: 168px; }
-  #pool-table .pool-col-gpus { min-width: 74px; }
-  #pool-table .pool-col-speed { min-width: 96px; }
-  #pool-table .pool-col-eta { min-width: 88px; }
-  #pool-empty .starter-chips { margin-top: var(--space-5); grid-column: auto; }
+  /* The least width of the Available GPUs table's columns. */
+  #pool-table .pool-col-activity { min-width: 220px; }
   #pool-status { margin-right: var(--space-4); }
-  #pipeline-engine-note { flex: 1; min-width: 0; }
   #c-pipeline_max_vram_gb { width: 76px; }
   #pool-mem-presets { flex-wrap: wrap; max-width: 100%; }
   #c-pipeline_max_shard_cache_gb { width: 90px; }
   #pool-lending-summary { align-self: center; font-size: var(--text-12-5); }
-  #pool-gpu-list > .empty { padding: var(--space-8); }
-  #pool-general-facts > .empty { padding: var(--space-9); }
   /* A phone: the toolbar's buttons on the first row and the two pool choices sharing the second,
-     the add bar one field to a line, and the quick picks a list of whole-width rows. */
+     the add bar one field to a line. */
   @media (max-width: 599px) {
     #toolbar:has(> .pool-lend-wrap:not([hidden])) > .spacer { order: 9; flex: 1 1 100%; height: 0; }
     #toolbar:has(> .pool-lend-wrap:not([hidden])) > .toolbar-item:has(#toggle-sharing) { margin-left: auto; }
@@ -78,10 +76,5 @@
     #pool-add-bar > * { max-width: none; min-width: 0; }
     #pool-add-bar :is(select, input) { height: 40px; font-size: var(--text-16); }
     #pool-add-bar .btn { height: 40px; justify-content: center; }
-    #pool-empty { padding: var(--space-11) var(--space-8); }
-    #pool-empty p { font-size: var(--text-14); line-height: 1.5; }
-    #pool-empty .starter-chips { flex-direction: column; align-items: stretch; gap: var(--space-4); margin-top: var(--space-10); }
-    #pool-empty .starter-chips > .muted { font-size: var(--text-12); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
-    #pool-empty .starter-chips .btn { justify-content: flex-start; gap: var(--space-4); height: 44px; padding: 0 var(--space-7); font-size: var(--text-14); }
   }
 }

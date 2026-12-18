@@ -14,7 +14,7 @@ export const machineName = peerId => peerName({ peer_id: peerId, nickname: getSt
 export const savingCluster = new Set();
 // TODO(framework): the GPU Pool keeps its tab, the models found on this machine and what is being
 // saved in this module rather than in the store; they become component state.
-let poolTab = 'general';
+let poolTab = 'memory';
 let localModelsCache = { snapshots: [], ggufs: [] };
 let loadingLocalModels = false;
 
@@ -22,14 +22,12 @@ export const poolPaneControl = wirePaneSplitter('pool-splitter', 'pool-pane', 'p
 export const groupsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', GROUPS_PANE_KEY);
 
 function showPoolTab(tab) {
-  poolTab = ['general', 'details', 'memory', 'advanced', 'logger'].includes(tab) ? tab : 'general';
+  poolTab = ['memory', 'advanced', 'logger'].includes(tab) ? tab : 'memory';
   for (const btn of $('pool-tabs').querySelectorAll<HTMLElement>('[data-pool-tab]')) {
     const active = btn.dataset.poolTab === poolTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
   }
-  $('pool-general-panel').hidden = poolTab !== 'general';
-  $('pool-detail-panel').hidden = poolTab !== 'details';
   $('pool-memory-panel').hidden = poolTab !== 'memory';
   $('pool-advanced-panel').hidden = poolTab !== 'advanced';
   $('pool-logger-panel').hidden = poolTab !== 'logger';

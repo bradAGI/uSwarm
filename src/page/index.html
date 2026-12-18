@@ -83,6 +83,9 @@
   <span class="toolbar-crumb" id="view-crumb" hidden></span>
   <span class="toolbar-count" id="view-count" hidden></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
+  <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="pool-add-btn" aria-label="Split model" data-tip="Add a model to split across multiple GPUs"><span data-icon="plus"></span><span class="btn__label">Split model</span></button></span>
+  <span class="toolbar-item" data-views="models" hidden><button type="button" class="btn" id="pipeline-start" aria-label="Start split" data-tip="Run the selected split model across the pool"><span data-icon="play"></span><span class="btn__label">Start</span></button></span>
+  <span class="toolbar-item" data-views="models" hidden><button type="button" class="btn" id="pipeline-stop" aria-label="Stop split" data-tip="Stop the active multi-GPU split"><span data-icon="stop"></span><span class="btn__label">Stop</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn btn-primary" id="swarms-tb-create" aria-label="New private group" data-tip="Make a new private group"><span data-icon="plus"></span><span class="btn__label">New private group</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn" id="swarms-tb-connect" aria-label="Connect or join" data-tip="Pair one of your devices, or join a group with an invite"><span data-icon="link"></span><span class="btn__label">Connect or join</span></button></span>
   <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
@@ -92,10 +95,6 @@
   </div>
   <span class="toolbar-item" data-views="peers"><button type="button" class="btn" id="peers-tb-add" aria-label="Add peer" data-tip="Add a peer by the address its owner sends you, or share yours"><span data-icon="plus"></span><span class="btn__label">Add peer…</span></button></span>
   <span class="toolbar-item" data-views="peers"><button type="button" class="btn" id="peers-tb-connect" aria-label="Connect or join" data-tip="Pair one of your devices, or join a group with an invite"><span data-icon="link"></span><span class="btn__label">Connect or join</span></button></span>
-  <span class="toolbar-item" data-views="pool"><button type="button" class="btn btn-primary" id="pool-add-btn" aria-label="Add model" data-tip="Add a model to run across the pooled GPUs"><span data-icon="plus"></span><span class="btn__label">Add model</span></button></span>
-  <span class="toolbar-item" data-views="pool"><button type="button" class="btn" id="pipeline-start" aria-label="Start" data-tip="Run the selected model across the pool"><span data-icon="play"></span><span class="btn__label">Start</span></button></span>
-  <span class="toolbar-item" data-views="pool"><button type="button" class="btn" id="pipeline-stop" aria-label="Stop" data-tip="Stop the model running in the pool"><span data-icon="stop"></span><span class="btn__label">Stop</span></button></span>
-  <span class="toolbar-item" data-views="pool" hidden><button type="button" class="btn btn-primary" id="pipeline-chat-btn" aria-label="Chat" data-tip="Open a chat with the model running in the pool"><span data-icon="chat"></span><span class="btn__label">Chat</span></button></span>
   <span class="spacer"></span>
   <label class="pool-lend-wrap" data-views="pool">
     <span data-icon="lock"></span><span class="pool-lend-wrap__label">Split</span>
@@ -215,10 +214,19 @@
   </section>
 
   <section class="view" id="view-models" hidden>
+    <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
     <div class="strip model-filters">
       <div class="segmented" id="model-filters" role="group" aria-label="Which models"></div>
       <span class="spacer"></span>
       <span class="muted text-11-5">Set per-model sharing below · pause all from the toolbar</span>
+    </div>
+    <div class="strip" id="pool-add-bar" hidden>
+      <select id="c-pipeline_model_select" class="select-sm" aria-label="Choose a model to split"></select>
+      <input type="text" id="pool-inline-repo" class="strip-input" placeholder="or paste org/repo (e.g. Qwen/Qwen4-35B-A3B-FP8)" spellcheck="false" autocomplete="off">
+      <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder" data-tip="Pick a model snapshot folder on this device">Choose folder…</button>
+      <select id="pool-add-swarm" class="select-sm" aria-label="Network for this split"></select>
+      <button type="button" class="btn btn-sm btn-primary" id="pool-add-confirm" data-tip="Add this model to Library splits">Add</button>
+      <button type="button" class="btn btn-sm" id="pool-add-cancel" data-tip="Close without adding a split">Cancel</button>
     </div>
     <div class="filter-bar" id="network-filters" hidden>
       <button type="button" class="filter-pill filter-bar__toggle" id="network-filters-toggle" aria-expanded="false" aria-controls="network-filter-pills" data-tip="Show or hide the filters"><span data-icon="filter"></span><span id="network-filters-count">Filters</span></button>
@@ -277,6 +285,8 @@
       <div class="inspector-head" id="model-inspector-head"></div>
       <div class="tabs" id="model-tabs" role="tablist" aria-label="Model details">
         <button type="button" role="tab" data-tab="general" data-tip="What this model is, and how you share it"><span data-icon="info"></span>General</button>
+        <button type="button" role="tab" data-tab="layers" hidden data-tip="Which GPUs run which layers of this split"><span data-icon="pool"></span>GPUs &amp; layers</button>
+        <button type="button" role="tab" data-tab="split" hidden data-tip="Network, split mode, and privacy for this split"><span data-icon="lock"></span>Split &amp; privacy</button>
         <button type="button" role="tab" data-tab="pricing" data-tip="What it costs to use, and what you charge"><span data-icon="activity"></span>Price</button>
         <button type="button" role="tab" data-tab="providers" data-tip="The peers that serve it"><span data-icon="peers"></span>Providers</button>
         <button type="button" role="tab" data-tab="api" data-tip="How to call it through the API"><span data-icon="key"></span>API</button>
@@ -399,15 +409,6 @@
   </section>
 
   <section class="view" id="view-pool" hidden>
-    <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
-    <div class="strip" id="pool-add-bar" hidden>
-      <select id="c-pipeline_model_select" class="select-sm" aria-label="Choose a model to add"></select>
-      <input type="text" id="pool-inline-repo" class="strip-input" placeholder="or paste org/repo (e.g. Qwen/Qwen4-35B-A3B-FP8)" spellcheck="false" autocomplete="off">
-      <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder" data-tip="Pick a model snapshot folder on this device">Choose folder…</button>
-      <select id="pool-add-swarm" class="select-sm" aria-label="Network for this model"></select>
-      <button type="button" class="btn btn-sm btn-primary" id="pool-add-confirm" data-tip="Add this model to the pool">Add</button>
-      <button type="button" class="btn btn-sm" id="pool-add-cancel" data-tip="Close without adding a model">Cancel</button>
-    </div>
     <div class="strip strip-info" id="pipeline-env-banner" hidden>
       <span class="state" id="pipeline-env-live-state"></span>
       <span id="pipeline-env-live-note"></span>
@@ -415,53 +416,25 @@
       <button type="button" class="btn btn-sm btn-primary" id="pipeline-env-retry" hidden data-tip="Set up the pool’s runtime again">Retry setup</button>
     </div>
     <div class="scroll">
+      <div class="pool-active-card" id="pool-active-card"></div>
       <table id="pool-table">
         <thead><tr id="pool-columns"></tr></thead>
-        <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>
+        <tbody id="pool-tbody" tabindex="0" aria-label="Available GPUs"></tbody>
       </table>
-      <div class="context-menu" id="pool-row-menu" role="menu" aria-label="GPU Pool model actions" hidden></div>
-      <div class="empty" id="pool-empty" hidden>
-        <p><strong>No active splits.</strong></p>
-        <p>When a model is too big for one machine and no peer serves it, choose <strong>Split across GPUs</strong> in Library or Get Models. <span id="pool-empty-lend">Or turn on <strong>Lend GPU</strong> in the toolbar to help peers automatically.</span></p>
-        <div class="starter-chips">
-          <button type="button" class="btn btn-sm btn-primary" data-pool-nav="models" data-tip="See every ready model on this device and on the network"><span data-icon="library"></span>Find a model in Library</button>
-          <button type="button" class="btn btn-sm" data-pool-nav="discover" data-tip="Search Hugging Face and P2P models to download or split across GPUs"><span data-icon="search"></span>Browse Get Models</button>
-        </div>
-      </div>
     </div>
     <div class="splitter" id="pool-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize GPU Pool details pane" ></div>
     <div class="pane" id="pool-pane">
-      <div class="tabs" id="pool-tabs" role="tablist" aria-label="GPU Pool details">
-        <button type="button" role="tab" data-pool-tab="general" aria-selected="true" data-tip="Status and settings of this pooled model">General</button>
-        <button type="button" role="tab" data-pool-tab="details" data-tip="Which GPUs run which layers">GPUs &amp; layers</button>
-        <button type="button" role="tab" data-pool-tab="memory" data-tip="Memory cap and what stays on this device">Memory &amp; privacy</button>
-        <button type="button" role="tab" data-pool-tab="advanced" data-tip="Advanced settings for speed">Tuning</button>
+      <div class="tabs" id="pool-tabs" role="tablist" aria-label="GPU Pool hardware settings">
+        <button type="button" role="tab" data-pool-tab="memory" aria-selected="true" data-tip="Memory cap, shard cache, and split defaults">Memory &amp; cache</button>
+        <button type="button" role="tab" data-pool-tab="advanced" data-tip="Advanced settings for speed and worker runtime">Tuning</button>
         <button type="button" role="tab" data-pool-tab="logger" data-tip="The pool’s log">Logger</button>
         <span class="spacer"></span>
         <span class="status-msg" id="pool-status" role="status"></span>
         <button type="button" class="pane-toggle" id="pool-pane-toggle" aria-expanded="true" data-tip="Hide the details pane">Hide</button>
       </div>
-      <div class="scroll" id="pool-general-panel">
-        <div class="pool-general-pieces" id="pool-general-pieces"></div>
-        <div id="pool-general-facts"></div>
-      </div>
-      <div class="scroll" id="pool-detail-panel" hidden>
-        <div class="pool-gpu-list" id="pool-gpu-list"></div>
-        <div class="pool-pane-foot">
-          <span class="state" id="pipeline-engine-state"></span>
-          <span id="pipeline-engine-note"></span>
-          <button type="button" class="btn btn-sm btn-primary" id="pool-restart-apply" hidden data-tip="Restart the pool so the new settings take effect">Restart to apply</button>
-          <button type="button" class="btn btn-sm" id="pool-remove-model" hidden data-tip="Take this model out of the pool">Remove</button>
-        </div>
-        <div class="pool-pane-foot pool-cache-foot">
-          <span id="pool-cache-summary"></span>
-          <span class="spacer"></span>
-          <button type="button" class="btn btn-sm" id="pool-clear-cache" data-tip="Delete the layer shards cached on this device that no running pool uses (asks first)">Clear shard cache now</button>
-        </div>
-      </div>
-      <div class="scroll form" id="pool-memory-panel" hidden>
-        <label for="c-pipeline_swarm">Network for selected model</label>
-        <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Network for this model"></select>
+      <div class="scroll form" id="pool-memory-panel">
+        <label for="c-pipeline_swarm">Default split network</label>
+        <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Default network for splits"></select>
 
         <label for="c-pipeline_max_vram_gb">Memory cap</label>
         <div class="inline inline--wrap inline--center">
@@ -488,6 +461,12 @@
         <div class="inline inline--center">
           <input type="number" id="c-pipeline_max_shard_cache_gb" data-cluster-setting="pipeline_max_shard_cache_gb" min="0" max="10000" step="5">
           <span class="muted">GB (0 = unlimited · auto-evicts oldest downloaded shards)</span>
+        </div>
+
+        <label>Shard cache</label>
+        <div class="inline inline--wrap inline--center">
+          <span id="pool-cache-summary" class="muted"></span>
+          <button type="button" class="btn btn-sm" id="pool-clear-cache" data-tip="Delete the layer shards cached on this device that no running pool uses (asks first)">Clear shard cache now</button>
         </div>
 
         <label>GPU lending</label>

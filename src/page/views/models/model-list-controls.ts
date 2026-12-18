@@ -9,6 +9,7 @@ import { openListings } from './model-table.ts';
 import { chatWith, renderModels, renderModelSelection, restrictSharing, saveSharing, setModelSeeding } from './models-view.ts';
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
 import { chooseAll, chooseRow, clearChoice, deleteChosen, priceChosen, shareChosen } from './model-bulk.ts';
+import { removeSelectedPoolModel } from '../gpu-pool/pool-controls.ts';
 
 // Wires the list's controls; mountModelsView calls it once.
 export function mountModelList() {
@@ -131,6 +132,17 @@ export function mountModelList() {
         e.preventDefault();
         btn.click();
         $('models-tbody').focus();
+      }
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && getState().selectedKey && !onDisclosure) {
+      const row = selectedRow();
+      if (row?.pool_only && row.pool_repo) {
+        const p = getState().node?.pipeline;
+        const activeRepo = p?.model || getState().node?.settings?.pipeline_model_dir || '';
+        const isActive = (row.pool_repo === activeRepo || row.pool_repo === p?.waiting?.model) && ['running', 'starting', 'waiting'].includes(p?.status);
+        if (!isActive) {
+          e.preventDefault();
+          void removeSelectedPoolModel(row.pool_repo);
+        }
       }
     } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && getState().selectedKey) {
       e.preventDefault();
