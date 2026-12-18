@@ -93,13 +93,14 @@ function renderActiveSplitCard(view: PoolSnapshot, totalGpus: number, totalVramG
     return;
   }
   if (helping.length > 0) {
-    const summary = helping.map(h => `${poolModelDisplayName(h.model || 'model')} (layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} for ${machineName(h.peer_id)})`).join('; ');
+    const summary = helping.map(h => `${h.model ? poolModelDisplayName(h.model) : 'Starting split'}${h.start_layer != null && h.end_layer != null ? ` (layers ${h.start_layer}–${h.end_layer})` : ''} for ${machineName(h.peer_id)}`).join('; ');
     part('pool-active-card').html = `<div class="pool-active-card__head">
       <div class="pool-active-card__title">
         ${stateChip('Helping peer', 'ok')}
         <span>${esc(summary)}</span>
       </div>
       <div class="pool-active-card__actions">
+        ${button({ label: 'Stop helping', html: icon('stop'), small: true, tip: 'Stop helping this peer and abort any active shard download on this device', data: { poolAction: 'stop' } })}
         ${button({ label: 'Split models in Library', html: icon('library'), small: true, tip: 'Manage multi-GPU splits in Library', data: { poolNavSplit: true } })}
       </div>
     </div>`;
@@ -150,8 +151,11 @@ export function renderPoolTable(view: PoolSnapshot) {
     localActivityRank = 'split';
   } else if (pipeline?.helping?.length) {
     const h = pipeline.helping[0];
-    localActivityHtml = `${stateChip('Helping split', 'ok')} <span class="muted">${esc(poolModelDisplayName(h.model || ''))}</span>`;
+    const helpTarget = h.model ? poolModelDisplayName(h.model) : `peer ${machineName(h.peer_id)}`;
+    const layerPart = h.start_layer != null && h.end_layer != null ? ` · layers ${h.start_layer}–${h.end_layer}` : '';
+    localActivityHtml = `${stateChip('Helping split', 'ok')} <span class="muted">${esc(`${helpTarget}${layerPart}`)}</span>`;
     localActivityRank = 'helping';
+    localActionHtml = button({ label: 'Stop helping', html: icon('stop'), small: true, tip: 'Stop helping this peer and free this device\'s GPU immediately', data: { poolAction: 'stop' } });
   } else if (localLive) {
     localActivityHtml = `${stateChip('Serving', 'ok')} <span>${esc(localLive.name)}</span>`;
     localActivityRank = 'serving';

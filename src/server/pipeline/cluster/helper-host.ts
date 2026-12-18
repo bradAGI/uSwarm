@@ -333,7 +333,15 @@ export class HelperHost {
     session.attemptId = reportAttemptId;
     const curHelp = this.#helping.get(peerId);
     if (curHelp?.abort === session.abort) {
-      this.#helping.set(peerId, { ...curHelp, reportPeer, attemptId: reportAttemptId });
+      this.#helping.set(peerId, {
+        ...curHelp,
+        reportPeer,
+        attemptId: reportAttemptId,
+        model: frame.meta.repo || frame.meta.model_name || curHelp.model,
+        start_layer: Number.isFinite(startLayer) ? startLayer : curHelp.start_layer,
+        end_layer: Number.isFinite(endLayer) ? endLayer : curHelp.end_layer,
+      });
+      this.#emit('changed');
     }
     const reporter: ProgressReporter = {
       last: null,

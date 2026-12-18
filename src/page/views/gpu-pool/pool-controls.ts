@@ -285,6 +285,7 @@ export function mountPoolControls() {
   });
   $('pool-tbody').addEventListener('click', e => {
     const el = e.target as HTMLElement;
+    if (el.closest('[data-pool-action="stop"]')) return void stopSplitModel();
     const chatId = el.closest<HTMLElement>('[data-pool-open-chat]')?.dataset.poolOpenChat;
     if (chatId) return openLiveChatModel(chatId);
     const peerId = el.closest<HTMLElement>('[data-forget]')?.dataset.forget;

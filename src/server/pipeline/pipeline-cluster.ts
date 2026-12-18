@@ -354,7 +354,7 @@ export class PipelineCluster extends EventEmitter {
       label: env?.label || 'GPU',
       backend: env?.profile || 'auto',
       vram_mb: lendingPublic ? this.#advertisedVramMb() : 0,
-      busy: lendingPublic ? this.#helping.size > 0 : false,
+      busy: lendingPublic ? (this.#helping.size > 0 || Boolean(this.#run) || Boolean(this.#starting)) : false,
       cached_models: lendingPublic ? this.#cachedModels : [],
       ...(seeking ? { seeking } : {}),
     };
@@ -375,7 +375,7 @@ export class PipelineCluster extends EventEmitter {
       label: env?.label || 'GPU',
       backend: env?.profile || 'auto',
       vram_mb: lendingPrivate ? this.#advertisedVramMb() : 0,
-      busy: lendingPrivate ? this.#helping.size > 0 : false,
+      busy: lendingPrivate ? (this.#helping.size > 0 || Boolean(this.#run) || Boolean(this.#starting)) : false,
       cached_models: lendingPrivate ? this.#cachedModels : [],
       ...(seeking ? { seeking } : {}),
     };
@@ -496,7 +496,33 @@ export class PipelineCluster extends EventEmitter {
       this.#network.sendTo?.(peerId, { type: 'pipeline_cancel', attempt_id: cancelAttempt } satisfies PeerMessage<'pipeline_cancel'>);
     }
     this.#startAbort?.abort(new Error('Stopped by user'));
-    return this.#serially(() => this.#stopNow(null));
+    return this.#serially(async () => {
+      const hadHead = this.#status !== 'stopped' || Boolean(this.#run) || Boolean(this.#starting) || Boolean(this.#waiting);
+      await this.#stopNow(null);
+      if (!hadHead && this.#helping.size > 0) {
+        await this.stopHelping();
+      }
+    });
+  }
+
+  // Drops every active helper session (aborting in-flight shard downloads, closing streams, and stopping workers).
+  async stopHelping(peerId?: string) {
+    const entries = peerId
+      ? (this.#helping.has(peerId) ? [[peerId, this.#helping.get(peerId)]] : [])
+      : [...this.#helping.entries()];
+    if (!entries.length) return;
+    let closedBridge = false;
+    for (const [id, entry] of entries) {
+      this.#helping.delete(id);
+      try { entry.abort?.abort(new Error('Stopped by user')); } catch {}
+      if (entry.coopBridge) {
+        await entry.coopBridge.close().catch(() => {});
+        closedBridge = true;
+      }
+      await entry.worker?.stop?.().catch?.(() => {});
+    }
+    if (closedBridge) this.emit('engines');
+    this.emit('changed');
   }
 
   async settingsChanged() {
@@ -514,6 +540,7 @@ export class PipelineCluster extends EventEmitter {
       const stillAllowed = own.includes(peerId) ? (helperOn || publicHelperOn) : publicHelperOn;
       if (!stillAllowed) {
         this.#helping.delete(peerId);
+        try { entry.abort?.abort(new Error('GPU lending disabled')); } catch {}
         if (entry.coopBridge) {
           await entry.coopBridge.close().catch(() => {});
           this.emit('engines');
