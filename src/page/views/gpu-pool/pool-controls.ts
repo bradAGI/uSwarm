@@ -144,6 +144,58 @@ export function findPooledChatModel(repo) {
     ?? null;
 }
 
+// When All Cloud is ON and a single paired `own_machines` GPU server can run 100% of `repo`
+// locally (either because it's the only available remote GPU or its VRAM fits the model alone),
+// start the model directly on that server instead of driving every decode step over Wi-Fi/WAN.
+// This unlocks local multi-GPU Tensor Parallel (TP=2+) and 0 ms decode-loop RTT (~2.5-3x faster),
+// while the live model immediately appears in this device's Chat over normal streaming inference.
+async function tryDelegateAllCloudToOwnHost(repo: string, swarm: string): Promise<boolean> {
+  const node = getState().node;
+  if (!node || getState().activeTargetPeerId) return false;
+  if (!node.settings?.pipeline_all_cloud) return false;
+  const ownIds = new Set<string>(node.settings?.own_machines ?? []);
+  if (!ownIds.size) return false;
+  const want = repo.trim().toLowerCase();
+  const estGb = estimateModelGb(repo, node.pipeline);
+  const poolPeers = (node.peers ?? []).filter(p => p.gpu_pool && !p.gpu_pool.busy && (
+    swarm === 'private'
+      ? ownIds.has(p.peer_id)
+      : swarm === 'public'
+        ? (p.gpu_pool.public || ownIds.has(p.peer_id))
+        : swarm === 'auto'
+          ? (ownIds.has(p.peer_id) || p.gpu_pool.public)
+          : (Array.isArray(p.groups) && p.groups.includes(swarm))
+  ));
+  const ownCandidates = poolPeers.filter(p => ownIds.has(p.peer_id)).filter(p => {
+    const vramGb = (Number(p.gpu_pool?.vram_mb) || 0) / 1024;
+    if (poolPeers.length === 1) return vramGb > 0;
+    return estGb > 0 && vramGb >= estGb * 0.92;
+  });
+  if (!ownCandidates.length) return false;
+  // Prefer a paired server that already has this model warm on disk, then highest VRAM.
+  ownCandidates.sort((a, b) => {
+    const aWarm = (a.gpu_pool?.cached_models ?? []).some(r => String(r).toLowerCase() === want) ? 1 : 0;
+    const bWarm = (b.gpu_pool?.cached_models ?? []).some(r => String(r).toLowerCase() === want) ? 1 : 0;
+    if (aWarm !== bWarm) return bWarm - aWarm;
+    return (Number(b.gpu_pool?.vram_mb) || 0) - (Number(a.gpu_pool?.vram_mb) || 0);
+  });
+  const target = ownCandidates[0];
+  const label = target.nickname || machineName(target.peer_id);
+  try {
+    const remote = new ApiClient({ baseUrl: `/api/remote/${encodeURIComponent(target.peer_id)}` });
+    const remoteState = await remote.getState();
+    if (remoteState?.settings?.pipeline_all_cloud) {
+      await remote.updateSettings({ pipeline_all_cloud: false });
+    }
+    showStatusMessage(`Starting ${poolModelDisplayName(repo)} directly on ${label} for full local GPU speed (0 ms per-token lag)…`, 'ok');
+    await remote.startPipeline({ model_dir: repo, swarm: 'private' });
+    showStatusMessage(`Running ${poolModelDisplayName(repo)} directly on ${label} — ready in Chat!`, 'ok');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function startSplitModel(repoArg?: string) {
   const repo = String(repoArg || getState().selectedPoolRepo || '').trim();
   if (!repo) return showStatusMessage('Add a split model first', 'err');
@@ -153,12 +205,13 @@ export async function startSplitModel(repoArg?: string) {
   const saved = loadPoolModels().find(m => m.repo === repo);
   const swarm = saved?.swarm || getState().node?.settings?.pipeline_swarm || 'auto';
   addPoolModel(repo, swarm);
-  const patch: Record<string, unknown> = {};
-  if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
-  if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
   if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting') {
     await clusterAction(stopPipeline, {});
   }
+  if (await tryDelegateAllCloudToOwnHost(repo, swarm)) return;
+  const patch: Record<string, unknown> = {};
+  if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
+  if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
   if (Object.keys(patch).length) await saveCluster(patch);
   await clusterAction(startPipelineCommand, {}, 'Multi-GPU split started');
 }

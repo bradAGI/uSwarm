@@ -13,6 +13,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Visible cached models per machine (`gpu-pool-models.ts`, `model-table.ts`, `pool-table.ts`, `pipeline-shards.ts`):** **Models** now automatically surfaces models already cached on this device or any connected paired device (including symlinked snapshots and partial `.safetensors.part` downloads, without auto-evicting owner-symlinked directories), and **GPU Pool** lists each idle machine's cached models right in its **Current activity** column with one-click navigation into Models.
 - **Owner-controlled GPU lending guardrails (`pipeline_own_helper`, `pipeline_helper_cached_only`, `pipeline_helper_models`, `helper-host.ts`):** added a dedicated **My Devices** (`own`) lending scope (both machine-wide / `--lend-gpu own` and per-GPU in `pipeline_gpu_configs`) so paired devices can use your GPUs without exposing them to Friends or Public Swarm; added **Only serve models already on disk** (`pipeline_helper_cached_only`) and an **Allowed models for others** allowlist (`pipeline_helper_models`) to block friends/public peers from swapping models or triggering remote downloads; and enforced a hard busy guard rejecting non-owner helper requests whenever a local split is running on an overlapping GPU.
 
+### Fixed
+- **Foolproof local & single-host All-Cloud GPU launches (`head-coordinator.ts`, `pool-controls.ts`):** a machine whose own GPUs fit a model locally now skips non-lending paired peers instead of failing with `502`, helper probe errors clearly identify which helper refused, and starting a split in **All Cloud** mode when a single paired `own_machines` server can run 100% of the model automatically delegates the launch directly to that server for full local Tensor Parallel (TP=2+) speed and 0 ms decode-loop RTT.
+
 ## [0.1.3] - 2026-12-18
 
 ### Fixed

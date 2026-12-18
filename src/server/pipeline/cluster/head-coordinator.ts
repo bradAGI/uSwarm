@@ -10,6 +10,7 @@ import { OP_FORWARD, OP_INFO, OP_OPEN } from '../pipeline-wire.ts';
 import { enforceShardDiskCap, ensureStageShards } from '../pipeline-shards.ts';
 import { extractHost } from './direct-hosts.ts';
 import { planLayers, planReplicas } from './layer-plan.ts';
+import { effectiveModelBytes, isMoeModel } from './model-dir.ts';
 import { PipelineReplica } from './pipeline-replica.ts';
 import { openRemoteStages } from './remote-stage-opener.ts';
 import { RemoteStageClient } from './remote-stage-client.ts';
@@ -110,18 +111,33 @@ export class HeadCoordinator {
           headInfo = { ...(await headWorker.client.request(OP_INFO, {})).meta };
           if (headMaxVramMb > 0 && Number(headInfo.vram_mb) > 0) headInfo.vram_mb = Math.min(Number(headInfo.vram_mb), headMaxVramMb);
         }
+        const localModelBytes = effectiveModelBytes(modelInfo, quantizeBits);
+        const localInt4Bytes = !quantizeBits && modelInfo.totalBytes > 0 ? effectiveModelBytes(modelInfo, 4) : localModelBytes;
+        const headVramBytes = Math.max(0, Number(headInfo?.vram_mb) || 0) * 1024 * 1024;
+        const headFitsLocally = headVramBytes > 0 && (
+          localModelBytes <= 0
+          || headVramBytes * 0.96 >= localModelBytes
+          || (localInt4Bytes > 0 && headVramBytes * 0.96 >= localInt4Bytes)
+          || (this.#ramOffload() && isMoeModel(modelInfo) && headVramBytes >= 8 * 1024 * 1024 * 1024)
+        );
+        const canRunLocally = Boolean(!useAllCloud && autoSelect && headInfo && !explicitSplit && !stagesPerReplica && headFitsLocally);
         const probed = [];
         let lastProbeErr: unknown = null;
         for (const peerId of groupHelpers) {
           try {
             probed.push(await this.#probeHelper(peerId, { allowRelayed, openedRemotes, progress }));
           } catch (err) {
-            if (attemptAbort.signal.aborted || groupHelpers.length <= 1) throw err;
+            if (attemptAbort.signal.aborted || (!canRunLocally && groupHelpers.length <= 1)) throw err;
             lastProbeErr = err;
             this.#pushEvent(`Skipped ${peerId.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`, 'warn');
           }
         }
-        if (groupHelpers.length > 0 && probed.length === 0) throw lastProbeErr ?? new ClusterError(502, 'No helper GPU answered');
+        if (groupHelpers.length > 0 && probed.length === 0 && !canRunLocally) {
+          if (useAllCloud && lastProbeErr instanceof Error && /helper mode is turned off/i.test(lastProbeErr.message)) {
+            throw new ClusterError(502, `${lastProbeErr.message}. Turn All Cloud off to use this device's GPUs, or enable Lend GPU on a paired machine.`);
+          }
+          throw lastProbeErr ?? new ClusterError(502, 'No helper GPU answered');
+        }
 
         const {
           effectiveQuantizeBits,
@@ -320,22 +336,31 @@ export class HeadCoordinator {
     if (conn.kind === 'relayed' && allowRelayed === false) {
       throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is connected via a relay; pass allow_relayed: true or open a direct path`);
     }
-    const stream = await this.#network.openStreamTo(peerId);
-    const remote = new RemoteStageClient(stream);
-    await remote.init();
-    openedRemotes.push(remote);
-    // 1st OP_INFO wakes/boots remote worker; 2nd OP_INFO measures true live network RTT (not Python boot time!).
-    const remoteInfo = (await remote.request(OP_INFO, {})).meta;
-    const tPing = performance.now();
-    await remote.request(OP_INFO, {});
-    const rttMs = Number((performance.now() - tPing).toFixed(2));
-    const hosts = [...new Set([extractHost(conn.address), ...(this.#network.directAddressesOf?.(peerId) ?? []).map(extractHost)].filter(Boolean))];
-    const profile = { peerId, client: remote, info: remoteInfo, rttMs, host: hosts[0] ?? null, hosts };
-    const devName = remoteInfo.device_name || remoteInfo.device || remoteInfo.backend || 'GPU';
-    const vramGb = remoteInfo.vram_mb ? `${Math.round(Number(remoteInfo.vram_mb) / 1024)} GB` : '';
-    progress.setHelperPhase(peerId, `Connected (${rttMs} ms RTT)`);
-    this.#pushEvent(`Probed ${peerId.slice(0, 8)} · ${devName}${vramGb ? ` (${vramGb})` : ''} · ${rttMs} ms RTT`);
-    return profile;
+    const peerTag = `Helper ${peerId.slice(0, 8)}`;
+    let remoteInfo;
+    let rttMs = 0;
+    try {
+      const stream = await this.#network.openStreamTo(peerId);
+      const remote = new RemoteStageClient(stream);
+      await remote.init();
+      openedRemotes.push(remote);
+      // 1st OP_INFO wakes/boots remote worker; 2nd OP_INFO measures true live network RTT (not Python boot time!).
+      remoteInfo = (await remote.request(OP_INFO, {})).meta;
+      const tPing = performance.now();
+      await remote.request(OP_INFO, {});
+      rttMs = Number((performance.now() - tPing).toFixed(2));
+      const hosts = [...new Set([extractHost(conn.address), ...(this.#network.directAddressesOf?.(peerId) ?? []).map(extractHost)].filter(Boolean))];
+      const profile = { peerId, client: remote, info: remoteInfo, rttMs, host: hosts[0] ?? null, hosts };
+      const devName = remoteInfo.device_name || remoteInfo.device || remoteInfo.backend || 'GPU';
+      const vramGb = remoteInfo.vram_mb ? `${Math.round(Number(remoteInfo.vram_mb) / 1024)} GB` : '';
+      progress.setHelperPhase(peerId, `Connected (${rttMs} ms RTT)`);
+      this.#pushEvent(`Probed ${peerId.slice(0, 8)} · ${devName}${vramGb ? ` (${vramGb})` : ''} · ${rttMs} ms RTT`);
+      return profile;
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const cleanMsg = rawMsg.includes(peerId.slice(0, 8)) ? rawMsg : `${peerTag}: ${rawMsg.replace(/on this machine/i, 'on that machine')}`;
+      throw err instanceof ClusterError ? new ClusterError(err.status, cleanMsg) : new ClusterError(502, cleanMsg);
+    }
   }
 
   // Shows the planned stages and each helper's layers in the `starting` state.
