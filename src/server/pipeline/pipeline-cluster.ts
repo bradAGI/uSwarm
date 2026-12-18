@@ -279,16 +279,32 @@ export class PipelineCluster extends EventEmitter {
 
   // Deletes the layer shards cached in this node's models folder (`clearShardCache` in
   // pipeline-shards.ts), keeping those of the model a pool runs, starts or waits to start here and
-  // of the models this machine helps a pool with.
-  async clearShardCache() {
+  // of the models this machine helps a pool with. Pass `repo` to delete only that model's shards.
+  async clearShardCache(repo: string | null = null) {
+    let targetRepo: string | null = null;
+    if (repo !== null && repo !== undefined && String(repo).trim() !== '') {
+      const cleaned = String(repo).trim();
+      if (cleaned.length > 200 || cleaned.includes('..') || cleaned.includes('\0') || !/^[\w.-]+\/[\w.-]+$/.test(cleaned)) {
+        throw new ClusterError(400, 'repo must be a Hugging Face repository id such as org/model');
+      }
+      targetRepo = cleaned;
+    }
     const inUse = [
       this.#run?.replicas[0]?.describe()?.repo,
       this.#starting?.repo,
       this.#waiting?.modelInfo?.repo,
       ...[...this.#helping.values()].map(h => h.model),
     ].filter(Boolean);
-    const cleared = await clearShardCache({ modelsDir: this.#modelsDir(), keepRepos: inUse });
-    if (cleared.removed.length) this.#pushEvent(`Cleared the shard cache: ${cleared.removed.length} cached model${cleared.removed.length === 1 ? '' : 's'} deleted`, 'info', false);
+    const cleared = await clearShardCache({ modelsDir: this.#modelsDir(), keepRepos: inUse, repo: targetRepo });
+    if (cleared.removed.length) {
+      this.#pushEvent(
+        targetRepo
+          ? `Deleted cached shards for ${targetRepo} from disk`
+          : `Cleared the shard cache: ${cleared.removed.length} cached model${cleared.removed.length === 1 ? '' : 's'} deleted`,
+        'info',
+        false,
+      );
+    }
     await this.#refreshCachedModels();
     this.emit('changed');
     return cleared;

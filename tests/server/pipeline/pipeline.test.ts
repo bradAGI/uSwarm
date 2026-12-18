@@ -42,7 +42,7 @@ import {
   selectPrefillChunkSize,
   selectWireDtype,
 } from '../../../src/server/pipeline/pipeline-tuner.ts';
-import { enforceShardDiskCap, ensureStageShards, listCachedShardRepos, shardsForLayerRange } from '../../../src/server/pipeline/pipeline-shards.ts';
+import { clearShardCache, enforceShardDiskCap, ensureStageShards, listCachedShardRepos, shardsForLayerRange } from '../../../src/server/pipeline/pipeline-shards.ts';
 import { DEFAULT_STAGE_SERVER, PipelineCluster, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../../src/server/pipeline/pipeline-cluster.ts';
 import { SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../../src/server/pipeline/pipeline-env.ts';
@@ -2601,4 +2601,17 @@ test('listCachedShardRepos follows symlinked snapshots & detects partial .part s
   assert.deepEqual(capRes.evicted, []);
   const afterRepos = await listCachedShardRepos([modelsDir]);
   assert.ok(afterRepos.includes('mistralai/NemoChonk-Nano-95B'));
+
+  // Deleting a single repo via clearShardCache({ repo }) removes ONLY that repo and keeps others intact.
+  const delPartial = await clearShardCache({ modelsDir, repo: 'mistralai/NemoChonk-Flash-422B' });
+  assert.deepEqual(delPartial.removed, ['mistralai/NemoChonk-Flash-422B']);
+  assert.equal(delPartial.freed_bytes, 16_000);
+  assert.deepEqual(await listCachedShardRepos([modelsDir]), ['mistralai/NemoChonk-Nano-95B']);
+
+  // Deleting a symlinked repo removes only the symlink folder inside modelsDir, leaving external target files untouched!
+  const delLink = await clearShardCache({ modelsDir, repo: 'mistralai/NemoChonk-Nano-95B' });
+  assert.deepEqual(delLink.removed, ['mistralai/NemoChonk-Nano-95B']);
+  assert.equal(delLink.freed_bytes, 0);
+  assert.deepEqual(await listCachedShardRepos([modelsDir]), []);
+  assert.equal((await readdir(extModel)).includes('consolidated-00001-of-00001.safetensors'), true, 'external symlink target must remain intact');
 });

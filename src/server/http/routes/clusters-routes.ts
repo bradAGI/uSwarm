@@ -48,7 +48,8 @@ export const clustersRoutes = (facade): Routes => ({
     }).end(text);
   },
   'POST /api/pipeline/shards/clear': async request => {
-    await readJson(request);
-    return facade.clearShardCache();
+    const body = await readJson(request);
+    const repo = typeof body?.repo === 'string' ? body.repo : null;
+    return facade.clearShardCache(repo);
   },
 });

@@ -1397,10 +1397,22 @@ paths:
       description: |
         Deletes the layer shards cached in this node's models folder (`pipeline-shards/` and
         `models--*` there), except those of the model a pool runs, starts or waits to start here and
-        of the models this machine helps a pool with. Never touches the Hugging Face cache in the home
-        folder or standalone model files. Answers with what was removed and kept, the bytes freed, and
-        the node's whole state. Answers 409 on a node without GPU Pools.
-      requestBody: { $ref: '#/components/requestBodies/Empty' }
+        of the models this machine helps a pool with. Pass `repo` to delete only that model's
+        cached shards from disk; omit it to clear every unused cached model. Never touches the
+        Hugging Face cache in the home folder or standalone model files. Answers with what was
+        removed and kept, the bytes freed, and the node's whole state. Answers 409 on a node without
+        GPU Pools.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo:
+                  type: string
+                  maxLength: 200
+                  description: 'Optional Hugging Face repository id (`org/model`) to delete only that model''s cached shards; omit to clear every unused cached model.'
       responses:
         '200':
           description: What was cleared, and the state after it.
@@ -1415,6 +1427,7 @@ paths:
                   kept: { type: array, items: { type: string }, description: 'The repositories kept because a pool uses them.' }
                   freed_bytes: { type: integer, description: 'Bytes deleted.' }
                   state: { $ref: '#/components/schemas/State' }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Error' }

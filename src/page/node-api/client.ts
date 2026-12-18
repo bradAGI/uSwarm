@@ -5,7 +5,7 @@
 // (the state the node pushes, a starter download, a chat reply) are in events.ts.
 import { ApiClient } from '../shared/protocol/api-client.ts';
 import type {
-  AddPeerBody, CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
+  AddPeerBody, CancelModelDownloadBody, ClearShardCacheBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
   DownloadModelBody, FindModelBody, InviteToGroupBody, JoinGroupBody,
   LeaveGroupBody, PairClusterMachineBody, PauseModelDownloadBody, PickPathBody, ResumeModelDownloadBody, RevealModelBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
   StartManagedEngineBody, StartPipelineBody, UpdateSettingsBody,
@@ -90,7 +90,7 @@ export const startPipeline = (body: StartPipelineBody) => api.startPipeline(body
 export const stopPipeline = () => api.stopPipeline();
 export const installPipelineEnv = () => api.installPipelineEnv();
 export const uninstallPipelineEnv = () => api.uninstallPipelineEnv();
-export const clearShardCache = () => api.clearShardCache();
+export const clearShardCache = (body: ClearShardCacheBody = {}) => api.clearShardCache(body);
 export const pipelineLogUrl = () => api.url('exportPipelineLog', {});
 
 // --- A cluster of the owner's own machines ---

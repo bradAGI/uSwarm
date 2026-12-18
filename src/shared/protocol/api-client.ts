@@ -1208,6 +1208,10 @@ export type UninstallPipelineEnvAnswer = State;
 // GET /api/pipeline/log: Export the GPU Pool's log
 
 // POST /api/pipeline/shards/clear: Clear the GPU Pool's shard cache
+export type ClearShardCacheBody = {
+  /** Optional Hugging Face repository id (`org/model`) to delete only that model's cached shards; omit to clear every unused cached model. */
+  repo?: string;
+};
 export type ClearShardCacheAnswer = {
   /** The repositories (or folder names) whose cached shards were deleted. */
   removed: string[];
@@ -1739,8 +1743,8 @@ export class ApiClient {
   }
 
   // POST /api/pipeline/shards/clear: Clear the GPU Pool's shard cache
-  clearShardCache(options?: CallOptions): Promise<ClearShardCacheAnswer> {
-    return this.#json('clearShardCache', { body: {}, ...options });
+  clearShardCache(body: ClearShardCacheBody, options?: CallOptions): Promise<ClearShardCacheAnswer> {
+    return this.#json('clearShardCache', { body: body, ...options });
   }
 
   // POST /api/groups: Create a group

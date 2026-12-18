@@ -569,8 +569,8 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#clusterService.pipelineLog();
   }
 
-  clearShardCache() {
-    return this.#clusterService.clearShardCache();
+  clearShardCache(repo?: string | null) {
+    return this.#clusterService.clearShardCache(repo);
   }
 
   // On-demand managed llama-server engine (src/server/engines/managed-engine.ts).

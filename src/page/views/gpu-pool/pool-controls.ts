@@ -21,7 +21,7 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { button } from '../../components/button.ts';
 import { closeDialog, DIALOG_DESCRIPTION_ID, openDialog } from '../../components/dialog.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
-import { estimateModelGb, findLivePoolMatch, savingCluster } from './pool-models.ts';
+import { estimateModelGb, findLivePoolMatch, machineName, poolModelDisplayName, savingCluster } from './pool-models.ts';
 import { renderGpuPool } from './gpu-pool-view.ts';
 
 export function showStatusMessage(message, tone) {
@@ -242,6 +242,47 @@ export async function removeSelectedPoolModel(repo) {
     if (getState().currentView === 'models') renderModels();
     renderGpuPool();
   }
+}
+
+// Permanently deletes cached shard files for `repo` from the active device's models folder
+// (`pipeline-shards/` and `models--*`), leaving `~/.cache/huggingface` and external symlink targets untouched.
+export async function deleteCachedPoolModel(repo: string) {
+  if (!repo) return;
+  const targetLabel = getState().activeTargetPeerId
+    ? (getState().node?.settings?.nickname || machineName(getState().activeTargetPeerId))
+    : 'this device';
+  const confirmed = await confirmDialog({
+    title: 'Delete cached shards from disk?',
+    message: `Permanently delete cached layer shards for ${poolModelDisplayName(repo)} (${repo}) from ${targetLabel}'s models folder?\n\nExternal Hugging Face caches and symlink targets are left untouched. You can download it again later.`,
+    confirmLabel: 'Delete from disk',
+    danger: true,
+  });
+  if (!confirmed) return;
+  update({ modelsError: '', modelsNotice: '' });
+  try {
+    const { removed, kept, freed_bytes: freed } = await clearShardCache({ repo });
+    if (kept.length && !removed.length) {
+      update({ modelsError: `Cannot delete ${poolModelDisplayName(repo)} while it is active in a running pool. Stop the split first.` });
+    } else if (removed.length) {
+      removePoolModel(repo);
+      if (getState().selectedKey === `pool:${repo}`) update({ selectedKey: '' });
+      const configured = (getState().node?.settings?.pipeline_model_dir || '').trim();
+      if (configured && configured.toLowerCase() === repo.trim().toLowerCase()) {
+        await saveCluster({ pipeline_model_dir: '' });
+      }
+      const freedNote = freed > 0 ? ` (${fmtSize(freed)} freed)` : '';
+      update({ modelsNotice: `Deleted ${poolModelDisplayName(repo)} from ${targetLabel}'s models folder${freedNote}.` });
+      showStatusMessage(`Deleted ${poolModelDisplayName(repo)}${freedNote}`, 'ok');
+    } else {
+      update({ modelsNotice: `No cached shards for ${poolModelDisplayName(repo)} were found in ${targetLabel}'s models folder (external Hugging Face cache is left untouched).` });
+    }
+  } catch (err) {
+    update({ modelsError: err?.message || 'Could not delete cached shards from disk' });
+  }
+  renderModelsAlert();
+  renderNav();
+  if (getState().currentView === 'models') renderModels();
+  renderGpuPool();
 }
 
 export async function forgetPoolMachine(peerId: string) {

@@ -11,7 +11,7 @@ import { writeClipboard } from '../../components/copy-button.ts';
 import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
-import { disconnectAllMyGpus, escalateModelToPool, openLiveChatModel, removeSelectedPoolModel, startSplitModel, stopSplitModel } from '../gpu-pool/pool-controls.ts';
+import { deleteCachedPoolModel, disconnectAllMyGpus, escalateModelToPool, openLiveChatModel, removeSelectedPoolModel, startSplitModel, stopSplitModel } from '../gpu-pool/pool-controls.ts';
 import { findLivePoolMatch, splitRepoForModel } from '../gpu-pool/pool-models.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
 import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
@@ -54,6 +54,7 @@ export function showRowMenu(x, y, row) {
     const pipeline = getState().node?.pipeline;
     const activeRepo = pipeline?.model || getState().node?.settings?.pipeline_model_dir || '';
     const isActive = (repo === activeRepo || repo === pipeline?.waiting?.model) && ['running', 'starting', 'waiting'].includes(pipeline?.status);
+    const isCachedHere = (pipeline?.cached_models ?? []).some(r => String(r).toLowerCase() === String(repo).toLowerCase());
     const liveMatch = findLivePoolMatch(repo);
     const items = [
       liveMatch ? menuItem({ tip: `Chat with ${liveMatch.name} on ${liveMatch.source} without downloading`, label: 'Open live model in Chat', html: icon('chat'), tone: 'primary', data: { rowAct: 'pool-live-chat', val: liveMatch.modelId } }) : '',
@@ -66,6 +67,7 @@ export function showRowMenu(x, y, row) {
       menuItem({ tip: 'Copy this model\'s repository ID', label: 'Copy model ID', data: { rowAct: 'copy-id', val: repo } }),
       menuSeparator(),
       menuItem({ label: 'Remove from splits', shortcut: '⌫', tone: 'danger', data: { rowAct: 'pool-remove', val: repo }, disabled: isActive, tip: isActive ? 'Stop this split before removing it' : 'Take this model out of splits' }),
+      isCachedHere ? menuItem({ label: 'Delete from disk…', html: icon('trash'), tone: 'danger', data: { rowAct: 'pool-delete-disk', val: repo }, disabled: isActive, tip: isActive ? 'Stop this split before deleting its cached shards' : 'Permanently delete cached shard files for this model from this device\'s models folder (asks first)' }) : '',
     ].filter(Boolean);
     openContextMenu(menu, items.join(''), x, y);
     return;
@@ -158,6 +160,7 @@ export function mountRowMenu() {
     else if (act === 'pool-stop') void stopSplitModel();
     else if (act === 'pool-disconnect-all') void disconnectAllMyGpus();
     else if (act === 'pool-remove' && item.dataset.val) void removeSelectedPoolModel(item.dataset.val);
+    else if (act === 'pool-delete-disk' && item.dataset.val) void deleteCachedPoolModel(item.dataset.val);
     else if (act === 'pool-layers') {
       update({ modelTab: 'layers' });
       modelsPaneControl.expand();

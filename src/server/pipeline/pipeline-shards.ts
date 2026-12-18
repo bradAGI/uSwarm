@@ -1155,12 +1155,14 @@ export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = n
   return { totalBytes, evicted };
 }
 
-// Deletes µSwarm's own cached layer shards (`<modelsDir>/pipeline-shards/*` and the marked
-// `<modelsDir>/models--*` folders, the folders `enforceShardDiskCap` evicts from) except those of `keepRepos`, the repositories a
-// running pool uses; never `~/.cache/huggingface` or standalone files. Resolves to the folders
-// removed, the repositories kept, and the bytes freed.
-export async function clearShardCache({ modelsDir, keepRepos = [] }: { modelsDir: string; keepRepos?: string[] }) {
+// Deletes µSwarm's own cached layer shards (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`)
+// except those of `keepRepos`, the repositories a running pool uses; never `~/.cache/huggingface` or
+// standalone files. When `repo` is given, only that repository's cached shard folders in `modelsDir`
+// are deleted (removing symlinks in-place without touching external symlink targets). Resolves to
+// the folders removed, the repositories kept, and the bytes freed.
+export async function clearShardCache({ modelsDir, keepRepos = [], repo: targetRepo = null }: { modelsDir: string; keepRepos?: string[]; repo?: string | null }) {
   const keep = new Set(keepRepos.filter(Boolean).map(repo => String(repo).toLowerCase()));
+  const want = typeof targetRepo === 'string' && targetRepo.trim() ? targetRepo.trim().toLowerCase() : null;
   const removed: string[] = [];
   const kept: string[] = [];
   let freedBytes = 0;
@@ -1173,16 +1175,17 @@ export async function clearShardCache({ modelsDir, keepRepos = [] }: { modelsDir
       return;
     }
     for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
       if (prefixOnly && !ent.name.startsWith('models--')) continue;
-      if (prefixOnly && !(await markedForPools(join(rootDir, ent.name)))) continue;
       const repo = repoFromSlug(ent.name);
+      if (want && (!repo || repo.toLowerCase() !== want)) continue;
+      if (prefixOnly && !want && !(await markedForPools(join(rootDir, ent.name)))) continue;
       if (repo && keep.has(repo.toLowerCase())) {
         kept.push(repo);
         continue;
       }
       const full = join(rootDir, ent.name);
-      const { bytes } = await folderStats(full);
+      const { bytes } = await folderStats(full, { followSymlinks: false });
       await rm(full, { recursive: true, force: true });
       freedBytes += bytes;
       removed.push(repo ?? ent.name);
@@ -1190,5 +1193,5 @@ export async function clearShardCache({ modelsDir, keepRepos = [] }: { modelsDir
   };
   await clear(join(modelsDir, 'pipeline-shards'), false);
   await clear(modelsDir, true);
-  return { removed, kept: [...new Set(kept)], freed_bytes: freedBytes };
+  return { removed: [...new Set(removed)], kept: [...new Set(kept)], freed_bytes: freedBytes };
 }

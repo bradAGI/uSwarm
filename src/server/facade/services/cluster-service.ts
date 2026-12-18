@@ -73,9 +73,9 @@ export class ClusterService {
   }
 
   // Deletes the cached layer shards no running pool uses (`PipelineCluster.clearShardCache`).
-  async clearShardCache() {
+  async clearShardCache(repo?: string | null) {
     if (!this.#pipeline) throw new FeatureUnavailableError('Pipeline cluster is not enabled');
-    const cleared = await this.#pipeline.clearShardCache();
+    const cleared = await this.#pipeline.clearShardCache(repo ?? null);
     return { ...cleared, state: this.#state() };
   }
 }

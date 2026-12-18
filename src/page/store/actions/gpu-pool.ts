@@ -6,10 +6,10 @@ export async function startPipeline(body) {
   receiveNodeState(await client.startPipeline(body));
 }
 
-// Deletes the cached layer shards no pool uses, takes the state from the answer, and resolves to
-// what was removed and the bytes freed.
-export async function clearShardCache() {
-  const { state, ...cleared } = await client.clearShardCache();
+// Deletes the cached layer shards no pool uses (or only `body.repo` when given), takes the state
+// from the answer, and resolves to what was removed and the bytes freed.
+export async function clearShardCache(body: { repo?: string } = {}) {
+  const { state, ...cleared } = await client.clearShardCache(body);
   receiveNodeState(state);
   return cleared;
 }
