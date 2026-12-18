@@ -89,15 +89,37 @@ export function renderPoolMemory(view: PoolSnapshot) {
   if (shardCapInput && !savingCluster.has('pipeline_max_shard_cache_gb') && document.activeElement !== shardCapInput) {
     shardCapInput.value = String(settings.pipeline_max_shard_cache_gb ?? 50);
   }
+  const selectedGpus = (() => {
+    if (envGpus.length <= 1) return envGpus;
+    const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
+    if (!rawDevices) return envGpus;
+    const want = new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0));
+    if (!want.size) return envGpus;
+    const picked = envGpus.filter(g => want.has(Number(g.index)));
+    return picked.length ? picked : envGpus;
+  })();
+  const selectedVramGb = selectedGpus.length
+    ? Math.round(selectedGpus.reduce((s, g) => s + Number(g.vram_mb || 0), 0) / 1024)
+    : (Number(pipeline.env?.vram_mb || 0) > 0 ? Math.round(Number(pipeline.env.vram_mb) / 1024) : 0);
+  const selectedFreeGb = selectedGpus.length
+    ? Math.round(selectedGpus.reduce((s, g) => s + Number(g.free_vram_mb ?? g.vram_mb ?? 0), 0) / 1024)
+    : (typeof pipeline.env?.free_vram_mb === 'number' ? Math.round(pipeline.env.free_vram_mb / 1024) : selectedVramGb);
   const memInput = $<HTMLInputElement>('c-pipeline_max_vram_gb');
   if (memInput && !savingCluster.has('pipeline_max_vram_gb') && document.activeElement !== memInput) {
     memInput.value = capGb > 0 ? String(capGb) : '';
   }
   const presetsEl = $('pool-mem-presets');
   if (presetsEl) {
-    const autoLabel = pipeline.unified_memory && sysGb > 0 ? `Auto (${Math.floor(sysGb * 0.75)} GB)` : 'Auto';
-    const candidates = pipeline.unified_memory && sysGb > 0
-      ? [...new Set([Math.max(4, Math.floor(sysGb * 0.25)), Math.max(8, Math.floor(sysGb * 0.5)), Math.max(12, Math.floor(sysGb * 0.75))].filter(g => g < sysGb))]
+    const snap = (v: number, total: number) => {
+      const step = total >= 32 ? 4 : total >= 16 ? 2 : 1;
+      return Math.max(step, Math.round(v / step) * step);
+    };
+    const isUnified = Boolean(pipeline.unified_memory && sysGb > 0);
+    const totalGb = isUnified ? sysGb : selectedVramGb;
+    const autoGb = isUnified ? Math.floor(sysGb * 0.75) : selectedFreeGb;
+    const autoLabel = autoGb > 0 ? `Auto (${autoGb} GB)` : 'Auto';
+    const candidates = totalGb > 0
+      ? [...new Set([snap(totalGb * 0.25, totalGb), snap(totalGb * 0.5, totalGb), snap(totalGb * 0.75, totalGb)].filter(g => g > 0 && g < totalGb))]
       : [8, 16, 24];
     const buttons = [
       button({ tip: 'Let the pool decide how much memory to use', label: autoLabel, kind: 'bare', pressed: capGb === 0, data: { memCap: 0 } }),
@@ -109,7 +131,9 @@ export function renderPoolMemory(view: PoolSnapshot) {
   if (memHint) {
     memHint.textContent = pipeline.unified_memory && sysGb > 0
       ? `${sysGb} GB unified memory — caps RAM used for both running & lending layers`
-      : '0 / blank = Auto (full GPU VRAM). Limits memory used for running & lending layers.';
+      : selectedVramGb > 0
+        ? `${selectedVramGb} GB selected VRAM (${selectedFreeGb} GB free) — 0 / blank = Auto (all available VRAM). Limits memory used for running & lending layers.`
+        : '0 / blank = Auto (full GPU VRAM). Limits memory used for running & lending layers.';
   }
   into($('pool-lending-summary')).html = pipeline.helping.length
     ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
