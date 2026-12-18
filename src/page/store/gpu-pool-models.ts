@@ -96,16 +96,15 @@ export function collectPoolEntries(node): {
     if (h?.model) upsertRow(h.model, 'auto', { helping: true });
   }
   for (const m of savedModels) upsertRow(m.repo, m.swarm, { userAdded: true });
-  // Surface models already cached on this device's disk so owners immediately see what is ready to boot.
+  // Always surface models physically cached on this device's disk so owners immediately see
+  // what is taking disk space and ready to boot (never hidden by a browser-side dismiss list).
   for (const r of (pipeline?.cached_models ?? [])) {
     const clean = String(r || '').trim();
     if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (dismissedModels.has(key) && !poolMap.has(key)) continue;
     upsertRow(clean, settings?.pipeline_swarm || 'auto', { localCached: true });
   }
   const ownSet = new Set<string>(settings?.own_machines ?? []);
-  const warmCounts = new Map<string, { repo: string; count: number; machines: string[] }>();
+  const warmCounts = new Map<string, { repo: string; count: number; machines: string[]; hasOwn: boolean }>();
   for (const p of (node.peers ?? [])) {
     const isOwn = ownSet.has(p.peer_id);
     if (p.gpu_pool?.public || p.gpu_pool?.private || isOwn) {
@@ -114,8 +113,9 @@ export function collectPoolEntries(node): {
         const clean = String(r || '').trim();
         if (!clean) continue;
         const key = clean.toLowerCase();
-        const cur = warmCounts.get(key) ?? { repo: clean, count: 0, machines: [] };
+        const cur = warmCounts.get(key) ?? { repo: clean, count: 0, machines: [], hasOwn: false };
         cur.count++;
+        if (isOwn) cur.hasOwn = true;
         if (label && !cur.machines.includes(label)) cur.machines.push(label);
         warmCounts.set(key, cur);
       }
@@ -131,7 +131,7 @@ export function collectPoolEntries(node): {
     }
   }
   for (const [key, info] of warmCounts) {
-    if (dismissedModels.has(key) && !poolMap.has(key)) continue;
+    if (!info.hasOwn && dismissedModels.has(key) && !poolMap.has(key)) continue;
     upsertRow(info.repo, 'auto', { warmPeers: info.count, warmMachines: info.machines });
   }
   return { configuredRepo, activePipelineRepo, entries: [...poolMap.values()] };

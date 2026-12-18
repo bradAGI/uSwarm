@@ -235,7 +235,8 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.equal(await page.locator('#swarms-connect-bar').isVisible(), false, 'pairing bar must stay closed after Done');
 
   // Bug 9: Leaderboard honors the filter box (#list-search).
-  await page.locator('#nav button[data-view="peers"]').click();
+  await page.locator('#nav button[data-view="swarms"]').click();
+  await page.locator('button[data-net-view="peers"]').click();
   await page.locator('#peers-top-tabs [data-peers-view="leaderboard"]').click();
   await page.locator('#list-search').fill('zzzz-no-such-peer');
   await page.waitForFunction(() => (document.getElementById('leaderboard-tbody')?.textContent || '').includes('No peers match your filter.'));
@@ -243,7 +244,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
 
   // Bug 7 & 10: New API key secret field sits in full-width column 2 with label to its left, sk-uswarm- prefix, and usage "points at peers".
   await page.locator('#nav button[data-view="settings"]').click();
-  await page.locator('#settings-tabs [data-section="keys"]').click();
+  await page.locator('#settings-tabs [data-section="limits"]').click();
   await page.locator('#k-name').fill('QA Key');
   await page.locator('#k-create').click();
   await page.locator('#k-secret').waitFor({ state: 'visible' });
@@ -269,7 +270,8 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   assert.ok(poolHeaders.includes('Current activity'), `expected Current activity column in GPU Pool hardware table, got ${JSON.stringify(poolHeaders)}`);
 
   // Adding a split model puts it in Library → Split across GPUs; removing a peer-advertised warm split keeps it gone across re-renders.
-  await page.locator('#nav button[data-view="models"][data-filter="split"]').click();
+  await page.locator('#nav button[data-view="models"]').click();
+  await page.locator('#model-filters button[data-filter="split"]').click();
   await page.locator('#pool-add-btn').click();
   await page.locator('#pool-inline-repo').fill('Qwen/Qwen3.8-Flash-Next-FP8');
   await page.locator('#pool-add-confirm').click();
@@ -329,6 +331,29 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.locator('#pool-remove-model').click();
   await smolRow.waitFor({ state: 'detached' });
   await page.evaluate(() => { (window as any).__unsubWarmPeerTest?.(); });
+
+  // Physically cached models on this device must still appear even if previously dismissed.
+  await page.evaluate(async () => {
+    const storeUrl = '/store/store.ts';
+    const renderUrl = '/views/models/models-view.ts';
+    const { getState } = await import(storeUrl);
+    const { renderModels } = await import(renderUrl);
+    const node = getState().node;
+    if (node) {
+      node.pipeline = { ...(node.pipeline || {}), cached_models: ['HuggingFaceTB/SmolLM2-135M-Instruct'] };
+    }
+    renderModels();
+  });
+  await smolRow.waitFor({ state: 'visible' });
+  await page.evaluate(async () => {
+    const storeUrl = '/store/store.ts';
+    const renderUrl = '/views/models/models-view.ts';
+    const { getState } = await import(storeUrl);
+    const { renderModels } = await import(renderUrl);
+    const node = getState().node;
+    if (node?.pipeline) node.pipeline.cached_models = [];
+    renderModels();
+  });
 
   assert.deepEqual(pageErrors, [], `unexpected pageerrors: ${pageErrors.join('; ')}`);
 });
