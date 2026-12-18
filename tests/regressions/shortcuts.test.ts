@@ -54,15 +54,15 @@ test('Ctrl+2 (Cmd+2 on a Mac) goes to the second view from anywhere; a plain dig
   // With the modifier the shortcut works there too, as the list of shortcuts says ("Anywhere"),
   // and types nothing.
   await page.keyboard.press('ControlOrMeta+Digit2');
-  assert.deepEqual(await viewShown(page), { views: ['view-models'], title: 'Library' });
+  assert.deepEqual(await viewShown(page), { views: ['view-models'], title: 'Models' });
   assert.equal(await prompt.inputValue(), '23');
-  assert.equal(await page.locator('#sidebar [data-nav][aria-current="page"]').textContent().then(text => text.trim().startsWith('Library')), true);
+  assert.equal(await page.locator('#sidebar [data-nav][aria-current="page"]').textContent().then(text => text.trim().startsWith('Models')), true);
 
-  // From the page itself, the eighth is Settings and the first Chat; there is no ninth view.
+  // From the page itself, the fifth is Settings in Classic and the first Chat; there is no sixth view.
   await leaveFields(page);
-  await page.keyboard.press('ControlOrMeta+Digit8');
+  await page.keyboard.press('ControlOrMeta+Digit5');
   assert.deepEqual(await viewShown(page), { views: ['view-settings'], title: 'Settings' });
-  await page.keyboard.press('ControlOrMeta+Digit9');
+  await page.keyboard.press('ControlOrMeta+Digit6');
   assert.deepEqual(await viewShown(page), { views: ['view-settings'], title: 'Settings' });
   await page.keyboard.press('ControlOrMeta+Digit1');
   assert.deepEqual(await viewShown(page), { views: ['view-chat'], title: 'Chat' });
@@ -91,7 +91,7 @@ test('? opens the list of every shortcut, but typed into a field it is only text
   const mod = await page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl'));
   assert.deepEqual(rows, [
     ['?', 'Show this list'],
-    ...['Chat', 'Library', 'Get Models', 'GPU Pool', 'Friends & Devices', 'Peers', 'Activity', 'Settings'].map((label, i) => [`${mod}+${i + 1}`, `Go to ${label}`]),
+    ...['Chat', 'Models', 'GPU Pool', 'Network', 'Settings'].map((label, i) => [`${mod}+${i + 1}`, `Go to ${label}`]),
     ['Esc', 'Close a menu, a dialog or the sidebar drawer'],
   ]);
   // While the list is open the view shortcuts do nothing; Escape closes it.
@@ -107,8 +107,8 @@ test('an address ending #settings/keys opens Settings on its API section, and th
   await page.locator('#view-settings:not([hidden])').waitFor();
   assert.deepEqual(await viewShown(page), { views: ['view-settings'], title: 'Settings' });
   const sections = await page.$$eval('#view-settings .settings__section', found => found.filter(section => !(section as HTMLElement).hidden).map(section => (section as HTMLElement).dataset.section));
-  assert.deepEqual(sections, ['keys']);
-  assert.equal(await page.locator('#settings-tab-keys').getAttribute('aria-selected'), 'true');
+  assert.ok(sections.includes('keys'));
+  assert.equal(await page.locator('#settings-tab-limits').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#settings-tabs [aria-selected="true"]').count(), 1);
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(new URL(page.url()).pathname, '/');

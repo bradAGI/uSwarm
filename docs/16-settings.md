@@ -136,6 +136,7 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_python` | (empty) | Python for the stage workers; empty uses the runtime the node installs |
 | `pipeline_max_vram_gb` | `0` (Auto) | Memory cap in GB for pool workers, up to 4096. Auto is 75% of Apple Silicon unified memory, or the whole VRAM |
 | `pipeline_gpu_devices` | (empty: all) | Comma-separated GPU indices (`0`, `0,1`, …) visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`); unchecked GPUs stay completely untouched |
+| `pipeline_gpu_configs` | `{}` | Per-GPU individual rules keyed by GPU index (`"0"`, `"1"`, …): `{ use, lend: "off"\|"private"\|"public", max_vram_gb }` so each card on a multi-GPU host has its own lending policy and memory cap |
 | `pipeline_max_shard_cache_gb` | `50` | Disk cap in GB on downloaded layer shards, up to 10000, oldest dropped first; `0` for none |
 | `pipeline_ram_offload` | `true` | Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache when a huge MoE model exceeds VRAM (zero overhead when a model fits in VRAM) |
 | `pipeline_wire_dtype` | `auto` | Format of activations on the wire: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |

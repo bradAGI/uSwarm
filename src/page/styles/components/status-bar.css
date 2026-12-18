@@ -7,6 +7,11 @@
   #statusbar > button:hover { background: var(--bg-hover); color: var(--text-primary); }
   #statusbar > .spacer { border: 0; }
   #statusbar > :last-child { border-right: 0; border-left: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; }
+  /* Classic keeps the slim µTorrent status bar to 3 clean cells + compact theme icon (alerts still surface). */
+  :root:not([data-design="studio"]) #statusbar > #engine-count { display: none; }
+  :root:not([data-design="studio"]) #statusbar > #sharing-state[data-state="active"] { display: none; }
+  #statusbar > #statusbar-theme { flex: none; min-width: 26px; padding: 0 7px; justify-content: center; border-right: 0; border-left: 1px solid var(--border); }
+  #statusbar > #self-id { border-left: 1px solid var(--border); border-right: 0; }
   /* The ratio's meter and what you may spend: drawn only by a design that shows them (Studio). */
   .status-extra { display: none; }
   #peer-count::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }

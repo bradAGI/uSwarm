@@ -115,8 +115,9 @@ test('the owner starts a pooled model from the GPU Pool page, chats with it in C
   await page.locator('#chat-messages', { hasText: MOCK_REPLY }).waitFor({ timeout: 30_000 });
   assert.match(await page.locator('#chat-messages').innerText(), /Hello, pool/);
 
-  // Stop it from Library: the node stops it, the helper lets its stage go, and Library updates cleanly.
-  await page.locator('#nav button[data-view="models"][data-filter="split"]').click();
+  // Stop it from Models: the node stops it, the helper lets its stage go, and Models updates cleanly.
+  await page.locator('#nav button[data-view="models"]').first().click();
+  await page.locator('#model-filters button[data-filter="split"]').click();
   await page.locator('#models-tbody tr[data-pool-repo]').first().click();
   await page.locator('#pipeline-stop').click();
   await stateWhen(head, s => s.pipeline?.status === 'stopped');

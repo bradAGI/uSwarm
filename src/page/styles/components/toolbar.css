@@ -23,6 +23,10 @@
   .toolbar-count, .toolbar-crumb { display: none; }
   .toolbar-item { display: inline-flex; align-items: center; }
   #toolbar .toolbar-item:not(:has(> button:not([hidden]))) { display: none; }
+  /* Classic moves the theme switch to the slim bottom status bar to keep the toolbar uncluttered. */
+  :root:not([data-design="studio"]) #toolbar > .toolbar-item:has(> #theme-toggle) { display: none; }
+  /* Classic keeps the toolbar focused: hide Pause sharing on Chat/Settings unless sharing is paused or halted. */
+  :root:not([data-design="studio"]) body:is([data-view-name="Chat"], [data-view-name="Settings"]) #toolbar > .toolbar-item:has(> #toggle-sharing:not(.btn-warn)) { display: none; }
   .device-switcher { display: inline-flex; align-items: center; gap: var(--space-2); height: 28px; padding: 0 var(--space-3); border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-raised); color: var(--text-secondary); }
   .device-switcher[hidden] { display: none; }
   .device-switcher[data-remote="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-glow); color: var(--accent); }

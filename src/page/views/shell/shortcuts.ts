@@ -7,7 +7,7 @@ import { getState } from '../../store/store.ts';
 import { button } from '../../components/button.ts';
 import { isDialogOpen, openDialog } from '../../components/dialog.ts';
 import { $ } from '../../components/dom.ts';
-import { SHORTCUT_VIEWS, switchView } from './sidebar.ts';
+import { shortcutViews, switchView } from './sidebar.ts';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = MAC ? '⌘' : 'Ctrl';
@@ -19,7 +19,7 @@ function shortcutGroups() {
       title: 'Anywhere',
       rows: [
         [['?'], 'Show this list'],
-        ...SHORTCUT_VIEWS.map((item, i) => [[MOD, String(i + 1)], `Go to ${item.label}`]),
+        ...shortcutViews().map((item, i) => [[MOD, String(i + 1)], `Go to ${item.label}`]),
         [['Esc'], 'Close a menu, a dialog or the sidebar drawer'],
       ],
     },
@@ -63,7 +63,7 @@ export function mountShortcuts() {
     }
     const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
     if (digit && (MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) {
-      const item = SHORTCUT_VIEWS[Number(digit) - 1];
+      const item = shortcutViews()[Number(digit) - 1];
       if (!item) return;
       e.preventDefault();
       switchView(item.view, item.filter ?? getState().modelFilter);

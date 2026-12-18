@@ -2947,6 +2947,15 @@ components:
         pipeline_swarm: { type: string, description: 'Which helpers a GPU Pool joins: `auto`, `public`, `private`, or a private group''s id. Default `auto`.' }
         pipeline_max_vram_gb: { type: number, minimum: 0, maximum: 4096, description: 'The GPU memory cap in GB for GPU Pool workers; 0 for 75% of Apple Silicon unified memory, or all of a GPU''s memory. Default 0.' }
         pipeline_gpu_devices: { type: string, maxLength: 64, description: 'Comma-separated GPU indices visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`), e.g. `0` or `0,1`; empty for all detected GPUs. Default empty.' }
+        pipeline_gpu_configs:
+          type: object
+          description: 'Per-GPU individual overrides keyed by GPU index (`"0"`, `"1"`, …), each controlling whether the card is used locally (`use`), who may borrow it (`lend`: `off`, `private`, or `public`), and its individual memory cap in GB (`max_vram_gb`, 0 for Auto). Empty object falls back to machine-wide settings.'
+          additionalProperties:
+            type: object
+            properties:
+              use: { type: boolean, description: 'Include this GPU in local GPU Pool splits started on this device.' }
+              lend: { type: string, enum: [off, private, public], description: 'Who may borrow this GPU (`off`, `private` for My Devices & Friends, or `public`).' }
+              max_vram_gb: { type: number, minimum: 0, maximum: 4096, description: 'Memory cap in GB for this GPU; 0 for Auto.' }
         pipeline_max_shard_cache_gb: { type: number, minimum: 0, maximum: 10000, description: 'The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. Default 50.' }
         pipeline_ram_offload: { type: boolean, description: 'Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge MoE models run on 24–64 GB GPUs with zero overhead when a model fits in VRAM. Default true.' }
         pipeline_backend: { type: string, enum: [auto, mlx, torch], description: 'The GPU Pool worker backend. Default `auto`.' }

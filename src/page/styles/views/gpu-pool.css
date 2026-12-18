@@ -65,6 +65,18 @@
   #pool-mem-presets { flex-wrap: wrap; max-width: 100%; }
   #c-pipeline_max_shard_cache_gb { width: 90px; }
   #pool-lending-summary { align-self: center; font-size: var(--text-12-5); }
+  /* Per-GPU individual control rows: Use checkbox, GPU name/VRAM, per-card Lend, per-card VRAM cap. */
+  .gpu-card-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-5); padding: var(--space-3) var(--space-4); }
+  .gpu-card-row + .gpu-card-row { border-top: 1px solid var(--border); }
+  .gpu-card-row:hover { background: var(--bg-raised); }
+  .gpu-card-row__use { display: flex; align-items: center; gap: var(--space-3); flex: 1 1 200px; min-width: 0; cursor: pointer; }
+  .gpu-card-row__info { display: flex; flex-direction: column; min-width: 0; }
+  .gpu-card-row__info strong { color: var(--text-primary); font-size: var(--text-12-5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gpu-card-row__info span { font-size: var(--text-11-5); }
+  .gpu-card-row__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); flex: none; }
+  .gpu-card-row__field { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-11-5); color: var(--text-secondary); }
+  .gpu-card-row__field select { width: auto; height: 24px; padding: 0 var(--space-3); }
+  .gpu-card-row__cap { width: 64px; height: 24px; padding: 0 var(--space-3); font: 400 var(--text-12) var(--mono); }
   /* A phone: the toolbar's buttons on the first row and the two pool choices sharing the second,
      the add bar one field to a line. */
   @media (max-width: 599px) {

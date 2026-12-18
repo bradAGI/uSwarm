@@ -37,6 +37,13 @@ function applyTheme(theme) {
   rail.setAttribute('aria-label', `Theme: ${THEMES[theme]}`);
   rail.dataset.tip = `Theme: ${THEMES[theme]}. Switch between light, dark and the system’s theme`;
   part('rail-theme').html = icon(THEME_ICONS[theme]);
+  const sb = $('statusbar-theme');
+  if (sb) {
+    sb.dataset.theme = theme;
+    sb.setAttribute('aria-label', `Theme: ${THEMES[theme]}`);
+    sb.dataset.tip = `Theme: ${THEMES[theme]}. Switch between light, dark and the system’s theme`;
+    part('statusbar-theme').html = icon(THEME_ICONS[theme]);
+  }
   for (const listener of themeListeners) listener();
 }
 
@@ -83,6 +90,7 @@ export function mountTheme() {
     if (chosenTheme === 'system') themeChange(() => applyTheme('system'), { startViewTransition: document.startViewTransition?.bind(document), lessMotion: lessMotion.matches });
   });
   $('rail-theme').addEventListener('click', advance);
+  $('statusbar-theme')?.addEventListener('click', advance);
   onDesignChange(showRailTheme);
   showRailTheme();
   applyTheme(Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'system');

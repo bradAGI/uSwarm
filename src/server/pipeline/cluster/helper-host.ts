@@ -43,7 +43,9 @@ type HelperSession = {
   ringNextPeer: string | null;
   ownCoopBridge: any;
   backend: string | null;
+  scope: 'public' | 'private';
   maxVramMb: number;
+  visibleDevices: string;
   tpSize?: number;
   abort: AbortController;
   done: Promise<void>;
@@ -78,6 +80,7 @@ export class HelperHost {
   #emit;
   #maxVramMb;
   #visibleDevices;
+  #allowsScope;
   #ramOffload;
   #maxShardCacheBytes;
   #resolveWorkerCommand;
@@ -88,7 +91,7 @@ export class HelperHost {
 
   // `helping` is the cluster's map of the peers this machine is helping (peerId -> entry), which
   // this host keeps; `emit(event)` emits on the cluster; the rest read the cluster's settings.
-  constructor({ settings, network, admits, helping, emit, maxVramMb, visibleDevices = () => '', ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
+  constructor({ settings, network, admits, helping, emit, maxVramMb, visibleDevices = () => '', allowsScope = null, ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
     this.#settings = settings;
     this.#network = network;
     this.#admits = admits;
@@ -96,6 +99,7 @@ export class HelperHost {
     this.#emit = emit;
     this.#maxVramMb = maxVramMb;
     this.#visibleDevices = visibleDevices;
+    this.#allowsScope = allowsScope;
     this.#ramOffload = ramOffload;
     this.#maxShardCacheBytes = maxShardCacheBytes;
     this.#resolveWorkerCommand = resolveWorkerCommand;
@@ -112,23 +116,26 @@ export class HelperHost {
       await stream.send.finish().catch(() => {});
     };
     const isOwn = this.#settings.get('own_machines').includes(peerId);
+    const privateEnabled = this.#allowsScope ? Boolean(this.#allowsScope('private')) : Boolean(this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
+    const publicEnabled = this.#allowsScope ? Boolean(this.#allowsScope('public')) : Boolean(this.#settings.get('pipeline_public_helper'));
     const groupAllowed = !isOwn
-      && Boolean(this.#settings.get('pipeline_helper'))
+      && privateEnabled
       && this.#admits()
       && Boolean(this.#network.sharesGroupWith?.(peerId));
     const publicAllowed = !isOwn
       && !groupAllowed
-      && Boolean(this.#settings.get('pipeline_public_helper'))
+      && publicEnabled
       && Boolean(this.#settings.get('public_network'))
       && this.#admits();
     if (!isOwn && !groupAllowed && !publicAllowed) {
-      await reject(!this.#admits() && (this.#settings.get('pipeline_public_helper') || this.#settings.get('pipeline_helper')) ? 'Sharing is paused on this machine' : NOT_OWN);
+      await reject(!this.#admits() && (publicEnabled || privateEnabled) ? 'Sharing is paused on this machine' : NOT_OWN);
       return;
     }
-    if (isOwn && !this.#settings.get('pipeline_helper') && !this.#settings.get('pipeline_public_helper')) {
+    if (isOwn && !privateEnabled && !publicEnabled) {
       await reject('Pipeline helper mode is turned off on this machine');
       return;
     }
+    const helperScope: 'public' | 'private' = publicAllowed ? 'public' : 'private';
     // If this same peer already holds a stale/previous session (e.g. rapid model switch or Stop+Start),
     // abort it and wait briefly for cleanup so the GPU is never stuck "Helping another pool" or double-allocated.
     const existingSamePeer = this.#helping.get(peerId);
@@ -158,7 +165,9 @@ export class HelperHost {
       ringNextPeer: null,
       ownCoopBridge: null,
       backend: null,
+      scope: helperScope,
       maxVramMb: 0,
+      visibleDevices: '',
       abort: new AbortController(),
       done,
       resolveDone,
@@ -190,7 +199,8 @@ export class HelperHost {
 
     try {
       session.backend = this.#settings.get('pipeline_backend') || 'auto';
-      session.maxVramMb = this.#maxVramMb();
+      session.maxVramMb = this.#maxVramMb(session.scope);
+      session.visibleDevices = this.#visibleDevices(session.scope);
 
       for (;;) {
         let frame;
@@ -246,7 +256,7 @@ export class HelperHost {
     if (session.abort.signal.aborted) throw new Error('Stream aborted');
     session.command ??= await this.#resolveWorkerCommand({ autoInstall: true });
     if (session.abort.signal.aborted) throw new Error('Stream aborted');
-    session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload(), visibleDevices: this.#visibleDevices() });
+    session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload(), visibleDevices: session.visibleDevices });
     if (session.abort.signal.aborted) {
       await session.worker.stop().catch(() => {});
       throw new Error('Stream aborted');

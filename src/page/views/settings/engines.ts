@@ -328,10 +328,9 @@ export function mountEngines() {
 
   $('engine-choices').addEventListener('change', e => {
     const input = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-engine-url]');
-    if (input?.dataset.engineUrl) {
-      if (input.checked) untickedEngines.delete(input.dataset.engineUrl);
-      else untickedEngines.add(input.dataset.engineUrl);
-    }
+    if (!input?.dataset.engineUrl) return;
+    if (input.checked) untickedEngines.delete(input.dataset.engineUrl);
+    else untickedEngines.add(input.dataset.engineUrl);
     useEngines([...$('engine-choices').querySelectorAll<HTMLInputElement>('input:checked')].map(box => box.dataset.engineUrl));
   });
   $('engine-add').addEventListener('click', async () => {

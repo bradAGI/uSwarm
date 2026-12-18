@@ -228,6 +228,8 @@ export const DEFAULT_SETTINGS = {
   // Hard GPU / unified-memory cap in GB for GPU Pool workers (0 = Auto: 75% of Apple Silicon unified memory, or full GPU VRAM).
   pipeline_max_vram_gb: 0,
   pipeline_gpu_devices: '',
+  // Per-GPU individual overrides keyed by GPU index ("0", "1", ...): { use?, lend?, max_vram_gb? }.
+  pipeline_gpu_configs: {},
   // LRU disk cap in GB for auto-downloaded GPU Pool layer shards (default 50 GB; 0 = unlimited).
   pipeline_max_shard_cache_gb: 50,
   // Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge 185B-350B MoEs
@@ -353,6 +355,23 @@ const RULES = {
   pipeline_swarm: [v => typeof v === 'string' && (/^(auto|public|private)$/.test(v) || /^[0-9a-f]{16,64}$/.test(v)), 'Must be auto, public, private, or a group id'],
   pipeline_max_vram_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 4096, 'Must be 0 (Auto) or a memory cap in GB up to 4096'],
   pipeline_gpu_devices: [v => typeof v === 'string' && v.length <= 64 && (v === '' || /^\d+(,\d+)*$/.test(v)), 'Must be empty (all GPUs) or comma-separated GPU indices like 0 or 0,1'],
+  pipeline_gpu_configs: [v => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    const entries = Object.entries(v);
+    if (entries.length > 32) return false;
+    for (const [idx, cfg] of entries) {
+      if (!/^\d+$/.test(idx)) return false;
+      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
+      const c = cfg as Record<string, unknown>;
+      for (const k of Object.keys(c)) {
+        if (k !== 'use' && k !== 'lend' && k !== 'max_vram_gb') return false;
+      }
+      if (c.use !== undefined && typeof c.use !== 'boolean') return false;
+      if (c.lend !== undefined && !['off', 'private', 'public'].includes(String(c.lend))) return false;
+      if (c.max_vram_gb !== undefined && (typeof c.max_vram_gb !== 'number' || !Number.isFinite(c.max_vram_gb) || c.max_vram_gb < 0 || c.max_vram_gb > 4096)) return false;
+    }
+    return true;
+  }, 'Must be a map of GPU index to { use?, lend?, max_vram_gb? }'],
   pipeline_max_shard_cache_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10000, 'Must be 0 (unlimited) or a shard cache cap in GB up to 10000'],
   pipeline_ram_offload: boolean,
   pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],

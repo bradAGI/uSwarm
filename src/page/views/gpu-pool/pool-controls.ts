@@ -271,16 +271,33 @@ export function mountPoolControls() {
         saveCluster({ [key]: val });
       }
     }
-    if (field.dataset.poolGpuIndex !== undefined) {
-      const boxes = [...$('pool-gpus-select').querySelectorAll<HTMLInputElement>('input[data-pool-gpu-index]')];
-      const checked = boxes.filter(b => b.checked).map(b => b.dataset.poolGpuIndex).filter(Boolean);
-      if (!checked.length) {
-        field.checked = true;
-        showStatusMessage('Keep at least one GPU checked, or set Lend GPU to Off', 'err');
-        return;
+    if (field.dataset.gpuUse !== undefined || field.dataset.gpuLend !== undefined || field.dataset.gpuCap !== undefined) {
+      const rows = [...$('pool-gpus-select').querySelectorAll<HTMLElement>('[data-gpu-row]')];
+      const configs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
+      const usedIndices: string[] = [];
+      let anyPrivate = false;
+      let anyPublic = false;
+      for (const row of rows) {
+        const idx = row.dataset.gpuRow;
+        if (!idx) continue;
+        const useBox = row.querySelector<HTMLInputElement>('[data-gpu-use]');
+        const lendSel = row.querySelector<HTMLSelectElement>('[data-gpu-lend]');
+        const capIn = row.querySelector<HTMLInputElement>('[data-gpu-cap]');
+        const use = Boolean(useBox?.checked);
+        const lend = (lendSel?.value === 'public' || lendSel?.value === 'private') ? lendSel.value : 'off';
+        const maxVramGb = Math.max(0, Math.min(4096, Math.round(Number(capIn?.value) || 0)));
+        configs[idx] = { use, lend, max_vram_gb: maxVramGb };
+        if (use) usedIndices.push(idx);
+        if (lend === 'public') { anyPublic = true; anyPrivate = true; }
+        else if (lend === 'private') anyPrivate = true;
       }
-      const nextVal = checked.length === boxes.length ? '' : checked.join(',');
-      saveCluster({ pipeline_gpu_devices: nextVal });
+      const nextDevices = usedIndices.length === rows.length ? '' : usedIndices.join(',');
+      saveCluster({
+        pipeline_gpu_configs: configs,
+        pipeline_gpu_devices: nextDevices,
+        pipeline_helper: anyPrivate,
+        pipeline_public_helper: anyPublic,
+      });
       return;
     }
     if (field.dataset.clusterHelper) {
@@ -312,11 +329,31 @@ export function mountPoolControls() {
     saveCluster({ pipeline_max_vram_gb: Number(btn.dataset.memCap) || 0 });
   });
   $('pool-lend-select').addEventListener('change', e => {
-    const mode = (e.target as HTMLSelectElement).value;
+    const mode = (e.target as HTMLSelectElement).value as 'off' | 'private' | 'public';
     (e.target as HTMLSelectElement).dataset.mode = mode;
-    if (mode === 'off') saveCluster({ pipeline_helper: false, pipeline_public_helper: false });
-    else if (mode === 'private') saveCluster({ pipeline_helper: true, pipeline_public_helper: false });
-    else if (mode === 'public') saveCluster({ pipeline_helper: true, pipeline_public_helper: true });
+    const settings = getState().node?.settings;
+    const rawConfigs = settings?.pipeline_gpu_configs;
+    const envGpus = getState().node?.pipeline?.env?.gpus ?? [];
+    const patch: Record<string, unknown> = mode === 'off'
+      ? { pipeline_helper: false, pipeline_public_helper: false }
+      : mode === 'private'
+        ? { pipeline_helper: true, pipeline_public_helper: false }
+        : { pipeline_helper: true, pipeline_public_helper: true };
+    if (rawConfigs && typeof rawConfigs === 'object' && Object.keys(rawConfigs).length > 0 && envGpus.length > 0) {
+      const nextConfigs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
+      for (const g of envGpus) {
+        const key = String(g.index);
+        const prev = rawConfigs[key] ?? {};
+        const use = prev.use !== false;
+        nextConfigs[key] = {
+          use,
+          lend: mode === 'off' ? 'off' : (use ? mode : (prev.lend || 'off')),
+          max_vram_gb: Number(prev.max_vram_gb || 0),
+        };
+      }
+      patch.pipeline_gpu_configs = nextConfigs;
+    }
+    saveCluster(patch);
   });
   $('pool-privacy-select')?.addEventListener('change', e => {
     const val = (e.target as HTMLSelectElement).value;

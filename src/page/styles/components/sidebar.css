@@ -2,6 +2,12 @@
 @layer components {
   /* The app's version beside the word mark: drawn only by a design that shows it (Studio). */
   .brand__version { display: none; }
+  /* Compact paired-device switcher right under the µSwarm wordmark in Classic. */
+  #sidebar .device-switcher { display: flex; align-items: center; gap: var(--space-2); height: 28px; margin: 0; padding: 0 var(--space-4); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--bg-raised); color: var(--text-secondary); }
+  #sidebar .device-switcher[hidden] { display: none; }
+  #sidebar .device-switcher[data-remote="true"] { background: var(--accent-glow); color: var(--accent); border-bottom-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+  #sidebar .device-switcher select { flex: 1; min-width: 0; height: 24px; max-width: none; border: 0; background: transparent; color: var(--text-primary); font: 500 var(--text-12) var(--sans); cursor: pointer; }
+  #sidebar .device-switcher select:focus { outline: none; }
   /* Studio's cog for Settings is drawn only in Studio (styles/design/studio-shell.css). */
   #nav .nav-ico--studio { display: none; }
   #nav { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0; padding: 0 0 6px; overflow-y: auto; }

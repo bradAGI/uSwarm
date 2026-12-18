@@ -197,4 +197,6 @@
     .picker-menu, .composer-pop { left: 0; right: 0; width: auto; min-width: 0; max-width: none; }
     .chat-meta .chat-action { min-height: 32px; font-size: var(--text-13); }
   }
+  /* Classic streamlines the composer bar by hiding the separate Route selector (the model picker names each route). */
+  :root:not([data-design="studio"]) .composer__route { display: none; }
 }

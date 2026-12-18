@@ -29,13 +29,13 @@ test('the theme toggle says the theme the page draws, on every view and under bo
     const page = await browser.newPage({ viewport: { width: 1248, height: 800 }, colorScheme: scheme, reducedMotion: 'reduce' });
     await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
     await page.goto(node.url);
-    await page.locator('#theme-toggle').waitFor({ state: 'visible' });
+    await page.locator('#statusbar-theme').waitFor({ state: 'visible' });
     const views = await viewsOf(page);
-    assert.ok(views.length >= 6, `views the sidebar opens: ${views.join(', ')}`);
+    assert.ok(views.length >= 5, `views the sidebar opens: ${views.join(', ')}`);
     for (const view of views) {
       await open(page, view);
       for (let press = 0; press < 3; press++) {
-        await page.locator('#theme-toggle').click();
+        await page.locator('#statusbar-theme').click();
         const label = await page.locator('#theme-name').textContent();
         const lightness = await page.evaluate(backgroundLightness);
         const drawn = lightness > 128 ? 'Light' : 'Dark';

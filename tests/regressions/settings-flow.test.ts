@@ -60,15 +60,15 @@ const pageSettles = (page: Page) => page.evaluate(() => fetch('/healthz').then(a
 test('the search leaves only the matching row and its section, says when nothing matches, and clearing it or Escape goes back to the section the owner was on', SKIP, async t => {
   const node = await startNode(t, { ...ALONE });
   const { page } = await settingsPage(t, node);
-  await page.locator('#settings-tab-discovery').click();
-  const onDiscovery = await shown(page);
-  assert.deepEqual(onDiscovery.sections, ['discovery']);
-  assert.ok(onDiscovery.rows.length > 1, JSON.stringify(onDiscovery));
-  assert.deepEqual(onDiscovery.tabs, ['general', 'engines', 'sharing', 'privacy', 'limits', 'discovery', 'keys']);
+  await page.locator('#settings-tab-limits').click();
+  const onAdvanced = await shown(page);
+  assert.deepEqual(onAdvanced.sections, ['limits', 'discovery', 'keys']);
+  assert.ok(onAdvanced.rows.length > 1, JSON.stringify(onAdvanced));
+  assert.deepEqual(onAdvanced.tabs, ['general', 'sharing', 'limits']);
 
   const search = page.locator('#settings-search');
   await search.fill('images');
-  assert.deepEqual(await shown(page), { sections: ['privacy'], tabs: ['privacy'], rows: ['s-peer_images'] });
+  assert.deepEqual(await shown(page), { sections: ['privacy'], tabs: ['sharing'], rows: ['s-peer_images'] });
   assert.equal(await page.locator('#settings-search-empty').isHidden(), true);
 
   await search.fill('zzqx nothing-like-this');
@@ -77,14 +77,14 @@ test('the search leaves only the matching row and its section, says when nothing
   assert.equal(await page.locator('#settings-search-empty').textContent(), 'No setting matches "zzqx nothing-like-this".');
 
   await search.fill('');
-  assert.deepEqual(await shown(page), onDiscovery);
+  assert.deepEqual(await shown(page), onAdvanced);
   assert.equal(await page.locator('#settings-search-empty').isHidden(), true);
 
   await search.fill('images');
   assert.deepEqual((await shown(page)).rows, ['s-peer_images']);
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
-  assert.deepEqual(await shown(page), onDiscovery);
+  assert.deepEqual(await shown(page), onAdvanced);
 });
 
 test('Export writes the settings the node has into a file, without its engine key, Hugging Face token or paired machines', SKIP, async t => {

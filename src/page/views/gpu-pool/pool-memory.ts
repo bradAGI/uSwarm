@@ -2,7 +2,6 @@
 // device gives, how private prompts stay, and what this GPU lends.
 import { esc } from '../../shared/ui/escape-html.ts';
 import { button } from '../../components/button.ts';
-import { checkboxChoice } from '../../components/switch.ts';
 import { $, into, part } from '../../components/dom.ts';
 import { machineName, savingCluster } from './pool-models.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
@@ -23,29 +22,50 @@ export function renderPoolMemory(view: PoolSnapshot) {
   if (!pipeline) return;
   const gpusGroup = $('pool-gpus-group');
   const envGpus = Array.isArray(pipeline.env?.gpus) ? pipeline.env.gpus : [];
+  const rawConfigs = (settings.pipeline_gpu_configs && typeof settings.pipeline_gpu_configs === 'object' && !Array.isArray(settings.pipeline_gpu_configs))
+    ? settings.pipeline_gpu_configs
+    : {};
+  const hasConfigs = Object.keys(rawConfigs).length > 0;
+  const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
+  const legacySelectedSet = rawDevices
+    ? new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0))
+    : null;
   if (gpusGroup) {
-    const showMultiGpu = envGpus.length > 1;
-    gpusGroup.hidden = !showMultiGpu;
-    if (showMultiGpu && !savingCluster.has('pipeline_gpu_devices')) {
-      const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
-      const selectedSet = rawDevices
-        ? new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0))
-        : null;
+    const showGpuCards = envGpus.length > 0;
+    gpusGroup.hidden = !showGpuCards;
+    if (showGpuCards && !savingCluster.has('pipeline_gpu_configs') && !savingCluster.has('pipeline_gpu_devices')) {
       part('pool-gpus-select').html = envGpus.map(g => {
+        const key = String(g.index);
+        const cfg = hasConfigs ? rawConfigs[key] : null;
+        const useChecked = hasConfigs ? (cfg?.use !== false) : (!legacySelectedSet || legacySelectedSet.has(Number(g.index)));
+        const cardLend = hasConfigs ? (cfg?.lend || 'off') : (useChecked ? lendMode : 'off');
+        const cardCap = hasConfigs && Number(cfg?.max_vram_gb || 0) > 0 ? String(cfg.max_vram_gb) : '';
         const totalGb = Math.round((Number(g.vram_mb) || 0) / 1024);
         const freeGb = typeof g.free_vram_mb === 'number' ? Math.round(g.free_vram_mb / 1024) : null;
         const desc = freeGb !== null ? `${totalGb} GB VRAM (${freeGb} GB free)` : `${totalGb} GB VRAM`;
-        return checkboxChoice({
-          label: `GPU ${g.index} · ${g.name}`,
-          description: desc,
-          tip: `Use and lend GPU ${g.index} (${g.name}) in GPU Pool`,
-          checked: !selectedSet || selectedSet.has(Number(g.index)),
-          data: { poolGpuIndex: String(g.index) },
-        });
+        return `<div class="gpu-card-row" data-gpu-row="${esc(key)}">
+          <label class="gpu-card-row__use" data-tip="Include GPU ${esc(key)} (${esc(g.name)}) in your local splits">
+            <input type="checkbox" data-gpu-use="${esc(key)}"${useChecked ? ' checked' : ''}>
+            <span class="gpu-card-row__info"><strong>GPU ${esc(key)} · ${esc(g.name)}</strong><span class="muted">${esc(desc)}</span></span>
+          </label>
+          <div class="gpu-card-row__controls">
+            <label class="gpu-card-row__field"><span>Lend</span>
+              <select class="select-sm" data-gpu-lend="${esc(key)}" aria-label="Lend mode for GPU ${esc(key)}" data-tip="Who may borrow GPU ${esc(key)} (${esc(g.name)})">
+                <option value="off"${cardLend === 'off' ? ' selected' : ''}>Off</option>
+                <option value="private"${cardLend === 'private' ? ' selected' : ''}>Friends</option>
+                <option value="public"${cardLend === 'public' ? ' selected' : ''}>Public</option>
+              </select>
+            </label>
+            <label class="gpu-card-row__field"><span>Cap</span>
+              <input type="number" class="gpu-card-row__cap" data-gpu-cap="${esc(key)}" min="0" max="${esc(totalGb || 4096)}" step="1" value="${esc(cardCap)}" placeholder="${esc(totalGb > 0 ? String(totalGb) : 'Auto')}" aria-label="Memory cap in GB for GPU ${esc(key)}">
+              <span class="muted">GB</span>
+            </label>
+          </div>
+        </div>`;
       }).join('');
       const hint = $('pool-gpus-select-hint');
       if (hint) {
-        hint.textContent = 'Only checked GPUs are visible to GPU Pool workers. Unchecked GPUs stay completely free for gaming or other apps.';
+        hint.textContent = 'Control each GPU individually: check to use locally, pick who may borrow it, and set a per-card VRAM cap. Unchecked / Off GPUs stay 100% untouched.';
       }
     }
   }
@@ -90,12 +110,16 @@ export function renderPoolMemory(view: PoolSnapshot) {
     shardCapInput.value = String(settings.pipeline_max_shard_cache_gb ?? 50);
   }
   const selectedGpus = (() => {
-    if (envGpus.length <= 1) return envGpus;
-    const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
-    if (!rawDevices) return envGpus;
-    const want = new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0));
-    if (!want.size) return envGpus;
-    const picked = envGpus.filter(g => want.has(Number(g.index)));
+    if (!envGpus.length) return [];
+    if (hasConfigs) {
+      const picked = envGpus.filter(g => {
+        const c = rawConfigs[String(g.index)];
+        return c?.use !== false || c?.lend === 'private' || c?.lend === 'public';
+      });
+      return picked.length ? picked : envGpus;
+    }
+    if (envGpus.length <= 1 || !legacySelectedSet || !legacySelectedSet.size) return envGpus;
+    const picked = envGpus.filter(g => legacySelectedSet.has(Number(g.index)));
     return picked.length ? picked : envGpus;
   })();
   const selectedVramGb = selectedGpus.length

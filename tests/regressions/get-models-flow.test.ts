@@ -72,7 +72,8 @@ async function searched(t, hub: { url: string }) {
     return route.continue({ postData: JSON.stringify({ ...body, auto_start: false }) });
   });
   await page.goto(node.url);
-  await openView(page, 'Get Models');
+  await openView(page, 'Models');
+  await page.locator('#models-get-btn').click();
   await page.locator('#view-discover').waitFor();
   await page.locator('#discover-search').fill('stories');
   await page.locator('#discover-go').click();
@@ -156,7 +157,7 @@ test('a download whose bytes do not match the hub\'s SHA-256 fails, and nothing 
   assert.equal(await failed.locator('[data-download-dismiss]').count(), 1);
 
   // The page holds the state with the failure, and its Library lists no model.
-  await openView(page, 'Library');
+  await openView(page, 'Models');
   await page.locator('#view-models:not([hidden])').waitFor();
   assert.equal(await page.locator('#models-tbody tr').count(), 0);
   assert.deepEqual(errors, []);

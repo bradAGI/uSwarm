@@ -2258,6 +2258,21 @@ test('mixed multi-GPU detection and pipeline_gpu_devices per-GPU selection', asy
     await settings.update({ pipeline_gpu_devices: '0,1' });
     assert.equal(cluster.publicPoolInfo()?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
     if (process.platform !== 'darwin') assert.equal(cluster.publicPoolInfo()?.vram_mb, 55000);
+
+    // True per-GPU individual control: lend GPU 0 (3090) publicly with a 20 GB cap while keeping GPU 1 (5090) private-only!
+    await settings.update({
+      pipeline_gpu_configs: {
+        '0': { use: true, lend: 'public', max_vram_gb: 20 },
+        '1': { use: true, lend: 'private', max_vram_gb: 32 },
+      },
+    });
+    assert.equal(cluster.publicPoolInfo()?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090)');
+    if (process.platform !== 'darwin') assert.equal(cluster.publicPoolInfo()?.vram_mb, 20 * 1024);
+    await settings.update({ own_machines: ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'] });
+    const ownInfo = cluster.poolInfoForPeer('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+    assert.equal(ownInfo?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
+    if (process.platform !== 'darwin') assert.equal(ownInfo?.vram_mb, (20 * 1024) + 32000);
+    await assert.rejects(() => settings.update({ pipeline_gpu_configs: { bad: { use: true } } }));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

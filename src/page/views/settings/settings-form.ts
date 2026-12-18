@@ -4,6 +4,7 @@ import { getState, update } from '../../store/store.ts';
 import { setFolderPill } from '../gpu-pool/pool-models.ts';
 import { selectTab, wireVerticalTablistKeys } from '../../components/tabs.ts';
 import { $ } from '../../components/dom.ts';
+import { currentDesign, onDesignChange } from '../shell/design.ts';
 import { renderNav, renderViewHeader, switchView } from '../shell/sidebar.ts';
 import { renderEngineChoices, renderSettingsPoolStatus } from './engines.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
@@ -73,8 +74,46 @@ export const clearRefusal = form => {
 
 // The sections of Settings, in the order of its section list.
 export const SETTINGS_SECTIONS = ['general', 'engines', 'sharing', 'privacy', 'limits', 'discovery', 'keys'];
+// Classic groups the 7 sections into 3 calm tabs: General (+ Engines), Sharing & Privacy, and Advanced (Limits, Discovery, API).
+const CLASSIC_SETTINGS_GROUPS: Record<string, { label: string; sections: string[] }> = {
+  general: { label: 'General', sections: ['general', 'engines'] },
+  sharing: { label: 'Sharing & Privacy', sections: ['sharing', 'privacy'] },
+  limits: { label: 'Advanced', sections: ['limits', 'discovery', 'keys'] },
+};
+export const classicGroupFor = (section: string) => (
+  Object.entries(CLASSIC_SETTINGS_GROUPS).find(([, g]) => g.sections.includes(section))?.[0] ?? 'general'
+);
 // Older names of a section, kept for links into Settings from elsewhere on the page.
 const SECTION_ALIASES = { asking: 'limits', advanced: 'limits' };
+
+function syncSettingsTabsForDesign() {
+  const classic = currentDesign() !== 'studio';
+  const labels: Record<string, string> = {
+    general: 'General',
+    engines: 'Engines',
+    sharing: classic ? 'Sharing & Privacy' : 'Sharing & seeding',
+    privacy: 'Privacy',
+    limits: classic ? 'Advanced' : 'Limits & rates',
+    discovery: 'Discovery',
+    keys: 'API',
+  };
+  for (const tab of $('settings-tabs').querySelectorAll<HTMLElement>('[data-section]')) {
+    const sec = tab.dataset.section;
+    const hideInClassic = classic && !Object.hasOwn(CLASSIC_SETTINGS_GROUPS, sec);
+    tab.hidden = hideInClassic;
+    const textSpan = tab.querySelector<HTMLElement>('span:last-child');
+    if (textSpan && labels[sec]) textSpan.textContent = labels[sec];
+  }
+  const picker = $('settings-section-select') as HTMLSelectElement;
+  if (picker) {
+    for (const opt of picker.options) {
+      const hideInClassic = classic && !Object.hasOwn(CLASSIC_SETTINGS_GROUPS, opt.value);
+      opt.hidden = hideInClassic;
+      opt.disabled = hideInClassic;
+      if (labels[opt.value]) opt.textContent = labels[opt.value];
+    }
+  }
+}
 
 export function showSettingsSection(section) {
   section = SECTION_ALIASES[section] ?? section;
@@ -84,10 +123,16 @@ export function showSettingsSection(section) {
     $('view-settings').querySelector<HTMLElement>(`.settings__section[data-section="${section}"]`)?.scrollIntoView({ block: 'start' });
     return;
   }
+  syncSettingsTabsForDesign();
+  const classic = currentDesign() !== 'studio';
+  const activeTabSection = classic ? classicGroupFor(section) : section;
+  const visibleSections = classic ? CLASSIC_SETTINGS_GROUPS[activeTabSection].sections : [section];
   update({ settingsSection: section });
-  selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${section}"]`));
-  ($('settings-section-select') as HTMLSelectElement).value = section;
-  for (const panel of $('view-settings').querySelectorAll<HTMLElement>('.settings__section')) panel.hidden = panel.dataset.section !== section;
+  selectTab($('settings-tabs'), $('settings-tabs').querySelector<HTMLElement>(`[data-section="${activeTabSection}"]`));
+  ($('settings-section-select') as HTMLSelectElement).value = activeTabSection;
+  for (const panel of $('view-settings').querySelectorAll<HTMLElement>('.settings__section')) {
+    panel.hidden = !visibleSections.includes(panel.dataset.section);
+  }
   renderViewHeader();
   $('settings-form').scrollTop = 0;
   if (getState().node) renderNav();
@@ -166,6 +211,7 @@ export function mountSettingsForm() {
   wireVerticalTablistKeys($('settings-tabs'), tab => showSettingsSection(tab.dataset.section));
   // A phone picks the section from a list instead of the tabs (styles/views/settings.css).
   $('settings-section-select').addEventListener('change', e => showSettingsSection((e.target as HTMLSelectElement).value));
+  onDesignChange(() => showSettingsSection(getState().settingsSection));
   showSettingsSection('general');
 
   $('settings-form').addEventListener('click', async e => {

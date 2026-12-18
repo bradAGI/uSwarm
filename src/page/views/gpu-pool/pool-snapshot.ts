@@ -42,8 +42,20 @@ export function poolSnapshot(overrideRepo?: string) {
   const capGb = Number(settings.pipeline_max_vram_gb || 0);
   const sysGb = Number(pipeline?.system_memory_gb || 0);
   const envGpus = Array.isArray(pipeline?.env?.gpus) ? pipeline.env.gpus : [];
+  const rawConfigs = (settings.pipeline_gpu_configs && typeof settings.pipeline_gpu_configs === 'object' && !Array.isArray(settings.pipeline_gpu_configs))
+    ? settings.pipeline_gpu_configs
+    : {};
+  const hasConfigs = Object.keys(rawConfigs).length > 0;
   const rawDevices = String(settings.pipeline_gpu_devices || '').trim();
   const pickedGpus = (() => {
+    if (!envGpus.length) return null;
+    if (hasConfigs) {
+      const picked = envGpus.filter(g => {
+        const c = rawConfigs[String(g.index)];
+        return c?.use !== false || c?.lend === 'private' || c?.lend === 'public';
+      });
+      return picked.length && picked.length < envGpus.length ? picked : null;
+    }
     if (envGpus.length <= 1 || !rawDevices) return null;
     const want = new Set(rawDevices.split(',').map(s => Number.parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 0));
     if (!want.size) return null;
@@ -59,8 +71,13 @@ export function poolSnapshot(overrideRepo?: string) {
     if (pipeline?.env?.profile === 'rocm') return `AMD ROCm (${names})`;
     return names || pipeline?.env?.label || 'This device';
   })();
-  const envVramGb = pickedGpus
-    ? Math.round(pickedGpus.reduce((s, g) => s + Number(g.vram_mb || 0), 0) / 1024)
+  const activeGpus = pickedGpus ?? envGpus;
+  const envVramGb = activeGpus.length
+    ? Math.round(activeGpus.reduce((s, g) => {
+      const cfgCap = hasConfigs ? Number(rawConfigs[String(g.index)]?.max_vram_gb || 0) : 0;
+      const cardGb = Number(g.vram_mb || 0) / 1024;
+      return s + (cfgCap > 0 ? Math.min(cfgCap, cardGb || cfgCap) : cardGb);
+    }, 0))
     : (Number(pipeline?.env?.vram_mb || 0) > 0 ? Math.round(Number(pipeline.env.vram_mb) / 1024) : 0);
   const localVramGb = capGb > 0
     ? capGb

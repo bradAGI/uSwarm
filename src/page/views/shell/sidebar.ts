@@ -83,21 +83,36 @@ const NAV = [
   { divider: true },
   { view: 'settings', icon: 'settings', label: 'Settings', tip: 'How this node runs, shares and connects' },
 ];
+const CLASSIC_NAV = [
+  { view: 'chat', icon: 'chat', label: 'Chat', tip: 'Talk to a model, here or on a peer' },
+  { view: 'models', filter: 'all', icon: 'all', label: 'Models', tip: 'Every model you can use, download, or split across GPUs', count: () => modelRows().length, badgeAlert: attentionTotal },
+  { view: 'pool', icon: 'pool', label: 'GPU Pool', tip: 'Your GPUs, per-GPU controls, paired devices, and active splits', status: poolNavStatus },
+  { view: 'swarms', icon: 'swarms', label: 'Network', tip: 'Friends, Public Swarm, connected peers, and activity', count: () => getState().node.peers.length },
+  { view: 'settings', icon: 'settings', label: 'Settings', tip: 'How this node runs, shares and connects' },
+];
+const activeNav = () => (currentDesign() === 'studio' ? NAV : CLASSIC_NAV);
 let peersTopTab = 'list';
 const PEERS_TAB_NAMES = { list: 'Connected peers', leaderboard: 'Leaderboard', seen: 'Seen before' };
 
 // The views Ctrl/Cmd+1 to 9 switch to (views/shell/shortcuts.ts), in the sidebar's order: each
 // top-level entry, not the filters under Library.
-export const SHORTCUT_VIEWS = NAV.filter(item => item.view && !item.sub).slice(0, 9).map(item => ({ view: item.view, filter: item.filter, label: item.label }));
+export const shortcutViews = () => activeNav().filter(item => item.view && !('sub' in item && item.sub)).slice(0, 9).map(item => ({ view: item.view, filter: 'filter' in item ? item.filter : undefined, label: item.label }));
 
 // The name of each view, for the page's one h1 (read by assistive technology) and the window title.
-const VIEW_TITLES = { chat: 'Chat', models: 'Library', discover: 'Get Models', pool: 'GPU Pool', swarms: 'Friends & Devices', peers: 'Peers', credits: 'Activity', settings: 'Settings' };
+const VIEW_TITLES = { chat: 'Chat', models: 'Models', discover: 'Get Models', pool: 'GPU Pool', swarms: 'Friends & Devices', peers: 'Peers', credits: 'Activity', settings: 'Settings' };
 
 export function renderNav() {
-  part('nav').html = NAV.map((item, index) => {
+  const items = activeNav();
+  const classic = currentDesign() !== 'studio';
+  const curView = getState().currentView;
+  part('nav').html = items.map((item, index) => {
     if (item.heading) return `<h3>${esc(item.heading)}</h3>`;
     if (item.divider) return '<div class="nav-divider" aria-hidden="true"></div>';
-    const current = item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter;
+    const current = classic
+      ? (item.view === curView
+        || (item.view === 'models' && curView === 'discover')
+        || (item.view === 'swarms' && (curView === 'peers' || curView === 'credits')))
+      : (item.view === curView && (item.filter ?? getState().modelFilter) === getState().modelFilter);
     const n = getState().node && item.count ? item.count() : null;
     const statusText = getState().node && item.status ? item.status() : '';
     const count = n !== null ? `<span class="count">${esc(n)}</span>`
@@ -149,7 +164,7 @@ function renderListFeet() {
 // version beside the word mark and the lists' feet (Studio draws them), and the view's name on the
 // page's body, which Studio's section list heads with.
 export function renderViewHeader() {
-  const shown = NAV.find(item => item.view && item.view === getState().currentView && (item.filter ?? getState().modelFilter) === getState().modelFilter);
+  const shown = activeNav().find(item => item.view && item.view === getState().currentView && (currentDesign() !== 'studio' || (item.filter ?? getState().modelFilter) === getState().modelFilter));
   const count = shown?.count && getState().node ? shown.count() : null;
   $('view-count').textContent = count === null ? '' : String(count);
   $('view-count').hidden = count === null;
@@ -217,6 +232,11 @@ export function switchView(view, filter = getState().modelFilter) {
   }
   for (const el of document.querySelectorAll<HTMLElement>('.view')) el.hidden = el.id !== `view-${view}`;
   for (const el of document.querySelectorAll<HTMLElement>('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
+  for (const tab of $('classic-network-tabs')?.querySelectorAll<HTMLElement>('[data-net-view]') ?? []) {
+    const active = tab.dataset.netView === view;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  }
   syncSearchInput();
   renderNav();
   $('view-title').textContent = VIEW_TITLES[view] ?? 'µSwarm';
@@ -362,7 +382,10 @@ function mountSidebarCollapse() {
     document.documentElement.dataset.sidebar = WIDE_SIDEBAR.matches ? 'expanded' : 'collapsed';
     renderSidebarCollapse();
   });
-  onDesignChange(renderSidebarCollapse);
+  onDesignChange(() => {
+    renderSidebarCollapse();
+    renderNav();
+  });
   renderSidebarCollapse();
 }
 
@@ -377,11 +400,21 @@ export function mountSidebar() {
   });
   NARROW.addEventListener('change', () => setNavDrawer(false));
   $('nav').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
-    const item = NAV[e.target.closest<HTMLElement>('[data-nav]')?.dataset.nav];
+    const item = activeNav()[e.target.closest<HTMLElement>('[data-nav]')?.dataset.nav];
     if (!item) return;
     if (item.view === 'discover') update({ discoverWantedMode: false });
     switchView(item.view, item.filter);
   });
+  $('models-get-btn')?.addEventListener('click', () => {
+    update({ discoverWantedMode: false });
+    switchView('discover');
+  });
+  $('discover-back-btn')?.addEventListener('click', () => switchView('models'));
+  $('classic-network-tabs')?.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const tab = e.target.closest<HTMLElement>('[data-net-view]');
+    if (tab?.dataset.netView) switchView(tab.dataset.netView);
+  });
+  if ($('classic-network-tabs')) wireTablistKeys($('classic-network-tabs'), tab => tab.dataset.netView && switchView(tab.dataset.netView));
   $('peers-top-tabs').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const tab = e.target.closest<HTMLElement>('[data-peers-view]');
     if (tab) showPeersTopTab(tab.dataset.peersView);

@@ -157,8 +157,12 @@
     :root[data-design="studio"] #toolbar .btn:not(.btn-primary, #toggle-sharing) { width: var(--studio-h-32); padding: 0; justify-content: center; }
   }
 
+  /* Studio keeps its own full sidebar, toolbar, and status bar — hide Classic-only compact helpers. */
+  :root[data-design="studio"] .classic-only { display: none; }
   /* From 1024 px: the window's grid. */
   @media (min-width: 1024px) {
+    :root[data-design="studio"] #sidebar .device-switcher { z-index: 2; grid-column: 2; grid-row: 7; align-self: end; margin: 0 var(--studio-space-12) var(--studio-space-32); border: 1px solid var(--studio-line-strong); border-radius: var(--studio-radius-8); }
+    :root[data-design="studio"][data-sidebar="collapsed"] #sidebar .device-switcher { visibility: hidden; opacity: 0; pointer-events: none; }
     :root[data-design="studio"] body { grid-template-columns: var(--studio-nav-width) var(--studio-sections) minmax(0, 1fr) auto auto; grid-template-rows: minmax(var(--studio-header), auto) auto auto auto auto minmax(0, 1fr) auto; background: var(--studio-bg); transition: grid-template-columns 220ms var(--studio-ease); }
     :root[data-design="studio"][data-sidebar="collapsed"] { --studio-sections: 0px; }
     :root[data-design="studio"] :is(#sidebar, #sidebar .brand, #main) { display: contents; }

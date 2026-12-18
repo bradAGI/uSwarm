@@ -71,6 +71,10 @@
 <div class="nav-scrim" id="nav-scrim" aria-hidden="true"></div>
 <aside id="sidebar" aria-label="Sections">
   <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span><span class="brand__version" id="brand-version"></span></div>
+  <label class="device-switcher" id="device-switcher" hidden data-tip="Switch which of your paired devices this window controls">
+    <span data-icon="device"></span>
+    <select id="device-switcher-select" aria-label="Device to control"></select>
+  </label>
   <nav id="nav" aria-label="Sections"></nav>
   <button type="button" class="btn sidebar__collapse" id="sidebar-collapse" aria-expanded="true" aria-label="Collapse sidebar" data-tip="Collapse sidebar" hidden></button>
   <div class="splitter sidebar__resize" id="panel-splitter" tabindex="0" aria-label="Resize the view's panel" hidden></div>
@@ -83,9 +87,16 @@
   <span class="toolbar-crumb" id="view-crumb" hidden></span>
   <span class="toolbar-count" id="view-count" hidden></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn btn-primary" id="chat-selected" aria-label="Chat with model" disabled data-tip="Open a chat with the selected model"><span data-icon="play"></span><span class="btn__label">Chat with model</span></button></span>
+  <span class="toolbar-item classic-only" data-views="models"><button type="button" class="btn" id="models-get-btn" aria-label="Get model" data-tip="Find and download a model from Hugging Face or the swarm"><span data-icon="download"></span><span class="btn__label">Get model</span></button></span>
   <span class="toolbar-item" data-views="models"><button type="button" class="btn" id="pool-add-btn" aria-label="Split model" data-tip="Add a model to split across multiple GPUs"><span data-icon="plus"></span><span class="btn__label">Split model</span></button></span>
   <span class="toolbar-item" data-views="models" hidden><button type="button" class="btn" id="pipeline-start" aria-label="Start split" data-tip="Run the selected split model across the pool"><span data-icon="play"></span><span class="btn__label">Start</span></button></span>
   <span class="toolbar-item" data-views="models" hidden><button type="button" class="btn" id="pipeline-stop" aria-label="Stop split" data-tip="Stop the active multi-GPU split"><span data-icon="stop"></span><span class="btn__label">Stop</span></button></span>
+  <span class="toolbar-item classic-only" data-views="discover"><button type="button" class="btn" id="discover-back-btn" aria-label="Back to Models" data-tip="Return to your Models list"><span data-icon="arrowLeft"></span><span class="btn__label">Models</span></button></span>
+  <div class="segmented classic-only" id="classic-network-tabs" data-views="swarms peers credits" role="tablist" aria-label="Network sections">
+    <button type="button" role="tab" data-net-view="swarms" aria-selected="true" data-tip="Paired devices, private groups and Public Swarm">Friends &amp; Devices</button>
+    <button type="button" role="tab" data-net-view="peers" aria-selected="false" tabindex="-1" data-tip="Connected peers, leaderboard and seen before">Peers</button>
+    <button type="button" role="tab" data-net-view="credits" aria-selected="false" tabindex="-1" data-tip="What you shared and used, by model, peer and day">Activity</button>
+  </div>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn btn-primary" id="swarms-tb-create" aria-label="New private group" data-tip="Make a new private group"><span data-icon="plus"></span><span class="btn__label">New private group</span></button></span>
   <span class="toolbar-item" data-views="swarms"><button type="button" class="btn" id="swarms-tb-connect" aria-label="Connect or join" data-tip="Pair one of your devices, or join a group with an invite"><span data-icon="link"></span><span class="btn__label">Connect or join</span></button></span>
   <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
@@ -116,10 +127,6 @@
   <span class="toolbar-search" data-views="discover"><input type="search" id="discover-search" class="search" placeholder="Search models (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><span class="toolbar-item"><button type="button" class="btn btn-primary" id="discover-go" aria-label="Search" data-tip="Search for models"><span data-icon="search"></span><span class="btn__label">Search</span></button></span></span>
   <input type="search" id="list-search" data-views="models peers swarms" placeholder="Filter… (/)" aria-label="Filter models, groups or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <span class="toolbar-item" data-views="chat"><button type="button" class="btn" id="chat-clear" aria-label="Clear chat" data-tip="Delete every message of this conversation (asks first)"><span data-icon="trash"></span><span class="btn__label">Clear chat</span></button></span>
-  <label class="device-switcher" id="device-switcher" hidden data-tip="Switch which of your paired devices this window controls">
-    <span data-icon="device"></span>
-    <select id="device-switcher-select" aria-label="Device to control"></select>
-  </label>
   <button class="btn btn-primary" id="toolbar-update" hidden data-tip="Restart µSwarm to install the update"></button>
   <span class="toolbar-item"><button type="button" class="btn" id="toggle-sharing" aria-label="Pause sharing" data-tip="Stop serving peers until you turn sharing on again"><span data-icon="pause" id="toggle-sharing-icon"></span><span class="btn__label" id="toggle-sharing-label">Pause sharing</span></button></span>
   <span class="toolbar-item"><button type="button" class="btn" id="theme-toggle" aria-label="Theme" data-tip="Switch between light, dark and the system’s theme"><span data-icon="theme"></span><span class="btn__label" id="theme-name"></span></button></span>
@@ -1042,6 +1049,7 @@
   <span class="spacer"></span>
   <button type="button" id="update-status" hidden data-tip="Update status; open General settings"></button>
   <button type="button" id="self-id" aria-label="Copy your peer ID" data-tip="Copy your peer ID"><span id="self-id-label"></span><span data-icon="copy"></span></button>
+  <button type="button" id="statusbar-theme" class="classic-only" aria-label="Theme" data-tip="Switch between light, dark and the system’s theme"></button>
 </footer>
 
 <div id="welcome-screen" role="dialog" aria-modal="true" aria-labelledby="welcome-heading" hidden>

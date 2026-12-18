@@ -13,18 +13,28 @@ import { absent } from '../support/requirements.ts';
 
 // The views with grids, by the sidebar's label, and the controls that reach each grid in them.
 const VIEWS = [
-  { name: 'Library', nav: 'Library' },
-  { name: 'Library, split GPUs & layers', nav: 'Library', then: ['#models-tbody tr[data-pool-repo]', '#model-tabs [data-tab="layers"]'] },
+  { name: 'Library', nav: 'Library', classicNav: 'Models' },
+  { name: 'Library, split GPUs & layers', nav: 'Library', classicNav: 'Models', then: ['#models-tbody tr[data-pool-repo]', '#model-tabs [data-tab="layers"]'] },
   { name: 'GPU Pool', nav: 'GPU Pool' },
   { name: 'GPU Pool, Logger', nav: 'GPU Pool', then: ['[data-pool-tab="logger"]'] },
-  { name: 'Friends & Devices', nav: 'Friends & Devices' },
-  { name: 'Friends & Devices, a group', nav: 'Friends & Devices', then: ['#swarms-tbody tr:has-text("alpha lab")'] },
-  { name: 'Peers', nav: 'Peers' },
-  { name: 'Peers, Leaderboard', nav: 'Peers', then: ['#peers-tab-leaderboard'] },
-  { name: 'Activity', nav: 'Activity' },
+  { name: 'Friends & Devices', nav: 'Friends & Devices', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="swarms"]' },
+  { name: 'Friends & Devices, a group', nav: 'Friends & Devices', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="swarms"]', then: ['#swarms-tbody tr:has-text("alpha lab")'] },
+  { name: 'Peers', nav: 'Peers', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="peers"]' },
+  { name: 'Peers, Leaderboard', nav: 'Peers', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="peers"]', then: ['#peers-tab-leaderboard'] },
+  { name: 'Activity', nav: 'Activity', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="credits"]' },
   { name: 'Settings, Engines', nav: 'Settings', then: ['[data-section="engines"]'] },
 ];
 const open = (page: Page, label: string) => page.locator('#sidebar [data-nav]').filter({ hasText: label }).first().click();
+async function openDesignView(page: Page, design: string, view: { nav: string; classicNav?: string; classicTab?: string }, narrow = false) {
+  const navLabel = design === 'classic' ? (view.classicNav ?? view.nav) : view.nav;
+  const loc = page.locator('#sidebar [data-nav]').filter({ hasText: navLabel }).first();
+  if (narrow) await loc.evaluate(el => (el as HTMLElement).click());
+  else await loc.click();
+  if (design === 'classic' && view.classicTab) {
+    const tab = page.locator(view.classicTab).first();
+    if (await tab.count() && await tab.isVisible()) await tab.click();
+  }
+}
 
 // Each row of a table as its text, in the order drawn.
 const rowsOf = (page: Page, table: string) => page.$$eval(`#${table} > tbody > tr`, rows => rows.map(row => row.textContent.replace(/\s+/g, ' ').trim()));
@@ -212,14 +222,14 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
   // arrive between two reads of a table. The test is about sorting, so the scan finds nothing.
   await page.route('**/api/engines', route => route.fulfill({ json: [] }));
   await page.goto(node.url);
-  await open(page, 'Library');
+  await open(page, design === 'classic' ? 'Models' : 'Library');
   await page.locator('#models-tbody tr').nth(2).waitFor();
 
   const tried = new Set<string>();
   let ordered = 0;
   let checked = 0;
   for (const view of VIEWS) {
-    await open(page, view.nav);
+    await openDesignView(page, design, view);
     for (const selector of view.then ?? []) {
       const control = page.locator(selector).first();
       if (await control.count() && await control.isVisible()) {
@@ -277,13 +287,13 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
   assert.equal(checked, ordered, 'every column that reorders had its order checked against its raw values');
 
   // A sort is kept for the viewer, and survives the page drawing the node's state again.
-  await open(page, 'Friends & Devices');
+  await openDesignView(page, design, { nav: 'Friends & Devices', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="swarms"]' });
   const name = page.locator('#swarms-table button.sort[data-table-sort="name"]');
   await name.click();
   await name.click();
   const sorted = await rowsOf(page, 'swarms-table');
   await page.reload();
-  await open(page, 'Friends & Devices');
+  await openDesignView(page, design, { nav: 'Friends & Devices', classicNav: 'Network', classicTab: '#classic-network-tabs [data-net-view="swarms"]' });
   await page.locator('#swarms-tbody tr').first().waitFor();
   assert.equal(await page.locator('#swarms-table th[aria-sort="descending"] button[data-table-sort="name"]').count(), 1, 'the sort is remembered');
   assert.deepEqual(await rowsOf(page, 'swarms-table'), sorted);
@@ -295,11 +305,10 @@ for (const design of ['classic', 'studio']) test(`in ${design}, every data colum
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await page.locator('#sidebar [data-nav]').first().waitFor({ state: 'attached' });
-  const openNarrow = (label: string) => page.locator('#sidebar [data-nav]').filter({ hasText: label }).first().evaluate(nav => (nav as HTMLElement).click());
   const narrowTried = new Set<string>();
   let narrowOrdered = 0;
   for (const view of VIEWS) {
-    await openNarrow(view.nav);
+    await openDesignView(page, design, view, true);
     for (const selector of view.then ?? []) {
       const control = page.locator(selector).first();
       if (await control.count() && await control.isVisible()) {

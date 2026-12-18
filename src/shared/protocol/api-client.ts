@@ -928,6 +928,15 @@ export type SettingsUpdate = {
   pipeline_max_vram_gb?: number;
   /** Comma-separated GPU indices visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`), e.g. */
   pipeline_gpu_devices?: string;
+  /** Per-GPU individual overrides keyed by GPU index (`"0"`, `"1"`, …), each controlling whether the card is used locally (`use`), who may borrow it (`lend`: `off`, `private`, or `public`), and its individual memory cap in GB (`max_vram_gb`, 0 for Auto). */
+  pipeline_gpu_configs?: { [key: string]: {
+    /** Include this GPU in local GPU Pool splits started on this device. */
+    use?: boolean;
+    /** Who may borrow this GPU (`off`, `private` for My Devices & Friends, or `public`). */
+    lend?: "off" | "private" | "public";
+    /** Memory cap in GB for this GPU; 0 for Auto. */
+    max_vram_gb?: number;
+  } };
   /** The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. */
   pipeline_max_shard_cache_gb?: number;
   /** Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge MoE models run on 24–64 GB GPUs with zero overhead when a model fits in VRAM. */

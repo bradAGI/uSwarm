@@ -5,7 +5,8 @@
 import { matchesSearch, searchTerms } from '../../shared/ui/settings-search.ts';
 import { getState } from '../../store/store.ts';
 import { $ } from '../../components/dom.ts';
-import { showSettingsSection } from './settings-form.ts';
+import { currentDesign } from '../shell/design.ts';
+import { classicGroupFor, showSettingsSection } from './settings-form.ts';
 
 // What the search hides is marked, never `hidden`, which other parts of Settings set for reasons
 // of their own (a desktop-only card in a browser): the mark hides it (styles/views/settings.css).
@@ -32,6 +33,8 @@ export function applySettingsSearch() {
   $('settings-search-empty').hidden = true;
   if (!isSearchingSettings()) return;
   let found = 0;
+  const matchedTabs = new Set<string>();
+  const classic = currentDesign() !== 'studio';
   for (const section of form.querySelectorAll<HTMLElement>('.settings__section')) {
     const sectionTitle = textOf(section.querySelector('.settings__title'));
     let shown = 0;
@@ -54,8 +57,11 @@ export function applySettingsSearch() {
     }
     // Every section that holds a match is shown, one above the other.
     section.hidden = shown === 0;
-    hide($('settings-tabs').querySelector<HTMLElement>(`[data-section="${section.dataset.section}"]`), shown === 0);
+    if (shown > 0) matchedTabs.add(classic ? classicGroupFor(section.dataset.section) : section.dataset.section);
     found += shown;
+  }
+  for (const tab of $('settings-tabs').querySelectorAll<HTMLElement>('[data-section]')) {
+    hide(tab, !matchedTabs.has(tab.dataset.section));
   }
   $('settings-search-empty').hidden = found > 0;
   $('settings-search-empty').textContent = found ? '' : `No setting matches "${terms.join(' ')}".`;

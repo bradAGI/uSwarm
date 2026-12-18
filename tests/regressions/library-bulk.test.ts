@@ -47,7 +47,7 @@ async function openLibrary(t, node, rows: number) {
   // Whatever answers on this machine's well-known engine ports stays out of the Library.
   await page.route('**/api/engines', route => route.fulfill({ json: [] }));
   await page.goto(node.url);
-  await openView(page, 'Library');
+  await openView(page, 'Models');
   await page.locator('#models-tbody tr[data-key]').nth(rows - 1).waitFor();
   assert.equal(await page.locator('#models-tbody tr[data-key]').count(), rows);
   return { page, errors };

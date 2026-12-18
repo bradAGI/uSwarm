@@ -63,7 +63,8 @@ test('the Peers view lists each connected peer, shows its facts, filters the lis
   // The engines list adds whatever answers on this machine's well-known ports; this test is about peers.
   await page.route('**/api/engines', route => route.fulfill({ json: [] }));
   await page.goto(hub.url);
-  await page.locator('#sidebar [data-nav]').filter({ hasText: 'Peers' }).first().click();
+  await page.locator('#sidebar [data-nav]').filter({ hasText: 'Network' }).first().click();
+  await page.locator('#classic-network-tabs [data-net-view="peers"]').click();
   await page.locator('#peers-tbody > tr[data-peer-id]').nth(2).waitFor();
 
   // One row per connected peer, named by its nickname and the start of its peer id.
@@ -185,7 +186,8 @@ test('a peer added by its address in the Add peer dialog connects and is listed,
   await page.addInitScript(() => localStorage.setItem('uswarm_welcome_v3_2', '1'));
   await page.route('**/api/engines', route => route.fulfill({ json: [] }));
   await page.goto(here.url);
-  await page.locator('#sidebar [data-nav]').filter({ hasText: 'Peers' }).first().click();
+  await page.locator('#sidebar [data-nav]').filter({ hasText: 'Network' }).first().click();
+  await page.locator('#classic-network-tabs [data-net-view="peers"]').click();
 
   await page.locator('#peers-tb-add').click();
   const dialog = page.locator('#modal form.add-peer');
