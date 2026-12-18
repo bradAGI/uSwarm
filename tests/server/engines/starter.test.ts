@@ -94,7 +94,8 @@ test('the page of a node with no model offers P2P/HF pull and open engines witho
   t.after(() => app.close());
   const page = await app.firstWindow();
   await acceptNotice(page);
-  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator('#nav [data-view="models"]').click();
+  await page.locator('#model-filters [data-filter="local"]').click();
 
   await page.locator('#starter-pull-hf').waitFor();
   await page.locator('#models-empty', { hasText: 'llama-server' }).waitFor();

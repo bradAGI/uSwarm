@@ -108,7 +108,8 @@ test('a download can be canceled, and the page downloads a starter model with it
   t.after(() => app.close());
   const page = await app.firstWindow();
   await acceptNotice(page);
-  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator('#nav [data-view="models"]').click();
+  await page.locator('#model-filters [data-filter="local"]').click();
   const download = page.locator(`[data-starter-pull="${MODEL.name}"]`);
   await download.waitFor();
   // Every amount the progress bar shows on the way.

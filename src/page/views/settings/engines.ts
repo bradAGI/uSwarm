@@ -187,7 +187,6 @@ const untickedEngines = new Set<string>();
 
 export function renderEngineChoices() {
   const configured = chosenEngines().map(engine => engine.url);
-  for (const url of configured) untickedEngines.delete(url);
   const detectedUrls = new Set(getState().detectedEngines.map(engine => engine.url));
   const names = new Map(getState().detectedEngines.map(engine => [engine.url, engine.name]));
   const rows = [

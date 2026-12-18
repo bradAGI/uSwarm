@@ -22,7 +22,16 @@ const APP_ENV = { ...process.env, USWARM_PORT: '0', USWARM_IN_BACKGROUND: '1' };
 async function launchApp(t, settings) {
   const profile = await scratchDir();
   await writeFile(join(profile, 'settings.json'), JSON.stringify(settings));
-  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: APP_ENV });
+  let app: Awaited<ReturnType<typeof electron.launch>>;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: APP_ENV });
+      break;
+    } catch (e: any) {
+      if (e?.code !== 'ETXTBSY' || attempt === 3) throw e;
+      await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
+    }
+  }
   t.after(() => app.close());
   const page = await app.firstWindow();
   return { app, page, node: { url: new URL(page.url()).origin } };
@@ -46,7 +55,8 @@ test('Open Chat and Open Settings show that view alone, and Copy my peer ID puts
   const { app, page, node } = await launchApp(t, { ...ALONE, auto_update: false });
   await acceptNotice(page);
   // Away from both views first, so that each command is seen to change the view.
-  await page.locator('#nav button[data-view="peers"]').click();
+  await page.locator('#nav button[data-view="swarms"]').click();
+  await page.locator('button[data-net-view="peers"]').click();
   assert.deepEqual(await visibleViews(page), ['view-peers']);
 
   await choose(app, 'open-settings');

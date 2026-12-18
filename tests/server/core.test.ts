@@ -114,7 +114,10 @@ test('the ledger survives a restart and a peer\'s balance is what it gave us min
   assert.equal(balanceOf(reopened, 'peer-a'), -13);
   assert.equal(balanceOf(reopened, 'peer-b'), 4);
   assert.deepEqual(reopened.totals(), { served: 15, used: 6 });
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { unit: LEDGER_UNIT, accounts: { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } } });
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(saved.unit, LEDGER_UNIT);
+  assert.deepEqual(saved.accounts, { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } });
+  assert.equal(typeof saved.trust_served_at?.['peer-a'], 'number');
   // What was served of models that may be sold is kept apart, and is in the file only once there is some.
   await reopened.record('peer-a', { served: 7, payable: 7 });
   assert.deepEqual((await Ledger.open(path)).account('peer-a'), { served: 22, used: 2, payable: 7 });

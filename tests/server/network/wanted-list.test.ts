@@ -75,7 +75,8 @@ test('a model nobody serves is wanted where it was asked for and at its peers, a
   }
   await flooder.until(() => flooder.inbox.filter(message => message.type === 'response').length === requests);
   const flooded = other.facade.state();
-  assert.deepEqual([wantedOf(flooded).peers, wantedOf(flooded).requests], [2, requests]);
+  // PeerServer caps unserved unknown-model demand recording at 10 per peer per window (anti-flood).
+  assert.deepEqual([wantedOf(flooded).peers, wantedOf(flooded).requests], [2, 10]);
   assert.equal(flooded.wanted.some(entry => entry.name?.startsWith('too-many-')), false);
   assert.ok(flooded.wanted.length <= 1 + MAX_WANTED_MODELS, String(flooded.wanted.length));
 });

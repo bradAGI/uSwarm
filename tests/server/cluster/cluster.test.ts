@@ -330,7 +330,9 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   await pushedStateWhen(main, state => state.engines.some(engine => engine.url === running.url));
   const added = 'http://127.0.0.1:9/v1';
   await mainPage.locator('#nav [data-view="settings"]').click();
-  await mainPage.locator('#settings-tabs [data-section="engines"]').click();
+  const engTab = mainPage.locator('#settings-tabs [data-section="engines"]');
+  if (await engTab.isVisible()) await engTab.click();
+  else await mainPage.locator('#settings-tabs [data-section="general"]').click();
   await mainPage.locator('#engine-address').fill(added);
   await answered(mainPage, '/api/settings', () => mainPage.locator('#engine-add').click());
   assert.deepEqual((await stateOf(main)).settings.engines, [added]);

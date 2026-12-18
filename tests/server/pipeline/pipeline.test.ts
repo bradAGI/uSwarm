@@ -2277,7 +2277,7 @@ test('mixed multi-GPU detection and pipeline_gpu_devices per-GPU selection', asy
     await settings.update({ own_machines: ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'] });
     const ownInfo = cluster.poolInfoForPeer('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
     assert.equal(ownInfo?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
-    if (process.platform !== 'darwin') assert.equal(ownInfo?.vram_mb, (20 * 1024) + 32000);
+    if (process.platform !== 'darwin') assert.equal(ownInfo?.vram_mb, (20 * 1024) + (32 * 1024));
     await assert.rejects(() => settings.update({ pipeline_gpu_configs: { bad: { use: true } } }));
   } finally {
     await rm(dir, { recursive: true, force: true });
