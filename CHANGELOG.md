@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-18
+
 ### Added
 - **True per-GPU individual control (`pipeline_gpu_configs`):** each detected GPU on a multi-GPU rig (`RTX 3090 + RTX 5090`, `2× R9700`) now has its own **Use** checkbox, **Lend** policy (`Off`, `Friends`, or `Public`), and individual **VRAM cap (GB)** under **GPU Pool › Memory & cache**, with a live advertised-VRAM summary line; unchecking a GPU turns its lending off automatically unless explicitly re-enabled.
 - **Weight precision setting (`pipeline_quantize_bits`):** choose `Auto`, `INT4 (½ VRAM)`, or `INT8` directly under **Models › Split & privacy** and **GPU Pool › Tuning** so tight-VRAM pools can halve GPU memory usage in one click.
