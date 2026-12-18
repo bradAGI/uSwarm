@@ -69,7 +69,18 @@ function noModels() {
     return `<p><strong>No multi-GPU splits yet.</strong></p><p>Split a large model across your own machines or peers when it does not fit on one GPU.</p><div class="starter-chips">${button({ label: 'Split a model', html: icon('plus'), kind: 'primary', small: true, tip: 'Add a Hugging Face repo or local model folder to split across GPUs', data: { openSplitAdd: true } })}${button({ label: 'Browse Get Models', html: GET_MODELS_ICON, small: true, tip: 'Find a model to download or split across GPUs', id: 'starter-pull-hf' })}${button({ label: 'View available GPUs', html: icon('pool'), small: true, tip: 'Inspect available GPUs, lending, and shard cache in GPU Pool', data: { poolNav: 'pool' } })}</div>`;
   }
   if (needsStarter()) return starterPanel();
-  if (getState().modelFilter === 'attention') return '<p><strong>Nothing needs your attention.</strong></p>';
+  if (getState().modelFilter === 'attention') {
+    const engCount = getState().attention?.engines?.length ?? 0;
+    const modErr = Boolean(getState().node?.moderation?.error);
+    if (engCount > 0 || modErr) {
+      const parts = [
+        engCount > 0 ? `${engCount} ${engCount === 1 ? 'engine' : 'engines'} above cannot be reached` : '',
+        modErr ? 'serving is halted until the moderation model issue is resolved' : '',
+      ].filter(Boolean).join('; ');
+      return `<p><strong>Check the ${esc(engCount > 0 ? 'engine' : 'serving')} alerts above.</strong></p><p>${esc(parts)}. Start them or uncheck unused engine URLs in ${button({ tip: 'Open Settings to start or remove unreachable engines', label: 'Settings → Engines', small: true, data: { openSettingsSection: 'engines' } })}.</p>`;
+    }
+    return '<p><strong>Nothing needs your attention.</strong></p>';
+  }
   if (getState().modelFilter === 'network') {
     // Peers that serve only models this device holds already are listed under On this device.
     const local = new Set(getState().node.engines.flatMap(engine => engine.models.map(model => model.name)));
@@ -361,6 +372,12 @@ export function mountModelsView() {
       const bar = $('pool-add-bar');
       bar.hidden = false;
       $('pool-inline-repo')?.focus();
+      return;
+    }
+    const settingsSection = e.target.closest<HTMLElement>('[data-open-settings-section]')?.dataset.openSettingsSection;
+    if (settingsSection) {
+      switchView('settings');
+      showSettingsSection(settingsSection);
       return;
     }
     const navTarget = e.target.closest<HTMLElement>('[data-pool-nav]')?.dataset.poolNav;
