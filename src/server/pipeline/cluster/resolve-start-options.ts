@@ -7,7 +7,7 @@ import { isAbsolute, join } from 'node:path';
 
 import { ClusterError } from '../../cluster/cluster-error.ts';
 import { ensureModelMetadata } from '../pipeline-shards.ts';
-import { describeModelDir } from './model-dir.ts';
+import { cachedShardBytes, describeModelDir, resolveHelperModelDir } from './model-dir.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
 import { collectAutoHelpers } from './collect-auto-helpers.ts';
 
@@ -117,25 +117,52 @@ export async function resolveStartOptions({ opts, settings, network, recentlyRel
 
 // Describes the model at `modelDir`: a local folder, or a Hugging Face repository id whose metadata
 // (config, index, tokenizer) is fetched into the models folder so only shards are pulled later.
-export async function loadPoolModel({ modelDir, revision: requestedRevision, modelsDir, shardOrigin }) {
+export async function loadPoolModel({ modelDir, revision: requestedRevision, modelsDir, hfCacheDir = '', shardOrigin }: {
+  modelDir: string;
+  revision?: string;
+  modelsDir: string | (() => string);
+  hfCacheDir?: string;
+  shardOrigin?: string | null;
+}) {
   let modelInfo;
   const isHfRepo = !isAbsolute(modelDir) && /^[\w.-]+\/[\w.-]+$/.test(modelDir);
   if (isHfRepo) {
     const baseRoot = typeof modelsDir === 'function' ? modelsDir() : modelsDir;
     if (!baseRoot) throw new ClusterError(400, 'No models folder configured for automatic shard downloads');
     const revision = String(requestedRevision || 'main');
-    const targetDir = join(baseRoot, 'pipeline-shards', modelDir.replace(/\//g, '--'), revision);
-    await ensureModelMetadata({
-      repo: modelDir,
-      revision,
-      targetDir,
-      ...(shardOrigin ? { origin: shardOrigin } : {}),
-    });
-    modelInfo = await describeModelDir(targetDir);
-    modelInfo.repo = modelDir;
-    modelInfo.revision = revision;
-    modelInfo.modelName = modelDir;
-    modelInfo.shardOnly = true;
+    // Reuse an existing warm snapshot (e.g. downloaded earlier when this machine served as a helper
+    // or present in the Hugging Face cache) instead of creating a second empty `pipeline-shards/` dir.
+    let existingWarm = null;
+    try {
+      const found = await resolveHelperModelDir({
+        repo: modelDir,
+        revision,
+        configuredDir: '',
+        modelsDir: baseRoot,
+        hfCacheDir,
+      });
+      if (await cachedShardBytes(found.dir) > 0) existingWarm = found;
+    } catch {}
+    if (existingWarm) {
+      modelInfo = existingWarm;
+      modelInfo.repo = modelDir;
+      modelInfo.revision = existingWarm.revision || revision;
+      modelInfo.modelName = modelDir;
+      modelInfo.shardOnly = true;
+    } else {
+      const targetDir = join(baseRoot, 'pipeline-shards', modelDir.replace(/\//g, '--'), revision);
+      await ensureModelMetadata({
+        repo: modelDir,
+        revision,
+        targetDir,
+        ...(shardOrigin ? { origin: shardOrigin } : {}),
+      });
+      modelInfo = await describeModelDir(targetDir);
+      modelInfo.repo = modelDir;
+      modelInfo.revision = revision;
+      modelInfo.modelName = modelDir;
+      modelInfo.shardOnly = true;
+    }
   } else {
     await access(modelDir, constants.R_OK).catch(() => {
       throw new ClusterError(400, `Cannot read model folder ${modelDir}`);

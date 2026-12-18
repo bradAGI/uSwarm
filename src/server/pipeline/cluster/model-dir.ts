@@ -130,6 +130,23 @@ function isInsideRoot(candidate: string, root: string): boolean {
   return Boolean(rel && rel.split(sep)[0] !== '..' && !isAbsolute(rel));
 }
 
+// Total bytes of completed or in-progress `.safetensors` shards already on disk in `dirPath`.
+// Used to prefer a warm snapshot over an empty metadata-only folder (e.g. `pipeline-shards/.../main`
+// created by a Head start alongside a warm `models--.../snapshots/<sha>` downloaded as a Helper).
+export async function cachedShardBytes(dirPath: string): Promise<number> {
+  let bytes = 0;
+  try {
+    const files = await readdir(dirPath);
+    for (const f of files) {
+      if (f.endsWith('.safetensors') || f.endsWith('.safetensors.part')) {
+        const st = await stat(join(dirPath, f)).catch(() => null);
+        if (st?.isFile()) bytes += st.size;
+      }
+    }
+  } catch {}
+  return bytes;
+}
+
 export async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir, hfCacheDir }) {
   const candidates = [];
   if (configuredDir) candidates.push(configuredDir);
@@ -150,26 +167,51 @@ export async function resolveHelperModelDir({ repo, revision, configuredDir, mod
         if (/^[A-Za-z0-9._-]+$/.test(ref) && ref !== '.' && ref !== '..') pushInside(base, safeRepoDir, 'snapshots', ref);
       } catch {}
     };
+    const pushSnapshots = async (base: string) => {
+      if (safeRev !== 'main') return;
+      try {
+        const snapRoot = join(base, safeRepoDir, 'snapshots');
+        if (!isInsideRoot(snapRoot, base)) return;
+        const entries = await readdir(snapRoot);
+        for (const entry of entries) {
+          if (/^[A-Za-z0-9._-]+$/.test(entry) && entry !== '.' && entry !== '..') {
+            pushInside(base, safeRepoDir, 'snapshots', entry);
+          }
+        }
+      } catch {}
+    };
     if (hfCacheDir) {
       pushInside(hfCacheDir, safeRepoDir, 'snapshots', safeRev);
       await resolveRef(hfCacheDir);
+      await pushSnapshots(hfCacheDir);
     }
     if (modelsDir) {
       pushInside(modelsDir, 'pipeline-shards', flatRepo, safeRev);
       pushInside(modelsDir, safeRepoDir, 'snapshots', safeRev);
       await resolveRef(modelsDir);
+      await pushSnapshots(modelsDir);
       pushInside(modelsDir, flatRepo);
       const leaf = basename(repo);
       if (leaf && leaf !== '.' && leaf !== '..') pushInside(modelsDir, leaf);
     }
   }
+  let best = null;
+  let bestBytes = -1;
+  const seen = new Set<string>();
   for (const cand of candidates) {
     try {
       const info = await describeModelDir(cand);
+      if (seen.has(info.dir)) continue;
+      seen.add(info.dir);
       if (repo && info.repo && info.repo !== repo) continue;
       if (revision && revision !== 'main' && info.revision && info.revision !== revision) continue;
-      return info;
+      const bytes = await cachedShardBytes(info.dir);
+      if (best === null || bytes > bestBytes) {
+        best = info;
+        bestBytes = bytes;
+      }
     } catch {}
   }
+  if (best) return best;
   throw new ClusterError(404, `Matching model snapshot (${repo ?? 'local'}${revision ? `@${revision.slice(0, 8)}` : ''}) not found on this helper`);
 }

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -23,7 +23,8 @@ import {
   toByteArray,
 } from '../../../src/server/pipeline/pipeline-wire.ts';
 import { computeLayerSplits, computePayoutShares, computeShieldedLayerSplits, planLayers, planReplicas } from '../../../src/server/pipeline/cluster/layer-plan.ts';
-import { describeModelDir, effectiveModelBytes, isMoeModel } from '../../../src/server/pipeline/cluster/model-dir.ts';
+import { describeModelDir, effectiveModelBytes, isMoeModel, resolveHelperModelDir } from '../../../src/server/pipeline/cluster/model-dir.ts';
+import { loadPoolModel } from '../../../src/server/pipeline/cluster/resolve-start-options.ts';
 import {
   PipelineTuner,
   optimalSpeculativeK,
@@ -2273,6 +2274,49 @@ test('mixed multi-GPU detection and pipeline_gpu_devices per-GPU selection', asy
     assert.equal(ownInfo?.label, 'NVIDIA CUDA (NVIDIA GeForce RTX 3090 + NVIDIA GeForce RTX 5090)');
     if (process.platform !== 'darwin') assert.equal(ownInfo?.vram_mb, (20 * 1024) + 32000);
     await assert.rejects(() => settings.update({ pipeline_gpu_configs: { bad: { use: true } } }));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveHelperModelDir and loadPoolModel prefer warm snapshots over empty pipeline-shards/main dirs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-warm-dir-'));
+  try {
+    const emptyPipelineDir = join(dir, 'pipeline-shards', 'TestOrg--Warm-35B', 'main');
+    const warmSnapDir = join(dir, 'models--TestOrg--Warm-35B', 'snapshots', '96ea0a8503cae69ab63ba4710bce595e50d2998e');
+    await mkdir(emptyPipelineDir, { recursive: true });
+    await mkdir(warmSnapDir, { recursive: true });
+    const cfg = JSON.stringify({ num_hidden_layers: 40, hidden_size: 4096 });
+    const idx = JSON.stringify({ metadata: { total_size: 4096 }, weight_map: { 'model.layers.0.weight': 'model-00001-of-00002.safetensors' } });
+    // Empty metadata-only pipeline-shards/main dir (created by an earlier Head start)
+    await writeFile(join(emptyPipelineDir, 'config.json'), cfg);
+    await writeFile(join(emptyPipelineDir, 'model.safetensors.index.json'), idx);
+    // Warm helper snapshot with real shard + in-progress .part bytes, and NO refs/main file!
+    await writeFile(join(warmSnapDir, 'config.json'), cfg);
+    await writeFile(join(warmSnapDir, 'model.safetensors.index.json'), idx);
+    await writeFile(join(warmSnapDir, 'model-00001-of-00002.safetensors'), Buffer.alloc(2048));
+    await writeFile(join(warmSnapDir, 'model-00002-of-00002.safetensors.part'), Buffer.alloc(1024));
+
+    const helperFound = await resolveHelperModelDir({
+      repo: 'TestOrg/Warm-35B',
+      revision: 'main',
+      configuredDir: '',
+      modelsDir: dir,
+      hfCacheDir: '',
+    });
+    assert.equal(helperFound.dir, await realpath(warmSnapDir));
+    assert.ok(helperFound.dir.endsWith('96ea0a8503cae69ab63ba4710bce595e50d2998e'), `expected warm snapshot, got ${helperFound.dir}`);
+
+    // Head starting by repo ID should also reuse the warm snapshot instead of creating/using empty pipeline-shards/main.
+    const headLoaded = await loadPoolModel({
+      modelDir: 'TestOrg/Warm-35B',
+      revision: 'main',
+      modelsDir: dir,
+      hfCacheDir: '',
+      shardOrigin: null,
+    });
+    assert.ok(headLoaded.dir.endsWith('96ea0a8503cae69ab63ba4710bce595e50d2998e'), `expected Head to reuse warm snapshot, got ${headLoaded.dir}`);
+    assert.equal(headLoaded.revision, '96ea0a8503cae69ab63ba4710bce595e50d2998e');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -858,7 +858,7 @@ export class PipelineCluster extends EventEmitter {
       network: this.#network,
       recentlyReleased: this.#recentlyReleased,
     });
-    const modelInfo = await loadPoolModel({ modelDir, revision: opts.revision, modelsDir: this.#modelsDir, shardOrigin });
+    const modelInfo = await loadPoolModel({ modelDir, revision: opts.revision, modelsDir: this.#modelsDir, hfCacheDir: this.#hfCacheDir, shardOrigin });
     const { allCloud, quantizeBits } = startOpts;
 
     // Solo / Seed-first swarm support:
