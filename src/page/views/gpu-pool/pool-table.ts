@@ -220,14 +220,14 @@ export function renderPoolTable(view: PoolSnapshot) {
       if (st) {
         actHtml = `${stateChip(`Layers ${st.start_layer}–${st.end_layer}`, 'ok')} <span class="muted">${esc(activeModelName)}</span>`;
         actRank = 'split';
-      } else if (peerObj?.gpu_pool?.busy) {
-        actHtml = stateChip('Helping another split', 'peer');
-        actRank = 'helping';
       } else if (live) {
         const speedPart = live.tps ? ` · ${live.tps} tok/s` : '';
         actHtml = `${stateChip('Serving', 'ok')} <span>${esc(live.name)}</span>${speedPart ? ` <span class="muted mono">${esc(speedPart)}</span>` : ''}`;
         actRank = 'serving';
         actions.push(button({ label: 'Chat', html: icon('chat'), small: true, kind: 'primary', tip: `Open a chat with ${live.name} on ${name}`, data: { poolOpenChat: live.modelId } }));
+      } else if (peerObj?.gpu_pool?.busy) {
+        actHtml = stateChip(paired ? 'Busy · running split' : 'Helping another split', 'peer');
+        actRank = 'helping';
       } else {
         actHtml = `${stateChip('Idle · Ready', '')}${cachedModelsSummaryHtml(peerObj?.gpu_pool?.cached_models)}`;
         actRank = 'idle';
