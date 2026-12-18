@@ -7,7 +7,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
-- **True per-GPU individual control (`pipeline_gpu_configs`):** each detected GPU on a multi-GPU rig (`RTX 3090 + RTX 5090`, `2× R9700`) now has its own **Use** checkbox, **Lend** policy (`Off`, `Friends`, or `Public`), and individual **VRAM cap (GB)** under **GPU Pool › Memory & cache**. Helper sessions for public vs. private peers see only the exact cards and VRAM caps allowed for that scope.
+- **True per-GPU individual control (`pipeline_gpu_configs`):** each detected GPU on a multi-GPU rig (`RTX 3090 + RTX 5090`, `2× R9700`) now has its own **Use** checkbox, **Lend** policy (`Off`, `Friends`, or `Public`), and individual **VRAM cap (GB)** under **GPU Pool › Memory & cache**, with a live advertised-VRAM summary line; unchecking a GPU turns its lending off automatically unless explicitly re-enabled.
+- **Weight precision setting (`pipeline_quantize_bits`):** choose `Auto`, `INT4 (½ VRAM)`, or `INT8` directly under **Models › Split & privacy** and **GPU Pool › Tuning** so tight-VRAM pools can halve GPU memory usage in one click.
+
+### Fixed
+- **Qwen4 MoE RoPE compatibility (`stage_torch.py`):** only pass full `[0..end_pos)` RoPE tables when the loaded `transformers` attention class (`qwen4_exp`) slices `[:, -seq_len:, :]` internally, preventing `apply_rotary_pos_emb` shape mismatch crashes on newer `transformers` (`modeling_qwen4_moe.py`).
+- **Warm shard cache reuse (`model-dir.ts`, `resolve-start-options.ts`):** `resolveHelperModelDir` and `loadPoolModel` now scan `models--*/snapshots/*` and prefer the snapshot with the most cached `.safetensors`/`.part` bytes over an empty metadata-only `pipeline-shards/.../main` folder.
+- **Chat error & Models alert clarity:** replies cut short by an upstream error (`truncated`) no longer falsely claim the model used all `max_tokens` thinking; starting a new split clears stale `"Multi-GPU split stopped"` banners; and unused peers during a split show **Standby · not needed** instead of **Auto-assigned**.
 
 ### Changed
 - **Simpler Classic µTorrent layout (Classic mode only; Studio unchanged):** tightened the Classic sidebar from 11 items to 6 (`Chat`, `Models`, `Get Models`, `GPU Pool`, `Network`, `Settings`) with the paired-device switcher pinned under the `µSwarm` mark; moved the Classic theme toggle to a compact status-bar icon (shrinking the status bar to 3 cells and decluttering the top toolbar); added a matching `Friends & Devices | Peers | Activity` sub-strip inside `Network`; grouped Classic Settings from 7 tabs into 3 (`General`, `Sharing & Privacy`, `Advanced`); hid redundant machine-wide Memory cap when per-GPU individual caps are shown; and scaled GPU Pool memory cap presets dynamically to the selected GPUs' available VRAM.

@@ -749,9 +749,23 @@ class UniversalPartialTorchModule(nn.Module):
         self.has_qsa_indexer: bool = any(
             getattr(getattr(l, "self_attn", None), "indexer", None) is not None for l in self.layers
         )
+        # Only `qwen4_exp`'s attention forward takes full [0..end_pos) RoPE tables and slices
+        # `[:, -seq_len:, :]` internally; newer `qwen4_moe` expects `seq_len`-sized RoPE tables
+        # directly, so passing full `end_pos` RoPE crashes in `apply_rotary_pos_emb`.
+        self.qsa_expects_full_rope: bool = False
         if self.has_qsa_indexer:
             for l in self.layers:
                 _patch_qsa_indexer_fast_path(l)
+                attn = getattr(l, "self_attn", None)
+                if getattr(attn, "indexer", None) is not None and not self.qsa_expects_full_rope:
+                    mod_name = str(getattr(type(attn), "__module__", "") or "")
+                    try:
+                        src = inspect.getsource(type(attn).forward)
+                        if "-hidden_states.shape[1]" in src or "-seq_len" in src or "-q_len" in src:
+                            self.qsa_expects_full_rope = True
+                    except Exception:
+                        if "qwen4_exp" in mod_name:
+                            self.qsa_expects_full_rope = True
         if (callable(self._create_compression_mask) or self.has_qsa_indexer) and any(
             lt in ("full_attention", "indexed_attention") for lt in self.layer_types
         ):
@@ -6317,7 +6331,7 @@ class TorchStageBackend:
         # Precompute RoPE embeddings using cached signature flag (zero inspect.signature per token!).
         # Qwen4Exp's QSA indexer expects full [0..end_pos) RoPE tables and slices [:, -seq_len:, :] for queries.
         rotary_pos_ids = position_ids
-        if self.model.has_qsa_indexer and tree_parents is None and end_pos > seq_len:
+        if self.model.qsa_expects_full_rope and tree_parents is None and end_pos > seq_len:
             full_pos_1d = (
                 self._pos_table[:end_pos]
                 if end_pos <= self._pos_table.shape[0]
@@ -6419,7 +6433,7 @@ class TorchStageBackend:
                 if self.model.rotary_emb is not None:
                     for lt, pe_full in pos_emb_by_type.items():
                         if isinstance(pe_full, tuple) and len(pe_full) == 2:
-                            if self.model.has_qsa_indexer and pe_full[0].shape[1] >= end_t:
+                            if self.model.qsa_expects_full_rope and pe_full[0].shape[1] >= end_t:
                                 pe_t[lt] = (pe_full[0][:, :end_t, ...], pe_full[1][:, :end_t, ...])
                             else:
                                 pe_t[lt] = (pe_full[0][:, t_idx : t_idx + 1, ...], pe_full[1][:, t_idx : t_idx + 1, ...])
@@ -6944,7 +6958,7 @@ class TorchStageBackend:
             indexed_mask = torch.ones((B, 1, 1, max_end), dtype=torch.bool, device=self.device)
 
         rotary_pos_ids_b = position_ids
-        if self.model.has_qsa_indexer:
+        if self.model.qsa_expects_full_rope:
             max_end = int(max(base_positions)) + 1
             full_p = (
                 self._pos_table[:max_end]

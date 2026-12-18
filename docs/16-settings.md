@@ -140,6 +140,7 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_max_shard_cache_gb` | `50` | Disk cap in GB on downloaded layer shards, up to 10000, oldest dropped first; `0` for none |
 | `pipeline_ram_offload` | `true` | Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache when a huge MoE model exceeds VRAM (zero overhead when a model fits in VRAM) |
 | `pipeline_wire_dtype` | `auto` | Format of activations on the wire: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |
+| `pipeline_quantize_bits` | `0` (Auto) | Weight precision for GPU Pool splits: `0` (Auto), `4` (INT4, ~½ VRAM), or `8` (INT8) |
 | `pipeline_shielded` | `true` | Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling here so helpers receive intermediate activations rather than raw text directly. Helpers can still reconstruct text from activations — use trusted helpers for sensitive chats. Forced on with public or group helpers unless `pipeline_all_cloud` is on |
 | `pipeline_all_cloud` | `false` | Run every layer on helpers and none here; remote helpers receive prompts and replies directly |
 | `pipeline_symmetric_access` | `true` | Peers that lend layers to your pool may chat with the pooled model through their own node |

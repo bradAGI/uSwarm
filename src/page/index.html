@@ -527,6 +527,13 @@
           <option value="mxfp8">Compact MXFP8 everywhere</option>
         </select>
 
+        <label for="c-pipeline_quantize_bits">Weight precision</label>
+        <select id="c-pipeline_quantize_bits" data-cluster-setting="pipeline_quantize_bits">
+          <option value="0">Auto (native FP8/BF16, auto-INT4 when VRAM is tight)</option>
+          <option value="4">INT4 (~½ VRAM — fits tight GPUs)</option>
+          <option value="8">INT8 (compact 8-bit weights)</option>
+        </select>
+
         <label>Worker runtime</label>
         <div class="inline">
           <span class="state" id="pipeline-env-state"></span>

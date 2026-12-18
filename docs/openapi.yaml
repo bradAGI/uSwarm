@@ -2964,6 +2964,7 @@ components:
         pipeline_draft_dir: { type: string, maxLength: 4096, description: 'A draft model for speculative decoding: an absolute folder or a Hugging Face repository id; empty to choose one automatically.' }
         pipeline_helpers: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Helpers to pin for a GPU Pool. Each must be in `own_machines`.' }
         pipeline_wire_dtype: { type: string, enum: [auto, bf16, int8, int4, mxfp8], description: 'How activations are compressed on the wire between stages. Default `auto`.' }
+        pipeline_quantize_bits: { type: integer, enum: [0, 4, 8], description: 'Weight quantization for GPU Pool splits: `0` for Auto (native FP8/BF16, auto-INT4 when VRAM is tight), `4` for INT4 (half VRAM), or `8` for INT8. Default `0`.' }
         pipeline_shielded: { type: boolean, description: 'Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling on this machine so helpers receive intermediate activations rather than raw text directly (helpers can still reconstruct text from activations; use trusted helpers for sensitive chats). Default true.' }
         pipeline_all_cloud: { type: boolean, description: 'Run every layer on helpers and none here; remote helpers receive prompts and replies directly. Default false.' }
         pipeline_symmetric_access: { type: boolean, description: 'Let helpers that run layers of this node''s GPU Pool chat with the pooled model too. Default true.' }

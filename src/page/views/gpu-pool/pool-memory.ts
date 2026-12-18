@@ -1,8 +1,10 @@
 // GPU Pool › Memory & privacy: the network the selected model runs on, how much memory this
 // device gives, how private prompts stay, and what this GPU lends.
 import { esc } from '../../shared/ui/escape-html.ts';
+import { badge } from '../../components/badge.ts';
 import { button } from '../../components/button.ts';
 import { $, into, part } from '../../components/dom.ts';
+import { plural } from '../../lib/format.ts';
 import { machineName, savingCluster } from './pool-models.ts';
 import type { PoolSnapshot } from './pool-snapshot.ts';
 
@@ -45,10 +47,11 @@ export function renderPoolMemory(view: PoolSnapshot) {
         const totalGb = Math.round((Number(g.vram_mb) || 0) / 1024);
         const freeGb = typeof g.free_vram_mb === 'number' ? Math.round(g.free_vram_mb / 1024) : null;
         const desc = freeGb !== null ? `${totalGb} GB VRAM (${freeGb} GB free)` : `${totalGb} GB VRAM`;
+        const lendOnlyBadge = !useChecked && cardLend !== 'off' ? ` ${badge('Lending only')}` : '';
         return `<div class="gpu-card-row" data-gpu-row="${esc(key)}">
-          <label class="gpu-card-row__use" data-tip="Include GPU ${esc(key)} (${esc(g.name)}) in your local splits">
+          <label class="gpu-card-row__use" data-tip="Enable GPU ${esc(key)} (${esc(g.name)}) — unchecking turns off local use and lending">
             <input type="checkbox" data-gpu-use="${esc(key)}"${useChecked ? ' checked' : ''}>
-            <span class="gpu-card-row__info"><strong>GPU ${esc(key)} · ${esc(g.name)}</strong><span class="muted">${esc(desc)}</span></span>
+            <span class="gpu-card-row__info"><strong>GPU ${esc(key)} · ${esc(g.name)}${lendOnlyBadge}</strong><span class="muted">${esc(desc)}</span></span>
           </label>
           <div class="gpu-card-row__controls">
             <label class="gpu-card-row__field"><span>Lend</span>
@@ -67,7 +70,20 @@ export function renderPoolMemory(view: PoolSnapshot) {
       }).join('');
       const hint = $('pool-gpus-select-hint');
       if (hint) {
-        hint.textContent = 'Control each GPU individually: check to use locally, pick who may borrow it, and set a per-card VRAM cap. Unchecked / Off GPUs stay 100% untouched.';
+        const lentRows = envGpus.map(g => {
+          const key = String(g.index);
+          const cfg = hasConfigs ? rawConfigs[key] : null;
+          const use = hasConfigs ? (cfg?.use !== false) : (!legacySelectedSet || legacySelectedSet.has(Number(g.index)));
+          const lend = hasConfigs ? (cfg?.lend || 'off') : (use ? lendMode : 'off');
+          const totalGb = Math.round((Number(g.vram_mb) || 0) / 1024);
+          const cap = hasConfigs && Number(cfg?.max_vram_gb || 0) > 0 ? Math.min(totalGb || Number(cfg.max_vram_gb), Number(cfg.max_vram_gb)) : totalGb;
+          return { key, lend, gb: cap };
+        }).filter(r => r.lend !== 'off');
+        const lentGb = lentRows.reduce((s, r) => s + r.gb, 0);
+        const summary = lentRows.length
+          ? `Advertising to pool: ${plural(lentRows.length, 'GPU')} · ${lentGb} GB (${lentRows.map(r => `GPU ${r.key}`).join(' + ')}).`
+          : 'Not lending any GPU (all Off).';
+        hint.textContent = `${summary} Unchecking a GPU turns off both local use and lending.`;
       }
     }
   }

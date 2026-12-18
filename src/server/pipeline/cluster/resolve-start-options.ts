@@ -62,7 +62,7 @@ export async function resolveStartOptions({ opts, settings, network, recentlyRel
   const speculativeMode = opts.speculativeMode ?? opts.speculative_mode ?? 'auto';
   const explicitSplit = Number(opts.splitLayer ?? opts.split_layer ?? 0);
   const stagesPerReplica = Number(opts.stagesPerReplica ?? opts.stages_per_replica ?? 0);
-  const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? 0);
+  const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? settings.get('pipeline_quantize_bits') ?? 0);
   const directRing = opts.directRing ?? opts.direct_ring ?? true;
   const rawDirectTransport = opts.directTransport ?? opts.direct_transport ?? true;
   const privacyShield = privacyShieldProfile(opts.privacyShield ?? opts.privacy_shield ?? 'standard').mode;

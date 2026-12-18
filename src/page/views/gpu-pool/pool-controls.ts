@@ -146,7 +146,8 @@ export function findPooledChatModel(repo) {
 export async function startSplitModel(repoArg?: string) {
   const repo = String(repoArg || getState().selectedPoolRepo || '').trim();
   if (!repo) return showStatusMessage('Add a split model first', 'err');
-  update({ selectedPoolRepo: repo });
+  update({ selectedPoolRepo: repo, modelsNotice: '', modelsError: '' });
+  renderModelsAlert();
   if (!await confirmStartOrChatLive(repo)) return;
   const saved = loadPoolModels().find(m => m.repo === repo);
   const swarm = saved?.swarm || getState().node?.settings?.pipeline_swarm || 'auto';
@@ -257,7 +258,7 @@ export function mountPoolControls() {
     if (key) {
       const val = field.type === 'checkbox'
         ? field.checked
-        : field.type === 'number'
+        : (field.type === 'number' || key === 'pipeline_quantize_bits')
           ? Math.max(0, Number(field.value) || 0)
           : field.value.trim();
       if (key === 'pipeline_swarm' && getState().selectedPoolRepo) {
@@ -272,6 +273,13 @@ export function mountPoolControls() {
       }
     }
     if (field.dataset.gpuUse !== undefined || field.dataset.gpuLend !== undefined || field.dataset.gpuCap !== undefined) {
+      // Unchecking a GPU turns off lending on that card too so unchecked GPUs stay 100% idle
+      // unless the owner explicitly re-enables Lend (Friends/Public) for lend-only mode.
+      if (field.dataset.gpuUse !== undefined && !field.checked) {
+        const ownRow = field.closest<HTMLElement>('[data-gpu-row]');
+        const ownLend = ownRow?.querySelector<HTMLSelectElement>('[data-gpu-lend]');
+        if (ownLend) ownLend.value = 'off';
+      }
       const rows = [...$('pool-gpus-select').querySelectorAll<HTMLElement>('[data-gpu-row]')];
       const configs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
       const usedIndices: string[] = [];

@@ -9,8 +9,10 @@ export function renderPoolTuning(view: PoolSnapshot) {
   const { settings, pipeline } = view;
   renderLegacyRpc();
   if (!pipeline) return;
-  for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
-    if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $<HTMLSelectElement | HTMLInputElement>(`c-${key}`).value = settings[key] ?? '';
+  for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype', 'pipeline_quantize_bits']) {
+    if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) {
+      $<HTMLSelectElement | HTMLInputElement>(`c-${key}`).value = String(settings[key] ?? (key === 'pipeline_quantize_bits' ? 0 : ''));
+    }
   }
   const env = pipeline.env;
   if (env) {

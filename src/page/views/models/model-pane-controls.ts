@@ -46,6 +46,8 @@ export function mountModelPane() {
         if (val === 'all_cloud') void saveCluster({ pipeline_shielded: false, pipeline_all_cloud: true });
         else if (val === 'off') void saveCluster({ pipeline_shielded: false, pipeline_all_cloud: false });
         else void saveCluster({ pipeline_shielded: true, pipeline_all_cloud: false });
+      } else if (key === 'pipeline_quantize_bits') {
+        void saveCluster({ pipeline_quantize_bits: Number(splitField.value) || 0 });
       } else if (key === 'pipeline_ram_offload' || key === 'pipeline_symmetric_access') {
         void saveCluster({ [key]: (splitField as HTMLInputElement).checked });
       }

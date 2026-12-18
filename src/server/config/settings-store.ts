@@ -241,6 +241,8 @@ export const DEFAULT_SETTINGS = {
   pipeline_draft_dir: '',
   pipeline_helpers: [],
   pipeline_wire_dtype: 'auto',
+  // Weight quantization for GPU Pool splits: 0 = Auto (native FP8/BF16, auto-INT4 when VRAM is tight), 4 = INT4, 8 = INT8.
+  pipeline_quantize_bits: 0,
   // Head-and-Tail split mode: keeps opening layers + embed_tokens and closing layers + lm_head
   // locally so helpers receive intermediate activations rather than raw prompt/reply text directly.
   // Helpers can still reconstruct text from activations, so use trusted helpers for sensitive chats.
@@ -386,6 +388,7 @@ const RULES = {
   ],
   pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'int4', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, int4, or mxfp8'],
+  pipeline_quantize_bits: [v => v === 0 || v === 4 || v === 8, 'Must be 0 (Auto), 4 (INT4), or 8 (INT8)'],
   pipeline_shielded: boolean,
   pipeline_all_cloud: boolean,
   pipeline_symmetric_access: boolean,

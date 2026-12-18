@@ -121,7 +121,9 @@ export function buildPoolGpusHtml(view: PoolSnapshot): string {
           ? (selHelperStates[p.peer_id] || (pipeline?.starting?.phase === 'loading' ? 'Loading middle layers…' : 'Joining this pool…'))
           : p.busy
             ? 'Helping another pool'
-            : 'Auto-assigned';
+            : (selRunning || selStarting)
+              ? 'Standby · not needed'
+              : 'Auto-assigned';
     const meta = [
       st?.share_pct ? `${Math.round(st.share_pct)}% share` : esc(p.group),
       isWarmPeer(p) ? badge('Warm', { ok: true }) : '',
@@ -168,11 +170,19 @@ export function buildPoolSplitSettingsHtml(view: PoolSnapshot): string {
     { value: 'off', label: 'One-sided (paired devices only)', selected: privValue === 'off', disabled: publicSwarmEnforced },
     { value: 'all_cloud', label: 'All Cloud (0 local layers)', selected: privValue === 'all_cloud' },
   ];
+  const quantValue = String(Number(settings.pipeline_quantize_bits) || 0);
+  const quantOptions = [
+    { value: '0', label: 'Auto (native FP8/BF16, auto-INT4 when VRAM is tight)', selected: quantValue === '0' },
+    { value: '4', label: 'INT4 (~½ VRAM — fits tight GPUs)', selected: quantValue === '4' },
+    { value: '8', label: 'INT8 (compact 8-bit weights)', selected: quantValue === '8' },
+  ];
   return `<div class="form pool-inline-form">
     <label for="model-split-swarm">Network for this split</label>
     ${selectInput({ id: 'model-split-swarm', ariaLabel: 'Network for this split', options: swarmOptions, data: { splitSetting: 'pipeline_swarm', poolRepo: selectedEntry.repo } })}
     <label for="model-split-mode">Layer split mode</label>
     ${selectInput({ id: 'model-split-mode', ariaLabel: 'Layer split mode', options: privOptions, data: { splitSetting: 'split_mode' } })}
+    <label for="model-split-quant">Weight precision</label>
+    ${selectInput({ id: 'model-split-quant', ariaLabel: 'Weight precision', options: quantOptions, data: { splitSetting: 'pipeline_quantize_bits' } })}
     <label>Options</label>
     <div class="choices">
       ${checkboxChoice({ tip: 'Keep rarely used experts in system RAM so a large mixture-of-experts model fits', label: 'Offload cold MoE experts to system RAM', description: 'Costs nothing when the model fits in GPU memory.', checked: settings.pipeline_ram_offload !== false, data: { splitSetting: 'pipeline_ram_offload' } })}

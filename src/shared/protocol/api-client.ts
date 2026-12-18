@@ -953,6 +953,8 @@ export type SettingsUpdate = {
   pipeline_helpers?: PeerId[];
   /** How activations are compressed on the wire between stages. */
   pipeline_wire_dtype?: "auto" | "bf16" | "int8" | "int4" | "mxfp8";
+  /** Weight quantization for GPU Pool splits: `0` for Auto (native FP8/BF16, auto-INT4 when VRAM is tight), `4` for INT4 (half VRAM), or `8` for INT8. */
+  pipeline_quantize_bits?: 0 | 4 | 8;
   /** Split processing (Head + Tail): keep embeddings, opening and closing layers and sampling on this machine so helpers receive intermediate activations rather than raw text directly (helpers can still reconstruct text from activations; use trusted helpers for sensitive chats). */
   pipeline_shielded?: boolean;
   /** Run every layer on helpers and none here; remote helpers receive prompts and replies directly. */

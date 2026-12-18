@@ -124,11 +124,14 @@ function messageHtml(conversation, message, index) {
 const drawnBlocks = new WeakMap();
 
 // A reply that reached its token limit while the model was still thinking, with no answer to show.
-const spentThinking = message => message.role === 'assistant' && !message.pending && !message.content && Boolean(message.reasoning) && message.finish_reason === 'length';
+// Replies that stopped early due to an upstream error (`truncated`) are not token-limit exhaustion.
+const spentThinking = message => message.role === 'assistant' && !message.pending && !message.content && Boolean(message.reasoning) && message.finish_reason === 'length' && !message.truncated;
 
-const emptyReply = message => (spentThinking(message)
-  ? `The model used all ${message.max_tokens} tokens thinking and gave no answer. Raise Max tokens or turn thinking off.`
-  : 'No text in this reply');
+const emptyReply = message => (message.truncated
+  ? 'The reply stopped early before an answer was generated.'
+  : spentThinking(message)
+    ? `The model used all ${message.max_tokens} tokens thinking and gave no answer. Raise Max tokens or turn thinking off.`
+    : 'No text in this reply');
 
 // Draws a reply: its reasoning in the collapsed Thinking section above it, which grows while
 // open, and its Markdown, replacing only the blocks that changed: while a reply is arriving its
