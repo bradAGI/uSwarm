@@ -10,6 +10,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **One-click Stop helping in GPU Pool:** `This device` and the active split card in **GPU Pool** now show a **Stop helping** button whenever your machine is helping a peer's split (and display the model name and layer range immediately while shards download). Clicking **Stop helping** or setting **Lend GPU → Off** immediately aborts any in-flight helper shard download, closes the stream, and stops the helper worker.
 
 ### Fixed
+- **Mixed multi-GPU detection & layer sharding (`pipeline-env.ts`, `stage_torch.py`):** heterogeneous rigs (e.g. `RTX 3090 + RTX 5090`) now format every distinct GPU model in the label instead of repeating GPU 0's name as `2× RTX 3090`, compute VRAM-weighted aggregate bandwidth across all cards, and shard local stage layers proportionally to each GPU's VRAM instead of 50/50.
 - **GPU Pool busy reporting while serving a local split:** nodes running or starting their own local pipeline now report `busy: true` in their GPU Pool catalog so remote split planners don't waste a probe on already-occupied GPUs.
 
 ## [0.1.0] - 2026-12-17

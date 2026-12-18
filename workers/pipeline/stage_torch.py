@@ -131,34 +131,47 @@ def _check_cuda_headroom_before_load(layer_devices: List[torch.device]) -> None:
             )
 
 
+def _format_gpu_names(names: List[str]) -> str:
+    counts: Dict[str, int] = {}
+    for raw in names:
+        clean = str(raw or "").strip()
+        if not clean:
+            continue
+        counts[clean] = counts.get(clean, 0) + 1
+    return " + ".join(f"{c}x {n}" if c > 1 else n for n, c in counts.items())
+
+
+def _gpu_bw_gbps(name: str) -> float:
+    low = name.lower()
+    if any(k in low for k in ("h100", "h200", "b200", "mi300", "mi325")):
+        return 3000.0
+    if any(k in low for k in ("5090", "a100", "mi250")):
+        return 1600.0
+    if any(k in low for k in ("4090", "3090", "7900 xtx", "a6000", "l40")):
+        return 950.0
+    if any(k in low for k in ("4080", "3080", "7900 xt", "4070 ti")):
+        return 700.0
+    return 400.0
+
+
 def _detect_torch_device_profile(device: torch.device) -> Tuple[str, int, float]:
     """Return `(device_label, vram_mb, estimated_bandwidth_gbps)` for proportional layer splitting.
 
-    Automatically aggregates VRAM across all visible GPUs on multi-GPU rigs (e.g. 2x/4x RTX 3090 = 48/96 GB)
-    when `device` is unqualified (`cuda` without an explicit index).
+    Automatically aggregates VRAM across all visible GPUs on multi-GPU rigs (e.g. 2x RTX 3090 or
+    mixed RTX 3090 + RTX 5090) when `device` is unqualified (`cuda` without an explicit index).
     """
     if device.type == "cuda":
         n_gpus = torch.cuda.device_count() if device.index is None else 1
-        props0 = torch.cuda.get_device_properties(device)
-        name = props0.name
-        if n_gpus > 1:
-            vram_mb = int(sum(torch.cuda.get_device_properties(i).total_memory for i in range(n_gpus)) // (1024 * 1024))
-        else:
-            vram_mb = int(props0.total_memory // (1024 * 1024))
-        low = name.lower()
+        indices = list(range(n_gpus)) if device.index is None else [device.index]
+        props = [torch.cuda.get_device_properties(i) for i in indices]
+        names = [p.name for p in props]
+        mems = [int(p.total_memory) for p in props]
+        vram_mb = int(sum(mems) // (1024 * 1024))
         is_rocm = bool(getattr(torch.version, "hip", None))
-        prefix = f"{n_gpus}x " if n_gpus > 1 else ""
-        label = f"amd-rocm:{prefix}{name}" if is_rocm else f"nvidia-cuda:{prefix}{name}"
-        if any(k in low for k in ("h100", "h200", "b200", "mi300", "mi325")):
-            bw = 3000.0
-        elif any(k in low for k in ("5090", "a100", "mi250")):
-            bw = 1600.0
-        elif any(k in low for k in ("4090", "3090", "7900 xtx", "a6000", "l40")):
-            bw = 950.0
-        elif any(k in low for k in ("4080", "3080", "7900 xt", "4070 ti")):
-            bw = 700.0
-        else:
-            bw = 400.0
+        desc = _format_gpu_names(names)
+        label = f"amd-rocm:{desc}" if is_rocm else f"nvidia-cuda:{desc}"
+        total_mem = max(1, sum(mems))
+        bw = sum(_gpu_bw_gbps(n) * (m / total_mem) for n, m in zip(names, mems))
         return label, vram_mb, bw
     if device.type == "mps":
         return "apple-mps", 16384, 350.0
@@ -166,7 +179,7 @@ def _detect_torch_device_profile(device: torch.device) -> Tuple[str, int, float]
 
 
 def _resolve_stage_layer_devices(device: torch.device, num_stage_layers: int) -> List[torch.device]:
-    """Shard stage layers evenly across all visible CUDA GPUs on multi-GPU rigs (2x/4x/8x RTX 3090).
+    """Shard stage layers proportionally to each visible CUDA GPU's VRAM on multi-GPU rigs.
 
     When running under distributed Tensor Parallelism (`WORLD_SIZE > 1` via `torchrun`), pins every
     layer on this rank to its dedicated local GPU (`cuda:{LOCAL_RANK}`) so ranks shard layers in
@@ -181,9 +194,22 @@ def _resolve_stage_layer_devices(device: torch.device, num_stage_layers: int) ->
             if local_rank < torch.cuda.device_count():
                 return [torch.device(f"cuda:{local_rank}")] * num_stage_layers
         if device.index is None:
-            n_gpus = min(torch.cuda.device_count(), num_stage_layers)
+            total_gpus = torch.cuda.device_count()
+            n_gpus = min(total_gpus, num_stage_layers)
             if n_gpus > 1:
-                return [torch.device(f"cuda:{(i * n_gpus) // num_stage_layers}") for i in range(num_stage_layers)]
+                weights = [max(1, int(torch.cuda.get_device_properties(i).total_memory)) for i in range(n_gpus)]
+                total_w = sum(weights)
+                counts = [max(1, int(round(num_stage_layers * (w / total_w)))) for w in weights]
+                while sum(counts) > num_stage_layers:
+                    idx = max(range(n_gpus), key=lambda k: (counts[k] - 1, -weights[k]))
+                    counts[idx] -= 1
+                while sum(counts) < num_stage_layers:
+                    idx = max(range(n_gpus), key=lambda k: weights[k] / max(1, counts[k]))
+                    counts[idx] += 1
+                out: List[torch.device] = []
+                for idx, cnt in enumerate(counts):
+                    out.extend([torch.device(f"cuda:{idx}")] * cnt)
+                return out
     return [device] * num_stage_layers
 
 

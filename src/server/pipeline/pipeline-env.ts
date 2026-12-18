@@ -163,6 +163,16 @@ async function readLiveFreeVramMb(profile: string | null, {
   return null;
 }
 
+export function formatGpuNames(names: string[]): string {
+  const counts = new Map<string, number>();
+  for (const raw of names) {
+    const clean = String(raw || '').trim();
+    if (!clean) continue;
+    counts.set(clean, (counts.get(clean) || 0) + 1);
+  }
+  return [...counts.entries()].map(([name, count]) => (count > 1 ? `${count}× ${name}` : name)).join(' + ');
+}
+
 export async function detectPipelineHardware({
   platform = process.platform,
   arch = process.arch,
@@ -202,7 +212,7 @@ export async function detectPipelineHardware({
       };
     }).filter(g => g.name);
     if (parsed.length > 0) {
-      const gpuName = parsed.length > 1 ? `${parsed.length}× ${parsed[0].name}` : parsed[0].name;
+      const gpuName = formatGpuNames(parsed.map(g => g.name));
       const vramMb = parsed.reduce((sum, g) => sum + g.mb, 0);
       const freeVramMb = parsed.reduce((sum, g) => sum + g.freeMb, 0);
       let mlxCudaPkg = 'mlx[cuda12]';
@@ -251,15 +261,13 @@ export async function detectPipelineHardware({
     } catch {}
     const { vramMb, freeVramMb, gpuCount } = rocmFound || hasKfd() ? await readAmdVram() : { vramMb: 0, freeVramMb: 0, gpuCount: 0 };
     if (rocmFound || (hasKfd() && vramMb > 0)) {
-      const gpuDesc = gpuNames.length > 1
-        ? `${gpuNames.length}× ${gpuNames[0]}`
-        : gpuNames[0]
-          ? gpuNames[0]
-          : gpuCount > 1
-            ? `${gpuCount}× AMD GPU`
-            : gpuCount === 1
-              ? 'AMD GPU'
-              : '';
+      const gpuDesc = gpuNames.length > 0
+        ? formatGpuNames(gpuNames)
+        : gpuCount > 1
+          ? `${gpuCount}× AMD GPU`
+          : gpuCount === 1
+            ? 'AMD GPU'
+            : '';
       return {
         profile: 'rocm',
         label: gpuDesc ? `AMD ROCm (${gpuDesc})` : 'AMD ROCm',
