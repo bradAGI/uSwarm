@@ -123,11 +123,11 @@
     },
     "copyright": "Copyright (c) 2024-2026 µSwarm Contributors",
     "dmg": {
-      "license": "build/installer/license.txt",
+      "license": "build/installer/license-mac.txt",
       "title": "µSwarm ${version}"
     },
     "pkg": {
-      "license": "build/installer/license.txt",
+      "license": "build/installer/license-mac.txt",
       "installLocation": "/Applications",
       "allowAnywhere": false,
       "allowCurrentUserHome": false,

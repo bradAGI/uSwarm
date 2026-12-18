@@ -1,0 +1,77 @@
+MIT License
+
+Copyright (c) 2024-2026 µSwarm Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+TERMS OF USE
+
+These terms explain, in plain words, what you agree to by installing and using
+µSwarm. They add to the MIT License above and do not limit it.
+
+1. The software is provided as is. µSwarm is open-source software that you
+   run on your own computer. Nobody runs it for you. There is no service level,
+   no support obligation and no warranty, as the license above says.
+
+2. Your models are your responsibility. µSwarm runs no models itself: it talks
+   to inference engines you choose and can download model files for you. You
+   are responsible for the models you run, download and share, and for
+   following their licenses. The app reads the license a model declares and
+   will not offer a model whose license forbids sharing, but that check can be
+   wrong or out of date and does not replace your own judgment.
+
+3. Models are private by default. A model is offered to other people only
+   after you choose to share it. Peer-to-peer model file seeding is off by
+   default, and a fresh desktop install starts local-first until you opt in.
+   A model whose license is unknown reaches only the private groups you set
+   up, unless you override that yourself.
+
+4. Requests from other people. When you share a model, other people's requests
+   run on your computer. The app checks incoming prompt text from a peer
+   before your engine reads it and refuses some content (model outputs and
+   images are not checked by the built-in filter), and you remain responsible
+   for what your computer serves.
+
+5. Swarm Points are not money. Swarm Points are non-monetary units for counting
+   work shared between peers (tracked as your swarm ratio). They have no cash
+   value, cannot be bought, transferred, refunded or moved, and are never
+   cashed out. Nothing in the app offers to turn them into money.
+
+6. The app connects to the internet when enabled. To find and reach peers it
+   connects to other µSwarm nodes and to public discovery services: Nostr
+   relays, the BitTorrent Mainline DHT (for peer discovery) and iroh relay
+   servers. You can turn each of these off in Settings. It checks GitHub for
+   app updates only when you ask or enable auto-updates, looks model licenses
+   up on Hugging Face when enabled, and downloads models from peers or
+   Hugging Face when you ask. Other nodes can see your node's network address
+   unless relay-only mode is on, and signed receipts of the work your node
+   does or uses (who, which model, how many tokens, at what price) travel
+   between peers. The text of your chats is never put in a receipt.
+
+7. No usage reporting. The app sends no usage statistics, analytics or crash
+   reports to the project.
+
+8. Your data stays on your computer. Your identity key, settings, Swarm Points
+   ledger, receipts and chats are kept in the app's data folder. Uninstalling
+   the app leaves that folder in place, so a reinstall keeps your identity and
+   Swarm Points; delete the folder yourself to remove them.
+
+9. Use it lawfully. Do not use µSwarm to break the law or to harm others.

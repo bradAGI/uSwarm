@@ -613,7 +613,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `build/entitlements.mac.plist` | macOS entitlements for the hardened runtime, including the one that lets an ad-hoc signed app load its frameworks |
 | `build/icon.png` | The 1024 px app icon from which electron-builder makes every platform's icons |
 | `build/installer/installer.nsh` | Adds a page to the Windows uninstaller saying the node's data folder is kept |
-| `build/installer/license.txt` | The license and terms of use every installer shows |
+| `build/installer/license.txt` | The license and terms of use for Windows installers (UTF-8 with BOM for NSIS) |
+| `build/installer/license-mac.txt` | The same license and terms of use without BOM for macOS DMG and PKG installers |
 | `build/tray*` | Tray icons: macOS template images, the Windows `.ico` and the Linux PNGs |
 
 ## docs
