@@ -24,8 +24,14 @@ export function poolSnapshot(overrideRepo?: string) {
   ].join('');
   const validSwarms = ['auto', 'public', 'private', ...groups.map(g => g.group_id)];
 
-  // Toolbar Lend GPU pill (Off / Friends / Public)
-  const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
+  // Toolbar Lend GPU pill (Off / My Devices / Friends / Public)
+  const lendMode = settings.pipeline_public_helper
+    ? 'public'
+    : settings.pipeline_helper
+      ? 'private'
+      : settings.pipeline_own_helper
+        ? 'own'
+        : 'off';
 
   const { configuredRepo, activePipelineRepo, entries: poolModels } = collectPoolEntries(node);
   const targetRepo = overrideRepo || getState().selectedPoolRepo;
@@ -52,7 +58,7 @@ export function poolSnapshot(overrideRepo?: string) {
     if (hasConfigs) {
       const picked = envGpus.filter(g => {
         const c = rawConfigs[String(g.index)];
-        return c?.use !== false || c?.lend === 'private' || c?.lend === 'public';
+        return c?.use !== false || c?.lend === 'own' || c?.lend === 'private' || c?.lend === 'public';
       });
       return picked.length && picked.length < envGpus.length ? picked : null;
     }

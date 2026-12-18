@@ -43,7 +43,8 @@ type HelperSession = {
   ringNextPeer: string | null;
   ownCoopBridge: any;
   backend: string | null;
-  scope: 'public' | 'private';
+  isOwn: boolean;
+  scope: 'own' | 'public' | 'private';
   maxVramMb: number;
   visibleDevices: string;
   tpSize?: number;
@@ -81,6 +82,7 @@ export class HelperHost {
   #maxVramMb;
   #visibleDevices;
   #allowsScope;
+  #isLocalBusy;
   #ramOffload;
   #maxShardCacheBytes;
   #resolveWorkerCommand;
@@ -91,7 +93,7 @@ export class HelperHost {
 
   // `helping` is the cluster's map of the peers this machine is helping (peerId -> entry), which
   // this host keeps; `emit(event)` emits on the cluster; the rest read the cluster's settings.
-  constructor({ settings, network, admits, helping, emit, maxVramMb, visibleDevices = () => '', allowsScope = null, ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
+  constructor({ settings, network, admits, helping, emit, maxVramMb, visibleDevices = () => '', allowsScope = null, isLocalBusy = null, ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
     this.#settings = settings;
     this.#network = network;
     this.#admits = admits;
@@ -100,6 +102,7 @@ export class HelperHost {
     this.#maxVramMb = maxVramMb;
     this.#visibleDevices = visibleDevices;
     this.#allowsScope = allowsScope;
+    this.#isLocalBusy = isLocalBusy;
     this.#ramOffload = ramOffload;
     this.#maxShardCacheBytes = maxShardCacheBytes;
     this.#resolveWorkerCommand = resolveWorkerCommand;
@@ -116,8 +119,15 @@ export class HelperHost {
       await stream.send.finish().catch(() => {});
     };
     const isOwn = this.#settings.get('own_machines').includes(peerId);
-    const privateEnabled = this.#allowsScope ? Boolean(this.#allowsScope('private')) : Boolean(this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
-    const publicEnabled = this.#allowsScope ? Boolean(this.#allowsScope('public')) : Boolean(this.#settings.get('pipeline_public_helper'));
+    const ownEnabled = this.#allowsScope
+      ? Boolean(this.#allowsScope('own'))
+      : Boolean(this.#settings.get('pipeline_own_helper') || this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
+    const privateEnabled = this.#allowsScope
+      ? Boolean(this.#allowsScope('private'))
+      : Boolean(this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
+    const publicEnabled = this.#allowsScope
+      ? Boolean(this.#allowsScope('public'))
+      : Boolean(this.#settings.get('pipeline_public_helper'));
     const groupAllowed = !isOwn
       && privateEnabled
       && this.#admits()
@@ -131,11 +141,11 @@ export class HelperHost {
       await reject(!this.#admits() && (publicEnabled || privateEnabled) ? 'Sharing is paused on this machine' : NOT_OWN);
       return;
     }
-    if (isOwn && !privateEnabled && !publicEnabled) {
+    if (isOwn && !ownEnabled) {
       await reject('Pipeline helper mode is turned off on this machine');
       return;
     }
-    const helperScope: 'public' | 'private' = publicAllowed ? 'public' : 'private';
+    const helperScope: 'own' | 'public' | 'private' = isOwn ? 'own' : groupAllowed ? 'private' : 'public';
     // If this same peer already holds a stale/previous session (e.g. rapid model switch or Stop+Start),
     // abort it and wait briefly for cleanup so the GPU is never stuck "Helping another pool" or double-allocated.
     const existingSamePeer = this.#helping.get(peerId);
@@ -152,6 +162,10 @@ export class HelperHost {
       await reject('This swarm GPU is currently busy helping another pool');
       return;
     }
+    if (!isOwn && this.#isLocalBusy?.(helperScope)) {
+      await reject('This GPU is currently busy running a local split');
+      return;
+    }
 
     let resolveDone = () => {};
     const done = new Promise<void>(r => { resolveDone = () => r(undefined); });
@@ -165,6 +179,7 @@ export class HelperHost {
       ringNextPeer: null,
       ownCoopBridge: null,
       backend: null,
+      isOwn,
       scope: helperScope,
       maxVramMb: 0,
       visibleDevices: '',
@@ -517,6 +532,20 @@ export class HelperHost {
   // Finds (or downloads the shards of) the requested model and loads layers [startLayer, endLayer)
   // into the local worker, respawning the worker if it stopped meanwhile.
   async #openOwnStage(session: HelperSession, frame, startLayer: number, endLayer: number, reporter: ProgressReporter) {
+    // Owner-controlled guardrails for non-owner peers (friends & Public Swarm).
+    const rawAllowList = this.#settings.get('pipeline_helper_models');
+    const allowList = Array.isArray(rawAllowList)
+      ? rawAllowList.map(m => String(m).trim().toLowerCase()).filter(Boolean)
+      : [];
+    if (!session.isOwn && allowList.length > 0) {
+      const reqRepo = String(frame.meta.repo || '').trim().toLowerCase();
+      const reqName = String(frame.meta.model_name || '').trim().toLowerCase();
+      const matched = (reqRepo && allowList.includes(reqRepo)) || (reqName && allowList.includes(reqName));
+      if (!matched) {
+        throw new Error('This GPU only serves models approved by its owner');
+      }
+    }
+    const cachedOnly = !session.isOwn && Boolean(this.#settings.get('pipeline_helper_cached_only'));
     let resolvedInfo = null;
     try {
       resolvedInfo = await resolveHelperModelDir({
@@ -527,6 +556,9 @@ export class HelperHost {
         hfCacheDir: this.#hfCacheDir,
       });
     } catch (missingErr) {
+      if (cachedOnly) {
+        throw new Error('This GPU only serves models already cached on disk (remote downloads are disabled)');
+      }
       if (!frame.meta.auto_download || !frame.meta.repo || !(Number(frame.meta.num_layers) > 0)) {
         throw missingErr;
       }
@@ -541,6 +573,9 @@ export class HelperHost {
         numLayers: Number(frame.meta.num_layers),
         tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
       }));
+    if (cachedOnly && needsDownload) {
+      throw new Error('This GPU only serves models already cached on disk (remote downloads are disabled)');
+    }
     if (needsDownload && frame.meta.auto_download && frame.meta.repo && Number(frame.meta.num_layers) > 0) {
       const targetBase = this.#modelsDir() || this.#hfCacheDir;
       const safeOrigin = validateRemoteShardOrigin(frame.meta.shard_origin, {

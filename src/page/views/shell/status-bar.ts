@@ -110,7 +110,7 @@ export function renderStatusBar() {
   const { served, used } = getState().node.totals;
   const sharedCount = getState().node.engines.flatMap(e => e.models).filter(m => m.shared).length;
   const seededCount = (getState().node.seeded_models ?? []).filter(m => m.seeding_publicly).length;
-  const lendingGpu = Boolean(getState().node.settings?.pipeline_helper);
+  const lendingGpu = Boolean(getState().node.settings?.pipeline_helper || getState().node.settings?.pipeline_public_helper);
   const isContributing = sharedCount > 0 || seededCount > 0 || lendingGpu;
   const newcomerGrace = used < 50_000;
   const ratioTag = used > 0

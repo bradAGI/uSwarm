@@ -2941,20 +2941,23 @@ components:
         own_machines: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peer ids of the owner''s other machines, normally added by pairing (`POST /api/cluster/pair`). They are served without credit limits and are the only cluster helpers and private GPU Pool helpers.' }
         cluster_helpers: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/PeerId' }, description: 'As the main machine: the helpers to spread the cluster''s model across. Each must be in `own_machines`.' }
         cluster_model: { type: string, maxLength: 4096, description: 'As the main machine: the full path of the GGUF file the cluster runs; empty for none.' }
-        pipeline_helper: { type: boolean, description: 'Lend this machine''s GPU to the owner''s own machines'' GPU Pools. Default false.' }
+        pipeline_own_helper: { type: boolean, description: 'Lend this machine''s GPU only to the owner''s own HMAC-paired devices (`own_machines`); friends and public peers cannot use it. Default false.' }
+        pipeline_helper: { type: boolean, description: 'Lend this machine''s GPU to the owner''s paired devices and group members'' GPU Pools. Default false.' }
         pipeline_public_helper: { type: boolean, description: 'Let any peer of the public network run layers on this GPU, one session at a time, shielded. Default false.' }
+        pipeline_helper_cached_only: { type: boolean, description: 'When true, non-owner peers (friends and Public Swarm) may only run models whose required shards are already cached on disk; remote shard auto-downloads are refused. Default false.' }
+        pipeline_helper_models: { type: array, maxItems: 64, items: { type: string, maxLength: 200 }, description: 'Optional allowlist of Hugging Face repo ids or model names non-owner peers may run on this GPU; empty allows any model (subject to `pipeline_helper_cached_only`).' }
         pipeline_use_public_swarm: { type: boolean, description: 'When starting a GPU Pool, also use helpers from the public network beside paired machines. Default false.' }
         pipeline_swarm: { type: string, description: 'Which helpers a GPU Pool joins: `auto`, `public`, `private`, or a private group''s id. Default `auto`.' }
         pipeline_max_vram_gb: { type: number, minimum: 0, maximum: 4096, description: 'The GPU memory cap in GB for GPU Pool workers; 0 for 75% of Apple Silicon unified memory, or all of a GPU''s memory. Default 0.' }
         pipeline_gpu_devices: { type: string, maxLength: 64, description: 'Comma-separated GPU indices visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`), e.g. `0` or `0,1`; empty for all detected GPUs. Default empty.' }
         pipeline_gpu_configs:
           type: object
-          description: 'Per-GPU individual overrides keyed by GPU index (`"0"`, `"1"`, …), each controlling whether the card is used locally (`use`), who may borrow it (`lend`: `off`, `private`, or `public`), and its individual memory cap in GB (`max_vram_gb`, 0 for Auto). Empty object falls back to machine-wide settings.'
+          description: 'Per-GPU individual overrides keyed by GPU index (`"0"`, `"1"`, …), each controlling whether the card is used locally (`use`), who may borrow it (`lend`: `off`, `own` for My Devices only, `private` for My Devices & Friends, or `public`), and its individual memory cap in GB (`max_vram_gb`, 0 for Auto). Empty object falls back to machine-wide settings.'
           additionalProperties:
             type: object
             properties:
               use: { type: boolean, description: 'Include this GPU in local GPU Pool splits started on this device.' }
-              lend: { type: string, enum: [off, private, public], description: 'Who may borrow this GPU (`off`, `private` for My Devices & Friends, or `public`).' }
+              lend: { type: string, enum: [off, own, private, public], description: 'Who may borrow this GPU (`off`, `own` for My Devices only, `private` for My Devices & Friends, or `public`).' }
               max_vram_gb: { type: number, minimum: 0, maximum: 4096, description: 'Memory cap in GB for this GPU; 0 for Auto.' }
         pipeline_max_shard_cache_gb: { type: number, minimum: 0, maximum: 10000, description: 'The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. Default 50.' }
         pipeline_ram_offload: { type: boolean, description: 'Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge MoE models run on 24–64 GB GPUs with zero overhead when a model fits in VRAM. Default true.' }

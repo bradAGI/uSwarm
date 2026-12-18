@@ -32,8 +32,9 @@ Engines and sharing
 
 Serving peers
   --nickname <name>             Name shown to peers
-  --lend-gpu <mode>             Lend this machine's GPU to GPU Pools: off, friends (paired devices
-                                and private groups), or public (friends plus any public peer)
+  --lend-gpu <mode>             Lend this machine's GPU to GPU Pools: off, own (your paired devices
+                                only), friends (paired devices and private groups), or public
+                                (friends plus any public peer)
   --max-tokens <n>              Most tokens a single peer request may generate
   --max-concurrent <n>          Most peer requests served at once; further ones are refused as busy
   --spot-check-every <n>        Check a peer against another copy of the model about once in this many
@@ -118,14 +119,15 @@ function numberFrom(setting, text, { whole = false } = {}) {
   return Number(text);
 }
 
-// Maps `--lend-gpu off|friends|public` to `pipeline_helper` and `pipeline_public_helper`.
+// Maps `--lend-gpu off|own|friends|public` to `pipeline_own_helper`, `pipeline_helper` and `pipeline_public_helper`.
 function lendGpuFrom(text: string | undefined) {
   if (text === undefined) return {};
   const mode = text.trim().toLowerCase();
-  if (mode === 'off') return { pipeline_helper: false, pipeline_public_helper: false };
-  if (mode === 'friends') return { pipeline_helper: true, pipeline_public_helper: false };
-  if (mode === 'public') return { pipeline_helper: true, pipeline_public_helper: true };
-  throw new InvalidSettingsError({ lend_gpu: 'Must be one of: off, friends, public' });
+  if (mode === 'off') return { pipeline_own_helper: false, pipeline_helper: false, pipeline_public_helper: false };
+  if (mode === 'own') return { pipeline_own_helper: true, pipeline_helper: false, pipeline_public_helper: false };
+  if (mode === 'friends') return { pipeline_own_helper: true, pipeline_helper: true, pipeline_public_helper: false };
+  if (mode === 'public') return { pipeline_own_helper: true, pipeline_helper: true, pipeline_public_helper: true };
+  throw new InvalidSettingsError({ lend_gpu: 'Must be one of: off, own, friends, public' });
 }
 
 // `args` and `env` default to this process's own. `help` is true when the usage was asked for.

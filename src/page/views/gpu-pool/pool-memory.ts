@@ -57,6 +57,7 @@ export function renderPoolMemory(view: PoolSnapshot) {
             <label class="gpu-card-row__field"><span>Lend</span>
               <select class="select-sm" data-gpu-lend="${esc(key)}" aria-label="Lend mode for GPU ${esc(key)}" data-tip="Who may borrow GPU ${esc(key)} (${esc(g.name)})">
                 <option value="off"${cardLend === 'off' ? ' selected' : ''}>Off</option>
+                <option value="own"${cardLend === 'own' ? ' selected' : ''}>My Devices</option>
                 <option value="private"${cardLend === 'private' ? ' selected' : ''}>Friends</option>
                 <option value="public"${cardLend === 'public' ? ' selected' : ''}>Public</option>
               </select>
@@ -87,7 +88,7 @@ export function renderPoolMemory(view: PoolSnapshot) {
       }
     }
   }
-  for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access', 'pipeline_ram_offload']) {
+  for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access', 'pipeline_ram_offload', 'pipeline_helper_cached_only']) {
     if (!savingCluster.has(key) && $(`c-${key}`)) {
       // RAM offload is on unless its owner turned it off.
       $<HTMLInputElement>(`c-${key}`).checked = key === 'pipeline_shielded'
@@ -132,7 +133,7 @@ export function renderPoolMemory(view: PoolSnapshot) {
     if (hasConfigs) {
       const picked = envGpus.filter(g => {
         const c = rawConfigs[String(g.index)];
-        return c?.use !== false || c?.lend === 'private' || c?.lend === 'public';
+        return c?.use !== false || c?.lend === 'own' || c?.lend === 'private' || c?.lend === 'public';
       });
       return picked.length ? picked : envGpus;
     }
@@ -177,11 +178,18 @@ export function renderPoolMemory(view: PoolSnapshot) {
         ? `${selectedVramGb} GB selected VRAM (${selectedFreeGb} GB free) — 0 / blank = Auto (all available VRAM). Limits memory used for running & lending layers.`
         : '0 / blank = Auto (full GPU VRAM). Limits memory used for running & lending layers.';
   }
+  const allowedModelsInput = $<HTMLInputElement>('c-pipeline_helper_models');
+  if (allowedModelsInput && !savingCluster.has('pipeline_helper_models') && document.activeElement !== allowedModelsInput) {
+    const list = Array.isArray(settings.pipeline_helper_models) ? settings.pipeline_helper_models : [];
+    allowedModelsInput.value = list.join(', ');
+  }
   into($('pool-lending-summary')).html = pipeline.helping.length
     ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
     : lendMode === 'public'
       ? 'Advertising this GPU to the Public Swarm (max 1 public session at a time).'
       : lendMode === 'private'
-        ? 'Ready to serve middle layers for your paired devices and Friends swarms.'
-        : 'Off — use the Lend GPU menu in the toolbar to contribute this GPU.';
+        ? 'Ready to serve layers for your paired devices and Friends swarms.'
+        : lendMode === 'own'
+          ? 'Ready for your own paired devices only — friends and public peers cannot use this GPU.'
+          : 'Off — use the Lend GPU menu in the toolbar to contribute this GPU.';
 }

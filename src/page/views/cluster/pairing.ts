@@ -72,8 +72,9 @@ export function mountPairing() {
     update({ pairDrawerOpen: true });
     update({ pairDismissedCode: null });
     await clusterAction(startClusterPairing, {});
-    if (getState().node && !getState().node.settings.pipeline_helper) {
-      await saveCluster({ pipeline_helper: true });
+    const st = getState().node?.settings;
+    if (st && !st.pipeline_own_helper && !st.pipeline_helper && !st.pipeline_public_helper) {
+      await saveCluster({ pipeline_own_helper: true });
     }
   });
   $('cluster-pair').addEventListener('click', pairMachine);

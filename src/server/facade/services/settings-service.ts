@@ -85,7 +85,10 @@ export class SettingsService {
     await this.#pipeline?.settingsChanged();
     if (
       before.pipeline_public_helper !== after.pipeline_public_helper
+      || before.pipeline_own_helper !== after.pipeline_own_helper
       || before.pipeline_helper !== after.pipeline_helper
+      || before.pipeline_helper_cached_only !== after.pipeline_helper_cached_only
+      || !isDeepStrictEqual(before.pipeline_helper_models, after.pipeline_helper_models)
       || before.pipeline_max_vram_gb !== after.pipeline_max_vram_gb
       || before.pipeline_gpu_devices !== after.pipeline_gpu_devices
       || JSON.stringify(before.pipeline_gpu_configs) !== JSON.stringify(after.pipeline_gpu_configs)

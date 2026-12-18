@@ -153,7 +153,10 @@ async function start({ logs, dataDir, port, host = '127.0.0.1', settings: initia
   const gpuPoolAdKey = () => JSON.stringify({
     pub: pipeline.publicPoolInfo(),
     busy: pipeline.state().helping.length > 0,
+    ownHelper: Boolean(settings.get('pipeline_own_helper')),
     helper: Boolean(settings.get('pipeline_helper')),
+    cachedOnly: Boolean(settings.get('pipeline_helper_cached_only')),
+    allowedModels: settings.get('pipeline_helper_models'),
     waiting: pipeline.state().waiting,
   });
   let lastGpuPoolAd = gpuPoolAdKey();

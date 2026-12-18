@@ -169,12 +169,13 @@ export async function stopSplitModel() {
 
 function buildLendOffPatch(nodeState) {
   const patch: Record<string, unknown> = {
+    pipeline_own_helper: false,
     pipeline_helper: false,
     pipeline_public_helper: false,
   };
   const rawConfigs = nodeState?.settings?.pipeline_gpu_configs;
   if (rawConfigs && typeof rawConfigs === 'object' && !Array.isArray(rawConfigs) && Object.keys(rawConfigs).length > 0) {
-    const nextConfigs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
+    const nextConfigs: Record<string, { use: boolean; lend: 'off' | 'own' | 'private' | 'public'; max_vram_gb: number }> = {};
     for (const [idx, prev] of Object.entries<any>(rawConfigs)) {
       nextConfigs[idx] = {
         use: prev?.use !== false,
@@ -313,9 +314,11 @@ export function mountPoolControls() {
     if (key) {
       const val = field.type === 'checkbox'
         ? field.checked
-        : (field.type === 'number' || key === 'pipeline_quantize_bits')
-          ? Math.max(0, Number(field.value) || 0)
-          : field.value.trim();
+        : key === 'pipeline_helper_models'
+          ? [...new Set(field.value.split(/[,\n]/).map(s => s.trim()).filter(Boolean))].slice(0, 64)
+          : (field.type === 'number' || key === 'pipeline_quantize_bits')
+            ? Math.max(0, Number(field.value) || 0)
+            : field.value.trim();
       if (key === 'pipeline_swarm' && getState().selectedPoolRepo) {
         addPoolModel(getState().selectedPoolRepo, val as string);
       }
@@ -336,8 +339,9 @@ export function mountPoolControls() {
         if (ownLend) ownLend.value = 'off';
       }
       const rows = [...$('pool-gpus-select').querySelectorAll<HTMLElement>('[data-gpu-row]')];
-      const configs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
+      const configs: Record<string, { use: boolean; lend: 'off' | 'own' | 'private' | 'public'; max_vram_gb: number }> = {};
       const usedIndices: string[] = [];
+      let anyOwn = false;
       let anyPrivate = false;
       let anyPublic = false;
       for (const row of rows) {
@@ -347,17 +351,19 @@ export function mountPoolControls() {
         const lendSel = row.querySelector<HTMLSelectElement>('[data-gpu-lend]');
         const capIn = row.querySelector<HTMLInputElement>('[data-gpu-cap]');
         const use = Boolean(useBox?.checked);
-        const lend = (lendSel?.value === 'public' || lendSel?.value === 'private') ? lendSel.value : 'off';
+        const lend = (lendSel?.value === 'public' || lendSel?.value === 'private' || lendSel?.value === 'own') ? lendSel.value : 'off';
         const maxVramGb = Math.max(0, Math.min(4096, Math.round(Number(capIn?.value) || 0)));
         configs[idx] = { use, lend, max_vram_gb: maxVramGb };
         if (use) usedIndices.push(idx);
-        if (lend === 'public') { anyPublic = true; anyPrivate = true; }
-        else if (lend === 'private') anyPrivate = true;
+        if (lend === 'public') { anyPublic = true; anyPrivate = true; anyOwn = true; }
+        else if (lend === 'private') { anyPrivate = true; anyOwn = true; }
+        else if (lend === 'own') anyOwn = true;
       }
       const nextDevices = usedIndices.length === rows.length ? '' : usedIndices.join(',');
       saveCluster({
         pipeline_gpu_configs: configs,
         pipeline_gpu_devices: nextDevices,
+        pipeline_own_helper: anyOwn,
         pipeline_helper: anyPrivate,
         pipeline_public_helper: anyPublic,
       });
@@ -394,18 +400,20 @@ export function mountPoolControls() {
     saveCluster({ pipeline_max_vram_gb: Number(btn.dataset.memCap) || 0 });
   });
   $('pool-lend-select').addEventListener('change', e => {
-    const mode = (e.target as HTMLSelectElement).value as 'off' | 'private' | 'public';
+    const mode = (e.target as HTMLSelectElement).value as 'off' | 'own' | 'private' | 'public';
     (e.target as HTMLSelectElement).dataset.mode = mode;
     const settings = getState().node?.settings;
     const rawConfigs = settings?.pipeline_gpu_configs;
     const envGpus = getState().node?.pipeline?.env?.gpus ?? [];
     const patch: Record<string, unknown> = mode === 'off'
-      ? { pipeline_helper: false, pipeline_public_helper: false }
-      : mode === 'private'
-        ? { pipeline_helper: true, pipeline_public_helper: false }
-        : { pipeline_helper: true, pipeline_public_helper: true };
+      ? { pipeline_own_helper: false, pipeline_helper: false, pipeline_public_helper: false }
+      : mode === 'own'
+        ? { pipeline_own_helper: true, pipeline_helper: false, pipeline_public_helper: false }
+        : mode === 'private'
+          ? { pipeline_own_helper: true, pipeline_helper: true, pipeline_public_helper: false }
+          : { pipeline_own_helper: true, pipeline_helper: true, pipeline_public_helper: true };
     if (rawConfigs && typeof rawConfigs === 'object' && Object.keys(rawConfigs).length > 0 && envGpus.length > 0) {
-      const nextConfigs: Record<string, { use: boolean; lend: 'off' | 'private' | 'public'; max_vram_gb: number }> = {};
+      const nextConfigs: Record<string, { use: boolean; lend: 'off' | 'own' | 'private' | 'public'; max_vram_gb: number }> = {};
       for (const g of envGpus) {
         const key = String(g.index);
         const prev = rawConfigs[key] ?? {};

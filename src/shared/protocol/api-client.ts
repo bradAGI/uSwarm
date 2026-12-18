@@ -916,10 +916,16 @@ export type SettingsUpdate = {
   cluster_helpers?: PeerId[];
   /** As the main machine: the full path of the GGUF file the cluster runs; empty for none. */
   cluster_model?: string;
-  /** Lend this machine's GPU to the owner's own machines' GPU Pools. */
+  /** Lend this machine's GPU only to the owner's own HMAC-paired devices (`own_machines`); friends and public peers cannot use it. */
+  pipeline_own_helper?: boolean;
+  /** Lend this machine's GPU to the owner's paired devices and group members' GPU Pools. */
   pipeline_helper?: boolean;
   /** Let any peer of the public network run layers on this GPU, one session at a time, shielded. */
   pipeline_public_helper?: boolean;
+  /** When true, non-owner peers (friends and Public Swarm) may only run models whose required shards are already cached on disk; remote shard auto-downloads are refused. */
+  pipeline_helper_cached_only?: boolean;
+  /** Optional allowlist of Hugging Face repo ids or model names non-owner peers may run on this GPU; empty allows any model (subject to `pipeline_helper_cached_only`). */
+  pipeline_helper_models?: string[];
   /** When starting a GPU Pool, also use helpers from the public network beside paired machines. */
   pipeline_use_public_swarm?: boolean;
   /** Which helpers a GPU Pool joins: `auto`, `public`, `private`, or a private group's id. */
@@ -928,12 +934,12 @@ export type SettingsUpdate = {
   pipeline_max_vram_gb?: number;
   /** Comma-separated GPU indices visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`), e.g. */
   pipeline_gpu_devices?: string;
-  /** Per-GPU individual overrides keyed by GPU index (`"0"`, `"1"`, …), each controlling whether the card is used locally (`use`), who may borrow it (`lend`: `off`, `private`, or `public`), and its individual memory cap in GB (`max_vram_gb`, 0 for Auto). */
+  /** Per-GPU individual overrides keyed by GPU index (`"0"`, `"1"`, …), each controlling whether the card is used locally (`use`), who may borrow it (`lend`: `off`, `own` for My Devices only, `private` for My Devices & Friends, or `public`), and its individual memory cap in GB (`max_vram_gb`, 0 for Auto). */
   pipeline_gpu_configs?: { [key: string]: {
     /** Include this GPU in local GPU Pool splits started on this device. */
     use?: boolean;
-    /** Who may borrow this GPU (`off`, `private` for My Devices & Friends, or `public`). */
-    lend?: "off" | "private" | "public";
+    /** Who may borrow this GPU (`off`, `own` for My Devices only, `private` for My Devices & Friends, or `public`). */
+    lend?: "off" | "own" | "private" | "public";
     /** Memory cap in GB for this GPU; 0 for Auto. */
     max_vram_gb?: number;
   } };

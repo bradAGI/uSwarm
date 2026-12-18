@@ -64,7 +64,11 @@ function poolNavStatus() {
     const total = getState().node?.settings?.pipeline_all_cloud ? onlineIds.size : onlineIds.size + 1;
     return `${total} ${total === 1 ? 'GPU' : 'GPUs'}`;
   }
-  return getState().node?.settings?.pipeline_public_helper ? 'Public' : getState().node?.settings?.pipeline_helper ? 'Ready' : '';
+  return getState().node?.settings?.pipeline_public_helper
+    ? 'Public'
+    : (getState().node?.settings?.pipeline_helper || getState().node?.settings?.pipeline_own_helper)
+      ? 'Ready'
+      : '';
 }
 
 const NAV = [

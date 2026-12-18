@@ -218,9 +218,16 @@ export const DEFAULT_SETTINGS = {
   cluster_helpers: [],
   cluster_model: '',
   // Multi-peer pipeline-parallel inference cluster (Apple MLX + NVIDIA CUDA + AMD ROCm) over iroh QUIC.
+  // Lend this GPU only to the owner's own HMAC-paired devices (`own_machines`); friends and public peers cannot use it.
+  pipeline_own_helper: false,
+  // Lend this GPU to the owner's paired devices AND friends in shared private groups.
   pipeline_helper: false,
   // Opt-in: let any peer on the Public Swarm pool layers on this GPU (Shielded Privacy enforced; 1 public session max).
   pipeline_public_helper: false,
+  // When true, non-owner peers (friends & Public Swarm) can only use models whose shards are already cached on disk (no surprise remote downloads).
+  pipeline_helper_cached_only: false,
+  // Optional allowlist of Hugging Face repo IDs (e.g. `Qwen/Qwen4-35B-A3B-FP8`) non-owner peers may run on this GPU; empty allows any model.
+  pipeline_helper_models: [],
   // When starting a GPU Pool, automatically include available Public Swarm GPU helpers alongside paired machines.
   pipeline_use_public_swarm: false,
   // Which swarm a GPU Pool joins automatically (1 model = 1 swarm): 'auto' | 'public' | 'private' | <private group id>.
@@ -351,8 +358,14 @@ const RULES = {
   managed_ctx_size: [v => Number.isInteger(v) && v >= 0 && v <= MAX_MANAGED_CTX_SIZE, `Must be a whole number of tokens up to ${MAX_MANAGED_CTX_SIZE}, or 0 for the model's own`],
   managed_gpu_layers: [v => Number.isInteger(v) && v >= -1 && v <= MAX_MANAGED_GPU_LAYERS, `Must be a whole number of layers from 0 to ${MAX_MANAGED_GPU_LAYERS}, or -1 to leave it to llama-server`],
   cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
+  pipeline_own_helper: boolean,
   pipeline_helper: boolean,
   pipeline_public_helper: boolean,
+  pipeline_helper_cached_only: boolean,
+  pipeline_helper_models: [
+    v => Array.isArray(v) && v.length <= 64 && v.every(m => typeof m === 'string' && m.trim().length > 0 && m.length <= MAX_NAME_LENGTH && !m.includes('\0') && !m.includes('..')),
+    'Must be a list of at most 64 model names or Hugging Face repo ids',
+  ],
   pipeline_use_public_swarm: boolean,
   pipeline_swarm: [v => typeof v === 'string' && (/^(auto|public|private)$/.test(v) || /^[0-9a-f]{16,64}$/.test(v)), 'Must be auto, public, private, or a group id'],
   pipeline_max_vram_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 4096, 'Must be 0 (Auto) or a memory cap in GB up to 4096'],
@@ -369,7 +382,7 @@ const RULES = {
         if (k !== 'use' && k !== 'lend' && k !== 'max_vram_gb') return false;
       }
       if (c.use !== undefined && typeof c.use !== 'boolean') return false;
-      if (c.lend !== undefined && !['off', 'private', 'public'].includes(String(c.lend))) return false;
+      if (c.lend !== undefined && !['off', 'own', 'private', 'public'].includes(String(c.lend))) return false;
       if (c.max_vram_gb !== undefined && (typeof c.max_vram_gb !== 'number' || !Number.isFinite(c.max_vram_gb) || c.max_vram_gb < 0 || c.max_vram_gb > 4096)) return false;
     }
     return true;

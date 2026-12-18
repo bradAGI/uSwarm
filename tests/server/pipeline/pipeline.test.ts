@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -14,14 +14,19 @@ import { promisify } from 'node:util';
 import { generateEphemeralTlsCert } from '../../../src/server/pipeline/ephemeral-tls.ts';
 import {
   IROH_CHUNK_BYTES,
+  OP_ERROR,
   OP_FORWARD,
   OP_INFO,
   OP_OK,
+  OP_OPEN,
   PIPELINE_MAGIC,
   SocketFrameClient,
   encodeFrame,
+  readIrohFrame,
   toByteArray,
+  writeIrohFrame,
 } from '../../../src/server/pipeline/pipeline-wire.ts';
+import { HelperHost } from '../../../src/server/pipeline/cluster/helper-host.ts';
 import { computeLayerSplits, computePayoutShares, computeShieldedLayerSplits, planLayers, planReplicas } from '../../../src/server/pipeline/cluster/layer-plan.ts';
 import { describeModelDir, effectiveModelBytes, isMoeModel, resolveHelperModelDir } from '../../../src/server/pipeline/cluster/model-dir.ts';
 import { loadPoolModel } from '../../../src/server/pipeline/cluster/resolve-start-options.ts';
@@ -2405,4 +2410,195 @@ with tempfile.TemporaryDirectory() as td:
 `;
   const { stdout } = await execFileAsync('python3', ['-c', script], { timeout: 30_000 });
   assert.match(stdout, /DFLASH2_OK/);
+});
+
+test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only and model-allowlist enforcement', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'uswarm-guards-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const ownPeer = 'a'.repeat(32);
+  const friendPeer = 'b'.repeat(32);
+  const strangerPeer = 'c'.repeat(32);
+
+  const settings = await SettingsStore.open(join(tmp, 'settings.json'));
+  await settings.update({
+    own_machines: [ownPeer],
+    pipeline_own_helper: true,
+    pipeline_helper: false,
+    pipeline_public_helper: false,
+    pipeline_gpu_configs: {
+      '0': { use: true, lend: 'own', max_vram_gb: 24 },
+      '1': { use: false, lend: 'off', max_vram_gb: 0 },
+    },
+  });
+
+  // 1) My Devices ('own') advertises ONLY to ownPeer, never to friends or public peers.
+  const fakeNet: any = Object.assign(new EventEmitter(), {
+    peerId: '0'.repeat(32),
+    handleStream() {},
+    handle() {},
+    sharesGroupWith: (id: string) => id === friendPeer,
+    connectionOf: () => null,
+    republish() {},
+  });
+  const cluster = new PipelineCluster({ settings, network: fakeNet, modelsDir: () => tmp, hfCacheDir: tmp, workerCommand: MOCK_WORKER });
+  t.after(() => cluster.stop?.());
+  assert.equal(cluster.publicPoolInfo(), null, 'own-only GPU must not advertise to Public Swarm');
+  assert.equal(cluster.poolInfoForPeer(friendPeer), null, 'own-only GPU must not advertise to Friends');
+  assert.equal(cluster.poolInfoForPeer(strangerPeer), null, 'own-only GPU must not advertise to strangers');
+  const ownAd = cluster.poolInfoForPeer(ownPeer);
+  assert.equal(ownAd?.private, true, 'own-only GPU must advertise to paired own_machines');
+
+  // Helper to run one mock SP01 stream against HelperHost and collect all response frames.
+  const makePairStream = () => {
+    const c2s: Buffer[] = [];
+    const s2c: Buffer[] = [];
+    let c2sWait: (() => void) | null = null;
+    let s2cWait: (() => void) | null = null;
+    let c2sClosed = false;
+    let s2cClosed = false;
+    const makeRecv = (q: Buffer[], getClosed: () => boolean, setWait: (fn: (() => void) | null) => void) => ({
+      async readExact(n: number) {
+        while (Buffer.concat(q).length < n) {
+          if (getClosed()) return null;
+          await new Promise<void>(r => setWait(r));
+        }
+        const all = Buffer.concat(q);
+        q.length = 0;
+        const head = all.subarray(0, n);
+        if (all.length > n) q.push(all.subarray(n));
+        return head;
+      },
+      stop() {},
+    });
+    const makeSend = (q: Buffer[], close: () => void, wake: () => void) => ({
+      async writeAll(buf: Buffer | Uint8Array | number[]) { q.push(Buffer.from(buf)); wake(); },
+      async finish() { close(); wake(); },
+      reset() { close(); wake(); },
+    });
+    return {
+      client: {
+        send: makeSend(c2s, () => { c2sClosed = true; }, () => { const w = c2sWait; c2sWait = null; w?.(); }),
+        recv: makeRecv(s2c, () => s2cClosed, fn => { s2cWait = fn; }),
+      },
+      server: {
+        send: makeSend(s2c, () => { s2cClosed = true; }, () => { const w = s2cWait; s2cWait = null; w?.(); }),
+        recv: makeRecv(c2s, () => c2sClosed, fn => { c2sWait = fn; }),
+      },
+    };
+  };
+
+  let localBusy = false;
+  const helping = new Map();
+  const host = new HelperHost({
+    settings,
+    network: fakeNet,
+    admits: () => true,
+    helping,
+    emit: () => {},
+    maxVramMb: () => 24 * 1024,
+    visibleDevices: () => '',
+    allowsScope: scope => {
+      if (scope === 'own') return Boolean(settings.get('pipeline_own_helper') || settings.get('pipeline_helper') || settings.get('pipeline_public_helper'));
+      if (scope === 'private') return Boolean(settings.get('pipeline_helper') || settings.get('pipeline_public_helper'));
+      return Boolean(settings.get('pipeline_public_helper'));
+    },
+    isLocalBusy: () => localBusy,
+    ramOffload: () => true,
+    maxShardCacheBytes: () => 0,
+    resolveWorkerCommand: async () => MOCK_WORKER,
+    refreshCachedModels: async () => [],
+    modelsDir: () => tmp,
+    hfCacheDir: tmp,
+    allowLocalTestOrigin: true,
+  });
+
+  // 2) Friend rejected when lending is My Devices ('own') only.
+  {
+    const { client, server } = makePairStream();
+    const done = host.handleStream(friendPeer, server);
+    const reply = await readIrohFrame(client.recv);
+    assert.equal(reply.op, OP_ERROR);
+    await done;
+  }
+
+  // Enable Friends lending + local busy -> friend MUST be rejected with local-busy message!
+  await settings.update({ pipeline_helper: true, pipeline_gpu_configs: {} });
+  localBusy = true;
+  {
+    const { client, server } = makePairStream();
+    const done = host.handleStream(friendPeer, server);
+    const reply = await readIrohFrame(client.recv);
+    assert.equal(reply.op, OP_ERROR);
+    assert.match(String(reply.meta.error), /local split/i);
+    await done;
+  }
+  localBusy = false;
+
+  // 3) Model allowlist blocks unapproved model for friends, even before downloading.
+  await settings.update({ pipeline_helper_models: ['Org/Approved-Model'] });
+  {
+    const { client, server } = makePairStream();
+    const done = host.handleStream(friendPeer, server);
+    await writeIrohFrame(client.send, OP_OPEN, {
+      repo: 'Org/Other-Model',
+      start_layer: 0,
+      end_layer: 2,
+      num_layers: 4,
+      auto_download: true,
+    });
+    const reply = await readIrohFrame(client.recv);
+    assert.equal(reply.op, OP_ERROR);
+    assert.match(String(reply.meta.error), /approved by its owner/i);
+    await client.send.finish();
+    await done;
+  }
+
+  // 4) Cached-only blocks remote downloads for friends when shards are missing on disk.
+  await settings.update({ pipeline_helper_models: [], pipeline_helper_cached_only: true });
+  {
+    const { client, server } = makePairStream();
+    const done = host.handleStream(friendPeer, server);
+    await writeIrohFrame(client.send, OP_OPEN, {
+      repo: 'Org/Uncached-Model',
+      start_layer: 0,
+      end_layer: 2,
+      num_layers: 4,
+      auto_download: true,
+    });
+    const reply = await readIrohFrame(client.recv);
+    assert.equal(reply.op, OP_ERROR);
+    assert.match(String(reply.meta.error), /already cached on disk/i);
+    await client.send.finish();
+    await done;
+  }
+});
+
+test('listCachedShardRepos follows symlinked snapshots & detects partial .part shards, while enforceShardDiskCap never evicts symlinked external dirs', async t => {
+  const tmpRoot = await mkdtemp(join(tmpdir(), 'uswarm-symlink-cache-'));
+  const extModel = join(tmpRoot, 'external-model');
+  const modelsDir = join(tmpRoot, 'models');
+  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+
+  await mkdir(extModel, { recursive: true });
+  await writeFile(join(extModel, 'consolidated-00001-of-00001.safetensors'), Buffer.alloc(64_000, 7));
+
+  // Symlinked complete model under pipeline-shards/<slug>/main -> external dir
+  const linkParent = join(modelsDir, 'pipeline-shards', 'mistralai--NemoChonk-Nano-95B');
+  await mkdir(linkParent, { recursive: true });
+  await symlink(extModel, join(linkParent, 'main'));
+
+  // Partial .safetensors.part download under models--*
+  const partialDir = join(modelsDir, 'models--mistralai--NemoChonk-Flash-422B', 'snapshots', 'rev1');
+  await mkdir(partialDir, { recursive: true });
+  await writeFile(join(partialDir, 'consolidated-00001.safetensors.part'), Buffer.alloc(16_000, 3));
+
+  const repos = await listCachedShardRepos([modelsDir]);
+  assert.deepEqual(repos, ['mistralai/NemoChonk-Nano-95B', 'mistralai/NemoChonk-Flash-422B']);
+
+  // Enforcing a tiny disk cap must NOT count or evict the symlinked external model!
+  const capRes = await enforceShardDiskCap({ modelsDir, maxBytes: 1024 });
+  assert.deepEqual(capRes.evicted, []);
+  const afterRepos = await listCachedShardRepos([modelsDir]);
+  assert.ok(afterRepos.includes('mistralai/NemoChonk-Nano-95B'));
 });

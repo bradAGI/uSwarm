@@ -137,11 +137,11 @@ export function renderPoolTable(view: PoolSnapshot) {
     cluster, pipeline, groups, lendMode, stages, localHw, localVramGb, memTag,
   } = view;
 
-  // Toolbar Lend GPU pill (Off / Friends / Public)
+  // Toolbar Lend GPU pill (Off / My Devices / Friends / Public)
   const lendSel = $<HTMLSelectElement>('pool-lend-select');
   if (lendSel) {
     lendSel.dataset.mode = lendMode;
-    if (!savingCluster.has('pipeline_helper') && !savingCluster.has('pipeline_public_helper')) {
+    if (!savingCluster.has('pipeline_own_helper') && !savingCluster.has('pipeline_helper') && !savingCluster.has('pipeline_public_helper')) {
       lendSel.value = lendMode;
     }
   }
@@ -154,8 +154,8 @@ export function renderPoolTable(view: PoolSnapshot) {
   // 1) Local device
   const localStages = isRunning ? stages.filter(s => s.role === 'local' || s.role === 'local-tail') : [];
   const localLive = liveModelForPeer(null);
-  const localLendLabel = lendMode === 'public' ? 'Public' : lendMode === 'private' ? 'Friends' : 'Off';
-  const localLendTone = lendMode === 'public' ? 'ok' : lendMode === 'private' ? 'peer' : '';
+  const localLendLabel = lendMode === 'public' ? 'Public' : lendMode === 'private' ? 'Friends' : lendMode === 'own' ? 'My Devices' : 'Off';
+  const localLendTone = lendMode === 'public' ? 'ok' : (lendMode === 'private' || lendMode === 'own') ? 'peer' : '';
   let localActivityHtml = `${stateChip('Idle · Ready', '')}${cachedModelsSummaryHtml(pipeline?.cached_models)}`;
   let localActivityRank = 'idle';
   let localActionHtml = '';
@@ -179,7 +179,7 @@ export function renderPoolTable(view: PoolSnapshot) {
     machine: 'This device',
     runtime: localHw,
     vramGb: localVramGb,
-    lending: lendMode === 'public' ? 'public' : lendMode === 'private' ? 'friends' : 'off',
+    lending: lendMode === 'public' ? 'public' : lendMode === 'private' ? 'friends' : lendMode === 'own' ? 'my devices' : 'off',
     activityRank: localActivityRank,
     html: `<tr>
       <td><strong>This device</strong> ${badge('Local', { ok: true })}</td>

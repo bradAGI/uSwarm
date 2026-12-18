@@ -125,8 +125,11 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 
 | Setting | Default | Description |
 |---|---|---|
+| `pipeline_own_helper` | `false` | Lend this GPU only to your own paired machines (`own_machines`) (**Lend GPU: My Devices**) |
 | `pipeline_helper` | `false` | Lend this GPU to pools of your paired machines and group members (**Lend GPU: Friends**) |
 | `pipeline_public_helper` | `false` | Also lend it to any public peer, one session at a time (**Lend GPU: Public**) |
+| `pipeline_helper_cached_only` | `false` | Block remote shard auto-downloads for friends and public peers — only serve models already cached on disk |
+| `pipeline_helper_models` | none | Optional allowlist of Hugging Face repo ids or model names friends and public peers may run on this GPU (empty allows any model) |
 | `pipeline_swarm` | `auto` | The network a pool picks helpers from: `auto`, `public`, `private`, or a group id |
 | `pipeline_helpers` | none | Pinned helpers, instead of picking; each must be in `own_machines`; at most 64 |
 | `pipeline_use_public_swarm` | `false` | With pinned helpers, add public helpers beside them. Not in the page |
@@ -136,7 +139,7 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_python` | (empty) | Python for the stage workers; empty uses the runtime the node installs |
 | `pipeline_max_vram_gb` | `0` (Auto) | Memory cap in GB for pool workers, up to 4096. Auto is 75% of Apple Silicon unified memory, or the whole VRAM |
 | `pipeline_gpu_devices` | (empty: all) | Comma-separated GPU indices (`0`, `0,1`, …) visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`); unchecked GPUs stay completely untouched |
-| `pipeline_gpu_configs` | `{}` | Per-GPU individual rules keyed by GPU index (`"0"`, `"1"`, …): `{ use, lend: "off"\|"private"\|"public", max_vram_gb }` so each card on a multi-GPU host has its own lending policy and memory cap |
+| `pipeline_gpu_configs` | `{}` | Per-GPU individual rules keyed by GPU index (`"0"`, `"1"`, …): `{ use, lend: "off"\|"own"\|"private"\|"public", max_vram_gb }` so each card on a multi-GPU host has its own lending policy and memory cap |
 | `pipeline_max_shard_cache_gb` | `50` | Disk cap in GB on downloaded layer shards, up to 10000, oldest dropped first; `0` for none |
 | `pipeline_ram_offload` | `true` | Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache when a huge MoE model exceeds VRAM (zero overhead when a model fits in VRAM) |
 | `pipeline_wire_dtype` | `auto` | Format of activations on the wire: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |

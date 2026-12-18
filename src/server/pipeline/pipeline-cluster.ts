@@ -122,9 +122,10 @@ export class PipelineCluster extends EventEmitter {
       admits: () => this.admits(),
       helping: this.#helping,
       emit: event => this.emit(event),
-      maxVramMb: (scope: 'private' | 'public' = 'private') => this.#maxVramMbForScope(scope),
-      visibleDevices: (scope: 'private' | 'public' = 'private') => this.#visibleDevicesForScope(scope),
-      allowsScope: (scope: 'public' | 'private') => this.#allowsLendScope(scope),
+      maxVramMb: (scope: 'own' | 'private' | 'public' = 'private') => this.#maxVramMbForScope(scope),
+      visibleDevices: (scope: 'own' | 'private' | 'public' = 'private') => this.#visibleDevicesForScope(scope),
+      allowsScope: (scope: 'own' | 'public' | 'private') => this.#allowsLendScope(scope),
+      isLocalBusy: (scope: 'own' | 'public' | 'private') => this.#isLocalBusyForScope(scope),
       ramOffload: () => this.#ramOffload(),
       maxShardCacheBytes: () => this.#maxShardCacheBytes(),
       resolveWorkerCommand: options => this.#resolveWorkerCommand(options),
@@ -167,8 +168,8 @@ export class PipelineCluster extends EventEmitter {
     if (this.#envManager?.refreshFreeVram) {
       this.#vramTimer = setInterval(() => {
         if (this.#helping.size > 0 || this.#run || this.#starting) return;
-        const helperOn = Boolean(this.#settings.get('pipeline_helper'))
-          || (Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network')) && this.admits());
+        const helperOn = this.#allowsLendScope('own')
+          || (this.#allowsLendScope('public') && Boolean(this.#settings.get('public_network')) && this.admits());
         if (helperOn) this.#envManager.refreshFreeVram().catch(() => {});
       }, 30_000);
       this.#vramTimer.unref?.();
@@ -302,7 +303,7 @@ export class PipelineCluster extends EventEmitter {
     return String(this.#settings.get('pipeline_gpu_devices') || '').trim();
   }
 
-  #gpuConfigs(): Record<string, { use?: boolean; lend?: 'off' | 'private' | 'public'; max_vram_gb?: number }> {
+  #gpuConfigs(): Record<string, { use?: boolean; lend?: 'off' | 'own' | 'private' | 'public'; max_vram_gb?: number }> {
     const raw = this.#settings.get('pipeline_gpu_configs');
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   }
@@ -315,17 +316,19 @@ export class PipelineCluster extends EventEmitter {
     return JSON.stringify([this.#visibleDevices(), this.#gpuConfigs()]);
   }
 
-  #allowsLendScope(scope: 'public' | 'private') {
+  #allowsLendScope(scope: 'own' | 'public' | 'private') {
     if (this.#hasGpuConfigs()) {
       const cfgs = Object.values(this.#gpuConfigs());
       if (scope === 'public') return cfgs.some(c => c?.lend === 'public');
-      return cfgs.some(c => c?.lend === 'private' || c?.lend === 'public');
+      if (scope === 'private') return cfgs.some(c => c?.lend === 'private' || c?.lend === 'public');
+      return cfgs.some(c => c?.lend === 'own' || c?.lend === 'private' || c?.lend === 'public');
     }
     if (scope === 'public') return Boolean(this.#settings.get('pipeline_public_helper'));
-    return Boolean(this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
+    if (scope === 'private') return Boolean(this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
+    return Boolean(this.#settings.get('pipeline_own_helper') || this.#settings.get('pipeline_helper') || this.#settings.get('pipeline_public_helper'));
   }
 
-  #selectedGpusForScope(scope: 'local' | 'private' | 'public') {
+  #selectedGpusForScope(scope: 'local' | 'own' | 'private' | 'public') {
     const gpus = this.#envManager?.state()?.gpus;
     if (!Array.isArray(gpus) || gpus.length === 0) return null;
     if (this.#hasGpuConfigs()) {
@@ -334,7 +337,8 @@ export class PipelineCluster extends EventEmitter {
         const c = cfgs[String(g.index)];
         if (scope === 'local') return c?.use !== false;
         if (scope === 'public') return c?.lend === 'public';
-        return c?.lend === 'private' || c?.lend === 'public';
+        if (scope === 'private') return c?.lend === 'private' || c?.lend === 'public';
+        return c?.lend === 'own' || c?.lend === 'private' || c?.lend === 'public';
       });
       return picked;
     }
@@ -348,7 +352,25 @@ export class PipelineCluster extends EventEmitter {
     return picked;
   }
 
-  #visibleDevicesForScope(scope: 'local' | 'private' | 'public') {
+  #isLocalBusyForScope(scope: 'own' | 'private' | 'public') {
+    if (!this.#run && !this.#starting) return false;
+    if (!this.#hasGpuConfigs()) return true;
+    const localGpus = this.#selectedGpusForScope('local');
+    const lendGpus = this.#selectedGpusForScope(scope);
+    if (!localGpus || !lendGpus || !localGpus.length || !lendGpus.length) return true;
+    const localIdx = new Set(localGpus.map(g => Number(g.index)));
+    return lendGpus.some(g => localIdx.has(Number(g.index)));
+  }
+
+  #advertisedCachedModels(forOwn: boolean) {
+    if (forOwn) return this.#cachedModels;
+    const raw = this.#settings.get('pipeline_helper_models');
+    const allow = Array.isArray(raw) ? raw.map(m => String(m).trim().toLowerCase()).filter(Boolean) : [];
+    if (!allow.length) return this.#cachedModels;
+    return this.#cachedModels.filter(r => allow.includes(String(r).trim().toLowerCase()));
+  }
+
+  #visibleDevicesForScope(scope: 'local' | 'own' | 'private' | 'public') {
     const envGpus = this.#envManager?.state()?.gpus;
     if (this.#hasGpuConfigs() && Array.isArray(envGpus) && envGpus.length > 0) {
       const picked = this.#selectedGpusForScope(scope) ?? [];
@@ -357,14 +379,20 @@ export class PipelineCluster extends EventEmitter {
     }
     if (this.#hasGpuConfigs()) {
       const entries = Object.entries(this.#gpuConfigs()).filter(([, c]) => (
-        scope === 'local' ? c?.use !== false : scope === 'public' ? c?.lend === 'public' : (c?.lend === 'private' || c?.lend === 'public')
+        scope === 'local'
+          ? c?.use !== false
+          : scope === 'public'
+            ? c?.lend === 'public'
+            : scope === 'private'
+              ? (c?.lend === 'private' || c?.lend === 'public')
+              : (c?.lend === 'own' || c?.lend === 'private' || c?.lend === 'public')
       ));
       return entries.map(([idx]) => idx).join(',');
     }
     return this.#visibleDevices();
   }
 
-  #maxVramMbForScope(scope: 'local' | 'private' | 'public') {
+  #maxVramMbForScope(scope: 'local' | 'own' | 'private' | 'public') {
     const globalCap = this.#maxVramMb();
     if (!this.#hasGpuConfigs()) return globalCap;
     const cfgs = this.#gpuConfigs();
@@ -388,7 +416,7 @@ export class PipelineCluster extends EventEmitter {
     return globalCap > 0 ? Math.min(globalCap, sumMb) : sumMb;
   }
 
-  #advertisedLabel(scope: 'local' | 'private' | 'public' = 'local') {
+  #advertisedLabel(scope: 'local' | 'own' | 'private' | 'public' = 'local') {
     const env = this.#envManager?.state();
     const picked = this.#selectedGpusForScope(scope);
     if (!picked || !picked.length || (Array.isArray(env?.gpus) && picked.length === env.gpus.length)) {
@@ -410,7 +438,7 @@ export class PipelineCluster extends EventEmitter {
     return Math.floor(freemem() / (1024 * 1024));
   }
 
-  #advertisedVramMb(scope: 'local' | 'private' | 'public' = 'local') {
+  #advertisedVramMb(scope: 'local' | 'own' | 'private' | 'public' = 'local') {
     const cap = this.#maxVramMbForScope(scope);
     if (process.platform === 'darwin') {
       const totalMb = Math.floor(totalmem() / (1024 * 1024));
@@ -468,8 +496,8 @@ export class PipelineCluster extends EventEmitter {
       label: this.#advertisedLabel('public'),
       backend: env?.profile || 'auto',
       vram_mb: lendingPublic ? this.#advertisedVramMb('public') : 0,
-      busy: lendingPublic ? (this.#helping.size > 0 || Boolean(this.#run) || Boolean(this.#starting)) : false,
-      cached_models: lendingPublic ? this.#cachedModels : [],
+      busy: lendingPublic ? (this.#helping.size > 0 || this.#isLocalBusyForScope('public')) : false,
+      cached_models: lendingPublic ? this.#advertisedCachedModels(false) : [],
       ...(seeking ? { seeking } : {}),
     };
   }
@@ -479,22 +507,24 @@ export class PipelineCluster extends EventEmitter {
     const seeking = this.#seekingInfoFor(false, peerId);
     const isOwn = peerId && this.#settings.get('own_machines').includes(peerId);
     const inGroup = peerId && Boolean(this.#network.sharesGroupWith?.(peerId));
-    // When per-GPU configs assign extra cards to Friends/Devices beyond Public, advertise the full
-    // private+public card set to own/group peers.
-    if (pub && !(this.#hasGpuConfigs() && (isOwn || inGroup))) {
+    const peerScope: 'own' | 'private' | null = isOwn ? 'own' : inGroup ? 'private' : null;
+    // When per-GPU configs assign extra cards to My Devices or Friends beyond Public, advertise the
+    // full scope-appropriate card set to own/group peers.
+    if (pub && !(this.#hasGpuConfigs() && peerScope)) {
       return seeking && !pub.seeking ? { ...pub, seeking } : pub;
     }
-    const lendingPrivate = Boolean(this.#allowsLendScope('private') && this.admits() && (isOwn || inGroup));
+    const lendingPrivate = Boolean(peerScope && this.#allowsLendScope(peerScope) && this.admits());
     if (!lendingPrivate && !seeking) return pub ? (seeking && !pub.seeking ? { ...pub, seeking } : pub) : null;
     const env = this.#envManager?.state();
+    const adScope = peerScope ?? 'private';
     return {
       public: Boolean(pub?.public),
       private: lendingPrivate,
-      label: this.#advertisedLabel('private'),
+      label: this.#advertisedLabel(adScope),
       backend: env?.profile || 'auto',
-      vram_mb: lendingPrivate ? this.#advertisedVramMb('private') : 0,
-      busy: lendingPrivate ? (this.#helping.size > 0 || Boolean(this.#run) || Boolean(this.#starting)) : false,
-      cached_models: lendingPrivate ? this.#cachedModels : [],
+      vram_mb: lendingPrivate ? this.#advertisedVramMb(adScope) : 0,
+      busy: lendingPrivate ? (this.#helping.size > 0 || this.#isLocalBusyForScope(adScope)) : false,
+      cached_models: lendingPrivate ? this.#advertisedCachedModels(Boolean(isOwn)) : [],
       ...(seeking ? { seeking } : {}),
     };
   }
@@ -645,13 +675,14 @@ export class PipelineCluster extends EventEmitter {
 
   async settingsChanged() {
     const own = this.#settings.get('own_machines');
-    const helperOn = this.#settings.get('pipeline_helper');
-    const publicHelperOn = Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network')) && this.admits();
-    if ((helperOn || publicHelperOn) && this.#helping.size === 0) {
+    const ownHelperOn = this.#allowsLendScope('own');
+    const privateHelperOn = this.#allowsLendScope('private') && this.admits();
+    const publicHelperOn = this.#allowsLendScope('public') && Boolean(this.#settings.get('public_network')) && this.admits();
+    if ((ownHelperOn || privateHelperOn || publicHelperOn) && this.#helping.size === 0) {
       this.#envManager?.refreshFreeVram?.().catch(() => {});
     }
     // Seamlessly auto-provision the isolated GPU runtime in the background the moment helper mode is enabled.
-    if ((helperOn || publicHelperOn) && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
+    if ((ownHelperOn || privateHelperOn || publicHelperOn) && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
       this.#envManager.install().catch(() => {});
     }
     const nextPolicy = this.#gpuPolicyKey();
@@ -661,11 +692,25 @@ export class PipelineCluster extends EventEmitter {
         await this.stopHelping();
       }
     }
+    const rawAllowedModels = this.#settings.get('pipeline_helper_models');
+    const allowedModels = Array.isArray(rawAllowedModels)
+      ? rawAllowedModels.map(m => String(m).trim().toLowerCase()).filter(Boolean)
+      : [];
     for (const [peerId, entry] of [...this.#helping.entries()]) {
-      const stillAllowed = own.includes(peerId) ? (helperOn || publicHelperOn) : publicHelperOn;
-      if (!stillAllowed) {
+      const isOwnPeer = own.includes(peerId);
+      const isFriendPeer = !isOwnPeer && Boolean(this.#network.sharesGroupWith?.(peerId));
+      const scopeAllowed = isOwnPeer
+        ? ownHelperOn
+        : isFriendPeer
+          ? privateHelperOn
+          : publicHelperOn;
+      const modelAllowed = isOwnPeer
+        || allowedModels.length === 0
+        || !entry.model
+        || allowedModels.includes(String(entry.model).trim().toLowerCase());
+      if (!scopeAllowed || !modelAllowed) {
         this.#helping.delete(peerId);
-        try { entry.abort?.abort(new Error('GPU lending disabled')); } catch {}
+        try { entry.abort?.abort(new Error(scopeAllowed ? 'Model no longer allowed by GPU owner' : 'GPU lending disabled')); } catch {}
         if (entry.coopBridge) {
           await entry.coopBridge.close().catch(() => {});
           this.emit('engines');

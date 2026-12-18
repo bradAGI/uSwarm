@@ -3,7 +3,7 @@
 // its assigned layer slice [startLayer, endLayer), cutting disk & download size by 50–75%.
 
 import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -1006,11 +1006,23 @@ async function tryRangeSlicedRanges({
   return writtenNames;
 }
 
-async function folderStats(dirPath) {
+async function folderStats(dirPath, { followSymlinks = false } = {}) {
   let bytes = 0;
   let newestMtime = 0;
   let hasSafetensors = false;
+  let hasPartialSafetensors = false;
+  let hasSymlinkDir = false;
+  const visited = new Set<string>();
   const walk = async current => {
+    if (followSymlinks) {
+      try {
+        const real = await realpath(current);
+        if (visited.has(real)) return;
+        visited.add(real);
+      } catch {
+        return;
+      }
+    }
     let entries;
     try {
       entries = await readdir(current, { withFileTypes: true });
@@ -1027,12 +1039,26 @@ async function folderStats(dirPath) {
           bytes += st.size;
           if (st.mtimeMs > newestMtime) newestMtime = st.mtimeMs;
           if (ent.name.endsWith('.safetensors') && st.size > 0) hasSafetensors = true;
+          else if (ent.name.endsWith('.safetensors.part') && st.size > 0) hasPartialSafetensors = true;
+        } catch {}
+      } else if (ent.isSymbolicLink()) {
+        try {
+          const st = await stat(full);
+          if (st.isDirectory()) {
+            hasSymlinkDir = true;
+            if (followSymlinks) await walk(full);
+          } else if (followSymlinks && st.isFile()) {
+            bytes += st.size;
+            if (st.mtimeMs > newestMtime) newestMtime = st.mtimeMs;
+            if (ent.name.endsWith('.safetensors') && st.size > 0) hasSafetensors = true;
+            else if (ent.name.endsWith('.safetensors.part') && st.size > 0) hasPartialSafetensors = true;
+          }
         } catch {}
       }
     }
   };
   await walk(dirPath);
-  return { bytes, newestMtime, hasSafetensors };
+  return { bytes, newestMtime, hasSafetensors, hasPartialSafetensors, hasSymlinkDir };
 }
 
 function repoFromSlug(slug) {
@@ -1044,11 +1070,12 @@ function repoFromSlug(slug) {
   return /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
 }
 
-// Lists up to `limit` Hugging Face repo IDs that ALREADY have `.safetensors` shards cached on disk,
-// ordered most-recently-used first, so peers can advertise warm models for 0-second pool boot.
+// Lists up to `limit` Hugging Face repo IDs that ALREADY have `.safetensors` (or `.safetensors.part`)
+// shards cached on disk (following symlinked snapshots and HF Hub blobs), ordered completed-first
+// then most-recently-used first, so peers can advertise warm models for 0-second pool boot.
 export async function listCachedShardRepos(dirs, limit = 16) {
   const roots = (Array.isArray(dirs) ? dirs : [dirs]).filter(Boolean);
-  const found = new Map(); // lowercase repo -> { repo, mtime }
+  const found = new Map(); // lowercase repo -> { repo, mtime, complete }
   const scanRoot = async (rootDir, prefixOnly) => {
     let entries;
     try {
@@ -1057,15 +1084,18 @@ export async function listCachedShardRepos(dirs, limit = 16) {
       return;
     }
     for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
       if (prefixOnly && !ent.name.startsWith('models--')) continue;
       const repo = repoFromSlug(ent.name);
       if (!repo) continue;
-      const info = await folderStats(join(rootDir, ent.name));
-      if (!info.hasSafetensors) continue;
+      const info = await folderStats(join(rootDir, ent.name), { followSymlinks: true });
+      if (!info.hasSafetensors && !info.hasPartialSafetensors) continue;
       const key = repo.toLowerCase();
       const prev = found.get(key);
-      if (!prev || info.newestMtime > prev.mtime) found.set(key, { repo, mtime: info.newestMtime });
+      const complete = info.hasSafetensors;
+      if (!prev || (complete && !prev.complete) || (complete === prev.complete && info.newestMtime > prev.mtime)) {
+        found.set(key, { repo, mtime: info.newestMtime, complete });
+      }
     }
   };
   for (const r of roots) {
@@ -1073,15 +1103,15 @@ export async function listCachedShardRepos(dirs, limit = 16) {
     await scanRoot(r, true);
   }
   return [...found.values()]
-    .sort((a, b) => b.mtime - a.mtime)
+    .sort((a, b) => (Number(b.complete) - Number(a.complete)) || (b.mtime - a.mtime))
     .slice(0, limit)
     .map(item => item.repo);
 }
 
 // Automatically enforces an LRU disk cap on µSwarm's own auto-downloaded layer shard cache
 // (`<modelsDir>/pipeline-shards/*`, and the `<modelsDir>/models--*` folders a shard download made,
-// marked with POOL_SHARDS_MARKER) without ever touching a Hugging Face cache's own folders or
-// standalone `.gguf` files.
+// marked with POOL_SHARDS_MARKER) without ever touching a Hugging Face cache's own folders,
+// owner-symlinked external model directories, or standalone `.gguf` files.
 export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = null }) {
   if (!modelsDir || !Number.isFinite(maxBytes) || maxBytes <= 0) {
     return { totalBytes: 0, evicted: [] };
@@ -1100,7 +1130,9 @@ export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = n
       if (prefixOnly && !ent.name.startsWith('models--')) continue;
       const full = resolve(join(rootDir, ent.name));
       if (prefixOnly && !(await markedForPools(full))) continue;
-      const st = await folderStats(full);
+      const st = await folderStats(full, { followSymlinks: false });
+      // Never auto-evict a folder containing an owner-managed symlink to an external model directory.
+      if (st.hasSymlinkDir) continue;
       const preserved = Boolean(keepResolved && (keepResolved === full || keepResolved.startsWith(full + '/') || keepResolved.startsWith(full + '\\')));
       buckets.push({ path: full, name: ent.name, bytes: st.bytes, mtime: st.newestMtime, preserved });
     }

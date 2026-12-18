@@ -113,6 +113,7 @@
     <span class="pool-lend-wrap__label">Lend GPU</span>
     <select class="pool-lend-pill" id="pool-lend-select" aria-label="Lend this GPU to peers">
       <option value="off">Off</option>
+      <option value="own">My Devices</option>
       <option value="private">Friends</option>
       <option value="public">Public</option>
     </select>
@@ -498,6 +499,17 @@
 
         <label>GPU lending</label>
         <div class="muted" id="pool-lending-summary"></div>
+
+        <label>Lending guardrails</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_helper_cached_only" data-cluster-setting="pipeline_helper_cached_only" data-tip="Refuse remote shard downloads from friends and public peers; only serve models already on disk"><span class="choice-main"><strong>Only serve models already on disk (block remote downloads)</strong><span>Prevents friends or Public Swarm peers from triggering new model downloads on this GPU. Your own paired devices are never restricted.</span></span></label>
+        </div>
+
+        <label for="c-pipeline_helper_models">Allowed models for others</label>
+        <div class="group">
+          <input type="text" id="c-pipeline_helper_models" data-cluster-setting="pipeline_helper_models" placeholder="Any model (or comma-separated HF repos, e.g. Qwen/Qwen4-35B-A3B-FP8)" aria-label="Allowed models for friends and public peers">
+          <p class="hint">Leave blank to allow any model (subject to cached-only above), or list specific Hugging Face repo IDs friends and public peers may run. Your own paired devices can always run any model.</p>
+        </div>
       </div>
       <div class="scroll form" id="pool-advanced-panel" hidden>
         <label for="c-pipeline_draft_select">Speculative draft model</label>
