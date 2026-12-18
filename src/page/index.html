@@ -116,6 +116,10 @@
   <span class="toolbar-search" data-views="discover"><input type="search" id="discover-search" class="search" placeholder="Search models (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><span class="toolbar-item"><button type="button" class="btn btn-primary" id="discover-go" aria-label="Search" data-tip="Search for models"><span data-icon="search"></span><span class="btn__label">Search</span></button></span></span>
   <input type="search" id="list-search" data-views="models peers swarms" placeholder="Filter… (/)" aria-label="Filter models, groups or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <span class="toolbar-item" data-views="chat"><button type="button" class="btn" id="chat-clear" aria-label="Clear chat" data-tip="Delete every message of this conversation (asks first)"><span data-icon="trash"></span><span class="btn__label">Clear chat</span></button></span>
+  <label class="device-switcher" id="device-switcher" hidden data-tip="Switch which of your paired devices this window controls">
+    <span data-icon="device"></span>
+    <select id="device-switcher-select" aria-label="Device to control"></select>
+  </label>
   <button class="btn btn-primary" id="toolbar-update" hidden data-tip="Restart µSwarm to install the update"></button>
   <span class="toolbar-item"><button type="button" class="btn" id="toggle-sharing" aria-label="Pause sharing" data-tip="Stop serving peers until you turn sharing on again"><span data-icon="pause" id="toggle-sharing-icon"></span><span class="btn__label" id="toggle-sharing-label">Pause sharing</span></button></span>
   <span class="toolbar-item"><button type="button" class="btn" id="theme-toggle" aria-label="Theme" data-tip="Switch between light, dark and the system’s theme"><span data-icon="theme"></span><span class="btn__label" id="theme-name"></span></button></span>
@@ -123,6 +127,14 @@
 
 <main id="main">
   <div class="strip strip-alert node-offline" id="node-offline" role="alert" hidden><span data-icon="offline"></span><strong>The node isn't answering.</strong><span>Reconnecting… Actions that need the node are paused until it is back.</span></div>
+  <div id="remote-banner" role="region" aria-label="Remote device control" hidden>
+    <span class="remote-dot" aria-hidden="true"></span>
+    <div class="remote-copy">
+      <strong id="remote-banner-title">Controlling remote device</strong>
+      <span id="remote-banner-desc">Live over encrypted peer link</span>
+    </div>
+    <button type="button" class="btn btn-sm" id="remote-banner-back" data-tip="Return this window to controlling your local device">Back to this device</button>
+  </div>
   <div id="update-banner" role="region" aria-label="App update" hidden>
     <span class="update-dot" aria-hidden="true"></span>
     <div class="update-copy">
@@ -862,6 +874,10 @@
           <div class="settings__section" data-section="privacy" role="tabpanel" id="settings-panel-privacy" aria-labelledby="settings-tab-privacy" hidden>
             <h2 class="settings__title">Privacy</h2>
             <div class="settings-card">
+              <div class="setting-row">
+                <div class="setting-row__text"><label class="setting-row__label" for="s-allow_own_control">Allow my paired devices to control this node</label><p class="setting-row__hint" id="s-allow_own_control-hint">Lets any machine you paired in My Devices view state, change settings, pick GPUs, and start or stop models here over an encrypted peer connection. Never allows friends or public peers.</p></div>
+                <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-allow_own_control" aria-describedby="s-allow_own_control-hint" data-tip="Allow paired machines in My Devices to control this node remotely"></div>
+              </div>
               <div class="setting-row">
                 <div class="setting-row__text"><label class="setting-row__label" for="s-privacy_relay_only">Hide IP address &amp; nickname (relay-only mode)</label><p class="setting-row__hint" id="s-privacy_relay_only-hint">Routes all peer traffic through relays instead of direct IP connections, disables Mainline DHT IP announcements, and hides your nickname. Hides your IP address from peers, not your messages.</p></div>
                 <div class="setting-row__control"><input type="checkbox" role="switch" class="switch" id="s-privacy_relay_only" aria-describedby="s-privacy_relay_only-hint" data-tip="Peers reach you only through relays"></div>

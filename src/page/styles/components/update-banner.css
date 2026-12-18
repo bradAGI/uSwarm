@@ -8,4 +8,12 @@
   #update-banner .update-actions { display: flex; align-items: center; gap: 6px; flex: none; }
   #update-banner a.btn { text-decoration: none; }
   #toolbar-update[data-state="downloading"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+  #remote-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); padding: var(--space-3) var(--space-6); background: var(--accent-glow); border-bottom: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border)); flex: none; }
+  #remote-banner[hidden] { display: none; }
+  #remote-banner[data-state="offline"] { background: var(--red-soft); border-bottom-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+  #remote-banner .remote-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  #remote-banner[data-state="offline"] .remote-dot { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent); }
+  #remote-banner .remote-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); min-width: 0; flex: 1 1 240px; }
+  #remote-banner .remote-copy strong { color: var(--text-primary); font-weight: 600; }
+  #remote-banner .remote-copy span { color: var(--text-secondary); font-size: var(--text-12-5); }
 }

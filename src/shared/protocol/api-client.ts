@@ -870,6 +870,8 @@ export type SettingsUpdate = {
   dht_bootstrap?: string[];
   /** iroh relays (http or https URLs) that carry traffic between nodes that cannot connect directly. */
   iroh_relays?: string[];
+  /** Allow paired devices in `own_machines` to view state, change settings, and control this node remotely over an encrypted peer stream. */
+  allow_own_control?: boolean;
   /** Relay-only mode: hide this node's IP addresses and nickname from peers, connect only through relays, and stop Mainline DHT IP announcements. */
   privacy_relay_only?: boolean;
   /** The `host:port` of the keyed listener, for API-key holders; empty for none. */

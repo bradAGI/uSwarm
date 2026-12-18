@@ -1,11 +1,13 @@
 // The streams the page reads from the node: the state it pushes (/api/events), a starter model's
 // download (/api/starter/pull) and a chat reply (/v1/chat/completions). No DOM.
 import { sseEvents } from '../shared/protocol/sse-events.ts';
+import { apiBaseUrl } from './client.ts';
 
 // Every state the node pushes goes to `onState`. The browser reconnects on its own; until then
-// `onError` is called.
-export function connectNodeEvents({ onState, onError }) {
-  const events = new EventSource('/api/events');
+// `onError` is called. Pass `peerId` to subscribe to a paired device's `/api/events` stream.
+export function connectNodeEvents({ onState, onError, peerId = '' }: { onState: (state: any) => void; onError: () => void; peerId?: string }) {
+  const base = peerId ? `/api/remote/${encodeURIComponent(peerId)}` : '';
+  const events = new EventSource(`${base}/api/events`);
   events.onmessage = e => onState(JSON.parse(e.data));
   events.onerror = onError;
   return events;
@@ -13,7 +15,7 @@ export function connectNodeEvents({ onState, onError }) {
 
 // The progress events of a starter model's download, ending with `{ outcome }` or `{ error }`.
 export async function* starterPullEvents(model, share) {
-  const response = await fetch('/api/starter/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, share }) });
+  const response = await fetch(`${apiBaseUrl()}/api/starter/pull`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, share }) });
   if (!response.ok) throw new Error((await response.json()).error.message);
   yield* sseEvents(response.body);
 }
@@ -24,7 +26,7 @@ export async function* starterPullEvents(model, share) {
 // account of who answered, with how the reply ended. Aborting `signal` hangs up, which stops the
 // reply all the way down to the engine writing it.
 export async function streamChat(body, signal, onPiece) {
-  const response = await fetch('/v1/chat/completions', {
+  const response = await fetch(`${apiBaseUrl()}/v1/chat/completions`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }), signal,
   });
   if (!response.ok) {

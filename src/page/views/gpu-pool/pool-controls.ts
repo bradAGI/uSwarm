@@ -14,6 +14,7 @@ import { $, drawnParts } from '../../components/dom.ts';
 import { wireTableSorts } from '../../components/data-table.ts';
 import { showStatus } from '../../components/toast.ts';
 import { renderModels, renderModelsAlert } from '../models/models-view.ts';
+import { switchActiveNode } from '../shell/device-switcher.ts';
 import { renderNav, switchView } from '../shell/sidebar.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { button } from '../../components/button.ts';
@@ -300,6 +301,8 @@ export function mountPoolControls() {
     if (el.closest('[data-pool-action="stop"]')) return void stopSplitModel();
     const chatId = el.closest<HTMLElement>('[data-pool-open-chat]')?.dataset.poolOpenChat;
     if (chatId) return openLiveChatModel(chatId);
+    const manageId = el.closest<HTMLElement>('[data-manage-device]')?.dataset.manageDevice;
+    if (manageId) return switchActiveNode(manageId);
     const peerId = el.closest<HTMLElement>('[data-forget]')?.dataset.forget;
     if (peerId) return void forgetPoolMachine(peerId);
   });

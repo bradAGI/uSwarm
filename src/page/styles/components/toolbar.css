@@ -23,6 +23,11 @@
   .toolbar-count, .toolbar-crumb { display: none; }
   .toolbar-item { display: inline-flex; align-items: center; }
   #toolbar .toolbar-item:not(:has(> button:not([hidden]))) { display: none; }
+  .device-switcher { display: inline-flex; align-items: center; gap: var(--space-2); height: 28px; padding: 0 var(--space-3); border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-raised); color: var(--text-secondary); }
+  .device-switcher[hidden] { display: none; }
+  .device-switcher[data-remote="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-glow); color: var(--accent); }
+  #toolbar .device-switcher select { height: 24px; max-width: 190px; border: 0; background: transparent; color: var(--text-primary); font: 500 var(--text-12) var(--sans); cursor: pointer; }
+  #toolbar .device-switcher select:focus { outline: none; }
   @media (max-width: 1023px) {
     #toolbar .btn__label { display: none; }
     #toolbar .btn { min-width: 30px; justify-content: center; }

@@ -11,7 +11,18 @@ import type {
   StartManagedEngineBody, StartPipelineBody, UpdateSettingsBody,
 } from '../shared/protocol/api-client.ts';
 
-const api = new ApiClient();
+let api = new ApiClient();
+let activePeerId = '';
+
+// Routes every HTTP API call either to this local node ('') or through `/api/remote/<peerId>` to a paired device.
+export function setApiTarget(peerId: string) {
+  activePeerId = String(peerId || '').trim();
+  api = new ApiClient({ baseUrl: apiBaseUrl() });
+}
+
+export function apiBaseUrl() {
+  return activePeerId ? `/api/remote/${encodeURIComponent(activePeerId)}` : '';
+}
 
 // --- The node, its settings and its engines ---
 export const fetchState = () => api.getState();

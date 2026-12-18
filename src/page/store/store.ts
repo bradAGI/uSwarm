@@ -25,6 +25,10 @@ export interface RowEdit {
 
 export interface PageState {
   node: NodeState | null;
+  // Always this local node's own state (used by the device switcher even while controlling a paired peer).
+  localNode: NodeState | null;
+  // Peer id of the paired device currently being controlled, or '' for this local device.
+  activeTargetPeerId: string;
   models: any[];
   rows: any[];
   attention: any;
@@ -84,6 +88,8 @@ export type StateListener = (state: PageState, patch: StatePatch) => void;
 const state: PageState = {
   // The state the node pushed last, null until the first push.
   node: null,
+  localNode: null,
+  activeTargetPeerId: '',
   // Worked out from `node` at each push (src/page/store/actions/node.ts, src/page/store/selectors.ts).
   models: [],
   rows: [],

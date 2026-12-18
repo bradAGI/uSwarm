@@ -159,6 +159,8 @@ export const DEFAULT_SETTINGS = {
   public_network: true,
   // Peer ids this node never admits, serves, asks, or tells others of, whatever its groups say.
   blocked_peers: [],
+  // Whether paired machines in `own_machines` may view and control this node remotely over iroh QUIC.
+  allow_own_control: true,
   // Relay-only privacy mode: strips direct IP addresses from announcements and dials, disables
   // Mainline DHT IP announcements, and hides your nickname from peers.
   privacy_relay_only: false,
@@ -312,6 +314,7 @@ const RULES = {
   price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, `Must be a ${WHOLE_CREDIT} per million tokens, 1 or more`],
   public_network: boolean,
   blocked_peers: [peerIdList(MAX_BLOCKED_PEERS), `Must be a list of at most ${MAX_BLOCKED_PEERS} different peer ids, each 32 lowercase hexadecimal characters`],
+  allow_own_control: boolean,
   privacy_relay_only: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],

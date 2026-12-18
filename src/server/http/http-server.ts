@@ -19,6 +19,8 @@ import { metricsOf } from './node-metrics.ts';
 import type { NodeMetrics } from './node-metrics.ts';
 import * as openai from './openai-api.ts';
 import { PROBLEM_CONTENT_TYPE, problemBody } from './problem-details.ts';
+import { parseRemoteControlPath } from './remote-control.ts';
+import type { RemoteTarget } from './remote-control.ts';
 import { SECURITY_HEADERS, sendJson } from './send-json.ts';
 import { createStateStream } from './state-stream.ts';
 import { isStaticFile, sendStaticFile } from './static-files.ts';
@@ -123,7 +125,15 @@ function answering(handle: (request: IncomingMessage, response: ServerResponse) 
 // The local server: the page, the OpenAI-compatible API, and the page's own API.
 // `controlToken` is null when the node listens on loopback alone, else what a request from
 // another machine must carry (control-access.ts).
-export function createHttpServer(facade, { controlToken = null, requireControlToken = false }: { controlToken?: string | null; requireControlToken?: boolean } = {}) {
+export function createHttpServer(facade, {
+  controlToken = null,
+  requireControlToken = false,
+  remoteControl = null,
+}: {
+  controlToken?: string | null;
+  requireControlToken?: boolean;
+  remoteControl?: ((target: RemoteTarget, request: IncomingMessage, response: ServerResponse) => Promise<void>) | null;
+} = {}) {
   const events = createStateStream(facade);
   const health = healthRoutes(facade);
   const metrics = metricsOf(facade);
@@ -146,8 +156,12 @@ export function createHttpServer(facade, { controlToken = null, requireControlTo
     ...desktopRoutes(facade),
     ...metricsRoutes(metrics),
   };
-  const routeOf = request => matched(health, request) ?? matched(routes, request)
-    ?? (request.method === 'GET' && isStaticFile(request.url?.split('?')[0] ?? '') ? 'static' : 'unmatched');
+  const routeOf = request => {
+    const path = request.url?.split('?')[0] ?? '';
+    if (path.startsWith('/api/remote/')) return '/api/remote';
+    return matched(health, request) ?? matched(routes, request)
+      ?? (request.method === 'GET' && isStaticFile(path) ? 'static' : 'unmatched');
+  };
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     // From this machine, the Host check stops a website that rebinds its name to 127.0.0.1. From
@@ -169,6 +183,11 @@ export function createHttpServer(facade, { controlToken = null, requireControlTo
       throw new HttpError(401, 'control_token_required', 'This node takes requests from other machines only with its control token: open /?token=<token> once, or send it as a bearer token');
     }
     assertOwnPage(request, pathname);
+    const remoteTarget = parseRemoteControlPath(url);
+    if (remoteTarget) {
+      if (!remoteControl) throw new HttpError(404, 'not_found', 'Remote control is not enabled on this server');
+      return remoteControl(remoteTarget, request, response);
+    }
     if (request.method === 'GET' && isStaticFile(pathname)) return sendStaticFile(response, pathname);
     return runRoute(routes, request, response, url);
   }

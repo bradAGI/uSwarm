@@ -129,6 +129,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/server/http/health-routes.ts` | `/healthz` and `/readyz`, for container health checks and load balancers |
 | `src/server/http/http-error.ts` | A request the HTTP layer refuses itself (bad body, failed guard, no such route) |
 | `src/server/http/http-server.ts` | The control listener (guards, route table, error mapping) and the keyed listener |
+| `src/server/http/remote-control.ts` | Remote control proxy and `RC01` iroh stream host for managing paired `own_machines` |
 | `src/server/http/key-listener.ts` | Binds the keyed API to `api_listen` and moves it when the setting changes |
 | `src/server/http/node-metrics.ts` | The Prometheus text `/metrics` answers: OpenTelemetry's HTTP histogram and the node's own `uswarm_*` figures |
 | `src/server/http/openai-api.ts` | Translates OpenAI's chat completions, completions, embeddings and model list to and from the node's request shape |
@@ -500,6 +501,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/settings/settings-file.ts` | Settings › General › Settings file: export, import and reset to defaults, each asking first with every change |
 | `src/page/views/settings/settings-search.ts` | Settings' search box: hides settings, cards, sections and section-list entries that do not match |
 | `src/page/views/settings/node-logs.ts` | The node log dialog: the recent lines from `GET /api/logs`, a level filter, copy and download |
+| `src/page/views/shell/device-switcher.ts` | Toolbar device switcher and remote banner for controlling paired devices in-window |
 | `src/page/views/shell/dialogs.ts` | The window's dialogs, one at a time, and links handed over from outside |
 | `src/page/views/shell/hash-route.ts` | Shows the view, Settings section or dialog the address fragment names, then clears it |
 | `src/page/views/shell/shortcuts.ts` | Keyboard shortcuts: Ctrl/Cmd+1 to 9 for the sidebar's views, and the list of every shortcut, opened with ? |
@@ -802,6 +804,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/http/routes/clusters-routes.test.ts` | GET /api/pipeline/log holds a pool run's lines exactly, and the page's export is the same text |
 | `tests/server/http/routes/logs-routes.test.ts` | GET /api/logs: levels, limits, refusals, no secret in any line, and none on the keyed listener |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
+| `tests/server/http/remote-control.test.ts` | End-to-end paired-device remote control (`RC01` stream, SSE streaming, security gates) |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |
 | `tests/server/http/api.test.ts` | The API through OpenAI's and Anthropic's SDKs, locally and through a peer, with ledgers and receipts checked |
 | `tests/server/http/control-access.test.ts` | The control token and who the control listener lets in |

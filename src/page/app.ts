@@ -5,8 +5,6 @@
 // This is the composition root: the store holds the page's state (store/), the node is reached
 // only through node-api/, and the views (views/) draw the state and wire the page's controls to
 // actions. See src/page/README.md.
-import { connectNodeEvents } from './node-api/events.ts';
-import { receiveNodeState } from './store/actions/node.ts';
 import { subscribe } from './store/store.ts';
 import { mountActivity } from './views/activity/activity-view.ts';
 import { mountComposer } from './views/chat/composer.ts';
@@ -21,6 +19,7 @@ import { hydrateIcons } from './components/icon.ts';
 import { mountTooltips } from './components/tooltip.ts';
 import { linkPageTabs } from './views/shell/page-tabs.ts';
 import { initResizableTables, mountSortControls } from './components/data-table.ts';
+import { mountDeviceSwitcher, startNodeConnection } from './views/shell/device-switcher.ts';
 import { mountDialogs } from './views/shell/dialogs.ts';
 import { mountDiscoverControls } from './views/discover/discover-controls.ts';
 import { mountWelcomeScreen, showDisclaimer } from './views/welcome/welcome-screen.ts';
@@ -28,7 +27,7 @@ import { mountModelTable } from './views/models/model-table.ts';
 import { mountModelsView, renderModels } from './views/models/models-view.ts';
 import { mountRowMenu } from './views/models/row-menu.ts';
 import { mountNetworkFilters } from './views/models/network-filters.ts';
-import { renderNodeState, showNodeOffline } from './views/shell/node-state.ts';
+import { renderNodeState } from './views/shell/node-state.ts';
 import { mountPeers } from './views/peers/peers-view.ts';
 import { mountApiKeys } from './views/settings/api-keys.ts';
 import { mountDesktop } from './views/settings/desktop.ts';
@@ -68,6 +67,7 @@ subscribe((state, patch) => {
 // The views wire their controls, in page order.
 mountTooltips();
 mountStatusBar();
+mountDeviceSwitcher();
 mountSidebar();
 mountModelTable();
 mountRowMenu();
@@ -98,8 +98,8 @@ mountShortcuts();
 mountHashRoute();
 mountWelcomeScreen();
 
-// The node pushes its state from now on.
-connectNodeEvents({ onState: receiveNodeState, onError: showNodeOffline });
+// The node pushes its state from now on (and keeps paired devices' status live for the switcher).
+startNodeConnection();
 
 initResizableTables();
 mountSortControls();

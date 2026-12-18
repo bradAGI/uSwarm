@@ -24,6 +24,7 @@ import { numberSort, rankSort, textSort } from '../../shared/ui/table-sort.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
 import { nameHtml, shownName } from '../models/model-table.ts';
 import { fmtSigned } from '../peers/peers-view.ts';
+import { switchActiveNode } from '../shell/device-switcher.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { checkbox } from '../../components/switch.ts';
 import { textInput } from '../../components/form-field.ts';
@@ -87,7 +88,7 @@ function renderSwarmDetail() {
       <td>${esc(machineName(m.peer_id))}</td>
       <td class="mono muted">${esc(m.peer_id.slice(0, 12))}…</td>
       <td class="fit">${stateChip(m.connected ? 'Online' : 'Offline', m.connected ? 'ok' : '')}</td>
-      <td class="fit">${button({ tip: 'Unpair this device', label: 'Forget', small: true, data: { deviceForget: m.peer_id } })}</td>
+      <td class="fit"><span class="inline">${m.connected && !getState().activeTargetPeerId ? button({ tip: `View and control ${machineName(m.peer_id)} directly in this window`, label: 'Manage', small: true, data: { deviceManage: m.peer_id } }) : ''}${button({ tip: 'Unpair this device', label: 'Forget', small: true, data: { deviceForget: m.peer_id } })}</span></td>
     </tr>` }) : '';
     part('swarms-detail').html = `<div class="strip">
         <strong>My Devices</strong>
@@ -384,6 +385,11 @@ export function mountGroups() {
       update({ pairDrawerOpen: true });
       renderGpuPool();
       $('cluster-pair-code')?.focus();
+      return;
+    }
+    const manageId = (e.target as HTMLElement).closest<HTMLElement>('[data-device-manage]')?.dataset.deviceManage;
+    if (manageId) {
+      switchActiveNode(manageId);
       return;
     }
     const forgetId = (e.target as HTMLElement).closest<HTMLElement>('[data-device-forget]')?.dataset.deviceForget;

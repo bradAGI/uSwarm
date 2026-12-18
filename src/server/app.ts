@@ -14,6 +14,7 @@ import { EngineRegistry } from './engines/engine-registry.ts';
 import { Groups } from './network/groups.ts';
 import { HUB_URL } from './models/hf-hub.ts';
 import { createHttpServer, createKeyServer } from './http/http-server.ts';
+import { proxyRemoteControlRequest, registerRemoteControlHost } from './http/remote-control.ts';
 import { loadOrCreateControlToken } from './http/control-access.ts';
 import { isLoopbackAddress } from './system/is-loopback-address.ts';
 import { KeyListener } from './http/key-listener.ts';
@@ -217,7 +218,17 @@ async function start({ logs, dataDir, port, host = '127.0.0.1', settings: initia
   // X-Forwarded-For / Via are also refused unless authenticated with the control token.
   const requireControlToken = ['1', 'true', 'yes'].includes(String(envOf('REQUIRE_CONTROL_TOKEN') ?? '').toLowerCase());
   const controlToken = (!isLoopbackAddress(host) || requireControlToken) ? await loadOrCreateControlToken(join(dataDir, 'control-token')) : null;
-  const server = createHttpServer(facade, { controlToken, requireControlToken });
+  const server = createHttpServer(facade, {
+    controlToken,
+    requireControlToken,
+    remoteControl: (target, request, response) => proxyRemoteControlRequest({ network, settings, target, request, response }),
+  });
+  registerRemoteControlHost({
+    network,
+    settings,
+    localPort: () => (server.address() as AddressInfo | null)?.port ?? 0,
+    controlToken,
+  });
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);

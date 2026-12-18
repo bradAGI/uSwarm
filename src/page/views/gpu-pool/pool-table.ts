@@ -219,6 +219,9 @@ export function renderPoolTable(view: PoolSnapshot) {
         actRank = 'idle';
       }
     }
+    if (paired && connected && !getState().activeTargetPeerId) {
+      actions.push(button({ tip: `View and control ${name} directly in this window`, label: 'Manage', small: true, data: { manageDevice: peerId } }));
+    }
     if (paired) {
       actions.push(button({ tip: 'Stop using this machine in the pool', label: 'Forget', small: true, data: { forget: peerId } }));
     }

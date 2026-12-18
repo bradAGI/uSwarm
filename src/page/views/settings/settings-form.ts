@@ -153,7 +153,7 @@ async function saveAllSettings() {
 
 // Switches that take effect as soon as they are changed: nothing more is looked up once the
 // owner says no, and models are shared, or not, from the next one an engine lists.
-const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 'share_model_files', 'seed_models_dir', 'privacy_relay_only', 'peer_images'];
+const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 'share_model_files', 'seed_models_dir', 'allow_own_control', 'privacy_relay_only', 'peer_images'];
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountSettingsForm() {

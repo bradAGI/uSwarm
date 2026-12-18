@@ -106,6 +106,7 @@ export const STATIC_FILES = {
   '/views/settings/node-logs.ts': ['src/page/views/settings/node-logs.ts', 'text/javascript; charset=utf-8'],
   '/views/settings/settings-file.ts': ['src/page/views/settings/settings-file.ts', 'text/javascript; charset=utf-8'],
   '/views/settings/settings-search.ts': ['src/page/views/settings/settings-search.ts', 'text/javascript; charset=utf-8'],
+  '/views/shell/device-switcher.ts': ['src/page/views/shell/device-switcher.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/dialogs.ts': ['src/page/views/shell/dialogs.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/hash-route.ts': ['src/page/views/shell/hash-route.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/shortcuts.ts': ['src/page/views/shell/shortcuts.ts', 'text/javascript; charset=utf-8'],
