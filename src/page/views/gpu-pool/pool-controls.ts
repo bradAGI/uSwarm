@@ -381,6 +381,8 @@ export function mountPoolControls() {
     if (el.closest('[data-pool-action="stop"]')) return void stopSplitModel();
     const chatId = el.closest<HTMLElement>('[data-pool-open-chat]')?.dataset.poolOpenChat;
     if (chatId) return openLiveChatModel(chatId);
+    const openSplitRepo = el.closest<HTMLElement>('[data-pool-open-library-split]')?.dataset.poolOpenLibrarySplit;
+    if (openSplitRepo) return openSplitInLibrary(openSplitRepo);
     const manageId = el.closest<HTMLElement>('[data-manage-device]')?.dataset.manageDevice;
     if (manageId) return switchActiveNode(manageId);
     const peerId = el.closest<HTMLElement>('[data-forget]')?.dataset.forget;

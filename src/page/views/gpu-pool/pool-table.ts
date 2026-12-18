@@ -61,11 +61,25 @@ function liveModelForPeer(peerId: string | null): { modelId: string; name: strin
   return best;
 }
 
+function cachedModelsSummaryHtml(cached: unknown): string {
+  const list = Array.isArray(cached) ? cached.map(v => String(v || '').trim()).filter(Boolean) : [];
+  if (!list.length) return '';
+  const shown = list.slice(0, 2).map(repo => button({
+    label: poolModelDisplayName(repo),
+    kind: 'bare',
+    className: 'link-btn',
+    tip: `Cached on disk (${repo}) — click to open in Models`,
+    data: { poolOpenLibrarySplit: repo },
+  })).join(', ');
+  const extra = list.length > 2 ? ` <span class="muted">+${list.length - 2}</span>` : '';
+  return ` <span class="muted">· Cached:</span> ${shown}${extra}`;
+}
+
 function renderActiveSplitCard(view: PoolSnapshot, totalGpus: number, totalVramGb: number) {
   const { pipeline, activePipelineRepo, poolModels, stages } = view;
   const helping = pipeline?.helping ?? [];
   const activeEntry = activePipelineRepo
-    ? poolModels.find(e => e.repo === activePipelineRepo) ?? { repo: activePipelineRepo, swarm: view.settings?.pipeline_swarm || 'auto', userAdded: true, helping: false, warmPeers: 0, seekingPeers: 0, seekingNeededGb: 0, seekingHaveGb: 0 }
+    ? poolModels.find(e => e.repo === activePipelineRepo) ?? { repo: activePipelineRepo, swarm: view.settings?.pipeline_swarm || 'auto', userAdded: true, helping: false, localCached: false, warmPeers: 0, warmMachines: [], seekingPeers: 0, seekingNeededGb: 0, seekingHaveGb: 0 }
     : null;
   if (activeEntry && pipeline && ['running', 'starting', 'waiting'].includes(pipeline.status)) {
     const m = poolEntryMetrics(activeEntry, view);
@@ -142,7 +156,7 @@ export function renderPoolTable(view: PoolSnapshot) {
   const localLive = liveModelForPeer(null);
   const localLendLabel = lendMode === 'public' ? 'Public' : lendMode === 'private' ? 'Friends' : 'Off';
   const localLendTone = lendMode === 'public' ? 'ok' : lendMode === 'private' ? 'peer' : '';
-  let localActivityHtml = stateChip('Idle · Ready', '');
+  let localActivityHtml = `${stateChip('Idle · Ready', '')}${cachedModelsSummaryHtml(pipeline?.cached_models)}`;
   let localActivityRank = 'idle';
   let localActionHtml = '';
   if (localStages.length) {
@@ -215,7 +229,7 @@ export function renderPoolTable(view: PoolSnapshot) {
         actRank = 'serving';
         actions.push(button({ label: 'Chat', html: icon('chat'), small: true, kind: 'primary', tip: `Open a chat with ${live.name} on ${name}`, data: { poolOpenChat: live.modelId } }));
       } else {
-        actHtml = stateChip('Idle · Ready', '');
+        actHtml = `${stateChip('Idle · Ready', '')}${cachedModelsSummaryHtml(peerObj?.gpu_pool?.cached_models)}`;
         actRank = 'idle';
       }
     }

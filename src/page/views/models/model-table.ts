@@ -198,7 +198,18 @@ const MODEL_COLUMNS = [
     cell: (row, child) => {
       if (row.pool_only) {
         const entry = row.pool_entry;
-        const warmBadge = entry?.warmPeers > 0 ? ` ${badge('Warm', { ok: true, title: `${plural(entry.warmPeers, 'peer')} already cached shards for this model` })}` : '';
+        const machines: string[] = Array.isArray(entry?.warmMachines) ? entry.warmMachines : [];
+        const cachedPlaces = [...(entry?.localCached ? ['this device'] : []), ...machines];
+        const warmLabel = entry?.localCached && machines.length === 0
+          ? 'On disk'
+          : !entry?.localCached && machines.length === 1
+            ? `On ${machines[0]}`
+            : cachedPlaces.length > 0
+              ? `Warm · ${cachedPlaces.length} devices`
+              : '';
+        const warmBadge = warmLabel
+          ? ` ${badge(warmLabel, { ok: true, title: `Cached shards ready on: ${cachedPlaces.join(', ')}` })}`
+          : '';
         const seekingBadge = entry?.seekingPeers > 0 ? ` ${badge('Seeking GPUs', { title: `${plural(entry.seekingPeers, 'peer')} opened this split and is waiting for more GPUs` })}` : '';
         return `<td class="name" title="${esc(row.pool_repo || row.name)}">${nameHtml(row)} ${tag('Split', { tone: 'peer' })}${warmBadge}${seekingBadge}${modelSubline(row)}</td>`;
       }

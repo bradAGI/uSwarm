@@ -6,7 +6,9 @@ export interface PoolModelEntry {
   swarm: string;
   userAdded: boolean;
   helping: boolean;
+  localCached: boolean;
   warmPeers: number;
+  warmMachines: string[];
   seekingPeers: number;
   seekingNeededGb: number;
   seekingHaveGb: number;
@@ -54,7 +56,7 @@ export function collectPoolEntries(node): {
   const upsertRow = (
     repo: string,
     swarm: string,
-    flags: { userAdded?: boolean; helping?: boolean; warmPeers?: number; seekingPeers?: number; seekingNeededGb?: number; seekingHaveGb?: number } = {},
+    flags: { userAdded?: boolean; helping?: boolean; localCached?: boolean; warmPeers?: number; warmMachines?: string[]; seekingPeers?: number; seekingNeededGb?: number; seekingHaveGb?: number } = {},
   ) => {
     const clean = String(repo || '').trim();
     if (!clean) return;
@@ -63,7 +65,13 @@ export function collectPoolEntries(node): {
     if (prev) {
       if (flags.userAdded) prev.userAdded = true;
       if (flags.helping) prev.helping = true;
+      if (flags.localCached) prev.localCached = true;
       if (flags.warmPeers) prev.warmPeers = Math.max(prev.warmPeers || 0, flags.warmPeers);
+      if (flags.warmMachines?.length) {
+        for (const m of flags.warmMachines) {
+          if (m && !prev.warmMachines.includes(m)) prev.warmMachines.push(m);
+        }
+      }
       if (flags.seekingPeers) prev.seekingPeers = (prev.seekingPeers || 0) + flags.seekingPeers;
       if (flags.seekingNeededGb) prev.seekingNeededGb = Math.max(prev.seekingNeededGb || 0, flags.seekingNeededGb);
       if (flags.seekingHaveGb) prev.seekingHaveGb = Math.max(prev.seekingHaveGb || 0, flags.seekingHaveGb);
@@ -74,7 +82,9 @@ export function collectPoolEntries(node): {
       swarm: swarm || 'auto',
       userAdded: Boolean(flags.userAdded),
       helping: Boolean(flags.helping),
+      localCached: Boolean(flags.localCached),
       warmPeers: flags.warmPeers || 0,
+      warmMachines: flags.warmMachines ? [...flags.warmMachines] : [],
       seekingPeers: flags.seekingPeers || 0,
       seekingNeededGb: flags.seekingNeededGb || 0,
       seekingHaveGb: flags.seekingHaveGb || 0,
@@ -86,13 +96,28 @@ export function collectPoolEntries(node): {
     if (h?.model) upsertRow(h.model, 'auto', { helping: true });
   }
   for (const m of savedModels) upsertRow(m.repo, m.swarm, { userAdded: true });
-  const warmCounts = new Map<string, number>();
+  // Surface models already cached on this device's disk so owners immediately see what is ready to boot.
+  for (const r of (pipeline?.cached_models ?? [])) {
+    const clean = String(r || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (dismissedModels.has(key) && !poolMap.has(key)) continue;
+    upsertRow(clean, settings?.pipeline_swarm || 'auto', { localCached: true });
+  }
+  const ownSet = new Set<string>(settings?.own_machines ?? []);
+  const warmCounts = new Map<string, { repo: string; count: number; machines: string[] }>();
   for (const p of (node.peers ?? [])) {
-    if (p.gpu_pool?.public || p.gpu_pool?.private) {
-      for (const r of (p.gpu_pool.cached_models ?? [])) {
+    const isOwn = ownSet.has(p.peer_id);
+    if (p.gpu_pool?.public || p.gpu_pool?.private || isOwn) {
+      const label = (p.nickname && String(p.nickname).trim()) || String(p.peer_id || '').slice(0, 8);
+      for (const r of (p.gpu_pool?.cached_models ?? [])) {
         const clean = String(r || '').trim();
         if (!clean) continue;
-        warmCounts.set(clean, (warmCounts.get(clean) || 0) + 1);
+        const key = clean.toLowerCase();
+        const cur = warmCounts.get(key) ?? { repo: clean, count: 0, machines: [] };
+        cur.count++;
+        if (label && !cur.machines.includes(label)) cur.machines.push(label);
+        warmCounts.set(key, cur);
       }
     }
     const seeking = p.gpu_pool?.seeking;
@@ -105,10 +130,9 @@ export function collectPoolEntries(node): {
       });
     }
   }
-  for (const [repo, count] of warmCounts) {
-    const key = repo.toLowerCase();
+  for (const [key, info] of warmCounts) {
     if (dismissedModels.has(key) && !poolMap.has(key)) continue;
-    upsertRow(repo, 'auto', { warmPeers: count });
+    upsertRow(info.repo, 'auto', { warmPeers: info.count, warmMachines: info.machines });
   }
   return { configuredRepo, activePipelineRepo, entries: [...poolMap.values()] };
 }
