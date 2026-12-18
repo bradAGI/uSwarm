@@ -2614,4 +2614,19 @@ test('listCachedShardRepos follows symlinked snapshots & detects partial .part s
   assert.equal(delLink.freed_bytes, 0);
   assert.deepEqual(await listCachedShardRepos([modelsDir]), []);
   assert.equal((await readdir(extModel)).includes('consolidated-00001-of-00001.safetensors'), true, 'external symlink target must remain intact');
+
+  // Non-LLM Hugging Face cache models (audio, TTS, STT, masked-LM encoders) must be ignored while real causal LLMs are kept.
+  const hfDir = join(tmpRoot, 'hf-hub');
+  const writeHf = async (slug: string, cfg: Record<string, unknown> | null) => {
+    const snap = join(hfDir, `models--${slug}`, 'snapshots', 'rev1');
+    await mkdir(snap, { recursive: true });
+    if (cfg) await writeFile(join(snap, 'config.json'), JSON.stringify(cfg));
+    await writeFile(join(snap, 'model.safetensors'), Buffer.alloc(4096, 1));
+  };
+  await writeHf('mlx-community--whisper-large-v3-turbo', { model_type: 'whisper' });
+  await writeHf('jhu-clsp--ettin-encoder-150m', { architectures: ['ModernBertForMaskedLM'], model_type: 'modernbert', num_hidden_layers: 22 });
+  await writeHf('mlx-community--Kokoro-82M-bf16', { istftnet: {}, n_layer: 3, n_mels: 80, multispeaker: true });
+  await writeHf('mlx-community--Qwen3-TTS-1.7B', { architectures: ['Qwen3TTSForConditionalGeneration'], model_type: 'qwen3_tts' });
+  await writeHf('Qwen--Qwen3-0.6B', { architectures: ['Qwen3ForCausalLM'], model_type: 'qwen3', num_hidden_layers: 28 });
+  assert.deepEqual(await listCachedShardRepos([hfDir]), ['Qwen/Qwen3-0.6B']);
 });

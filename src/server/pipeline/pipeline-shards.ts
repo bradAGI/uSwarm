@@ -1070,6 +1070,62 @@ function repoFromSlug(slug) {
   return /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
 }
 
+const NON_LLM_MODEL_TYPES = new Set([
+  'whisper', 'clap', 'silero_vad', 'smart_turn', 'audio-spectrogram-transformer',
+  'modernbert', 'bert', 'roberta', 'deberta', 'deberta-v2', 'electra', 'distilbert',
+  'wav2vec2', 'hubert', 'bark', 'kokoro', 'parakeet', 'clip', 'siglip', 'encodec',
+  'dac', 'speecht5', 'musicgen', 'vits', 'seamless_m4t',
+]);
+
+const NON_LLM_ARCH_RE = /(?:ForMaskedLM|ForSequenceClassification|ForTokenClassification|ForAudioClassification|ForImageClassification|ForSpeechSeq2Seq|ForCTC|ClapModel|ClipModel|Whisper|TTS|Speech|Audio|Embedding|Rerank|EncoderModel)/i;
+const CAUSAL_LLM_ARCH_RE = /(?:ForCausalLM|LMHeadModel|ForConditionalGeneration|ForTextGeneration|ForMultimodalLM)/i;
+
+// Returns true if a Hugging Face `config.json` / `params.json` describes a splittable decoder LLM
+// (excluding TTS, STT, VAD, audio classifiers, and masked-LM / embedding encoders).
+function isSplittableLlmConfig(raw: any): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const topType = String(raw.model_type || '').toLowerCase();
+  if (topType && (NON_LLM_MODEL_TYPES.has(topType) || /(_tts|-tts|^tts_|whisper|vad|clap|audio|speech|parakeet|kokoro)/.test(topType))) {
+    return false;
+  }
+  const archs = Array.isArray(raw.architectures) ? raw.architectures.map(String) : [];
+  if (archs.length > 0) {
+    if (archs.every(a => NON_LLM_ARCH_RE.test(a))) return false;
+    if (!archs.some(a => CAUSAL_LLM_ARCH_RE.test(a) && !NON_LLM_ARCH_RE.test(a))) return false;
+  }
+  const cfg = raw.text_config && typeof raw.text_config === 'object' ? raw.text_config : raw;
+  const subType = String(cfg.model_type || '').toLowerCase();
+  if (subType && (NON_LLM_MODEL_TYPES.has(subType) || /(_tts|-tts|^tts_|whisper|vad|clap|audio|speech|parakeet|kokoro)/.test(subType))) {
+    return false;
+  }
+  if (raw.istftnet || raw.n_mels || raw.multispeaker || raw.mel_bins) return false;
+  const hasHybrid = typeof cfg.hybrid_layer_pattern === 'string' && cfg.hybrid_layer_pattern.length > 0;
+  const numLayers = Number(cfg.num_hidden_layers ?? cfg.n_layer ?? cfg.num_layers ?? cfg.n_layers ?? 0);
+  const hasHidden = Number(cfg.hidden_size ?? cfg.dim ?? cfg.n_embd ?? 0) > 0;
+  const hasVocab = Number(cfg.vocab_size ?? 0) > 0;
+  return (hasHybrid || (Number.isInteger(numLayers) && numLayers >= 1)) && (hasHidden || hasVocab || archs.length > 0);
+}
+
+// Reads the first `config.json` or `params.json` found in a model folder (or its `snapshots/*`),
+// returning `null` if none exists.
+async function readAnyModelConfig(modelDir: string): Promise<any | null> {
+  const candidates = [modelDir];
+  try {
+    const snaps = await readdir(join(modelDir, 'snapshots'), { withFileTypes: true });
+    for (const s of snaps) {
+      if (s.isDirectory() || s.isSymbolicLink()) candidates.push(join(modelDir, 'snapshots', s.name));
+    }
+  } catch {}
+  for (const dir of candidates) {
+    for (const fn of ['config.json', 'params.json']) {
+      try {
+        return JSON.parse(await readFile(join(dir, fn), 'utf8'));
+      } catch {}
+    }
+  }
+  return null;
+}
+
 // Lists up to `limit` Hugging Face repo IDs that ALREADY have `.safetensors` (or `.safetensors.part`)
 // shards cached on disk (following symlinked snapshots and HF Hub blobs), ordered completed-first
 // then most-recently-used first, so peers can advertise warm models for 0-second pool boot.
@@ -1088,8 +1144,19 @@ export async function listCachedShardRepos(dirs, limit = 16) {
       if (prefixOnly && !ent.name.startsWith('models--')) continue;
       const repo = repoFromSlug(ent.name);
       if (!repo) continue;
-      const info = await folderStats(join(rootDir, ent.name), { followSymlinks: true });
+      const full = join(rootDir, ent.name);
+      const info = await folderStats(full, { followSymlinks: true });
       if (!info.hasSafetensors && !info.hasPartialSafetensors) continue;
+      // For `models--*` caches (especially ~/.cache/huggingface/hub), ignore non-LLM models
+      // (TTS, STT, VAD, audio classifiers, masked-LM encoders) that cannot run in GPU Pool.
+      if (prefixOnly) {
+        const cfg = await readAnyModelConfig(full);
+        if (cfg) {
+          if (!isSplittableLlmConfig(cfg)) continue;
+        } else if (!info.hasPartialSafetensors) {
+          continue;
+        }
+      }
       const key = repo.toLowerCase();
       const prev = found.get(key);
       const complete = info.hasSafetensors;
