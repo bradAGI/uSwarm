@@ -11,6 +11,7 @@ export class DesktopShellService {
   #sharing;
   #state;
   #changed;
+  #picked = new Set<string>();
 
   constructor({ shell, sharing, state, changed }) {
     this.#shell = shell;
@@ -47,6 +48,14 @@ export class DesktopShellService {
   }
 
   async pickPath({ kind = 'directory', title = '', defaultPath = '', extensions = [] } = {}) {
-    return pickNativePath({ shell: this.#shell, kind, title, defaultPath, extensions });
+    const picked = await pickNativePath({ shell: this.#shell, kind, title, defaultPath, extensions });
+    if (picked?.path) this.#picked.add(picked.path);
+    return picked;
+  }
+
+  // Whether the owner chose `path` in the native picker during this run: what a program the node
+  // runs may be set to over the API (`SettingsService.assertOwnerMaySet`).
+  wasPicked(path: string) {
+    return this.#picked.has(path);
   }
 }

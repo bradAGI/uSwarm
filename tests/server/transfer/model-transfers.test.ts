@@ -183,6 +183,19 @@ test('a peer downloads a verified GGUF model directly over iroh QUIC and respect
   assert.equal(dismissed.status, 200);
   assert.equal(dismissed.body.downloads.length, 0);
 
+  // A file of the owner's own under the name a download would take is never saved over.
+  const owners = Buffer.from('the owner\'s own file, not the model');
+  await writeFile(dl.path, owners);
+  assert.equal((await postJson(downloader.url, '/api/models/download', { model_id: MODEL_ID })).status, 200);
+  const kept = (await stateWhen(
+    downloader,
+    s => s.downloads.some(d => d.model_id === MODEL_ID && (d.status === 'completed' || d.status === 'failed')),
+  )).downloads.find(d => d.model_id === MODEL_ID);
+  assert.equal(kept.status, 'failed');
+  assert.match(kept.error, /already exists/);
+  assert.ok((await readFile(dl.path)).equals(owners));
+  await postJson(downloader.url, '/api/models/download/dismiss', { model_id: MODEL_ID });
+
   // Turning off `share_model_files` stops advertising the file and refuses downloads.
   await seeder.facade.updateSettings({ share_model_files: false });
   await stateWhen(
@@ -273,7 +286,11 @@ function makeSafetensors(tensorBytes = 4096) {
   return Buffer.concat([len, header, randomBytes(tensorBytes)]);
 }
 
-test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC and excludes unsafe files', { timeout: TIMEOUT_MS, skip: await absent('symlinks') }, async t => {
+// A real Hugging Face cache holding one MLX snapshot, served by a seeder, and a downloader that can
+// reach a stand-in hub listing `hubFiles` for that repository at that commit.
+const canLink = !(await absent('symlinks'));
+
+async function mlxSnapshotOnOffer(t, { hubFiles = null, hubReachable = true }: { hubFiles?: ((files: Record<string, Buffer>) => Record<string, Buffer>) | null; hubReachable?: boolean } = {}) {
   const repoId = 'mlx-community/SmolTest-4bit';
   const commit = '0123456789abcdef0123456789abcdef01234567';
   const hubCache = await scratchDir();
@@ -285,29 +302,37 @@ test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC
   await mkdir(snapDir, { recursive: true });
   await writeFile(join(repoDir, 'refs', 'main'), `${commit}\n`);
 
-  const configBytes = Buffer.from(JSON.stringify({
-    model_type: 'llama',
-    max_position_embeddings: 8192,
-    quantization: { group_size: 64, bits: 4 },
-  }), 'utf8');
-  const tokenizerBytes = Buffer.from(JSON.stringify({ version: '1.0', model: {} }), 'utf8');
-  const readmeBytes = Buffer.from('---\nlicense: mit\n---\n# SmolTest\n', 'utf8');
-  const weightsBytes = makeSafetensors(32 * 1024);
-
-  // Mirror real Hugging Face cache layout: blobs stored in blobs/, symlinked into snapshots/<commit>/.
-  for (const [name, buf] of [
-    ['config.json', configBytes],
-    ['tokenizer.json', tokenizerBytes],
-    ['README.md', readmeBytes],
-    ['model.safetensors', weightsBytes],
-  ] as const) {
+  const files = {
+    'config.json': Buffer.from(JSON.stringify({
+      model_type: 'llama',
+      max_position_embeddings: 8192,
+      quantization: { group_size: 64, bits: 4 },
+    }), 'utf8'),
+    'tokenizer.json': Buffer.from(JSON.stringify({ version: '1.0', model: {} }), 'utf8'),
+    'README.md': Buffer.from('---\nlicense: mit\n---\n# SmolTest\n', 'utf8'),
+    'model.safetensors': makeSafetensors(32 * 1024),
+  };
+  // Hugging Face's cache layout: blobs in blobs/, and in snapshots/<commit>/ a link to each, or a
+  // copy where links cannot be made (as huggingface_hub does on Windows without them).
+  for (const [name, buf] of Object.entries(files)) {
     const hash = createHash('sha256').update(buf).digest('hex');
     await writeFile(join(blobsDir, hash), buf);
-    await symlink(join('..', '..', 'blobs', hash), join(snapDir, name));
+    await (canLink ? symlink(join('..', '..', 'blobs', hash), join(snapDir, name)) : writeFile(join(snapDir, name), buf));
   }
   // Place forbidden files in the snapshot directory to verify they are never served or downloaded.
   await writeFile(join(snapDir, 'modeling_custom.py'), 'print("pwned")\n');
   await writeFile(join(snapDir, 'pytorch_model.bin'), Buffer.from([1, 2, 3, 4]));
+
+  const listed = hubFiles ? hubFiles(files) : files;
+  const hub = await startMockHfHub(t, {
+    [repoId.toLowerCase()]: {
+      commit,
+      files: Object.fromEntries(Object.entries(listed).map(([name, body]) => [
+        name,
+        { body, ...(name.endsWith('.safetensors') ? { lfsSha: createHash('sha256').update(body).digest('hex') } : {}) },
+      ])),
+    },
+  });
 
   const [engine, relay, downloadDir] = await Promise.all([
     startKeyedEngine(t, '', repoId),
@@ -321,22 +346,31 @@ test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC
   assert.equal(own.facts.format, 'safetensors');
   assert.equal(own.shared, true);
 
-  const downloader = await startNode(t, { ...pinned(relay), models_dir: downloadDir });
+  const downloader = await startNode(t, { ...pinned(relay), models_dir: downloadDir }, undefined, { hubUrl: hubReachable ? hub.url : 'http://127.0.0.1:1' });
   const { network_models: [offered] } = await stateWhen(
     downloader,
     s => s.network_models.some(m => m.model_id === own.model_id && m.downloadable),
   );
   assert.equal(offered.fingerprint.kind, 'hf-revision');
   assert.equal(offered.downloadable, true);
+  return { files, own, downloader, downloadDir };
+}
+
+const finishedDownload = async (downloader, modelId) => {
+  const done = await stateWhen(
+    downloader,
+    s => s.downloads.some(d => d.model_id === modelId && (d.status === 'completed' || d.status === 'failed')),
+  );
+  return done.downloads.find(d => d.model_id === modelId);
+};
+
+test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC and excludes unsafe files', { timeout: TIMEOUT_MS }, async t => {
+  const { files, own, downloader, downloadDir } = await mlxSnapshotOnOffer(t);
 
   const started = await postJson(downloader.url, '/api/models/download', { model_id: own.model_id });
   assert.equal(started.status, 200);
 
-  const done = await stateWhen(
-    downloader,
-    s => s.downloads.some(d => d.model_id === own.model_id && (d.status === 'completed' || d.status === 'failed')),
-  );
-  const dl = done.downloads.find(d => d.model_id === own.model_id);
+  const dl = await finishedDownload(downloader, own.model_id);
   assert.equal(dl.status, 'completed', dl.error ?? 'expected completed');
   assert.equal(dl.kind, 'dir');
   assert.equal(dl.files_total, 4);
@@ -344,10 +378,27 @@ test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC
 
   const savedNames = (await readdir(dl.path)).sort();
   assert.deepEqual(savedNames, ['README.md', 'config.json', 'model.safetensors', 'tokenizer.json']);
-  assert.ok((await readFile(join(dl.path, 'model.safetensors'))).equals(weightsBytes));
-  assert.ok((await readFile(join(dl.path, 'config.json'))).equals(configBytes));
-  assert.ok((await readFile(join(dl.path, 'tokenizer.json'))).equals(tokenizerBytes));
-  assert.ok((await readFile(join(dl.path, 'README.md'))).equals(readmeBytes));
+  for (const name of savedNames) assert.ok((await readFile(join(dl.path, name))).equals(files[name]), name);
+});
+
+test('a snapshot whose files are not what the hub lists at its commit is never downloaded from peers', { timeout: TIMEOUT_MS }, async t => {
+  // The seeder's weights are its own: the hub lists other weights for that repository and commit.
+  const { own, downloader, downloadDir } = await mlxSnapshotOnOffer(t, { hubFiles: files => ({ ...files, 'model.safetensors': makeSafetensors(32 * 1024) }) });
+
+  const started = await postJson(downloader.url, '/api/models/download', { model_id: own.model_id });
+  assert.equal(started.status, 200);
+
+  const dl = await finishedDownload(downloader, own.model_id);
+  assert.equal(dl.status, 'failed');
+  assert.deepEqual(await readdir(downloadDir), []);
+});
+
+test('a snapshot is not downloaded from peers when the hub cannot be asked what it holds', { timeout: TIMEOUT_MS }, async t => {
+  const { own, downloader } = await mlxSnapshotOnOffer(t, { hubReachable: false });
+  const refused = await postJson(downloader.url, '/api/models/download', { model_id: own.model_id });
+  assert.equal(refused.status, 502);
+  assert.match(refused.body.error?.message ?? refused.body.detail ?? '', /not downloaded from peers/);
+  assert.deepEqual(downloader.facade.state().downloads, []);
 });
 
 test('a peer downloads a split multi-part GGUF (sha256-parts) over iroh QUIC', { timeout: TIMEOUT_MS }, async t => {

@@ -48,6 +48,25 @@ export class SettingsService {
     this.#changed = changed;
   }
 
+  // A change asked over the HTTP API, which anything on this machine can reach without a token,
+  // may not grant trust or name a program to run: `own_machines` only shortens (a machine joins
+  // by pairing, `Pairing` in src/server/cluster/cluster.ts), and `pipeline_python` is cleared,
+  // kept, or set to a program the owner chose in the native picker (`wasPicked`).
+  assertOwnerMaySet(patch, { wasPicked }: { wasPicked: (path: string) => boolean }) {
+    const errors: Record<string, string> = {};
+    if (Array.isArray(patch?.own_machines)) {
+      const now = this.#settings.get('own_machines');
+      if (patch.own_machines.some(id => !now.includes(id))) {
+        errors.own_machines = 'A machine joins My Devices only by pairing with the code it shows; here the list can only be shortened';
+      }
+    }
+    const python = patch?.pipeline_python;
+    if (typeof python === 'string' && python !== '' && python !== this.#settings.get('pipeline_python') && !wasPicked(python)) {
+      errors.pipeline_python = 'Choose the Python program with the file picker, or set it in settings.json while the node is stopped';
+    }
+    if (Object.keys(errors).length) throw new InvalidSettingsError(errors);
+  }
+
   update(patch) {
     const running = this.#updating.catch(() => {}).then(() => this.#update(patch));
     this.#updating = running.catch(() => {});

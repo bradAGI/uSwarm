@@ -170,6 +170,11 @@ export function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, ne
   });
 }
 
+// Most co-op chats one contributor may hold open on this head at once. Contributing layers earns a
+// helper the pooled model, not all of it: past this, its further streams are refused.
+export const MAX_COOP_STREAMS_PER_PEER = 2;
+const coopStreamsOpen = new Map<string, number>();
+
 // Head side: answers an "SP02" (COOP_MAGIC) chat stream from a helper contributing layers to our
 // active pipeline so every contributor automatically gets full access to chat with the pooled model!
 // `run` is the active run while the cluster is running, else null.
@@ -191,6 +196,12 @@ export async function answerCoopStream({ peerId, stream, run, ownMachines }) {
     await reject('Only peers contributing layers to this cluster may use co-op access');
     return;
   }
+  const open = coopStreamsOpen.get(peerId) ?? 0;
+  if (open >= MAX_COOP_STREAMS_PER_PEER) {
+    await reject(`At most ${MAX_COOP_STREAMS_PER_PEER} co-op chats at once per contributor`);
+    return;
+  }
+  coopStreamsOpen.set(peerId, open + 1);
   try {
     const frame = await readIrohFrame(stream.recv);
     if (frame.op !== OP_FORWARD) {
@@ -226,6 +237,9 @@ export async function answerCoopStream({ peerId, stream, run, ownMachines }) {
   } catch (err) {
     await writeIrohFrame(stream.send, OP_ERROR, { error: err.message }).catch(() => {});
   } finally {
+    const left = (coopStreamsOpen.get(peerId) ?? 1) - 1;
+    if (left > 0) coopStreamsOpen.set(peerId, left);
+    else coopStreamsOpen.delete(peerId);
     await stream.send.finish().catch(() => {});
   }
 }

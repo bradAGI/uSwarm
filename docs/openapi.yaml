@@ -597,6 +597,11 @@ paths:
         or settings that conflict are refused with 400, and nothing is saved. The 400 body's
         `errors` (and `error.errors`, as before) maps each setting at fault to what is wrong with it.
 
+        Anything on this machine can reach this route without a token, so it never grants trust or names
+        a program to run: `own_machines` can only be shortened here (a machine joins by pairing), and
+        `pipeline_python` is set only to a program chosen in the file picker (`POST /api/dialog/pick`)
+        during this run.
+
         Amounts of credit are whole base units.
         `engine_keys` names only the keys it sets (`""` removes one). See `docs/16-settings.md` for every setting.
       requestBody:
@@ -704,9 +709,12 @@ paths:
         file is checked by SHA-256. With `allow_hf_fallback` and no peer seeding it, pulls its Hugging
         Face repository over HTTPS instead. Answers once the download starts; follow it in `state.downloads`.
 
+        A Hugging Face snapshot (an `hf-revision` fingerprint) is held to the digests the hub lists at
+        its commit, so the hub must answer before anything is downloaded from peers.
+
         Answers 400 for a malformed id or a model in a format that cannot be verified, 404 when no peer
-        advertises it, and 409 when it is already downloading, no connected peer shares it, or downloads
-        are not enabled on this node.
+        advertises it, 409 when it is already downloading, no connected peer shares it, or downloads
+        are not enabled on this node, and 502 when Hugging Face cannot confirm a snapshot's files.
       requestBody:
         required: true
         content:
@@ -726,6 +734,7 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '502': { $ref: '#/components/responses/Error' }
 
   /api/models/download/cancel:
     post:

@@ -280,6 +280,17 @@ class StageServer:
         assert self.direct_next is not None
         return self.direct_next.request(op, meta, payload)
 
+    def handle_direct(self, op: int, meta: dict[str, Any], payload: bytes):
+        """What the direct lane serves: the forward passes the stage before this one streams here.
+
+        Its token and certificate pin are handed to whoever opened this stage, which may be a
+        stranger's pool head, so it never opens a model, runs a helper command or closes a session:
+        those come only through the node, which checks them first.
+        """
+        if op not in (OP_FORWARD, OP_FORWARD_BATCH) or not isinstance(meta, dict) or "helper" in meta:
+            return OP_ERROR, {"error": "The direct lane carries forward passes only"}, b""
+        return self.handle(op, meta, payload)
+
     def handle(self, op: int, meta: dict[str, Any], payload: bytes):
         # Fast-path pipelined overlap for OP_FORWARD_BATCH over Direct TLS 1.3:
         # Runs local GPU compute on our dedicated 1-thread GPU executor (preserving MLX Metal stream
@@ -541,7 +552,7 @@ class StageServer:
             if meta.get("enable_direct", start_layer > 0):
                 if self.direct_server is None:
                     try:
-                        self.direct_server = DirectTensorServer(self.handle)
+                        self.direct_server = DirectTensorServer(self.handle_direct)
                     except Exception:
                         self.direct_server = None
                 if self.direct_server is not None:

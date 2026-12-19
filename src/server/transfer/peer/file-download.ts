@@ -4,7 +4,7 @@ import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/
 import { join } from 'node:path';
 
 import { safeModelFileName, sha256File } from '../file-safety.ts';
-import { assertInside } from './disk-access.ts';
+import { assertInside, refuseToReplace } from './disk-access.ts';
 import { fileMatchesSha, validateSafetensorsHeader } from './download-verification.ts';
 import { progressTracker, runPeerWorkers } from './peer-workers.ts';
 import { fetchFileManifest, fetchPiece } from './transfer-client.ts';
@@ -33,6 +33,10 @@ export async function runFileDownload(record, expectedFileBytes, getPeers, { mod
     emitChanged();
     return;
   }
+
+  // The name is made from what peers claim, so a file of the owner's own can hold it already:
+  // what is there and differs is never replaced.
+  await refuseToReplace(dest);
 
   const badPeers = new Set();
   const manifest = await fetchFileManifest(record.modelId, record.sha256, expectedFileBytes, getPeers, badPeers, signal);
@@ -114,6 +118,7 @@ export async function runFileDownload(record, expectedFileBytes, getPeers, { mod
   if (record.format === 'safetensors') {
     await validateSafetensorsHeader(partPath, manifest.size);
   }
+  await refuseToReplace(dest);
   await rename(partPath, dest);
   await unlink(metaPath).catch(() => {});
   record.status = 'completed';

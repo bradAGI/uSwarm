@@ -292,10 +292,18 @@ export class HelperHost {
     return session.worker;
   }
 
-  #mayChainTo(nextPeer) {
-    return this.#settings.get('own_machines').includes(nextPeer)
-      || Boolean(this.#network.sharesGroupWith?.(nextPeer))
-      || Boolean(this.#network.isPublicGpuPoolPeer?.(nextPeer));
+  // Whether this helper may open the next helper of a ring for a session of `scope`. The next
+  // helper sees the request as this machine's own, so a session may reach only peers that would
+  // serve it as they serve this machine in that scope: a friend's session never reaches this
+  // owner's own machines, and a stranger's reaches only public pool peers, never a friend or an
+  // own machine, which would grant it what their owners give this machine alone.
+  #mayChainTo(nextPeer, scope: HelperSession['scope']) {
+    const own = this.#settings.get('own_machines').includes(nextPeer);
+    const friend = Boolean(this.#network.sharesGroupWith?.(nextPeer));
+    const publicPeer = Boolean(this.#network.isPublicGpuPoolPeer?.(nextPeer));
+    if (scope === 'own') return own || friend || publicPeer;
+    if (scope === 'private') return !own && (friend || publicPeer);
+    return !own && !friend && publicPeer;
   }
 
   async #answerInfo(session, frame) {
@@ -306,7 +314,7 @@ export class HelperHost {
     if (frame.meta?.probe_next_peer_id) {
       const nextPeer = String(frame.meta.probe_next_peer_id);
       const nextConn = this.#network.connectionOf(nextPeer);
-      const nextAllowed = this.#mayChainTo(nextPeer);
+      const nextAllowed = this.#mayChainTo(nextPeer, session.scope);
       let nextReachable = false;
       let nextRttMs = null;
       if (nextAllowed && nextConn && nextConn.kind === 'direct') {
@@ -493,7 +501,7 @@ export class HelperHost {
     if (!frame.meta.next_peer_id || !frame.meta.next_open) return null;
     const nextPeer = String(frame.meta.next_peer_id);
     const nextConn = this.#network.connectionOf(nextPeer);
-    const nextAllowed = this.#mayChainTo(nextPeer);
+    const nextAllowed = this.#mayChainTo(nextPeer, session.scope);
     if (!nextAllowed || !nextConn || nextConn.kind !== 'direct') {
       log.warn(`[pipeline-helper] Ring skip -> ${nextPeer.slice(0, 8)} allowed=${nextAllowed} conn=${nextConn?.kind || 'none'}`);
       return null;
@@ -631,7 +639,7 @@ export class HelperHost {
       log.warn(`[pipeline-helper] ${session.worker.client.closed ? 'Stage worker closed before OP_OPEN' : `Respawning stage worker with TP=${reqTp}`}…`);
       await session.worker.stop().catch(() => {});
       session.tpSize = reqTp;
-      session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, tpSize: reqTp, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload() });
+      session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, tpSize: reqTp, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload(), visibleDevices: session.visibleDevices });
       const cur = this.#helping.get(session.peerId);
       if (cur) this.#helping.set(session.peerId, { ...cur, worker: session.worker });
     }
@@ -642,7 +650,9 @@ export class HelperHost {
       start_layer: startLayer,
       end_layer: endLayer,
       enable_direct: !relayOnly && frame.meta.enable_direct !== false,
-      ...(frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
+      // Sizes the KV cache the worker sets aside. No head of ours sends it; another owner's peer is
+      // never let set it, or one number could take all of this machine's memory.
+      ...(session.isOwn && frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
       ...(frame.meta.quantize_bits ? { quantize_bits: Number(frame.meta.quantize_bits) } : {}),
       ...(reqTp > 1 ? { tp_size: reqTp } : {}),
       ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),

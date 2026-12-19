@@ -362,6 +362,12 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#settingsService.update(patch);
   }
 
+  // A change the HTTP API was asked for: held to what such a request may change first.
+  updateSettingsOverApi(patch: Record<string, unknown>): Promise<NodeState> {
+    this.#settingsService.assertOwnerMaySet(patch, { wasPicked: path => this.#shellService.wasPicked(path) });
+    return this.#settingsService.update(patch);
+  }
+
   // The newest `limit` lines the node logged at `level` or more severe, oldest first, with how many it keeps at most.
   recentLogs({ level, limit }: { level?: LogLevel; limit?: number } = {}) {
     return { capacity: LOG_RING_SIZE, lines: this.#logs?.recent({ level, limit }) ?? [] };

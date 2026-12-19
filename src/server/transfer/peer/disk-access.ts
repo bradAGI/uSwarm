@@ -2,13 +2,20 @@
 // file piece by piece.
 import { createHash } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 
 import { TransferError } from '../transfer-error.ts';
 import { sha256Hex } from './transfer-manifests.ts';
 
 export const OPEN_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+// Refuses when anything already lies at `path`: a download is put where nothing is, never over
+// what the owner has, whatever name peers' claims gave it.
+export async function refuseToReplace(path) {
+  const there = await lstat(path).then(() => true, e => (e.code === 'ENOENT' ? false : Promise.reject(e)));
+  if (there) throw new TransferError(409, `${path} already exists and holds something else, so the download is not saved over it`);
+}
 
 export function assertInside(filePath, dir) {
   const rel = relative(dir, filePath);

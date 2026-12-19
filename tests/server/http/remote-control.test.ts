@@ -75,7 +75,7 @@ test('paired own_machines can be controlled over RC01 (state, settings, SSE) wit
 
   // 6) Security gates: no chaining, no local-only host actions, no non-API paths.
   assert.equal((await request(controller, 'GET', `/api/remote/${targetId}/api/remote/${controllerId}/api/state`)).status, 403);
-  assert.equal((await request(controller, 'POST', `/api/remote/${targetId}/api/pick-path`, { kind: 'directory' })).status, 403);
+  assert.equal((await request(controller, 'POST', `/api/remote/${targetId}/api/dialog/pick`, { kind: 'directory' })).status, 403);
   assert.equal((await request(controller, 'POST', `/api/remote/${targetId}/api/models/reveal`, { model_id: 'abc' })).status, 403);
   assert.equal((await request(controller, 'GET', `/api/remote/${targetId}/index.html`)).status, 403);
 

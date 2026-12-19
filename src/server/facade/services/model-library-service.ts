@@ -109,15 +109,41 @@ export class ModelLibraryService {
     if (!chosen.fingerprint?.kind) {
       throw new TransferError(400, 'Only verified models (.gguf, split .gguf, .rad, .safetensors, MLX snapshots, or LoRA adapters) can be downloaded P2P');
     }
+    const expectedHfDigests = chosen.fingerprint.kind === 'hf-revision'
+      ? await this.#hubDigestsOf(chosen.fingerprint.value)
+      : null;
     this.#transfers.startDownload({
       modelId: chosen.model_id,
       name: chosen.repository ?? chosen.declared_name ?? chosen.converted_from ?? chosen.name,
       format: chosen.format,
       fingerprint: chosen.fingerprint,
       fileBytes: chosen.file_bytes,
+      expectedHfDigests,
       getPeers: () => this.#network.downloadPeers(modelId),
     });
     return this.#state();
+  }
+
+  // A snapshot named `repo@commit` is only its peers' claim: their manifest is checked against
+  // nothing but itself. Its files are held to what the hub lists at that commit, and without that
+  // listing nothing is downloaded, so a peer can never pass off its own files as a repository's.
+  async #hubDigestsOf(fingerprintValue) {
+    const at = typeof fingerprintValue === 'string' ? fingerprintValue.lastIndexOf('@') : -1;
+    const repo = at > 0 ? fingerprintValue.slice(0, at) : '';
+    const commit = at > 0 ? fingerprintValue.slice(at + 1) : '';
+    if (!isRepoId(repo) || !/^[0-9a-f]{40}$/.test(commit)) {
+      throw new TransferError(400, 'This snapshot names no Hugging Face repository and commit to check its files against');
+    }
+    let digests;
+    try {
+      digests = await listHfFileDigests(repo, { revision: commit, hubUrl: this.#hubUrl, token: this.#hfToken() });
+    } catch (e) {
+      throw new TransferError(502, `Could not check ${repo} at ${commit.slice(0, 8)} with Hugging Face, so it is not downloaded from peers: ${e.message}`);
+    }
+    if (digests.commit !== commit) {
+      throw new TransferError(502, `Hugging Face lists another commit than ${commit.slice(0, 8)} for ${repo}`);
+    }
+    return digests.files;
   }
 
   // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection.

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { answerCoopStream } from '../../../../src/server/pipeline/cluster/coop-access.ts';
+import { MAX_COOP_STREAMS_PER_PEER, answerCoopStream } from '../../../../src/server/pipeline/cluster/coop-access.ts';
 import { OP_ERROR, OP_FORWARD, OP_OK, OP_OPEN, encodeFrame, readIrohFrame } from '../../../../src/server/pipeline/pipeline-wire.ts';
 import { memoryStream } from '../../../support/memory-stream.ts';
 
@@ -109,4 +109,21 @@ test('a frame of any other op, or one that is not a frame, is refused without as
   const [malformed] = await answer({ peerId: HELPER, run: pool.run, request: garbage });
   assert.deepEqual([malformed.op, malformed.meta.error], [OP_ERROR, 'Malformed pipeline frame metadata JSON']);
   assert.equal(pool.asked.length, 0);
+});
+
+test('a contributor holds at most MAX_COOP_STREAMS_PER_PEER co-op chats open at once', async () => {
+  const pool = runningPool();
+  const request = encodeFrame(OP_FORWARD, { messages: [{ role: 'user', content: 'hello' }] });
+  // Streams opened and kept waiting, as a peer that opens them and says nothing.
+  const waiting = Array.from({ length: MAX_COOP_STREAMS_PER_PEER }, () => memoryStream(request, { hold: true }));
+  const answering = waiting.map(stream => answerCoopStream({ peerId: HELPER, stream, run: pool.run, ownMachines: () => [OWN] }));
+
+  const [refused] = await answer({ peerId: HELPER, run: pool.run });
+  assert.deepEqual([refused.op, refused.meta.error], [OP_ERROR, `At most ${MAX_COOP_STREAMS_PER_PEER} co-op chats at once per contributor`]);
+  // Another contributor is not held to this one's count.
+  assert.deepEqual((await answer({ peerId: OWN, run: pool.run })).map(frame => frame.op), [OP_OK]);
+
+  for (const stream of waiting) stream.release();
+  await Promise.all(answering);
+  assert.deepEqual((await answer({ peerId: HELPER, run: pool.run })).map(frame => frame.op), [OP_OK]);
 });

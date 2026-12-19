@@ -6,6 +6,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Security
+- **A P2P download of a Hugging Face snapshot is checked against the hub (`model-library-service.ts`):** downloading an `hf-revision` model from peers now holds every file to the SHA-256 (or git blob id) Hugging Face lists at that commit, and downloads nothing when the hub cannot be asked. Before, a peer could serve its own weights, tokenizer or chat template under any repository's name and commit.
+- **GPU Pool rings stay within the asker's scope (`helper-host.ts`):** a helper opens the next helper of a ring only where the peer that asked could go itself. A stranger's session reaches only public pool peers and a friend's never reaches the lender's own machines; before, a public peer could reach a lender's own machines and friends, which served it as the lender itself, past their scope, allowlist and cached-only limits.
+- **A stage worker's direct lane carries forward passes only (`stage_server.py`):** the lane whose token goes to the pool head no longer accepts an open, a helper command or a close, so a stranger's head can no longer open any local folder as a model on the lender, bypassing the node's checks.
+- **Settings over the API may not grant trust or name a program (`settings-routes.ts`):** `PUT /api/settings` refuses to add a machine to `own_machines` (machines join only by pairing) and to set `pipeline_python` to anything but a program the owner chose in the file picker, since anything on this machine can reach the API without a token.
+- **Downloads never replace what is already there (`disk-access.ts`):** a download whose name, made from peers' claims, is already taken in `models_dir` fails instead of deleting the folder or file that holds it.
+- **Smaller GPU Pool fixes:** a tensor-parallel restart keeps the owner's GPU choice (`visibleDevices`); `max_seq_len` is taken only from the owner's own machines; a contributor holds at most `MAX_COOP_STREAMS_PER_PEER` (2) co-op chats at once; and remote control can no longer open the file picker on a paired machine (it blocked a path that does not exist).
+
 ## [0.1.4] - 2026-12-18
 
 ### Added

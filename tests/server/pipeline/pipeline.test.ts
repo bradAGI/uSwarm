@@ -16,6 +16,7 @@ import {
   IROH_CHUNK_BYTES,
   OP_ERROR,
   OP_FORWARD,
+  OP_FORWARD_BATCH,
   OP_INFO,
   OP_OK,
   OP_OPEN,
@@ -830,6 +831,43 @@ test('windows-compat: loopback TCP IPC authenticates valid worker client and dro
   } finally {
     await worker.stop();
   }
+});
+
+test('a stage worker\'s direct lane serves forward passes only, never an open, a helper command or a close', { skip: await absent('python') }, async () => {
+  // The lane's token and certificate pin go to whoever opened the stage, a stranger's head among
+  // them: what it may send there must never reach past the node's own checks.
+  const script = `
+import sys, json
+sys.path.insert(0, ${JSON.stringify(join(ROOT, 'workers/pipeline'))})
+import stage_server
+from direct_transport import DirectTensorServer, DirectTensorClient
+from wire import OP_OPEN, OP_FORWARD, OP_FORWARD_BATCH, OP_TRUNCATE, OP_CLOSE, OP_INFO, OP_OK
+
+stage = stage_server.StageServer.__new__(stage_server.StageServer)
+stage.handle = lambda op, meta, payload: (OP_OK, {"ran": op}, b"")
+lane = DirectTensorServer(stage.handle_direct)
+client = DirectTensorClient("127.0.0.1", lane.port, lane.cert_sha256, lane.auth_token, timeout_s=5.0)
+answers = []
+for op, meta in (
+    (OP_OPEN, {"model_dir": "/home/owner/private-model", "start_layer": 0, "end_layer": 4}),
+    (OP_FORWARD, {"helper": "connect_direct", "host": "10.0.0.1", "port": 22}),
+    (OP_TRUNCATE, {"session_id": "s"}),
+    (OP_CLOSE, {"session_id": "s"}),
+    (OP_INFO, {}),
+    (OP_FORWARD, {"session_id": "s", "seq_len": 1}),
+    (OP_FORWARD_BATCH, {"session_ids": ["s"], "seq_len": 1}),
+):
+    try:
+        answers.append(client.request(op, meta, b"")[0].get("ran"))
+    except RuntimeError as err:
+        answers.append(str(err))
+client.close()
+lane.close()
+print(json.dumps(answers))
+`;
+  const { stdout } = await execFileAsync(await requirement('python') as string, ['-c', script], { timeout: 30_000 });
+  const refused = 'The direct lane carries forward passes only';
+  assert.deepEqual(JSON.parse(stdout.trim().split('\n').pop()), [refused, refused, refused, refused, refused, OP_FORWARD, OP_FORWARD_BATCH]);
 });
 
 test('windows-compat: zero-dep ephemeral TLS cert runs direct_transport.py TLS 1.3 with no openssl on PATH', { skip: await absent('python') }, async () => {
@@ -2412,6 +2450,106 @@ with tempfile.TemporaryDirectory() as td:
   assert.match(stdout, /DFLASH2_OK/);
 });
 
+// Both ends of one in-memory SP01 stream, for driving HelperHost as a peer would.
+function pairedStream() {
+  const c2s: Buffer[] = [];
+  const s2c: Buffer[] = [];
+  let c2sWait: (() => void) | null = null;
+  let s2cWait: (() => void) | null = null;
+  let c2sClosed = false;
+  let s2cClosed = false;
+  const makeRecv = (q: Buffer[], getClosed: () => boolean, setWait: (fn: (() => void) | null) => void) => ({
+    async readExact(n: number) {
+      while (Buffer.concat(q).length < n) {
+        if (getClosed()) return null;
+        await new Promise<void>(r => setWait(r));
+      }
+      const all = Buffer.concat(q);
+      q.length = 0;
+      const head = all.subarray(0, n);
+      if (all.length > n) q.push(all.subarray(n));
+      return head;
+    },
+    stop() {},
+  });
+  const makeSend = (q: Buffer[], close: () => void, wake: () => void) => ({
+    async writeAll(buf: Buffer | Uint8Array | number[]) { q.push(Buffer.from(buf)); wake(); },
+    async finish() { close(); wake(); },
+    reset() { close(); wake(); },
+  });
+  return {
+    client: {
+      send: makeSend(c2s, () => { c2sClosed = true; }, () => { const w = c2sWait; c2sWait = null; w?.(); }),
+      recv: makeRecv(s2c, () => s2cClosed, fn => { s2cWait = fn; }),
+    },
+    server: {
+      send: makeSend(s2c, () => { s2cClosed = true; }, () => { const w = s2cWait; s2cWait = null; w?.(); }),
+      recv: makeRecv(c2s, () => c2sClosed, fn => { c2sWait = fn; }),
+    },
+  };
+}
+
+test('a GPU helper opens the next helper of a ring only within the scope of the peer that asked', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'uswarm-ring-scope-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const ownPeer = 'a'.repeat(32);
+  const friendPeer = 'b'.repeat(32);
+  const strangerPeer = 'c'.repeat(32);
+  const publicLender = 'd'.repeat(32);
+
+  const settings = await SettingsStore.open(join(tmp, 'settings.json'));
+  await settings.update({ own_machines: [ownPeer], pipeline_helper: true, pipeline_public_helper: true, public_network: true });
+  const opened: string[] = [];
+  const fakeNet: any = Object.assign(new EventEmitter(), {
+    peerId: '0'.repeat(32),
+    sharesGroupWith: (id: string) => id === friendPeer,
+    isPublicGpuPoolPeer: (id: string) => id === publicLender || id === strangerPeer,
+    connectionOf: () => ({ kind: 'direct' }),
+    // Every helper a ring would open next is recorded, then unreachable.
+    openStreamTo: async (id: string) => { opened.push(id); throw new Error('unreachable in this test'); },
+  });
+  const host = new HelperHost({
+    settings,
+    network: fakeNet,
+    admits: () => true,
+    helping: new Map(),
+    emit: () => {},
+    maxVramMb: () => 24 * 1024,
+    visibleDevices: () => '',
+    ramOffload: () => true,
+    maxShardCacheBytes: () => 0,
+    resolveWorkerCommand: async () => MOCK_WORKER,
+    refreshCachedModels: async () => [],
+    modelsDir: () => tmp,
+    hfCacheDir: tmp,
+    allowLocalTestOrigin: true,
+  });
+  // `asker` opens a stage and names `next` as the helper after this one.
+  const ringFrom = async (asker: string, next: string) => {
+    opened.length = 0;
+    const { client, server } = pairedStream();
+    const done = host.handleStream(asker, server);
+    await writeIrohFrame(client.send, OP_OPEN, {
+      repo: 'Org/Missing-Model', start_layer: 0, end_layer: 2, num_layers: 4,
+      next_peer_id: next, next_open: { repo: 'Org/Missing-Model', start_layer: 2, end_layer: 4, num_layers: 4 },
+    });
+    await readIrohFrame(client.recv);
+    await client.send.finish();
+    await done;
+    return [...opened];
+  };
+
+  // A stranger never reaches this owner's own machines or friends, which would serve it as this machine.
+  assert.deepEqual(await ringFrom(strangerPeer, ownPeer), []);
+  assert.deepEqual(await ringFrom(strangerPeer, friendPeer), []);
+  assert.deepEqual(await ringFrom(strangerPeer, publicLender), [publicLender]);
+  // A friend reaches friends and public lenders, never an own machine.
+  assert.deepEqual(await ringFrom(friendPeer, ownPeer), []);
+  assert.deepEqual(await ringFrom(friendPeer, publicLender), [publicLender]);
+  // The owner's own machine may chain to any of them.
+  assert.deepEqual(await ringFrom(ownPeer, friendPeer), [friendPeer]);
+});
+
 test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only and model-allowlist enforcement', async t => {
   const tmp = await mkdtemp(join(tmpdir(), 'uswarm-guards-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
@@ -2449,45 +2587,6 @@ test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only 
   const ownAd = cluster.poolInfoForPeer(ownPeer);
   assert.equal(ownAd?.private, true, 'own-only GPU must advertise to paired own_machines');
 
-  // Helper to run one mock SP01 stream against HelperHost and collect all response frames.
-  const makePairStream = () => {
-    const c2s: Buffer[] = [];
-    const s2c: Buffer[] = [];
-    let c2sWait: (() => void) | null = null;
-    let s2cWait: (() => void) | null = null;
-    let c2sClosed = false;
-    let s2cClosed = false;
-    const makeRecv = (q: Buffer[], getClosed: () => boolean, setWait: (fn: (() => void) | null) => void) => ({
-      async readExact(n: number) {
-        while (Buffer.concat(q).length < n) {
-          if (getClosed()) return null;
-          await new Promise<void>(r => setWait(r));
-        }
-        const all = Buffer.concat(q);
-        q.length = 0;
-        const head = all.subarray(0, n);
-        if (all.length > n) q.push(all.subarray(n));
-        return head;
-      },
-      stop() {},
-    });
-    const makeSend = (q: Buffer[], close: () => void, wake: () => void) => ({
-      async writeAll(buf: Buffer | Uint8Array | number[]) { q.push(Buffer.from(buf)); wake(); },
-      async finish() { close(); wake(); },
-      reset() { close(); wake(); },
-    });
-    return {
-      client: {
-        send: makeSend(c2s, () => { c2sClosed = true; }, () => { const w = c2sWait; c2sWait = null; w?.(); }),
-        recv: makeRecv(s2c, () => s2cClosed, fn => { s2cWait = fn; }),
-      },
-      server: {
-        send: makeSend(s2c, () => { s2cClosed = true; }, () => { const w = s2cWait; s2cWait = null; w?.(); }),
-        recv: makeRecv(c2s, () => c2sClosed, fn => { c2sWait = fn; }),
-      },
-    };
-  };
-
   let localBusy = false;
   const helping = new Map();
   const host = new HelperHost({
@@ -2515,7 +2614,7 @@ test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only 
 
   // 2) Friend rejected when lending is My Devices ('own') only.
   {
-    const { client, server } = makePairStream();
+    const { client, server } = pairedStream();
     const done = host.handleStream(friendPeer, server);
     const reply = await readIrohFrame(client.recv);
     assert.equal(reply.op, OP_ERROR);
@@ -2526,7 +2625,7 @@ test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only 
   await settings.update({ pipeline_helper: true, pipeline_gpu_configs: {} });
   localBusy = true;
   {
-    const { client, server } = makePairStream();
+    const { client, server } = pairedStream();
     const done = host.handleStream(friendPeer, server);
     const reply = await readIrohFrame(client.recv);
     assert.equal(reply.op, OP_ERROR);
@@ -2538,7 +2637,7 @@ test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only 
   // 3) Model allowlist blocks unapproved model for friends, even before downloading.
   await settings.update({ pipeline_helper_models: ['Org/Approved-Model'] });
   {
-    const { client, server } = makePairStream();
+    const { client, server } = pairedStream();
     const done = host.handleStream(friendPeer, server);
     await writeIrohFrame(client.send, OP_OPEN, {
       repo: 'Org/Other-Model',
@@ -2557,7 +2656,7 @@ test('GPU lending guardrails: own-only scope, local-busy rejection, cached-only 
   // 4) Cached-only blocks remote downloads for friends when shards are missing on disk.
   await settings.update({ pipeline_helper_models: [], pipeline_helper_cached_only: true });
   {
-    const { client, server } = makePairStream();
+    const { client, server } = pairedStream();
     const done = host.handleStream(friendPeer, server);
     await writeIrohFrame(client.send, OP_OPEN, {
       repo: 'Org/Uncached-Model',

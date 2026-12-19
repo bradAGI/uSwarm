@@ -2,11 +2,11 @@
 // snapshot (`hf-revision`, kind `dir`), or a split GGUF or local safetensors/LoRA folder
 // (`sha256-parts`, kind `parts`). Resumable through `<folder>.part/` and `<folder>.part.json`;
 // the folder is promoted only once every file is verified.
-import { mkdir, open, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { safeModelDirName } from '../file-safety.ts';
-import { assertInside } from './disk-access.ts';
+import { assertInside, refuseToReplace } from './disk-access.ts';
 import { dirMatchesManifest, verifyBundleFiles } from './download-verification.ts';
 import { progressTracker, runPeerWorkers } from './peer-workers.ts';
 import { fetchDirManifest, fetchPartsManifest, fetchPiece } from './transfer-client.ts';
@@ -45,6 +45,9 @@ export async function runBundleDownload(record, getPeers, { modelsDir: baseDir, 
     emitChanged();
     return;
   }
+  // The name is made from what peers claim, so another download, or a folder of the owner's own,
+  // can hold it already: what is there and differs is never replaced.
+  await refuseToReplace(destDir);
 
   await mkdir(partDir, { recursive: true });
 
@@ -150,8 +153,7 @@ export async function runBundleDownload(record, getPeers, { modelsDir: baseDir, 
 
   await verifyBundleFiles(manifest.files, partDir, metaPath, signal, record.expectedHfDigests ?? null);
 
-  // Replace any stale directory at destDir atomically.
-  await rm(destDir, { recursive: true, force: true }).catch(() => {});
+  await refuseToReplace(destDir);
   await rename(partDir, destDir);
   await unlink(metaPath).catch(() => {});
   record.status = 'completed';

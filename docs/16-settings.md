@@ -112,7 +112,7 @@ In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](14-cluste
 
 | Setting | Default | Description |
 |---|---|---|
-| `own_machines` | none | Peer ids of your other machines, added by pairing in Friends & Devices; at most 64. They are served without a credit limit |
+| `own_machines` | none | Peer ids of your other machines, added by pairing in Friends & Devices; at most 64. They are served without a credit limit. `PUT /api/settings` can only remove ids from it |
 | `cluster_helper` | `false` | Lend this machine's memory to a model one of your machines runs. Needs `cluster_interface` and `cluster_network_trusted` |
 | `cluster_interface` | (empty) | The one interface address a helper's tunnel listens on; never `0.0.0.0` or `::` |
 | `cluster_network_trusted` | `false` | You confirm the network between your machines is trusted |
@@ -136,7 +136,7 @@ In the GPU Pool view ([GPU Pool](15-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_model_dir` | (empty) | The model to pool: an absolute snapshot folder or a repository id (`org/model`) |
 | `pipeline_draft_dir` | (empty: Auto) | A draft model for speculative decoding: a folder or a repository id |
 | `pipeline_backend` | `auto` | Stage worker backend: `auto`, `mlx` or `torch` |
-| `pipeline_python` | (empty) | Python for the stage workers; empty uses the runtime the node installs |
+| `pipeline_python` | (empty) | Python for the stage workers; empty uses the runtime the node installs. `PUT /api/settings` sets it only to a program chosen in the file picker during this run; otherwise edit `settings.json` while the node is stopped |
 | `pipeline_max_vram_gb` | `0` (Auto) | Memory cap in GB for pool workers, up to 4096. Auto is 75% of Apple Silicon unified memory, or the whole VRAM |
 | `pipeline_gpu_devices` | (empty: all) | Comma-separated GPU indices (`0`, `0,1`, …) visible to GPU Pool workers (`CUDA_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES`); unchecked GPUs stay completely untouched |
 | `pipeline_gpu_configs` | `{}` | Per-GPU individual rules keyed by GPU index (`"0"`, `"1"`, …): `{ use, lend: "off"\|"own"\|"private"\|"public", max_vram_gb }` so each card on a multi-GPU host has its own lending policy and memory cap |

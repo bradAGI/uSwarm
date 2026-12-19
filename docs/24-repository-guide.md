@@ -803,6 +803,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/server/http/routes/activity-routes.test.ts` | The requests log after one real peer request, on both sides, with its tokens and cost |
 | `tests/server/http/routes/clusters-routes.test.ts` | GET /api/pipeline/log holds a pool run's lines exactly, and the page's export is the same text |
 | `tests/server/http/routes/logs-routes.test.ts` | GET /api/logs: levels, limits, refusals, no secret in any line, and none on the keyed listener |
+| `tests/server/http/routes/settings-routes.test.ts` | PUT /api/settings never grants trust or names a program: own_machines only shortens, pipeline_python only takes a picked program |
 | `tests/server/http/api-contract.test.ts` | A real node's answers fit the statuses and schemas of the OpenAPI spec |
 | `tests/server/http/remote-control.test.ts` | End-to-end paired-device remote control (`RC01` stream, SSE streaming, security gates) |
 | `tests/server/http/api-keys.test.ts` | How API keys are kept, checked, limited and counted |

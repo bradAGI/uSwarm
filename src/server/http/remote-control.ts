@@ -31,7 +31,9 @@ export const REMOTE_CONTROL_MAGIC = Buffer.from('RC01', 'ascii');
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE']);
 const SAFE_RESPONSE_HEADERS = new Set(['content-type', 'content-disposition', 'cache-control']);
-const LOCAL_ONLY_PATHS = new Set(['/api/pick-path', '/api/models/reveal', '/api/external-link']);
+// Routes that act on this machine's own desktop (its file picker, its file manager, its browser),
+// which a paired machine must never drive.
+const LOCAL_ONLY_PATHS = new Set(['/api/dialog/pick', '/api/models/reveal', '/api/external-link']);
 const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
 const STREAM_OPEN_TIMEOUT_MS = 8_000;
 const PEER_ID_RE = /^[0-9a-f]{32}$/i;

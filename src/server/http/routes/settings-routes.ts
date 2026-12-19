@@ -5,7 +5,7 @@ import type { Routes } from './route.ts';
 
 export const settingsRoutes = (facade): Routes => ({
   'PUT /api/settings': async request => {
-    await facade.updateSettings(await readJson(request));
+    await facade.updateSettingsOverApi(await readJson(request));
     return facade.state();
   },
   'GET /api/settings/defaults': () => facade.defaultSettings(),
